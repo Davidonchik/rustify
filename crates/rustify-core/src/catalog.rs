@@ -64,6 +64,10 @@ pub struct Track {
     pub track_number: u32,
     pub disc_number: u32,
     pub playcount: Option<u64>,
+    /// ISO timestamp when the track was added to the containing playlist or
+    /// collection (empty when the loader has no such metadata).
+    #[serde(default)]
+    pub added_at: String,
     #[serde(skip)]
     pub narration: Option<crate::dj::Clip>,
 }
@@ -667,6 +671,7 @@ pub fn parse_track(v: &Value, fallback_uri: &str) -> Track {
         track_number,
         disc_number,
         playcount,
+        added_at: String::new(),
         narration: None,
     }
 }
@@ -2187,6 +2192,14 @@ fn graphql_playlist_meta(pl: &Value, uri: &str) -> PlaylistPage {
     }
 }
 
+/// Extracts the ISO timestamp from a GraphQL playlist/library item's `addedAt`.
+fn parse_added_at(item: &Value) -> String {
+    item.pointer("/addedAt/isoString")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
 /// Appends tracks/uids from one `fetchPlaylist` page. Returns the raw item count
 /// (including non-track episodes) used to advance the offset.
 pub fn parse_graphql_playlist_page(pl: &Value, page: &mut PlaylistPage) -> usize {
@@ -2208,6 +2221,7 @@ pub fn parse_graphql_playlist_page(pl: &Value, page: &mut PlaylistPage) -> usize
             .or_else(|| it.pointer("/itemV2/data/uri").and_then(|u| u.as_str()))
             .unwrap_or("");
         let mut track = parse_track(data, fallback);
+        track.added_at = parse_added_at(it);
         if track.art.sources.is_empty() && !page.art.sources.is_empty() {
             // keep empty so the loader can fall back to the first track's art
         }
@@ -2312,7 +2326,9 @@ async fn fetch_graphql_library_tracks(pf: &Pathfinder) -> Result<Vec<Track>, Spo
                 .pointer("/track/_uri")
                 .and_then(|u| u.as_str())
                 .unwrap_or("");
-            tracks.push(parse_track(data, fallback));
+            let mut track = parse_track(data, fallback);
+            track.added_at = parse_added_at(it);
+            tracks.push(track);
         }
         let total = page.get("totalCount").and_then(|x| x.as_u64()).unwrap_or(0);
         offset += items.len() as u64;
@@ -3596,7 +3612,8 @@ mod tests {
             "content": {
                 "totalCount": 3,
                 "items": [
-                    {"uid": "uid-a", "itemV2": {"__typename": "TrackResponseWrapper", "data": {
+                    {"uid": "uid-a", "addedAt": {"isoString": "2026-01-02T03:04:05Z"},
+                     "itemV2": {"__typename": "TrackResponseWrapper", "data": {
                         "__typename": "Track", "uri": "spotify:track:a", "name": "A",
                         "trackDuration": {"totalMilliseconds": 1000},
                         "artists": {"items": [{"profile": {"name": "Art"}, "uri": "spotify:artist:1"}]},
@@ -3632,8 +3649,10 @@ mod tests {
         assert_eq!(page.uids, vec!["uid-a", "uid-b"]);
         assert_eq!(page.tracks[0].uri, "spotify:track:a");
         assert_eq!(page.tracks[0].duration_ms, 1000);
+        assert_eq!(page.tracks[0].added_at, "2026-01-02T03:04:05Z");
         assert!(page.tracks[0].explicit);
         assert_eq!(page.tracks[1].duration_ms, 2000);
+        assert!(page.tracks[1].added_at.is_empty());
         assert!(!page.tracks[1].playable);
     }
 

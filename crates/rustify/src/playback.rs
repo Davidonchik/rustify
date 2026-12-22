@@ -1,7 +1,19 @@
 use super::*;
 use menus::Menu;
+use rustify_player::{UpcomingItem, UpcomingSource};
+use std::hash::{Hash, Hasher};
 use worker::{FPS, VH, VW};
 const CANVAS_RETRY_DELAYS: [f64; 3] = [1.5, 4., 10.];
+struct QueueEntry {
+    snapshot: usize,
+    key: String,
+    item: UpcomingItem,
+}
+impl Hash for QueueEntry {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.key.hash(state);
+    }
+}
 fn canvas_retry_delay(failures: u32) -> f64 {
     CANVAS_RETRY_DELAYS[(failures.saturating_sub(1) as usize).min(CANVAS_RETRY_DELAYS.len() - 1)]
 }
@@ -714,6 +726,122 @@ impl Desk {
             xx += step;
         }
     }
+    fn queue_group(
+        &mut self,
+        ui: &mut Ui,
+        id: &'static str,
+        label: &str,
+        entries: &mut Vec<QueueEntry>,
+        clear: bool,
+    ) {
+        let b = row(ui, 26.);
+        if b.intersects(&ui.clip) {
+            text(
+                ui,
+                sub(b, 0., 0., b.width() - 82., 26.),
+                label,
+                13.5,
+                Weight::Semibold,
+                ACCENT,
+            );
+            if clear
+                && self.remote_target().is_none()
+                && pill(
+                    ui,
+                    "clear",
+                    sub(b, b.width() - 75., 0., 75., 26.),
+                    tr("Clear"),
+                    None,
+                    false,
+                )
+            {
+                self.player.send(PlayerCommand::ClearQueue)
+            }
+        }
+        if entries.is_empty() {
+            return;
+        }
+        let before: Vec<usize> = entries.iter().map(|e| e.snapshot).collect();
+        let old_keys: Vec<String> = entries.iter().map(|e| e.key.clone()).collect();
+        let (changed, responses) = ui.reorder_with_responses(id, entries, |ui, entry| {
+            let b = row(ui, 44.);
+            if !b.intersects(&ui.clip) {
+                return;
+            }
+            let t = &entry.item.track;
+            let hovered = ui
+                .ctx
+                .input
+                .pointer
+                .is_some_and(|p| b.contains(p) && ui.clip.contains(p));
+            let h = ui
+                .ctx
+                .animate_bool(ui.make_id((id, &entry.key, "hover")), hovered, Tuning::SNAP);
+            ui.painter().fill(b, 12., Color::white(0.085 * h));
+            self.cover(ui, sub(b, 5., 6., 32., 32.), &t.art, false, Icon::Music);
+            text(
+                ui,
+                sub(b, 47., 1., b.width() - 52., 21.),
+                &t.title,
+                14.,
+                Weight::Semibold,
+                WHITE,
+            );
+            text(
+                ui,
+                sub(b, 47., 21., b.width() - 52., 19.),
+                &t.artist_names,
+                12.,
+                Weight::Regular,
+                MUTED,
+            );
+        });
+        if changed {
+            let mut from_local = 0usize;
+            let mut to_local = 0usize;
+            let mut best = 0usize;
+            for (old_i, key) in old_keys.iter().enumerate() {
+                if let Some(new_i) = entries.iter().position(|e| &e.key == key) {
+                    let d = new_i.abs_diff(old_i);
+                    if d > best {
+                        best = d;
+                        from_local = old_i;
+                        to_local = new_i;
+                    }
+                }
+            }
+            if best > 0 {
+                if let (Some(from), Some(to)) = (
+                    before.get(from_local).copied(),
+                    before.get(to_local).copied(),
+                ) {
+                    if from != to {
+                        self.player.move_upcoming(from, to);
+                    }
+                }
+            }
+            return;
+        }
+        for (entry, r) in entries.iter().zip(responses.iter()) {
+            let t = &entry.item.track;
+            if r.rect.intersects(&ui.clip) {
+                self.v.right_targets.push((r.rect, Menu::track(t.clone(), None)));
+            }
+            if r.clicked() {
+                if self.remote_target().is_some() {
+                    ui.ctx.toast(
+                        Some(Icon::Info),
+                        tr("Queue is controlled on the active device."),
+                    );
+                } else {
+                    self.player.play_upcoming(entry.snapshot)
+                }
+            }
+            if r.secondary_clicked {
+                self.popup(ui.ctx, Menu::track(t.clone(), None))
+            }
+        }
+    }
     pub fn drawer(&mut self, ctx: &mut Context, a: Rect, pane_t: f32) {
         if self.v.pane != Pane::None {
             self.v.last_pane = self.v.pane
@@ -793,23 +921,23 @@ impl Desk {
                         return;
                     }
                     if let Some(t) = &audio.now_playing {
-                        let b = row(ui, 68.);
+                        let b = row(ui, 58.);
                         self.v.right_targets.push((b, Menu::track(t.clone(), None)));
-                        surface(ui, b, 17., 0.3);
-                        self.cover(ui, sub(b, 7., 7., 54., 54.), &t.art, false, Icon::Music);
+                        surface(ui, b, 16., 0.3);
+                        self.cover(ui, sub(b, 6., 6., 44., 44.), &t.art, false, Icon::Music);
                         text(
                             ui,
-                            sub(b, 73., 10., b.width() - 80., 23.),
+                            sub(b, 60., 6., b.width() - 66., 20.),
                             tr("NOW PLAYING"),
-                            11.,
+                            10.5,
                             Weight::Bold,
                             ACCENT,
                         );
                         text(
                             ui,
-                            sub(b, 73., 32., b.width() - 80., 25.),
+                            sub(b, 60., 25., b.width() - 66., 23.),
                             &t.title,
-                            16.,
+                            15.,
                             Weight::Semibold,
                             WHITE,
                         );
@@ -834,93 +962,60 @@ impl Desk {
                         );
                         return;
                     }
+                    let mut counts: HashMap<String, usize> = HashMap::new();
+                    let mut entries = Vec::with_capacity(audio.upcoming.len());
+                    for (n, item) in audio.upcoming.iter().enumerate() {
+                        let count = counts.entry(item.track.uri.clone()).or_default();
+                        let key = format!("{}#{}", item.track.uri, *count);
+                        *count += 1;
+                        entries.push(QueueEntry {
+                            snapshot: n,
+                            key,
+                            item: item.clone(),
+                        });
+                    }
+                    let mut user = Vec::new();
+                    let mut context = Vec::new();
+                    let mut autoplay = Vec::new();
+                    for entry in entries {
+                        match entry.item.source {
+                            UpcomingSource::UserQueue(_) => user.push(entry),
+                            UpcomingSource::Context(_) => context.push(entry),
+                            UpcomingSource::Autoplay(_) => autoplay.push(entry),
+                        }
+                    }
                     ScrollArea::new().id("songs").fade(6., 24.).show(ui, |ui| {
-                        ui.spacing = 3.;
-                        let mut prev = None;
-                        for (n, item) in audio.upcoming.iter().enumerate() {
-                            let kind = match item.source {
-                                rustify_player::UpcomingSource::UserQueue(_) => 1,
-                                rustify_player::UpcomingSource::Autoplay(_) => 2,
-                                _ => 0,
-                            };
-                            if prev != Some(kind) {
-                                prev = Some(kind);
-                                let b = row(ui, 30.);
-                                let label = match kind {
-                                    1 => tr("Next in queue"),
-                                    2 => tr("Autoplay"),
-                                    _ => audio.context_label.as_str(),
-                                };
-                                text(ui, b, label, 14., Weight::Semibold, ACCENT);
-                                if kind == 1
-                                    && self.remote_target().is_none()
-                                    && pill(
-                                        ui,
-                                        "clear",
-                                        sub(b, b.width() - 75., 0., 75., 30.),
-                                        tr("Clear"),
-                                        None,
-                                        false,
-                                    )
-                                {
-                                    self.player.send(PlayerCommand::ClearQueue)
-                                }
-                            }
-                            let b = row(ui, 58.);
-                            if !b.intersects(&ui.clip) {
-                                continue;
-                            }
-                            let t = &item.track;
-                            self.v.right_targets.push((b, Menu::track(t.clone(), None)));
-                            let (r, h) = hit(ui, n, b, &t.title);
-                            ui.painter().fill(b, 14., Color::white(h * 0.09));
-                            self.cover(ui, sub(b, 4., 6., 46., 46.), &t.art, false, Icon::Music);
-                            text(
+                        ui.spacing = 2.;
+                        if !user.is_empty() {
+                            self.queue_group(
                                 ui,
-                                sub(b, 61., 4., b.width() - 66., 26.),
-                                &t.title,
-                                15.,
-                                Weight::Semibold,
-                                WHITE,
+                                "queue-user",
+                                tr("Next in queue"),
+                                &mut user,
+                                true,
                             );
-                            let artists = sub(b, 61., 30., b.width() - 66., 21.);
-                            let mut artist_targets = Vec::new();
-                            let artist_hit = artist_links(
+                        }
+                        if !context.is_empty() {
+                            self.queue_group(
                                 ui,
-                                ui.make_id(("queue-artists", n)),
-                                artists,
-                                &t.artists,
-                                &t.artist_names,
-                                13.,
-                                Weight::Regular,
-                                MUTED,
-                                &mut artist_targets,
+                                "queue-context",
+                                if audio.context_label.is_empty() {
+                                    tr("Next up")
+                                } else {
+                                    audio.context_label.as_str()
+                                },
+                                &mut context,
+                                false,
                             );
-                            for (rect, artist) in artist_targets {
-                                self.v.right_targets.push((rect, Menu::artist(artist)));
-                            }
-                            let mut artist_menu = false;
-                            if let Some(hit) = artist_hit {
-                                if hit.secondary {
-                                    self.popup(ui.ctx, Menu::artist(hit.artist));
-                                    artist_menu = true;
-                                } else {
-                                    self.open(ui.ctx, &hit.artist.uri);
-                                }
-                            }
-                            if r.clicked() {
-                                if self.remote_target().is_some() {
-                                    ui.ctx.toast(
-                                        Some(Icon::Info),
-                                        tr("Queue is controlled on the active device."),
-                                    );
-                                } else {
-                                    self.player.play_upcoming(n)
-                                }
-                            }
-                            if r.secondary_clicked && !artist_menu {
-                                self.popup(ui.ctx, Menu::track(t.clone(), None))
-                            }
+                        }
+                        if !autoplay.is_empty() {
+                            self.queue_group(
+                                ui,
+                                "queue-autoplay",
+                                tr("Autoplay"),
+                                &mut autoplay,
+                                false,
+                            );
                         }
                     })
                 } else {

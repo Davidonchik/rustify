@@ -358,29 +358,31 @@ impl Desk {
                                         list.push(entry);
                                     }
                                 };
-                                if i > 0 {
-                                    add(Entry::new(
-                                        Icon::ChevronUp,
-                                        tr("Move up"),
-                                        mv(Position::BeforeUid(p.uids[i - 1].clone())),
-                                    ));
-                                    add(Entry::new(
-                                        Icon::ArrowUp,
-                                        tr("Move to top"),
-                                        mv(Position::Top),
-                                    ))
-                                }
-                                if i + 1 < p.uids.len() {
-                                    add(Entry::new(
-                                        Icon::ChevronDown,
-                                        tr("Move down"),
-                                        mv(Position::AfterUid(p.uids[i + 1].clone())),
-                                    ));
-                                    add(Entry::new(
-                                        Icon::Download,
-                                        tr("Move to bottom"),
-                                        mv(Position::Bottom),
-                                    ))
+                                if self.playlist_sort_for(u, false).key == PlaylistSort::Custom {
+                                    if i > 0 {
+                                        add(Entry::new(
+                                            Icon::ChevronUp,
+                                            tr("Move up"),
+                                            mv(Position::BeforeUid(p.uids[i - 1].clone())),
+                                        ));
+                                        add(Entry::new(
+                                            Icon::ArrowUp,
+                                            tr("Move to top"),
+                                            mv(Position::Top),
+                                        ))
+                                    }
+                                    if i + 1 < p.uids.len() {
+                                        add(Entry::new(
+                                            Icon::ChevronDown,
+                                            tr("Move down"),
+                                            mv(Position::AfterUid(p.uids[i + 1].clone())),
+                                        ));
+                                        add(Entry::new(
+                                            Icon::Download,
+                                            tr("Move to bottom"),
+                                            mv(Position::Bottom),
+                                        ))
+                                    }
                                 }
                                 add(Entry::new(
                                     Icon::Trash,

@@ -118,6 +118,34 @@ fn connect_toast(message: &str) -> String {
 }
 
 impl Desk {
+    pub fn playlist_sort_for(&self, uri: &str, liked: bool) -> PlaylistSortSetting {
+        self.extra
+            .playlist_sort
+            .get(uri)
+            .copied()
+            .unwrap_or_else(|| {
+                if liked {
+                    PlaylistSortSetting::new(PlaylistSort::Added)
+                } else {
+                    PlaylistSortSetting::default()
+                }
+            })
+    }
+    pub fn playlist_order(&self, l: &PlaylistPage) -> Vec<usize> {
+        let liked = l.uri == LIKED;
+        playlist_sort_order(&l.tracks, self.playlist_sort_for(&l.uri, liked))
+    }
+    pub fn playlist_tracks_ordered(&self, l: &PlaylistPage) -> Vec<Track> {
+        let order = self.playlist_order(l);
+        if order.iter().enumerate().all(|(i, &j)| i == j) {
+            l.tracks.clone()
+        } else {
+            order
+                .into_iter()
+                .filter_map(|i| l.tracks.get(i).cloned())
+                .collect()
+        }
+    }
     pub fn new(s: AuthSession) -> Self {
         let prefs = user_data::load_preferences();
         let mut extra: Extras = std::fs::read(extras_path())
@@ -1167,7 +1195,10 @@ impl Desk {
         if self.audio.now_playing.is_some() {
             self.player.toggle_pause()
         } else if let Some(p) = self.pages.get(&Route::item(LIKED)).cloned() {
-            if let Some((l, u, ts)) = p.playback() {
+            if let Page::List(l) = p.as_ref() {
+                let ts = self.playlist_tracks_ordered(l);
+                self.start(&l.title, &l.uri, &ts, 0)
+            } else if let Some((l, u, ts)) = p.playback() {
                 self.start(l, u, ts, 0)
             }
         }
@@ -1191,26 +1222,32 @@ impl Desk {
         self.v.pending_play = None;
         self.v.restore = None;
         let p = self.pages.get(&r).cloned();
-        let ep = p.as_deref().and_then(|p| {
-            if let Page::Episode(e) = p {
-                Some(e.as_track())
-            } else {
-                None
+        let data = match p.as_deref() {
+            Some(Page::List(l)) => Some((
+                l.title.clone(),
+                l.uri.clone(),
+                self.playlist_tracks_ordered(l),
+            )),
+            Some(Page::Episode(e)) => {
+                let t = e.as_track();
+                Some((t.title.clone(), t.uri.clone(), vec![t]))
             }
-        });
-        let data = p.as_deref().and_then(Page::playback).or_else(|| {
-            ep.as_ref()
-                .map(|t| (t.title.as_str(), t.uri.as_str(), std::slice::from_ref(t)))
-        });
+            Some(other) => other
+                .playback()
+                .map(|(l, u, ts)| (l.to_string(), u.to_string(), ts.to_vec())),
+            None => None,
+        };
         if restore {
-            if let Some((label, uri, ts)) = data {
+            if let Some((_, _, ts)) = data.as_ref() {
                 if let Some(idx) = ts.iter().position(|t| t.uri == self.prefs.last_track_uri) {
+                    let position_ms = self.prefs.last_position_ms.min(ts[idx].duration_ms);
+                    let (label, uri, ts) = data.expect("checked above");
                     self.player.send(PlayerCommand::Restore {
-                        label: label.into(),
-                        uri: uri.into(),
-                        tracks: ts.to_vec(),
+                        label,
+                        uri,
+                        tracks: ts,
                         index: idx,
-                        position_ms: self.prefs.last_position_ms.min(ts[idx].duration_ms),
+                        position_ms,
                         volume: self.prefs.volume,
                     });
                     return;
@@ -1221,7 +1258,7 @@ impl Desk {
                 self.v.restore = Some(other)
             }
         } else if let Some((l, u, ts)) = data.filter(|x| !x.2.is_empty()) {
-            self.start(l, u, ts, 0)
+            self.start(&l, &u, &ts, 0)
         } else {
             ctx.toast(
                 Some(Icon::Info),

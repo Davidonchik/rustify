@@ -72,7 +72,7 @@
  "Play or pause": "Воспроизведение / пауза",
  "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Ресурсы PlayPlay от SpotiRip-Lossless, лицензия CC BY-NC-SA 4.0.",
  "Playback": "Воспроизведение",
- "Playback restricted. This title may require Premium or a separate purchase.": "Воспроизведение ограничено. Для этого издания может потребоваться Premium или отдельная покупка.",
+ "This track can’t be played on your account. It may be restricted by explicit-content settings, unavailable in your region, or require Premium.": "Этот трек нельзя воспроизвести в вашем аккаунте. Возможно, он ограничен настройкой ненормативной лексики, недоступен в вашем регионе или требует Premium.",
  "Playback will stop and you’ll be signed out on this device.": "Воспроизведение остановится, и вы выйдете из аккаунта на этом устройстве.",
  "Playing": "Воспроизводится",
  "Playing next": "Будет воспроизведён следующим",
@@ -264,7 +264,7 @@
  "UNSYNCED": "UNSYNCED",
  "Unavailable track": "Недоступный трек",
  "Undo": "Отменить",
- "Unfollow": "Отписаться",
+ "Unfollow": "Перестать отслеживать",
  "Uninstall": "Удалить",
  "Uninstall Rustify": "Удалить Rustify",
  "Uninstall Rustify?": "Удалить Rustify?",
@@ -315,5 +315,13 @@
  "renders the setup and post-update screens on a GPU": "отрисовывает экраны установки и после обновления на GPU",
  "the central logo must stay still": "центральный логотип должен оставаться неподвижным",
  "update check stopped": "проверка обновлений остановлена",
- "update download stopped": "загрузка обновления остановлена"
+ "update download stopped": "загрузка обновления остановлена",
+ "Added to playlist": "Добавлено в плейлист",
+ "Ascending": "По возрастанию",
+ "Custom order": "Свой порядок",
+ "Descending": "По убыванию",
+ "Duration": "Длительность",
+ "Next up": "Далее",
+ "Recently added": "Недавно добавленные",
+ "Sort by": "Сортировка"
 }

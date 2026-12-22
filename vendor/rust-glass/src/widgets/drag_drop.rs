@@ -246,8 +246,19 @@ impl Ui<'_> {
         &mut self,
         id: impl Hash,
         items: &mut Vec<T>,
-        mut f: impl FnMut(&mut Ui, &T),
+        f: impl FnMut(&mut Ui, &T),
     ) -> bool {
+        self.reorder_with_responses(id, items, f).0
+    }
+
+    /// [`Ui::reorder`] that also returns each row's [`Response`] in the list
+    /// order before any drop was applied.
+    pub fn reorder_with_responses<T: Hash>(
+        &mut self,
+        id: impl Hash,
+        items: &mut Vec<T>,
+        mut f: impl FnMut(&mut Ui, &T),
+    ) -> (bool, Vec<Response>) {
         let list = self.make_id(id);
         let ids: Vec<Id> = items.iter().map(|item| self.make_id((list, item))).collect();
         let dragged =
@@ -264,10 +275,11 @@ impl Ui<'_> {
                 }
                 self.ctx.set(list, ReorderState::default());
             }
+            let mut responses = Vec::with_capacity(items.len());
             for (i, item) in items.iter().enumerate() {
-                self.drag_source_with_id(ids[i], Reorder { list, from: i }, |ui| f(ui, item));
+                responses.push(self.drag_source_with_id(ids[i], Reorder { list, from: i }, |ui| f(ui, item)));
             }
-            return false;
+            return (false, responses);
         };
 
         if !state.active {
@@ -281,6 +293,7 @@ impl Ui<'_> {
         // Lay out the other items with an animated gap before each one, and
         // remember where they were before the drag started.
         let mut centers = Vec::with_capacity(items.len());
+        let mut responses = Vec::with_capacity(items.len());
         let mut area = Rect::NOTHING;
         let mut gaps = 0.0;
         let mut slot = 0;
@@ -289,14 +302,17 @@ impl Ui<'_> {
                 // The dragged item takes no space. It is still drawn, hidden,
                 // because its drag source draws the lifted copy.
                 let rest = Rect::from_min_size(self.next_pos(), vec2(self.available_width(), 1.0e5));
-                self.in_rect(("dragged", i), rest, |ui| {
+                let response = self.in_rect(("dragged", i), rest, |ui| {
                     ui.opacity = 0.0;
-                    ui.drag_source_with_id(ids[i], Reorder { list, from: i }, |ui| f(ui, item));
+                    ui.drag_source_with_id(ids[i], Reorder { list, from: i }, |ui| f(ui, item))
                 });
+                responses.push(response);
                 continue;
             }
             gaps += self.reorder_gap(gap_id(slot), state.slot == slot, state.height);
-            let rect = self.drag_source_with_id(ids[i], Reorder { list, from: i }, |ui| f(ui, item)).rect;
+            let response = self.drag_source_with_id(ids[i], Reorder { list, from: i }, |ui| f(ui, item));
+            let rect = response.rect;
+            responses.push(response);
             let below_dragged = if i > from { state.height } else { 0.0 };
             centers.push(rect.center().y - gaps + below_dragged);
             area = area.union(rect);
@@ -324,9 +340,9 @@ impl Ui<'_> {
                 self.ctx.set(gap_id(slot), Spring::new(0.0));
             }
             self.ctx.set(list, ReorderState::default());
-            return true;
+            return (true, responses);
         }
-        false
+        (false, responses)
     }
 
     /// Adds the animated space before one slot of a reordered list and

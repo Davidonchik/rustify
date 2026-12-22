@@ -72,7 +72,7 @@
   "Play or pause": "Reproducir o pausar",
   "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Recursos de PlayPlay por SpotiRip-Lossless, CC BY-NC-SA 4.0.",
   "Playback": "Reproducción",
-  "Playback restricted. This title may require Premium or a separate purchase.": "Reproducción restringida. Este título puede requerir Premium o una compra adicional.",
+  "This track can’t be played on your account. It may be restricted by explicit-content settings, unavailable in your region, or require Premium.": "No se puede reproducir esta canción en tu cuenta. Puede estar restringida por la configuración de contenido explícito, no estar disponible en tu región o requerir Premium.",
   "Playback will stop and you’ll be signed out on this device.": "La reproducción se detendrá y se cerrará tu sesión en este dispositivo.",
   "Playing": "Reproduciendo",
   "Playing next": "A continuación",
@@ -315,5 +315,13 @@
   "renders the setup and post-update screens on a GPU": "renderiza las pantallas de instalación y posteriores a la actualización en una GPU",
   "the central logo must stay still": "el logotipo central debe permanecer quieto",
   "update check stopped": "la comprobación de actualizaciones se detuvo",
-  "update download stopped": "la descarga de la actualización se detuvo"
+  "update download stopped": "la descarga de la actualización se detuvo",
+  "Added to playlist": "Añadido a la playlist",
+  "Ascending": "Ascendente",
+  "Custom order": "Orden personalizado",
+  "Descending": "Descendente",
+  "Duration": "Duración",
+  "Next up": "A continuación",
+  "Recently added": "Añadidos recientemente",
+  "Sort by": "Ordenar por"
 }

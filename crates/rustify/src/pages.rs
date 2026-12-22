@@ -184,7 +184,7 @@ impl Desk {
                         if !s.tracks.is_empty() {
                             any = true;
                             heading(ui, tr("Songs"));
-                            self.tracks(ui, tr("Search"), "", &s.tracks, None, Some(5))
+                            self.tracks(ui, tr("Search"), "", &s.tracks, None, None, Some(5))
                         }
                         for (n, (label, cards)) in [
                             (tr("Podcasts & shows"), &s.podcasts),
@@ -207,7 +207,7 @@ impl Desk {
                         if s.tracks.len() > 5 {
                             heading(ui, tr("All songs"));
                             self.v.search_list = Some((ListKind::Tracks, ui.next_pos().y));
-                            self.tracks(ui, tr("Search"), "", &s.tracks, None, None);
+                            self.tracks(ui, tr("Search"), "", &s.tracks, None, None, None);
                             self.search_more(ui, route, s, SearchGroup::Tracks)
                         }
                     }
@@ -223,7 +223,7 @@ impl Desk {
                             any = true;
                             heading(ui, tr("Tracks"));
                             self.v.search_list = Some((ListKind::Tracks, ui.next_pos().y));
-                            self.tracks(ui, tr("Search"), "", &s.tracks, None, None);
+                            self.tracks(ui, tr("Search"), "", &s.tracks, None, None, None);
                             self.search_more(ui, route, s, SearchGroup::Tracks)
                         }
                     }
@@ -320,14 +320,14 @@ impl Desk {
                     false,
                     liked,
                 );
-                if !liked {
-                    self.description(ui, &l.description)
-                }
+                let mut sort = self.playlist_sort_for(&l.uri, liked);
+                let mut order = playlist_sort_order(&l.tracks, sort);
                 self.controls(
                     ui,
                     &l.title,
                     &l.uri,
                     &l.tracks,
+                    Some(&order),
                     if liked {
                         None
                     } else {
@@ -336,22 +336,19 @@ impl Desk {
                     &l.art,
                     l.owner == "You",
                 );
-                if !liked
-                    && l.owner != "You"
-                    && !l.owner.is_empty()
-                    && l.owner != "Unknown"
-                    && ui
-                        .link(&tf("View owner  ·  {owner}", &[("owner", &l.owner)]))
-                        .clicked()
-                {
-                    self.go(Route::User(format!("spotify:user:{}", l.owner)))
+                let picked = self.playlist_sort_control(ui, &l.uri, liked);
+                if picked != sort {
+                    sort = picked;
+                    order = playlist_sort_order(&l.tracks, sort);
                 }
+                let _ = sort;
                 self.tracks(
                     ui,
                     &l.title,
                     &l.uri,
                     &l.tracks,
                     (!liked && l.owner == "You").then_some(l),
+                    Some(&order),
                     None,
                 )
             }
@@ -377,6 +374,7 @@ impl Desk {
                     &a.title,
                     &a.uri,
                     &a.tracks,
+                    None,
                     Some(LibraryKind::Album),
                     &a.art,
                     false,
@@ -406,7 +404,7 @@ impl Desk {
                         }
                     }
                 }
-                self.tracks(ui, &a.title, &a.uri, &a.tracks, None, None);
+                self.tracks(ui, &a.title, &a.uri, &a.tracks, None, None, None);
                 para(ui, &a.copyright)
             }
             Page::Artist(a) => {
@@ -429,12 +427,13 @@ impl Desk {
                     &a.name,
                     &a.uri,
                     &a.top_tracks,
+                    None,
                     Some(LibraryKind::Artist),
                     &a.art,
                     false,
                 );
                 heading(ui, tr("Popular"));
-                self.tracks(ui, &a.name, &a.uri, &a.top_tracks, None, None);
+                self.tracks(ui, &a.name, &a.uri, &a.top_tracks, None, None, None);
                 self.shelf(ui, tr("Albums"), &a.albums, 0);
                 self.shelf(ui, tr("Singles & EPs"), &a.singles, 1);
                 if !a.bio.is_empty() {
@@ -459,10 +458,11 @@ impl Desk {
                     &t.uri,
                     std::slice::from_ref(t),
                     None,
+                    None,
                     &t.art,
                     false,
                 );
-                self.tracks(ui, &t.title, &t.uri, std::slice::from_ref(t), None, None)
+                self.tracks(ui, &t.title, &t.uri, std::slice::from_ref(t), None, None, None)
             }
             Page::Show(s, tracks) => {
                 let a = &s.show;
@@ -485,6 +485,7 @@ impl Desk {
                         &a.name,
                         &a.uri,
                         tracks,
+                        None,
                         Some(if book {
                             LibraryKind::Audiobook
                         } else {
@@ -769,12 +770,15 @@ impl Desk {
             }
             if !p.is_current_user {
                 let on = p.is_following;
+                let follow_label = if on { tr("Following") } else { tr("Follow") };
+                let follow_w =
+                    (ui.ctx.measure(follow_label, 14., Weight::Semibold).x + 34.).max(126.);
                 if pill(
                     ui,
                     ("user-follow", &p.uri),
-                    rect(x, pic.top() + 136., 126., 38.),
-                    if on { tr("Following") } else { tr("Follow") },
-                    Some(if on { Icon::Check } else { Icon::Plus }),
+                    rect(x, pic.top() + 136., follow_w, 38.),
+                    follow_label,
+                    None,
                     on,
                 ) {
                     let uri = if !p.uri.is_empty() {
@@ -960,12 +964,76 @@ impl Desk {
             MUTED,
         )
     }
+    fn playlist_sort_control(
+        &mut self,
+        ui: &mut Ui,
+        uri: &str,
+        liked: bool,
+    ) -> PlaylistSortSetting {
+        let current = self.playlist_sort_for(uri, liked);
+        let choices: &[PlaylistSort] = if liked {
+            &LIKED_SORTS
+        } else {
+            &PLAYLIST_SORTS
+        };
+        let labels: Vec<&str> = choices
+            .iter()
+            .map(|k| playlist_sort_label(*k, liked))
+            .collect();
+        let mut idx = choices
+            .iter()
+            .position(|k| *k == current.key)
+            .unwrap_or(0);
+        let a = row(ui, 38.);
+        let combo_w = 240.;
+        let combo = sub(a, 0., 2., combo_w, 34.);
+        let picked = ui.in_rect(("playlist-sort", uri), combo, |ui| {
+            ComboBox::new(&mut idx, &labels)
+                .width(combo.width())
+                .max_height(230.)
+                .show(ui)
+        });
+        let mut next = current;
+        if picked {
+            if let Some(key) = choices.get(idx).copied() {
+                next = PlaylistSortSetting::new(key);
+            }
+        }
+        if next.key != PlaylistSort::Custom {
+            let dir = sub(a, combo_w + 6., 3., 32., 32.);
+            let label = if next.desc {
+                tr("Descending")
+            } else {
+                tr("Ascending")
+            };
+            if icon(
+                ui,
+                ("playlist-sort-dir", uri),
+                dir,
+                if next.desc {
+                    Icon::ArrowDown
+                } else {
+                    Icon::ArrowUp
+                },
+                label,
+                false,
+            ) {
+                next.desc = !next.desc;
+            }
+        }
+        if next != current {
+            self.extra.playlist_sort.insert(uri.to_string(), next);
+            self.save();
+        }
+        next
+    }
     fn controls(
         &mut self,
         ui: &mut Ui,
         name: &str,
         u: &str,
         ts: &[Track],
+        order: Option<&[usize]>,
         kind: Option<LibraryKind>,
         art: &ImageSet,
         own: bool,
@@ -982,6 +1050,12 @@ impl Desk {
             ) {
                 if on {
                     self.toggle()
+                } else if let Some(order) = order {
+                    let ordered: Vec<Track> = order
+                        .iter()
+                        .filter_map(|&i| ts.get(i)).cloned()
+                        .collect();
+                    self.start(name, u, &ordered, 0)
                 } else {
                     self.start(name, u, ts, 0)
                 }
@@ -998,7 +1072,15 @@ impl Desk {
                     self.toggle_shuffle_active()
                 } else {
                     self.player.set_shuffle(true);
-                    self.start(name, u, ts, ui.ctx.frame as usize % ts.len())
+                    if let Some(order) = order {
+                        let ordered: Vec<Track> = order
+                            .iter()
+                            .filter_map(|&i| ts.get(i)).cloned()
+                            .collect();
+                        self.start(name, u, &ordered, ui.ctx.frame as usize % ordered.len())
+                    } else {
+                        self.start(name, u, ts, ui.ctx.frame as usize % ts.len())
+                    }
                 }
             }
         }
@@ -1012,12 +1094,13 @@ impl Desk {
                     (false, true) => tr("Saved"),
                     (false, false) => tr("Save"),
                 };
+                let pill_w = (ui.ctx.measure(label, 14., Weight::Semibold).x + 34.).max(112.);
                 if pill(
                     ui,
                     "save",
-                    sub(a, 118., 10., 132., 38.),
+                    sub(a, 118., 10., pill_w, 38.),
                     label,
-                    Some(if saved { Icon::Check } else { Icon::Plus }),
+                    None,
                     saved,
                 ) {
                     self.change(

@@ -414,14 +414,34 @@ impl Desk {
             self.v.eq.naming = false;
             self.v.eq.deleting = None;
         }
-        let add_w = if w >= 720. { 153. } else { 36. };
+        let reset_label = tr("Reset");
+        let reset_w = if compact {
+            35.
+        } else {
+            (ui.ctx.measure(reset_label, 14., Weight::Semibold).x + 50.).max(90.)
+        };
+        let reset_x = w - reset_w;
+        let undo_x = if compact { w - 72. } else { reset_x - 5. - 35. };
+        let spectrum_label = tr("Spectrum");
+        let spectrum_w = (ui.ctx.measure(spectrum_label, 14., Weight::Semibold).x + 34.).max(106.);
+        let spectrum_x = if compact { w - 107. } else { undo_x - 6. - spectrum_w };
+        let right_start = if compact { w - 107. } else { spectrum_x };
+        let add_label = tr("Save as preset");
+        let add_full_w = (ui.ctx.measure(add_label, 14., Weight::Semibold).x + 50.).max(153.);
+        let delete_space = if self.extra.eq_name.is_some() { 45. } else { 0. };
+        let max_add_w = (right_start - (menu_w + 7.) - delete_space - 6.).max(36.);
+        let add_w = if w >= 720. && max_add_w >= add_full_w {
+            add_full_w
+        } else {
+            36.
+        };
         let add = sub(b, menu_w + 7., 0., add_w, 36.);
         let adding = if add_w > 36. {
             pill(
                 ui,
                 "eq-add",
                 add,
-                tr("Save as preset"),
+                add_label,
                 Some(Icon::Plus),
                 self.v.eq.naming,
             )
@@ -431,7 +451,7 @@ impl Desk {
                 "eq-add",
                 add,
                 Icon::Plus,
-                tr("Save as preset"),
+                add_label,
                 self.v.eq.naming,
             )
         };
@@ -458,7 +478,7 @@ impl Desk {
             icon(
                 ui,
                 "eq-spectrum",
-                sub(b, w - 107., 0., 34., 34.),
+                sub(b, spectrum_x, 0., 34., 34.),
                 Icon::Music,
                 tr("Live spectrum"),
                 spectrum,
@@ -467,8 +487,8 @@ impl Desk {
             pill(
                 ui,
                 "eq-spectrum",
-                sub(b, w - 242., 0., 106., 35.),
-                tr("Spectrum"),
+                sub(b, spectrum_x, 0., spectrum_w, 35.),
+                spectrum_label,
                 None,
                 spectrum,
             )
@@ -479,11 +499,7 @@ impl Desk {
             persist = true;
         }
         let swapping = self.v.eq.undo.is_some()
-            && undo_button(
-                ui,
-                sub(b, w - if compact { 72. } else { 130. }, 0., 35., 35.),
-                self.v.eq.redo,
-            );
+            && undo_button(ui, sub(b, undo_x, 0., 35., 35.), self.v.eq.redo);
         if swapping {
             if let Some(previous) = self.v.eq.undo.take() {
                 self.extra.restore_profile(previous);
@@ -495,7 +511,7 @@ impl Desk {
             icon(
                 ui,
                 "eq-reset",
-                sub(b, w - 35., 0., 35., 35.),
+                sub(b, reset_x, 0., 35., 35.),
                 Icon::Repeat,
                 tr("Reset to flat"),
                 false,
@@ -504,8 +520,8 @@ impl Desk {
             pill(
                 ui,
                 "eq-reset",
-                sub(b, w - 90., 0., 90., 35.),
-                tr("Reset"),
+                sub(b, reset_x, 0., reset_w, 35.),
+                reset_label,
                 Some(Icon::Repeat),
                 false,
             )
@@ -583,29 +599,6 @@ impl Desk {
                 self.extra.eq_preset = EQ_CUSTOM;
             }
         }
-        let limit = sub(foot, w - 111., -2., 111., 36.);
-        let color = if self.extra.eq_enabled {
-            Color::hex(0x84e8c1)
-        } else {
-            MUTED
-        };
-        ui.painter().fill(
-            Rect::from_center_size(vec2(limit.left() + 13., limit.center().y), Vec2::splat(6.)),
-            Corner::Capsule,
-            color,
-        );
-        center(
-            ui,
-            limit.translate(vec2(5., 0.)),
-            if self.extra.eq_enabled {
-                tr("Limiter on")
-            } else {
-                tr("Bypassed")
-            },
-            13.,
-            Weight::Semibold,
-            color,
-        );
         let fx_top = 386. + dy + if narrow { 41. } else { 0. };
         let fx = sub(card, 16., fx_top, w, 36.);
         text(
@@ -660,15 +653,17 @@ impl Desk {
                 hint_color,
             );
         }
+        let response_label = if self.v.eq.response {
+            tr("Edit bands")
+        } else {
+            tr("Response")
+        };
+        let response_w = (ui.ctx.measure(response_label, 14., Weight::Semibold).x + 34.).max(111.);
         if pill(
             ui,
             "eq-response",
-            sub(card, width - 128., card.height() - 40., 111., 32.),
-            if self.v.eq.response {
-                tr("Edit bands")
-            } else {
-                tr("Response")
-            },
+            sub(card, width - 17. - response_w, card.height() - 40., response_w, 32.),
+            response_label,
             None,
             self.v.eq.response,
         ) {
@@ -755,29 +750,34 @@ impl Desk {
                 return true;
             }
         } else if self.v.eq.naming {
-            let r = ui.in_rect("eq-name", sub(a, 0., 0., w - 156., 40.), |ui| {
-                ui.add(
-                    TextEdit::new(&mut self.v.eq.name)
-                        .hint(tr("Preset name"))
-                        .width(w - 156.),
-                )
-            });
-            self.v.editing |= r.focused;
-            let name = self.v.eq.name.trim();
+            let name = self.v.eq.name.trim().to_string();
             let exists = self
                 .extra
                 .eq_saved
                 .iter()
-                .position(|(n, _)| n.eq_ignore_ascii_case(name));
+                .position(|(n, _)| n.eq_ignore_ascii_case(&name));
+            let save_label = if exists.is_some() {
+                tr("Replace")
+            } else {
+                tr("Save")
+            };
+            let save_w =
+                (ui.ctx.measure(save_label, 14., Weight::Semibold).x + 50.).max(104.);
+            let save_x = w - 36. - 8. - save_w;
+            let input_w = (save_x - 8.).max(40.);
+            let r = ui.in_rect("eq-name", sub(a, 0., 0., input_w, 40.), |ui| {
+                ui.add(
+                    TextEdit::new(&mut self.v.eq.name)
+                        .hint(tr("Preset name"))
+                        .width(input_w),
+                )
+            });
+            self.v.editing |= r.focused;
             let clicked = pill(
                 ui,
                 "eq-save",
-                sub(a, w - 148., 1., 104., 36.),
-                if exists.is_some() {
-                    tr("Replace")
-                } else {
-                    tr("Save")
-                },
+                sub(a, save_x, 1., save_w, 36.),
+                save_label,
                 Some(Icon::Check),
                 true,
             );
@@ -788,7 +788,7 @@ impl Desk {
                 {
                     ui.ctx
                         .toast(Some(Icon::Warning), tr("Enter a name of 1–24 characters"));
-                } else if EQ_PRESETS.iter().any(|(s, _)| s.eq_ignore_ascii_case(name))
+                } else if EQ_PRESETS.iter().any(|(s, _)| s.eq_ignore_ascii_case(&name))
                     || name.eq_ignore_ascii_case("custom")
                 {
                     ui.ctx

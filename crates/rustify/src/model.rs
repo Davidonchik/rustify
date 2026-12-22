@@ -216,6 +216,102 @@ pub enum Backdrop {
     #[default]
     Canvas,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistSort {
+    #[default]
+    Custom,
+    Title,
+    Artist,
+    Album,
+    Added,
+    Duration,
+}
+impl PlaylistSort {
+    pub fn default_desc(self) -> bool {
+        matches!(self, Self::Added)
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PlaylistSortSetting {
+    pub key: PlaylistSort,
+    pub desc: bool,
+}
+impl PlaylistSortSetting {
+    pub fn new(key: PlaylistSort) -> Self {
+        Self {
+            key,
+            desc: key.default_desc(),
+        }
+    }
+}
+pub const PLAYLIST_SORTS: [PlaylistSort; 6] = [
+    PlaylistSort::Custom,
+    PlaylistSort::Title,
+    PlaylistSort::Artist,
+    PlaylistSort::Album,
+    PlaylistSort::Added,
+    PlaylistSort::Duration,
+];
+pub const LIKED_SORTS: [PlaylistSort; 5] = [
+    PlaylistSort::Added,
+    PlaylistSort::Title,
+    PlaylistSort::Artist,
+    PlaylistSort::Album,
+    PlaylistSort::Duration,
+];
+pub fn playlist_sort_label(key: PlaylistSort, liked: bool) -> &'static str {
+    match key {
+        PlaylistSort::Custom => tr("Custom order"),
+        PlaylistSort::Title => tr("Title"),
+        PlaylistSort::Artist => tr("Artist"),
+        PlaylistSort::Album => tr("Album"),
+        PlaylistSort::Added if liked => tr("Recently added"),
+        PlaylistSort::Added => tr("Added to playlist"),
+        PlaylistSort::Duration => tr("Duration"),
+    }
+}
+pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tracks.len()).collect();
+    if setting.key == PlaylistSort::Custom || tracks.len() < 2 {
+        return order;
+    }
+    let desc = setting.desc;
+    order.sort_by(|&ia, &ib| {
+        let a = &tracks[ia];
+        let b = &tracks[ib];
+        let cmp = match setting.key {
+            PlaylistSort::Custom => std::cmp::Ordering::Equal,
+            PlaylistSort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+            PlaylistSort::Artist => a
+                .artist_names
+                .to_lowercase()
+                .cmp(&b.artist_names.to_lowercase()),
+            PlaylistSort::Album => {
+                let an = a.album.as_ref().map_or("", |x| x.name.as_str());
+                let bn = b.album.as_ref().map_or("", |x| x.name.as_str());
+                an.to_lowercase().cmp(&bn.to_lowercase())
+            }
+            PlaylistSort::Added => {
+                return match (a.added_at.is_empty(), b.added_at.is_empty()) {
+                    (true, true) => std::cmp::Ordering::Equal,
+                    (true, false) => std::cmp::Ordering::Greater,
+                    (false, true) => std::cmp::Ordering::Less,
+                    _ if desc => b.added_at.cmp(&a.added_at),
+                    _ => a.added_at.cmp(&b.added_at),
+                };
+            }
+            PlaylistSort::Duration => a.duration_ms.cmp(&b.duration_ms),
+        };
+        if desc {
+            cmp.reverse()
+        } else {
+            cmp
+        }
+    });
+    order
+}
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Extras {
@@ -272,6 +368,8 @@ pub struct Extras {
     pub eq_saved: Vec<(String, equalizer::Curve)>,
     pub eq_devices: HashMap<String, equalizer::Profile>,
     pub eq_name: Option<String>,
+    #[serde(default)]
+    pub playlist_sort: HashMap<String, PlaylistSortSetting>,
 }
 fn normal_size() -> usize {
     1
@@ -543,7 +641,7 @@ pub fn friendly(e: &str) -> &'static str {
     if e.contains("429") {
         tr("Spotify rate limit reached. Wait a minute and try again.")
     } else if e.contains("403") {
-        tr("Playback restricted. This title may require Premium or a separate purchase.")
+        tr("This track can’t be played on your account. It may be restricted by explicit-content settings, unavailable in your region, or require Premium.")
     } else if e.contains("401") {
         tr("Session expired. Sign in again from Settings.")
     } else if e.contains("output") {
@@ -739,5 +837,67 @@ mod tests {
         x.remember("12");
         assert_eq!(x.history.len(), 10);
         assert_eq!(x.history[0], "12");
+    }
+    #[test]
+    fn playlist_sort_orders_and_defaults() {
+        let track = |title: &str, artist: &str, album: &str, ms: u64, added: &str| Track {
+            uri: format!("spotify:track:{title}"),
+            title: title.into(),
+            artist_names: artist.into(),
+            album: (!album.is_empty()).then(|| AlbumRef {
+                uri: format!("spotify:album:{album}"),
+                name: album.into(),
+            }),
+            duration_ms: ms,
+            added_at: added.into(),
+            ..Default::default()
+        };
+        let tracks = vec![
+            track("Beta", "Zed", "Two", 300, "2026-01-01T00:00:00Z"),
+            track("alpha", "amy", "One", 100, "2026-01-03T00:00:00Z"),
+            track("Gamma", "Amy", "", 200, ""),
+        ];
+        let titles = |order: &[usize]| -> Vec<&str> {
+            order.iter().map(|&i| tracks[i].title.as_str()).collect()
+        };
+        let order = playlist_sort_order(&tracks, PlaylistSortSetting::new(PlaylistSort::Title));
+        assert_eq!(titles(&order), ["alpha", "Beta", "Gamma"]);
+        let order = playlist_sort_order(
+            &tracks,
+            PlaylistSortSetting {
+                key: PlaylistSort::Title,
+                desc: true,
+            },
+        );
+        assert_eq!(titles(&order), ["Gamma", "Beta", "alpha"]);
+        let order = playlist_sort_order(&tracks, PlaylistSortSetting::new(PlaylistSort::Artist));
+        assert_eq!(titles(&order), ["alpha", "Gamma", "Beta"]);
+        let order = playlist_sort_order(&tracks, PlaylistSortSetting::new(PlaylistSort::Album));
+        assert_eq!(titles(&order), ["Gamma", "alpha", "Beta"]);
+        let order = playlist_sort_order(&tracks, PlaylistSortSetting::new(PlaylistSort::Added));
+        assert_eq!(titles(&order), ["alpha", "Beta", "Gamma"]);
+        let order = playlist_sort_order(
+            &tracks,
+            PlaylistSortSetting {
+                key: PlaylistSort::Added,
+                desc: false,
+            },
+        );
+        assert_eq!(titles(&order), ["Beta", "alpha", "Gamma"]);
+        let order = playlist_sort_order(&tracks, PlaylistSortSetting::new(PlaylistSort::Duration));
+        assert_eq!(titles(&order), ["alpha", "Gamma", "Beta"]);
+        let order = playlist_sort_order(&tracks, PlaylistSortSetting::default());
+        assert_eq!(order, [0, 1, 2]);
+        let extras: Extras = serde_json::from_str("{}").unwrap();
+        assert!(extras.playlist_sort.is_empty());
+        let value = serde_json::to_value(PlaylistSortSetting {
+            key: PlaylistSort::Title,
+            desc: true,
+        })
+        .unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"key": "title", "desc": true})
+        );
     }
 }

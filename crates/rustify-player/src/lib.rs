@@ -149,6 +149,8 @@ pub enum PlayerCommand {
     AddToQueue(Track),
     /// Plays the item at this index of the published `upcoming` snapshot.
     PlayUpcoming(usize),
+    /// Moves a track within the user queue, context order or autoplay tail.
+    MoveUpcoming { from: usize, to: usize },
     AppendDj { revision: u64, tracks: Vec<Track> },
     SkipDjSpeech(bool),
     Stop,
@@ -288,6 +290,10 @@ impl Player {
 
     pub fn play_upcoming(&self, index: usize) {
         self.send(PlayerCommand::PlayUpcoming(index));
+    }
+
+    pub fn move_upcoming(&self, from: usize, to: usize) {
+        self.send(PlayerCommand::MoveUpcoming { from, to });
     }
 
     pub fn stop(&self) {
@@ -757,6 +763,91 @@ impl QueueModel {
             }
         }
         out
+    }
+
+    /// Reorders an item inside the current upcoming snapshot. Tracks can move
+    /// within the user queue, the context order or the autoplay tail.
+    pub fn move_upcoming(&mut self, from: usize, to: usize) -> bool {
+        if from == to {
+            return false;
+        }
+        let items = self.upcoming(usize::MAX);
+        let (Some(a), Some(b)) = (items.get(from), items.get(to)) else {
+            return false;
+        };
+        match (a.source, b.source) {
+            (UpcomingSource::UserQueue(fi), UpcomingSource::UserQueue(ti)) => {
+                if fi >= self.up_next.len() || ti >= self.up_next.len() {
+                    return false;
+                }
+                let track = self.up_next.remove(fi);
+                self.up_next.insert(ti, track);
+                true
+            }
+            (UpcomingSource::Context(fi), UpcomingSource::Context(ti)) => {
+                if fi == ti {
+                    return false;
+                }
+                if self.shuffle {
+                    let Some(fp) = self.shuffle_order.iter().position(|x| *x == fi) else {
+                        return false;
+                    };
+                    let Some(tp) = self.shuffle_order.iter().position(|x| *x == ti) else {
+                        return false;
+                    };
+                    if fp <= self.shuffle_pos || tp <= self.shuffle_pos {
+                        return false;
+                    }
+                    let idx = self.shuffle_order.remove(fp);
+                    self.shuffle_order.insert(tp, idx);
+                    true
+                } else {
+                    if fi >= self.context_tracks.len()
+                        || ti >= self.context_tracks.len()
+                        || fi == self.context_index
+                        || ti == self.context_index
+                    {
+                        return false;
+                    }
+                    let current = self.context_index;
+                    let track = self.context_tracks.remove(fi);
+                    self.context_tracks.insert(ti, track);
+                    let mut c = current;
+                    if fi < c {
+                        c -= 1;
+                    }
+                    if ti <= c {
+                        c += 1;
+                    }
+                    self.context_index = c.min(self.context_tracks.len().saturating_sub(1));
+                    true
+                }
+            }
+            (UpcomingSource::Autoplay(fi), UpcomingSource::Autoplay(ti)) => {
+                if fi >= self.autoplay_tracks.len()
+                    || ti >= self.autoplay_tracks.len()
+                    || fi == ti
+                    || self.autoplay_current == Some(fi)
+                    || self.autoplay_current == Some(ti)
+                {
+                    return false;
+                }
+                let track = self.autoplay_tracks.remove(fi);
+                self.autoplay_tracks.insert(ti, track);
+                if let Some(cur) = self.autoplay_current {
+                    let mut c = cur;
+                    if fi < c {
+                        c -= 1;
+                    }
+                    if ti <= c {
+                        c += 1;
+                    }
+                    self.autoplay_current = Some(c);
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Selects an item from the current upcoming snapshot by index.
@@ -1644,6 +1735,12 @@ impl Engine {
                     return true;
                 }
             }
+            PlayerCommand::MoveUpcoming { from, to } => {
+                if self.queue.move_upcoming(from, to) {
+                    self.sync_queue_state();
+                    self.publish();
+                }
+            }
             PlayerCommand::Stop => {
                 self.pending = None;
                 self.pending_seek = None;
@@ -2159,6 +2256,53 @@ mod tests {
         let picked = q.select_upcoming(1).unwrap(); // after removal upcoming = b, c
         assert_eq!(picked.title, "c");
         assert_eq!(q.context_index, 2);
+    }
+
+    #[test]
+    fn move_upcoming_reorders_user_queue_and_context() {
+        let mut q = QueueModel::new();
+        q.set_context(
+            "ctx".into(),
+            "c".into(),
+            vec![track("a"), track("b"), track("c"), track("d")],
+            0,
+        );
+        q.add_to_queue(track("u1"));
+        q.add_to_queue(track("u2"));
+        let titles = |q: &QueueModel| {
+            q.upcoming(10)
+                .into_iter()
+                .map(|u| u.track.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&q), ["u1", "u2", "b", "c", "d"]);
+        assert!(q.move_upcoming(0, 1));
+        assert_eq!(titles(&q), ["u2", "u1", "b", "c", "d"]);
+        assert!(q.move_upcoming(3, 2));
+        assert_eq!(titles(&q), ["u2", "u1", "c", "b", "d"]);
+        assert_eq!(q.current_track().unwrap().title, "a");
+        assert!(!q.move_upcoming(0, 2));
+        assert!(q.move_upcoming(4, 2));
+        assert_eq!(titles(&q), ["u2", "u1", "d", "c", "b"]);
+        assert_eq!(q.next_track(true).unwrap().title, "u2");
+        assert_eq!(q.next_track(true).unwrap().title, "u1");
+        assert_eq!(q.next_track(true).unwrap().title, "d");
+    }
+
+    #[test]
+    fn move_upcoming_reorders_autoplay_tail() {
+        let mut q = QueueModel::new();
+        q.set_context("ctx".into(), "c".into(), vec![track("a")], 0);
+        assert_eq!(q.append_autoplay(vec![track("x"), track("y"), track("z")]), 3);
+        assert_eq!(q.upcoming(10)[2].track.title, "z");
+        assert!(q.move_upcoming(0, 2));
+        let titles: Vec<_> = q
+            .upcoming(10)
+            .into_iter()
+            .map(|u| u.track.title)
+            .collect();
+        assert_eq!(titles, ["y", "z", "x"]);
+        assert_eq!(q.next_track(true).unwrap().title, "y");
     }
 
     #[test]

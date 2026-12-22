@@ -39,6 +39,7 @@ icons! {
     Close: Line "M6 6 L18 18 M18 6 L6 18";
     Plus: Line "M12 5 L12 19 M5 12 L19 12";
     ArrowUp: Line "M12 21 L12 3 M4.5 10.5 L12 3 L19.5 10.5";
+    ArrowDown: Line "M12 3 L12 21 M4.5 13.5 L12 21 L19.5 13.5";
     Minus: Line "M5 12 L19 12";
     ChevronRight: Line "M9 5 L16 12 L9 19";
     ChevronLeft: Line "M15 5 L8 12 L15 19";
