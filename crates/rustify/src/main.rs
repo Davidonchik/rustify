@@ -283,13 +283,10 @@ impl App for Rustify {
         }
     }
     fn frame_limit(&self) -> Option<Duration> {
-        Some(Duration::from_micros(
-            if self.desk.as_ref().is_some_and(|d| d.extra.eco) {
-                33333
-            } else {
-                16666
-            },
-        ))
+        self.desk
+            .as_ref()
+            .is_some_and(|d| d.extra.eco)
+            .then_some(Duration::from_micros(33333))
     }
     fn host_window(&mut self, w: Arc<Window>) {
         chrome::native_frame(&w, true);

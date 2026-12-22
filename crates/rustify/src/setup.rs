@@ -314,9 +314,6 @@ impl App for Setup {
     fn close_requested(&mut self, _: &mut Context) -> bool {
         self.task.is_none()
     }
-    fn frame_limit(&self) -> Option<Duration> {
-        Some(Duration::from_micros(16666))
-    }
     fn setup(&mut self, ctx: &mut Context) {
         ctx.theme.dark = true;
         ctx.theme.body_size = 15.;
