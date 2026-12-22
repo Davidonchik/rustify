@@ -169,13 +169,27 @@ printf '#!/bin/sh\nset -e\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/
 chmod 755 "$APPDIR/AppRun"
 TOOLS="${TOOLS:-$ROOT/dist/.cache-tools}"
 mkdir -p "$TOOLS"
-APPIMAGETOOL="${APPIMAGETOOL:-$TOOLS/appimagetool-x86_64.AppImage}"
-if [ ! -x "$APPIMAGETOOL" ]; then
-    curl -L --fail --retry 3 -m 180 -o "$APPIMAGETOOL" \
-        "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+# Fixed versions with known checksums: the tool runs during the release build and
+# the runtime becomes part of every AppImage.
+fetch_tool() {
+    file="$1" url="$2" sum="$3"
+    if ! echo "$sum  $file" | sha256sum -c --status 2>/dev/null; then
+        curl -L --fail --retry 3 -m 180 -o "$file" "$url"
+        echo "$sum  $file" | sha256sum -c -
+    fi
+}
+if [ -z "${APPIMAGETOOL:-}" ]; then
+    APPIMAGETOOL="$TOOLS/appimagetool-1.9.1-x86_64.AppImage"
+    fetch_tool "$APPIMAGETOOL" \
+        "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" \
+        ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
     chmod +x "$APPIMAGETOOL"
 fi
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream "$APPDIR" "$OUT/Rustify-${VERSION}-x86_64.AppImage" > "$WORK/appimagetool.log" 2>&1 || { cat "$WORK/appimagetool.log"; exit 1; }
+RUNTIME="$TOOLS/runtime-20251108-x86_64"
+fetch_tool "$RUNTIME" \
+    "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64" \
+    2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream --runtime-file "$RUNTIME" "$APPDIR" "$OUT/Rustify-${VERSION}-x86_64.AppImage" > "$WORK/appimagetool.log" 2>&1 || { cat "$WORK/appimagetool.log"; exit 1; }
 
 # Arch Linux
 AROOT="$WORK/arch"

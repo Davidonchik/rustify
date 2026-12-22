@@ -173,7 +173,7 @@ environment.systemPackages = [ inputs.rustify.packages.${pkgs.system}.default ];
 - поточное воспроизведение Ogg Vorbis, FLAC и локальных файлов с небольшим аудиобуфером и дисковым кэшем;
 - выбор качества потока: Auto, Lossless, High (320 kbps), Normal (160 kbps) и Low (96 kbps);
 - эквалайзер Basic/Pro (6/12 полос), пресеты, автопредусиление, лимитер, анализатор спектра и эффекты: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
-- тексты песен, Canvas и Discord Rich Presence со встроенным приложением;
+- тексты песен, Canvas (только в Windows) и Discord Rich Presence со встроенным приложением;
 - системные мультимедийные клавиши и управление с гарнитуры: SMTC в Windows, MPRIS2 в Linux, Now Playing в macOS;
 - Spotify DJ для подходящих аккаунтов Premium: откройте DJ рядом с ползунком громкости, затем введите запрос, выберите подсказку или позвольте DJ выбрать самому. Голосовые вставки DJ идут в обход музыкального эквалайзера. Используйте **Skip speech**, чтобы пропустить одну вставку, или **Auto-skip voice**, чтобы пропускать их все автоматически;
 - [Spotify Connect (бета)](#spotify-connect-бета) для двустороннего управления воспроизведением и переключения устройств;
@@ -212,20 +212,20 @@ Spotify Connect сообщает о воспроизведении как об �
 | ОС | Сборка / запуск |
 | --- | --- |
 | Windows | `cargo build --locked --release --workspace`, затем запустите `target\release\Rustify.exe`. Команда `.\scripts\package-windows.ps1` создаёт оба файла для скачивания в `dist\windows`. |
-| Linux | Соберите из исходников командой `cargo build --release --workspace`; зависимости и инструкции — в [LINUX.md](LINUX.md) |
+| Linux | Соберите из исходников командой `cargo build --locked --release --workspace`; зависимости и инструкции — в [LINUX.md](LINUX.md) |
 | macOS | Workflow `.github/workflows/release.yml` собирает универсальные бандлы `.app`/`.dmg`/`.zip`; см. [MACOS.md](MACOS.md) |
 
 ## Сборка из исходников
 
-Нужны Rust (edition 2021) и системные библиотеки для звука и графики:
+Нужны Rust 1.90 или новее и системные библиотеки для звука и графики:
 
-- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `pkg-config`;
-- macOS: Xcode Command Line Tools (CI использует `macos-latest`);
+- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `libssl-dev`, `libzstd-dev`, `zlib1g-dev`, `pkg-config`;
+- macOS: Xcode Command Line Tools;
 - Windows: инструменты MSVC и Windows SDK.
 
 ```sh
-cargo build --release --workspace
-cargo test --offline --workspace
+cargo build --locked --release --workspace
+cargo test --locked --workspace
 ```
 
 ## Поддержка

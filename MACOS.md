@@ -18,7 +18,7 @@ version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
 test -n "$version" && git tag "v$version" && git push origin "refs/tags/v$version"
 ```
 
-For a local build on a Mac with Rust and Xcode Command Line Tools:
+For a local build on a Mac with Rust 1.90 or newer and Xcode Command Line Tools:
 
 ```sh
 cargo build --locked --release --workspace
@@ -65,6 +65,5 @@ After downloading and verifying SHA-256, it replaces `.app` from the zip via
 
 ## Limitations (same as Linux)
 
-- Canvas video (MP4) is not decoded on macOS yet (stub instead of Windows
-  Media Foundation);
+- Canvas videos are only shown on Windows;
 - Widevine / MP4 video tracks are not supported.

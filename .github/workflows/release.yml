@@ -7,9 +7,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   version:
     runs-on: ubuntu-latest
     outputs:
@@ -18,8 +21,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(grep '^version = "' Cargo.toml | head -1 | cut -d'"' -f2)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $VERSION in Cargo.toml"
+            exit 1
+          fi
+          # People and the in-app updater rely on published files staying the same.
+          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "::error::Rustify $VERSION is already published. Raise the version in Cargo.toml"
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building Rustify $VERSION"
@@ -32,7 +46,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --release --workspace
+        run: cargo build --locked --release --workspace
       - name: Package
         shell: pwsh
         run: ./scripts/package-windows.ps1
@@ -57,7 +71,7 @@ jobs:
             libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev \
             libzstd-dev zlib1g-dev rpm libarchive-tools file curl
       - name: Build
-        run: cargo build --release --workspace
+        run: cargo build --locked --release --workspace
       - name: Package
         run: |
           chmod +x scripts/package-linux.sh
@@ -86,8 +100,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build universal binaries
         run: |
-          cargo build --release --target x86_64-apple-darwin --workspace
-          cargo build --release --target aarch64-apple-darwin --workspace
+          cargo build --locked --release --target x86_64-apple-darwin --workspace
+          cargo build --locked --release --target aarch64-apple-darwin --workspace
           mkdir -p dist/mac
           lipo -create -output dist/mac/Rustify \
             target/x86_64-apple-darwin/release/Rustify \
@@ -108,8 +122,10 @@ jobs:
             dist/macos/Rustify-*.zip
 
   release:
-    needs: [version, windows, linux, macos]
+    needs: [test, version, windows, linux, macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -137,17 +153,21 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "Rustify ${VERSION}" --notes-file RELEASE_NOTES.md
-            gh release upload "$TAG" release-final/* --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" release-final/* \
+          # Published only once every file is there. A failed run leaves a draft
+          # that the next one fills again.
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft \
               --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
               --title "Rustify ${VERSION}" \
               --notes-file RELEASE_NOTES.md
           fi
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != true ]; then
+            echo "::error::$TAG is already published"
+            exit 1
+          fi
+          gh release upload "$TAG" release-final/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Rustify ${VERSION}" --notes-file RELEASE_NOTES.md --draft=false
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}

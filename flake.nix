@@ -85,6 +85,8 @@
           meta = with lib; {
             description = "Independent native Spotify client with a Liquid Glass UI";
             homepage = "https://github.com/Davidonchik/rustify";
+            # The binary also embeds CC BY-NC-SA 4.0 data, see the README. Listing
+            # that here would mark the package unfree and block `nix run`.
             license = licenses.mit;
             platforms = platforms.linux;
             mainProgram = "Rustify";
