@@ -102,6 +102,15 @@ pub struct Flow {
     /// 0 shows the cover, 1 the gradient. Unset before the first frame.
     mix: Option<f32>,
 }
+/// Each step redraws the whole window, and the blobs are too soft and slow to
+/// gain anything from a higher rate.
+fn pace(scene: Scene) -> f64 {
+    if scene.eco {
+        15.
+    } else {
+        20.
+    }
+}
 impl Flow {
     /// Moves to this frame and returns how much of the gradient to show.
     pub fn step(&mut self, ctx: &mut Context, cover: Option<Palette>, scene: Scene) -> f32 {
@@ -124,7 +133,7 @@ impl Flow {
         if cover.is_some() {
             self.target = cover
         }
-        let fps = if scene.eco { 15. } else { 30. };
+        let fps = pace(scene);
         let mut wait = None;
         if mix != goal {
             wait = Some(1. / fps)
@@ -165,7 +174,7 @@ impl Flow {
         };
         // Other animations may draw more often; moving in whole steps leaves
         // the window unchanged behind them.
-        let fps = if scene.eco { 15. } else { 30. };
+        let fps = pace(scene);
         let time = (self.phase * fps + 1e-6).floor() / fps;
         let base = |c: Color, v: f32| Color::rgb(c.r * v, c.g * v, c.b * v).fade(alpha);
         p.gradient(s, 0., base(colors[0], 0.5), base(colors[2], 0.32), vec2(0.3, 1.));
@@ -243,7 +252,7 @@ mod tests {
             ctx.time = i as f64 / 30.;
             assert_eq!(flow.step(&mut ctx, colors, scene), 1.);
         }
-        assert!(ctx.repaint_deadline().unwrap() <= ctx.time + 1. / 30. + 1e-9);
+        assert!(ctx.repaint_deadline().unwrap() <= ctx.time + 1. / 20. + 1e-9);
         let phase = flow.phase;
         assert!((phase - 9. / 30.).abs() < 1e-9);
         let mut idle = Context::new();
