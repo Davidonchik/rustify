@@ -53,6 +53,13 @@ pub fn decode_canvas(bytes: Vec<u8>) -> Option<Vec<Arc<Vec<u8>>>> {
     super::canvas_codec::decode(&bytes, VW as usize, VH as usize, FPS)
 }
 
+/// IANA name of the time zone set in Windows.
+#[cfg(windows)]
+pub fn time_zone() -> Option<String> {
+    let calendar = windows::Globalization::Calendar::new().ok()?;
+    Some(calendar.GetTimeZone().ok()?.to_string())
+}
+
 #[cfg(windows)]
 struct Apartment;
 #[cfg(windows)]

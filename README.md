@@ -172,7 +172,7 @@ The `.deb`, `.rpm`, Arch, AppImage, and `.tar.gz` downloads remain the standard 
 - queue, shuffle, repeat, autoplay, and smooth track transitions;
 - Incremental playback of Ogg Vorbis, FLAC, and local files with a small audio buffer and a disk cache;
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
-- Lyrics, Canvas, and Discord Rich Presence with a built-in application;
+- Lyrics, Canvas (Windows only), and Discord Rich Presence with a built-in application;
 - system media keys and headphone controls: SMTC on Windows, MPRIS2 on Linux, Now Playing on macOS;
 - Spotify DJ for eligible Premium accounts: open DJ beside the volume slider, then type a request, pick a suggestion, or let DJ choose. DJ's spoken introductions bypass the music equalizer. Use **Skip speech** to skip one introduction or **Auto-skip voice** to skip all of them;
 - [Spotify Connect (beta)](#spotify-connect-beta) for two-way playback control and device switching;
@@ -211,20 +211,20 @@ Updates replace `Rustify.exe` in place and show a short list of changes once on 
 | OS | Build / run |
 | --- | --- |
 | Windows | `cargo build --locked --release --workspace`, then run `target\release\Rustify.exe`. Run `.\scripts\package-windows.ps1` to create both downloads in `dist\windows`. |
-| Linux | Build from source with `cargo build --release --workspace`; dependencies and run notes are in [LINUX.md](LINUX.md) |
+| Linux | Build from source with `cargo build --locked --release --workspace`; dependencies and run notes are in [LINUX.md](LINUX.md) |
 | macOS | The GitHub Actions workflow `.github/workflows/release.yml` builds universal `.app`/`.dmg`/`.zip` bundles; see [MACOS.md](MACOS.md) |
 
 ## Building from source
 
-You need Rust (edition 2021) and the system audio/graphics libraries:
+You need Rust 1.90 or newer and the system audio/graphics libraries:
 
-- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `pkg-config`;
-- macOS: Xcode Command Line Tools (CI uses `macos-latest`);
+- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `libssl-dev`, `libzstd-dev`, `zlib1g-dev`, `pkg-config`;
+- macOS: Xcode Command Line Tools;
 - Windows: MSVC toolchain and Windows SDK.
 
 ```sh
-cargo build --release --workspace
-cargo test --offline --workspace
+cargo build --locked --release --workspace
+cargo test --locked --workspace
 ```
 
 ## Support

@@ -9,7 +9,7 @@ pub enum Event {
     Saved(String, u64, bool),
     Page(Route, u64, Result<Arc<Page>, &'static str>),
     SearchMore(Route, SearchGroup, u64, Result<SearchData, &'static str>),
-    Art(String, Option<(u32, u32, Vec<u8>, u32, Vec<u8>)>),
+    Art(String, Option<Picture>),
     Canvas(String, u64, Result<Option<canvas::CanvasInfo>, ()>),
     Movie(String, u64, Vec<Arc<Vec<u8>>>),
     History(Option<Vec<RecentItem>>),
@@ -24,12 +24,54 @@ pub enum Event {
     Credits(String, Result<TrackCredits, &'static str>),
     ConnectTracks(Vec<String>, Vec<Track>),
 }
+/// Width, height, pixels, average colour and the 80 by 80 backdrop.
+pub type Picture = (u32, u32, Vec<u8>, u32, Vec<u8>);
+
+/// Which queue a cover waits in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lane {
+    Cover,
+    /// A few kilobytes that stand in for a cover until it is there.
+    Small,
+    Avatar,
+}
+
+fn decode_cover(data: &[u8]) -> Option<Picture> {
+    let img = image::load_from_memory(data).ok()?;
+    let avg = img.thumbnail_exact(1, 1).to_rgb8().get_pixel(0, 0).0;
+    let mut backdrop = img.thumbnail_exact(80, 80).blur(3.2).to_rgba8().into_raw();
+    // Lift dark covers and preserve the original hue under the contrast scrim.
+    for px in backdrop.chunks_exact_mut(4) {
+        let l = (px[0] as f32 + px[1] as f32 + px[2] as f32) / 3.;
+        for c in &mut px[..3] {
+            *c = (l * 1.12 + (*c as f32 - l) * 1.62).clamp(0., 255.) as u8
+        }
+    }
+    let (w, h, rgba) = if img.width().max(img.height()) > 600 {
+        let thumb = img.thumbnail(600, 600);
+        drop(img);
+        (thumb.width(), thumb.height(), thumb.into_rgba8().into_raw())
+    } else {
+        (img.width(), img.height(), img.into_rgba8().into_raw())
+    };
+    Some((
+        w,
+        h,
+        rgba,
+        u32::from_be_bytes([0, avg[0], avg[1], avg[2]]),
+        backdrop,
+    ))
+}
+
 #[derive(Clone)]
 pub struct Jobs {
     pub api: ApiClient,
     pub user: String,
     pub tx: mpsc::Sender<Event>,
+    /// Large covers downloaded at the same time.
     pub limit: Arc<tokio::sync::Semaphore>,
+    /// The same for [`Lane::Small`].
+    pub small: Arc<tokio::sync::Semaphore>,
     pub tracks: Arc<std::sync::Mutex<HashMap<String, Track>>>,
 }
 impl Jobs {
@@ -138,59 +180,63 @@ impl Jobs {
             Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
         })
     }
-    pub fn image(&self, url: String, avatar: bool) {
+    pub fn image(&self, url: String, lane: Lane) {
         let j = self.clone();
         tokio::spawn(async move {
-            // The profile photo has its own slot, even while Home is fetching covers.
-            let _slot = if avatar {
-                None
-            } else {
-                let Ok(slot) = j.limit.acquire().await else {
-                    return;
-                };
-                Some(slot)
-            };
-            let data = tokio::time::timeout(
-                Duration::from_secs(14),
-                j.api
-                    .get_public_bytes(&url, &[("User-Agent", "Spotify/1.3.14.3042")]),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok);
-            let img = tokio::task::spawn_blocking(move || {
-                let data = data?;
-                let img = image::load_from_memory(&data).ok()?;
-                drop(data);
-                let avg = img.thumbnail_exact(1, 1).to_rgb8().get_pixel(0, 0).0;
-                let mut backdrop = img.thumbnail_exact(80, 80).blur(3.2).to_rgba8().into_raw();
-                // Lift dark covers and preserve the original hue under the contrast scrim.
-                for px in backdrop.chunks_exact_mut(4) {
-                    let l = (px[0] as f32 + px[1] as f32 + px[2] as f32) / 3.;
-                    for c in &mut px[..3] {
-                        *c = (l * 1.12 + (*c as f32 - l) * 1.62).clamp(0., 255.) as u8
-                    }
-                }
-                let (w, h, rgba) = if img.width().max(img.height()) > 600 {
-                    let thumb = img.thumbnail(600, 600);
-                    drop(img);
-                    (thumb.width(), thumb.height(), thumb.into_rgba8().into_raw())
-                } else {
-                    (img.width(), img.height(), img.into_rgba8().into_raw())
-                };
-                Some((
-                    w,
-                    h,
-                    rgba,
-                    u32::from_be_bytes([0, avg[0], avg[1], avg[2]]),
-                    backdrop,
-                ))
-            })
-            .await
-            .ok()
-            .flatten();
+            let img = j.cover(&url, lane).await;
             j.send(Event::Art(url, img));
         });
+    }
+    async fn cover(&self, url: &str, lane: Lane) -> Option<Picture> {
+        let key = url.to_owned();
+        // A cover that was shown before needs neither the network nor a slot.
+        let stored = tokio::task::spawn_blocking(move || {
+            let cache = art_cache::shared();
+            let picture = decode_cover(&cache.get(&key)?);
+            if picture.is_none() {
+                cache.remove(&key);
+            }
+            picture
+        });
+        if let Ok(Some(picture)) = stored.await {
+            return Some(picture);
+        }
+        let data = {
+            // The profile photo has its own slot and small covers have theirs,
+            // so neither waits for the large ones. The slot is free again
+            // before decoding starts.
+            let _slot = match lane {
+                Lane::Avatar => None,
+                Lane::Small => Some(self.small.acquire().await.ok()?),
+                Lane::Cover => Some(self.limit.acquire().await.ok()?),
+            };
+            self.download_cover(url).await?
+        };
+        let key = url.to_owned();
+        let picture = tokio::task::spawn_blocking(move || {
+            let picture = decode_cover(&data)?;
+            Some((picture, data))
+        });
+        let (picture, data) = picture.await.ok().flatten()?;
+        tokio::task::spawn_blocking(move || art_cache::shared().put(&key, &data));
+        Some(picture)
+    }
+    async fn download_cover(&self, url: &str) -> Option<Vec<u8>> {
+        for attempt in 0..2 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            let get = self
+                .api
+                .get_public_bytes(url, &[("User-Agent", "Spotify/1.3.14.3042")]);
+            match tokio::time::timeout(Duration::from_secs(14), get).await {
+                Ok(Ok(data)) => return Some(data),
+                // A missing picture stays missing; anything else may be a hiccup.
+                Ok(Err(SpotifyError::Status { status, .. })) if status < 500 => return None,
+                _ => {}
+            }
+        }
+        None
     }
     pub fn outputs(&self) {
         let j = self.clone();
@@ -214,7 +260,11 @@ impl Jobs {
         tokio::task::spawn_blocking(move || {
             let cache = AudioCache::default_dir();
             let res = (|| -> std::io::Result<u64> {
-                let mut bytes = 0;
+                let covers = art_cache::shared();
+                if clear {
+                    covers.clear()?;
+                }
+                let mut bytes = covers.size()?;
                 if cache.dir().is_dir() {
                     for entry in std::fs::read_dir(cache.dir())? {
                         let entry = entry?;

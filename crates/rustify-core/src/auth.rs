@@ -216,9 +216,7 @@ async fn dpop_refresh(
 /// Refreshes a standard (non-DPoP) OAuth refresh token, e.g. one obtained via
 /// the device authorization flow.
 pub async fn refresh_plain(refresh_token: &str) -> Result<RefreshedToken, SpotifyError> {
-    let client = reqwest::Client::builder()
-        .user_agent(crate::client::SPOTIFY_USER_AGENT)
-        .build()?;
+    let client = crate::client::auth_http()?;
     let body = format!(
         "grant_type=refresh_token&refresh_token={}&client_id={}",
         form_encode(refresh_token),
@@ -410,11 +408,12 @@ impl AuthSession {
                     return Ok(session);
                 }
                 Err(err) => {
-                    if dbrts.is_none() {
+                    // The desktop login may belong to someone else, so only use
+                    // it when Spotify has ended the stored session. A timeout
+                    // or a server error says nothing about the account.
+                    if dbrts.is_none() || !login_rejected(&err) {
                         return Err(err);
                     }
-                    // Stored device session is no longer valid; fall through to
-                    // the desktop dbrts DPoP session if one is available.
                 }
             }
         }
@@ -531,6 +530,12 @@ impl AuthSession {
     }
 }
 
+/// Whether Spotify itself refused a refresh token, as opposed to the request
+/// failing on the way.
+pub fn login_rejected(err: &SpotifyError) -> bool {
+    matches!(err, SpotifyError::Status { status: 400 | 401 | 403, .. })
+}
+
 async fn post_token(
     dbrts: &Dbrts,
     nonce: Option<&str>,
@@ -541,9 +546,7 @@ async fn post_token(
         form_encode(&dbrts.refresh_token),
         CLIENT_ID
     );
-    let client = reqwest::Client::builder()
-        .user_agent(crate::client::SPOTIFY_USER_AGENT)
-        .build()?;
+    let client = crate::client::auth_http()?;
     let resp = client
         .post(TOKEN_URL)
         .header("DPoP", proof)
@@ -777,4 +780,26 @@ fn string_field(fields: &[Field<'_>], num: u32) -> Result<String, SpotifyError> 
     let b = bytes_field(fields, num)?;
     String::from_utf8(b.to_vec())
         .map_err(|_| SpotifyError::Io(std::io::Error::other("protobuf: utf8")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(status: u16) -> SpotifyError {
+        SpotifyError::Status { status, body: String::new() }
+    }
+
+    #[test]
+    fn only_a_refusal_from_spotify_ends_the_login() {
+        assert!(login_rejected(&status(400)));
+        assert!(login_rejected(&status(401)));
+        assert!(login_rejected(&status(403)));
+        for code in [0, 408, 429, 500, 502, 503] {
+            assert!(!login_rejected(&status(code)), "{code}");
+        }
+        let io = std::io::Error::other("offline");
+        assert!(!login_rejected(&SpotifyError::Io(io)));
+        assert!(!login_rejected(&SpotifyError::MissingToken));
+    }
 }

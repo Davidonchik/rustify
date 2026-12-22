@@ -39,17 +39,39 @@ mod linux {
     const OBJECT_PATH: &str = "/org/mpris/MediaPlayer2";
     const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 
+    /// Asks an open player to show its window. Unlike window tools this works on
+    /// Wayland and while the window is hidden in the tray.
+    pub fn raise_running() -> bool {
+        let raise = || -> zbus::Result<()> {
+            let conn = zbus::blocking::connection::Builder::session()?
+                .method_timeout(std::time::Duration::from_secs(2))
+                .build()?;
+            conn.call_method(
+                Some(BUS_NAME),
+                OBJECT_PATH,
+                Some("org.mpris.MediaPlayer2"),
+                "Raise",
+                &(),
+            )?;
+            Ok(())
+        };
+        raise().is_ok()
+    }
+
     struct MprisRoot;
 
     #[interface(name = "org.mpris.MediaPlayer2")]
     impl MprisRoot {
+        fn raise(&self) {
+            crate::tray::show();
+        }
         #[zbus(property)]
         fn can_quit(&self) -> bool {
             false
         }
         #[zbus(property)]
         fn can_raise(&self) -> bool {
-            false
+            true
         }
         #[zbus(property)]
         fn has_track_list(&self) -> bool {
@@ -613,7 +635,7 @@ mod linux {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::Media;
+pub use linux::{raise_running, Media};
 
 #[cfg(target_os = "macos")]
 mod macos {

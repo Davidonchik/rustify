@@ -423,6 +423,8 @@ pub struct View {
     pub connect_fetch_at: f64,
     pub connect_remote: String,
     pub connect_prefetched: String,
+    /// The upcoming song whose cover was requested ahead of time.
+    pub cover_ahead: Option<String>,
     pub connect_pending: Option<(String, f64)>,
     pub connect_volume: Option<RemoteVolume>,
     pub connect_active: Option<connect::DeviceView>,

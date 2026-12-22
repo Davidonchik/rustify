@@ -31,6 +31,12 @@ pub fn exiting() -> bool {
     imp::exiting()
 }
 
+/// Brings the window back, also from the tray.
+#[cfg(target_os = "linux")]
+pub fn show() {
+    imp::push(Command::Show)
+}
+
 #[cfg(windows)]
 pub fn request_quit(hwnd: isize) {
     imp::request_quit(hwnd)
@@ -90,7 +96,7 @@ mod imp {
     static CONN: OnceLock<zbus::blocking::Connection> = OnceLock::new();
     static REV: AtomicU32 = AtomicU32::new(1);
 
-    fn push(command: Command) {
+    pub fn push(command: Command) {
         if let Ok(mut queue) = QUEUE.lock() {
             if queue.len() < 8 {
                 queue.push_back(command);

@@ -142,9 +142,14 @@ impl Pathfinder {
 
     /// `[verified]` getAlbum query.
     pub async fn get_album(&self, uri: &str) -> Result<Value, SpotifyError> {
+        self.get_album_page(uri, 0).await
+    }
+
+    /// Tracks of an album from `offset` on, at most [`ALBUM_PAGE`] of them.
+    pub async fn get_album_page(&self, uri: &str, offset: usize) -> Result<Value, SpotifyError> {
         self.persisted(
             "getAlbum",
-            json!({ "uri": uri, "locale": "", "offset": 0, "limit": 50 }),
+            json!({ "uri": uri, "locale": "", "offset": offset, "limit": ALBUM_PAGE }),
         )
         .await
     }
@@ -177,6 +182,9 @@ impl Pathfinder {
         .await
     }
 }
+
+/// Most tracks the server returns for one album request.
+pub const ALBUM_PAGE: usize = 50;
 
 /// Converts a GraphQL response with non-empty `errors` into a `SpotifyError`.
 pub fn ensure_no_errors(v: &Value) -> Result<(), SpotifyError> {

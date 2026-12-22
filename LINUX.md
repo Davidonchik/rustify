@@ -5,7 +5,7 @@ See the [installation commands](https://github.com/Davidonchik/rustify#download)
 
 ## Building from source
 
-You need Rust (edition 2021), `pkg-config`, and the development packages:
+You need Rust 1.90 or newer, `pkg-config`, and the development packages:
 
 ```sh
 sudo apt install build-essential pkg-config libasound2-dev libssl-dev \
@@ -51,6 +51,6 @@ Login uses the in-app OAuth device flow; the Windows Spotify session and
 
 ## Limitations
 
-- Canvas video (MP4) is not decoded yet (stub instead of Windows Media Foundation);
+- Canvas videos are only shown on Windows;
 - Widevine / MP4 video tracks are not supported;
 - CI packages are built on Ubuntu 24.04 (glibc ≥ 2.39); local builds require the glibc of the build distribution.

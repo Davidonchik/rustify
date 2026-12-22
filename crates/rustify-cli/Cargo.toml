@@ -2,7 +2,9 @@
 name = "rustify-cli"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# The code is MIT. Embedded data: rustify-core/src/playplay/data/NOTICE.md
+license = "MIT AND CC-BY-NC-SA-4.0"
+rust-version.workspace = true
 
 [[bin]]
 name = "rustify-cli"
