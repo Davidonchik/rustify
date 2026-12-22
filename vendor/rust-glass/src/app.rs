@@ -15,6 +15,7 @@ use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::Theme as WinitTheme;
 use winit::window::{CursorIcon, Window, WindowId};
 
+use crate::clipboard::Clipboard;
 use crate::color::Color;
 use crate::context::{Context, Cursor, HostCommand, Waker};
 use crate::geometry::{Rect, vec2};
@@ -277,7 +278,7 @@ struct Host<A: App> {
     start: Instant,
     last: Instant,
     info: FrameInfo,
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: Option<Clipboard>,
     redraw: bool,
     was_animating: bool,
     /// The last frame reached the GPU surface, whose present mode paces the next.
@@ -606,10 +607,10 @@ impl<A: App> Host<A> {
             match c {
                 HostCommand::Copy(s) => {
                     if self.clipboard.is_none() {
-                        self.clipboard = arboard::Clipboard::new().ok();
+                        self.clipboard = Clipboard::new(el);
                     }
                     if let Some(cb) = &mut self.clipboard {
-                        let _ = cb.set_text(s);
+                        cb.set_text(s);
                     }
                 }
                 HostCommand::OpenUrl(u) => open_url(&u),
@@ -728,12 +729,17 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         self.redraw = true;
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.clipboard = None;
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.live.is_some() {
             return;
         }
         match self.create(el) {
             Ok(l) => {
+                self.clipboard = Clipboard::new(el);
                 self.app.host_window(l.window.clone());
                 self.live = Some(l);
                 self.app.setup(&mut self.ctx);
@@ -833,9 +839,9 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 if let Some(k) = self.key(&event.logical_key, event.physical_key) {
                     if k == Key::Char('v') && m.command {
                         if self.clipboard.is_none() {
-                            self.clipboard = arboard::Clipboard::new().ok();
+                            self.clipboard = Clipboard::new(el);
                         }
-                        if let Some(t) = self.clipboard.as_mut().and_then(|c| c.get_text().ok()) {
+                        if let Some(t) = self.clipboard.as_mut().and_then(Clipboard::text) {
                             self.events.push(Event::Paste(t));
                         }
                     } else {
