@@ -7,6 +7,18 @@ pub const ACCENT: Color = Color::hex(0xc0adff);
 pub const INK: Color = Color::hex(0x1b1033);
 pub const PINK: Color = Color::hex(0xff83ac);
 pub const UV: Rect = rect(0., 0., 1., 1.);
+pub fn accent_color() -> Color {
+    css::active().accent.unwrap_or(ACCENT)
+}
+pub fn text_color() -> Color {
+    css::active().text.unwrap_or(WHITE)
+}
+pub fn muted_color() -> Color {
+    css::active().muted.unwrap_or(MUTED)
+}
+pub fn ink_color() -> Color {
+    css::active().ink.unwrap_or(INK)
+}
 pub fn glow(ctx: &mut Context) -> ImageId {
     let mut pixels = Vec::with_capacity(256 * 256 * 4);
     for i in 0..65536 {
@@ -22,21 +34,21 @@ pub fn background(ctx: &mut Context, g: ImageId, color: u32) {
     let (w, h) = (s.width(), s.height());
     let (hue, sat, _) = Color::hex(color).to_hsv();
     let c = Color::from_hsv(hue, sat.max(0.52), 0.84);
+    let theme = css::active();
+    let top = theme.bg_top.unwrap_or(Color::hex(0x211c38));
+    let bottom = theme.bg_bottom.unwrap_or(Color::hex(0x090911));
+    let glow_col = theme.bg_glow.unwrap_or_else(|| c.fade(0.46));
     let mut p = ctx.background();
-    p.gradient(
-        s,
-        0.,
-        Color::hex(0x211c38),
-        Color::hex(0x090911),
-        vec2(0.25, 1.),
-    );
-    p.image(
-        Rect::from_center_size(vec2(w * 0.68, h * 0.04), vec2(w * 1.7, h * 1.6)),
-        0.,
-        g,
-        UV,
-        c.fade(0.46),
-    );
+    p.gradient(s, 0., top, bottom, vec2(0.25, 1.));
+    if glow_col.a > 0.001 {
+        p.image(
+            Rect::from_center_size(vec2(w * 0.68, h * 0.04), vec2(w * 1.7, h * 1.6)),
+            0.,
+            g,
+            UV,
+            glow_col,
+        );
+    }
 }
 pub fn logo(ui: &mut Ui, a: Rect) {
     let mut p = ui.painter();
@@ -489,11 +501,11 @@ pub fn title(ui: &mut Ui, s: &str) {
 }
 pub fn heading(ui: &mut Ui, s: &str) {
     let a = row(ui, 35.);
-    text(ui, a, s, 22., Weight::Bold, WHITE)
+    text(ui, a, s, 22., Weight::Bold, text_color())
 }
 pub fn para(ui: &mut Ui, s: &str) {
     if !s.is_empty() {
-        ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), MUTED);
+        ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
     }
 }
 pub fn hit(ui: &mut Ui, key: impl Hash, a: Rect, label: &str) -> (Response, f32) {
@@ -517,33 +529,48 @@ pub fn press(ui: &mut Ui, r: &Response) -> f32 {
         .animate_bool(r.id.with("down"), r.held, Tuning::PRESS)
 }
 pub fn surface(ui: &mut Ui, a: Rect, r: f32, t: f32) {
+    let theme = css::active();
+    let op = theme.surface_opacity.unwrap_or(1.0);
+    let top = theme
+        .surface_bg
+        .unwrap_or_else(|| Color::white(0.105 + t * 0.082))
+        .fade(op);
+    let bottom = theme
+        .surface_bg_bottom
+        .or(theme.surface_bg)
+        .unwrap_or_else(|| Color::white(0.05 + t * 0.07))
+        .fade(op);
+    let border = theme
+        .surface_border
+        .unwrap_or_else(|| Color::white(0.105 + t * 0.10))
+        .fade(op);
     let mut p = ui.painter();
-    p.gradient(
-        a,
-        r,
-        Color::white(0.105 + t * 0.082),
-        Color::white(0.05 + t * 0.07),
-        vec2(0.4, 1.),
-    );
-    p.stroke(a, r, 1., Color::white(0.105 + t * 0.10))
+    p.gradient(a, r, top, bottom, vec2(0.4, 1.));
+    p.stroke(a, r, 1., border)
 }
 pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
     let d = press(ui, &r);
     let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SMOOTH);
     let b = a.shrink(d * 2.);
-    let c = if i == Icon::Heart { PINK } else { ACCENT };
+    let theme = css::active();
+    let acc = accent_color();
+    let txt = text_color();
+    let mut_c = theme.icon_color.unwrap_or_else(muted_color);
+    let c = if i == Icon::Heart { PINK } else { acc };
     let mode = matches!(i, Icon::Shuffle | Icon::Repeat | Icon::RepeatOne);
     let mut p = ui.painter();
     if mode {
         p.gradient(
             b,
             Corner::Capsule,
-            WHITE.fade(h * 0.13 + t * 0.13),
-            ACCENT.fade(h * 0.08 + t * 0.075),
+            txt.fade(h * 0.13 + t * 0.13),
+            acc.fade(h * 0.08 + t * 0.075),
             vec2(0.16, 1.),
         );
-        p.stroke(b, Corner::Capsule, 1., ACCENT.fade(t * 0.26));
+        p.stroke(b, Corner::Capsule, 1., acc.fade(t * 0.26));
+    } else if let Some(hbg) = theme.icon_hover_bg {
+        p.fill(b, Corner::Capsule, hbg.fade((h + t * 0.55).min(1.0)));
     } else {
         p.fill(b, Corner::Capsule, Color::white(h * 0.115 + t * 0.065));
     }
@@ -566,7 +593,7 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
         _ if mode => side.min(40.) * (0.63 + 0.025 * h),
         _ => side * (0.56 + 0.035 * h),
     };
-    p.icon(a.center(), size, i, MUTED.lerp(WHITE, h).lerp(c, t));
+    p.icon(a.center(), size, i, mut_c.lerp(txt, h).lerp(c, t));
     if r.hovered && !label.is_empty() {
         tooltip(ui.ctx, r.id, r.rect, label)
     }
@@ -577,15 +604,20 @@ pub fn play(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool) -> bo
     let d = press(ui, &r);
     let t = ui.ctx.animate_bool(r.id.with("play"), on, Tuning::PRESS);
     let b = a.expand(1.45 * h - 2.8 * d);
+    let theme = css::active();
+    let op = theme.button_opacity.unwrap_or(1.0);
+    let top = theme.play_bg.or(theme.button_active_bg).unwrap_or_else(text_color).fade(op);
+    let bottom = theme
+        .play_bg_bottom
+        .or(theme.play_bg)
+        .or(theme.button_active_bg_bottom)
+        .or(theme.button_active_bg)
+        .unwrap_or(Color::hex(0xdacfff))
+        .fade(op);
+    let fg = theme.play_color.or(theme.button_active_color).unwrap_or_else(ink_color).fade(op);
     let mut p = ui.painter();
-    p.shadow(b, Corner::Capsule, 12., Color::black(0.28));
-    p.gradient(
-        b,
-        Corner::Capsule,
-        WHITE,
-        Color::hex(0xdacfff),
-        vec2(0.25, 1.),
-    );
+    p.shadow(b, Corner::Capsule, 12., Color::black(0.28 * op));
+    p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
     if !loading {
         for (i, k) in [(Icon::Pause, t), (Icon::Play, 1. - t)] {
             if k > 0.01 {
@@ -593,13 +625,13 @@ pub fn play(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool) -> bo
                     a.center(),
                     b.width() * 0.55 * (0.6 + k * 0.4),
                     i,
-                    INK.fade(k.min(1.)),
+                    fg.fade(k.min(1.)),
                 )
             }
         }
     } else {
         ui.in_rect(r.id.with("wait"), a.shrink(a.width() * 0.24), |ui| {
-            ui.add(Spinner::new().size(a.width() * 0.52).color(INK));
+            ui.add(Spinner::new().size(a.width() * 0.52).color(fg));
         });
     }
     r.clicked()
@@ -609,16 +641,46 @@ pub fn pill(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, i: Option<Icon>, on: 
     let d = press(ui, &r);
     let t = ui.ctx.animate_bool(r.id.with("sel"), on, Tuning::SNAP);
     let b = a.shrink(1.7 * d - 0.7 * h);
-    let c = WHITE.lerp(INK, t);
+    let theme = css::active();
+    let op = theme.button_opacity.unwrap_or(1.0);
+    let fg_normal = theme.button_color.unwrap_or_else(text_color);
+    let fg_active = theme.button_active_color.unwrap_or_else(ink_color);
+    let c = fg_normal.lerp(fg_active, t).fade(op);
+    let base_top = theme
+        .button_bg
+        .unwrap_or_else(|| Color::white(0.13 + h * 0.1));
+    let base_bottom = theme
+        .button_bg_bottom
+        .or(theme.button_bg)
+        .unwrap_or_else(|| Color::white(0.065 + h * 0.08));
+    let (norm_top, norm_bottom) = if let Some(hov) = theme.button_hover_bg {
+        (base_top.lerp(hov, h), base_bottom.lerp(hov, h))
+    } else if theme.button_bg.is_some() {
+        (
+            base_top.lerp(Color::white(base_top.a), h * 0.18),
+            base_bottom.lerp(Color::white(base_bottom.a), h * 0.18),
+        )
+    } else {
+        (base_top, base_bottom)
+    };
+    let act_top = theme.button_active_bg.unwrap_or_else(text_color);
+    let act_bottom = theme
+        .button_active_bg_bottom
+        .or(theme.button_active_bg)
+        .unwrap_or(Color::hex(0xd8ceff));
+    let border = theme
+        .button_border
+        .unwrap_or_else(|| Color::white(0.13 + h * 0.09))
+        .fade(op);
     let mut p = ui.painter();
     p.gradient(
         b,
         Corner::Capsule,
-        Color::white(0.13 + h * 0.1).lerp(WHITE, t),
-        Color::white(0.065 + h * 0.08).lerp(Color::hex(0xd8ceff), t),
+        norm_top.lerp(act_top, t).fade(op),
+        norm_bottom.lerp(act_bottom, t).fade(op),
         vec2(0.1, 1.),
     );
-    p.stroke(b, Corner::Capsule, 1., Color::white(0.13 + h * 0.09));
+    p.stroke(b, Corner::Capsule, 1., border);
     let mut label = b.shrink2(vec2(8., 0.));
     if let Some(i) = i {
         let width = ui
@@ -645,15 +707,15 @@ pub fn action(ui: &mut Ui, label: &str, i: Icon, primary: bool) -> bool {
 pub fn empty(ui: &mut Ui, i: Icon, s: &str, detail: &str) {
     let a = row(ui, 144.);
     ui.painter()
-        .icon(a.center() - vec2(0., 38.), 32., i, ACCENT);
-    center(ui, a, s, 19., Weight::Semibold, WHITE);
+        .icon(a.center() - vec2(0., 38.), 32., i, accent_color());
+    center(ui, a, s, 19., Weight::Semibold, text_color());
     center(
         ui,
         a.translate(vec2(0., 30.)),
         detail,
         14.,
         Weight::Regular,
-        MUTED,
+        muted_color(),
     )
 }
 pub fn loading(ui: &mut Ui) {
@@ -817,32 +879,55 @@ impl Art {
         } else {
             self.previous = None
         }
-        if self.wall.is_none() || self.previous.is_none() && t < 1. {
+        let theme = css::active();
+        let solid_custom_bg = theme.has_custom_bg()
+            && theme.bg_top.map_or(true, |c| c.a >= 0.99)
+            && theme.bg_bottom.map_or(true, |c| c.a >= 0.99);
+        let wall_alpha = match theme.wallpaper_opacity {
+            Some(op) => op.clamp(0., 1.),
+            None if solid_custom_bg => 0.,
+            None => 1.,
+        };
+        if self.wall.is_none() || (self.previous.is_none() && t < 1.) || wall_alpha < 0.999 {
             background(ctx, g, color)
         }
         let s = ctx.screen;
         let mut p = ctx.background();
         let uv = rect(0.03, 0.06, 0.94, 0.88);
-        if let Some(old) = self.previous {
-            p.image(
-                s,
-                0.,
-                old,
-                uv,
-                Color::white(if self.wall.is_none() { 1. - t } else { 1. }),
-            )
-        }
-        if let Some(new) = self.wall {
-            p.image(s, 0., new, uv, Color::white(t * t * (3. - 2. * t)))
-        }
-        if self.wall.is_some() || self.previous.is_some() {
-            p.gradient(
-                s,
-                0.,
-                Color::hex(0x080714).fade(0.48),
-                Color::hex(0x080714).fade(0.75),
-                vec2(-0.14, 1.),
-            )
+        if wall_alpha > 0.001 {
+            if let Some(old) = self.previous {
+                p.image(
+                    s,
+                    0.,
+                    old,
+                    uv,
+                    Color::white((if self.wall.is_none() { 1. - t } else { 1. }) * wall_alpha),
+                )
+            }
+            if let Some(new) = self.wall {
+                p.image(
+                    s,
+                    0.,
+                    new,
+                    uv,
+                    Color::white(t * t * (3. - 2. * t) * wall_alpha),
+                )
+            }
+            if self.wall.is_some() || self.previous.is_some() {
+                let ov = theme.bg_overlay_opacity.unwrap_or(1.);
+                p.gradient(
+                    s,
+                    0.,
+                    Color::hex(0x080714).fade(0.48 * wall_alpha * ov),
+                    Color::hex(0x080714).fade(0.75 * wall_alpha * ov),
+                    vec2(-0.14, 1.),
+                )
+            }
+            if theme.has_custom_bg() {
+                let top = theme.bg_top.unwrap_or(Color::TRANSPARENT);
+                let bottom = theme.bg_bottom.unwrap_or(top);
+                p.gradient(s, 0., top, bottom, vec2(0.25, 1.));
+            }
         }
     }
     pub fn color(&self, art: &ImageSet) -> Option<u32> {

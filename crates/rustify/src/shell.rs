@@ -755,7 +755,7 @@ impl Desk {
         if active.is_some() {
             let b = rect(x, top + pos * step, w, step - 3.);
             surface(ui, b, 16., 0.8);
-            ui.painter().fill(b, 16., ACCENT.fade(0.11))
+            ui.painter().fill(b, 16., accent_color().fade(0.11))
         }
         for (i, (ic, label, route, on)) in links.into_iter().enumerate() {
             let b = rect(x, top + i as f32 * step, w, step - 3.);
@@ -879,9 +879,16 @@ impl Desk {
 fn nav(ui: &mut Ui, b: Rect, label: &str, i: Icon, on: bool, narrow: bool) -> bool {
     let (r, h) = hit(ui, label, b, label);
     let d = press(ui, &r);
-    let c = if on { WHITE } else { MUTED.lerp(WHITE, h) };
+    let txt = text_color();
+    let mut_c = muted_color();
+    let acc = accent_color();
+    let c = if on { txt } else { mut_c.lerp(txt, h) };
     let mut p = ui.painter();
-    p.fill(b.shrink(d * 2.), 15., Color::white(h * 0.08));
+    let hov_bg = css::active()
+        .button_hover_bg
+        .map(|bg| bg.fade(h * 0.6))
+        .unwrap_or_else(|| Color::white(h * 0.08));
+    p.fill(b.shrink(d * 2.), 15., hov_bg);
     p.icon(
         vec2(b.left() + 23., b.center().y),
         21. - d * 2.,
@@ -889,7 +896,7 @@ fn nav(ui: &mut Ui, b: Rect, label: &str, i: Icon, on: bool, narrow: bool) -> bo
         if i == Icon::Heart {
             PINK
         } else if on {
-            ACCENT
+            acc
         } else {
             c
         },

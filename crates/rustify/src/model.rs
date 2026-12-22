@@ -174,6 +174,7 @@ pub struct Extras {
     pub output: Option<String>,
     pub no_keys: bool,
     pub no_connect: bool,
+    pub no_css: bool,
     pub skip_dj_speech: bool,
     #[serde(default)]
     pub dj_access: Option<bool>,

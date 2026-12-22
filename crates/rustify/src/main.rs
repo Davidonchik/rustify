@@ -3,6 +3,7 @@ mod artist_modal;
 mod chrome;
 mod connect;
 mod credits;
+mod css;
 mod dj;
 mod equalizer;
 mod instance;
@@ -70,6 +71,7 @@ struct Rustify {
     desk: Option<Desk>,
     glow: Option<ImageId>,
     login_since: Option<f64>,
+    css: css::CssWatcher,
 }
 fn signed_out() -> PathBuf {
     user_data::data_dir().join("signed-out")
@@ -294,6 +296,7 @@ impl App for Rustify {
     fn host_window(&mut self, w: Arc<Window>) {
         chrome::native_frame(&w, true);
         tray::init(w.clone());
+        self.css.set_window(w.clone());
         self.window = Some(w)
     }
 
@@ -306,6 +309,8 @@ impl App for Rustify {
         ctx.theme.thick.blur = 32.;
         ctx.theme.regular.blur = 24.;
         ctx.quality = Quality::Reduced;
+        self.css.poll();
+        css::apply_to_context(ctx, ACCENT);
         self.glow = Some(glow(ctx));
         if !signed_out().exists() {
             self.connect(false)
@@ -313,6 +318,13 @@ impl App for Rustify {
     }
     fn update(&mut self, ctx: &mut Context, _info: &FrameInfo) {
         self.pump_tray();
+        if let Some(d) = self.desk.as_ref() {
+            self.css.set_enabled(!d.extra.no_css);
+        } else {
+            self.css.set_enabled(true);
+        }
+        self.css.poll();
+        css::apply_to_context(ctx, ACCENT);
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Auth::Ready(s) => {
@@ -335,6 +347,8 @@ impl App for Rustify {
             d.tick(ctx);
             d.shell(ctx, self.glow.unwrap());
             d.windows(self.window.as_deref());
+            self.css.set_enabled(!d.extra.no_css);
+            css::apply_to_context(ctx, ACCENT);
             if d.v.logout {
                 if std::fs::write(signed_out(), b"").is_ok() && login::logout().is_ok() {
                     d.shutdown(ctx);
@@ -397,6 +411,7 @@ fn main() -> Result<(), String> {
         desk: None,
         glow: None,
         login_since: None,
+        css: css::CssWatcher::new(css::default_css_path()),
     };
     let result = run(
         Options {

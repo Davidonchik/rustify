@@ -1061,19 +1061,36 @@ pub(super) fn update_primary(
         ui.ctx.request_repaint();
     }
     let body = r.shrink(press * 1.5);
+    let theme = css::active();
+    let op = theme.button_opacity.unwrap_or(1.0);
+    let fg = theme.button_active_color.unwrap_or(Color::WHITE).fade(op);
     {
         let mut p = ui.painter();
         if t < 0.98 {
-            let base = Color::hex(0x4f95ff).lerp(Color::hex(0x6cb2ff), hover);
-            let bottom = Color::hex(0x2f70f2).lerp(Color::hex(0x4e92ff), hover);
-            p.shadow(
-                body,
-                Corner::Capsule,
-                15.,
-                Color::hex(0x3f7dff).fade((0.28 + 0.12 * hover) * (1. - t)),
-            );
+            let default_base = Color::hex(0x4f95ff).lerp(Color::hex(0x6cb2ff), hover);
+            let default_bottom = Color::hex(0x2f70f2).lerp(Color::hex(0x4e92ff), hover);
+            let base = theme
+                .button_active_bg
+                .map(|c| c.lerp(Color::white(c.a), hover * 0.14))
+                .unwrap_or(default_base)
+                .fade(op);
+            let bottom = theme
+                .button_active_bg_bottom
+                .or(theme.button_active_bg)
+                .map(|c| c.lerp(Color::white(c.a), hover * 0.14))
+                .unwrap_or(default_bottom)
+                .fade(op);
+            let glow = theme
+                .button_active_bg
+                .unwrap_or(Color::hex(0x3f7dff))
+                .fade((0.28 + 0.12 * hover) * (1. - t) * op);
+            let border = theme
+                .button_border
+                .unwrap_or_else(|| Color::white(0.18 * (1. - t)))
+                .fade(op);
+            p.shadow(body, Corner::Capsule, 15., glow);
             p.gradient(body, Corner::Capsule, base, bottom, vec2(0.15, 1.));
-            p.stroke(body, Corner::Capsule, 1., Color::white(0.18 * (1. - t)));
+            p.stroke(body, Corner::Capsule, 1., border);
         }
         if t > 0.01 {
             let c = Color::white(t);
@@ -1098,7 +1115,7 @@ pub(super) fn update_primary(
     }
     if t < 0.6 {
         let alpha = ((0.6 - t) / 0.6).clamp(0., 1.);
-        center(ui, body, label, 18., Weight::Bold, Color::WHITE.fade(alpha));
+        center(ui, body, label, 18., Weight::Bold, fg.fade(alpha));
     }
     ui.focus_ring(id, r, Corner::Capsule);
     response.clicked()
@@ -1121,17 +1138,33 @@ pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
         .ctx
         .animate_bool(id.with("down"), response.held, Tuning::PRESS);
     let body = slot.shrink(press * 1.5);
+    let theme = css::active();
+    let op = theme.button_opacity.unwrap_or(1.0);
+    let base_top = theme
+        .button_bg
+        .unwrap_or_else(|| Color::white(0.13 + 0.07 * hover));
+    let base_bottom = theme
+        .button_bg_bottom
+        .or(theme.button_bg)
+        .unwrap_or_else(|| Color::white(0.085 + 0.06 * hover));
+    let (top, bottom) = if let Some(hov) = theme.button_hover_bg {
+        (base_top.lerp(hov, hover), base_bottom.lerp(hov, hover))
+    } else {
+        (base_top, base_bottom)
+    };
+    let border = theme
+        .button_border
+        .unwrap_or_else(|| Color::white(0.10 + 0.08 * hover))
+        .fade(op);
+    let fg = theme
+        .button_color
+        .unwrap_or_else(|| Color::WHITE.fade(0.94))
+        .fade(op);
     let mut p = ui.painter();
-    p.gradient(
-        body,
-        Corner::Capsule,
-        Color::white(0.13 + 0.07 * hover),
-        Color::white(0.085 + 0.06 * hover),
-        vec2(0.15, 1.),
-    );
-    p.stroke(body, Corner::Capsule, 1., Color::white(0.10 + 0.08 * hover));
+    p.gradient(body, Corner::Capsule, top.fade(op), bottom.fade(op), vec2(0.15, 1.));
+    p.stroke(body, Corner::Capsule, 1., border);
     drop(p);
-    center(ui, body, label, 17., Weight::Bold, Color::WHITE.fade(0.94));
+    center(ui, body, label, 17., Weight::Bold, fg);
     ui.focus_ring(id, slot, Corner::Capsule);
     response.clicked()
 }
