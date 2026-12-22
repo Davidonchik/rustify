@@ -53,6 +53,7 @@ After downloading and verifying SHA-256, it replaces `.app` from the zip via
 - audio: `cpal` CoreAudio;
 - data: `~/Library/Application Support/rustify`;
 - local-files folder picker: `osascript` (NSOpenPanel via AppleScript);
+- Canvas loops: built-in H.264 decoder, in Now Playing and behind the app;
 - opening links: `open` (Report, login, and profile links);
 - Discord Rich Presence: Unix sockets (`$TMPDIR/discord-ipc-*` and
   `~/Library/Application Support/discord*`);
@@ -65,6 +66,4 @@ After downloading and verifying SHA-256, it replaces `.app` from the zip via
 
 ## Limitations (same as Linux)
 
-- Canvas video (MP4) is not decoded on macOS yet (stub instead of Windows
-  Media Foundation);
 - Widevine / MP4 video tracks are not supported.

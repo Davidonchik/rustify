@@ -45,6 +45,170 @@ fn login_screens() {
     assert!(matches!(app.auth, Auth::Start(_)));
 }
 
+/// The backdrop alone, with a few widgets to judge how readable they stay.
+struct Stage {
+    art: Art,
+    movie: playback::Movie,
+    cover: ImageSet,
+    glow: ImageId,
+    scene: backdrop::Scene,
+}
+impl App for Stage {
+    fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+        let (art, movie) = (Some(&self.cover), &mut self.movie);
+        self.art.wallpaper(ctx, art, self.glow, 0x9a60ac, self.scene, movie);
+        let area = ctx.screen;
+        let layer = ctx.layer(Id::new("page"), Order::Window);
+        let mut ui = Ui::new(ctx, layer, Id::new("page"), area);
+        let ui = &mut ui;
+        surface(ui, rect(16., 42., 246., 680.), 26., 0.);
+        surface(ui, rect(16., 736., 1308., 94.), 26., 0.);
+        for i in 0..7 {
+            let y = 70. + i as f32 * 90.;
+            text(ui, rect(300., y, 700., 40.), "Good evening", 28., Weight::Bold, WHITE);
+            text(ui, rect(300., y + 40., 700., 24.), "Made for you", 14., Weight::Regular, MUTED);
+        }
+    }
+}
+
+#[test]
+#[ignore = "renders the animated backdrop on a GPU"]
+fn animated_backdrop() {
+    let mut host = Headless::new(1340, 844, 1.).unwrap();
+    host.ctx.theme.dark = true;
+    host.ctx.theme.glass_tint = 0.22;
+    host.ctx.theme.thick.blur = 32.;
+    let save = |h: &Headless, name: &str| {
+        if let Some(dir) = std::env::var_os("RUSTIFY_SETUP_SHOTS") {
+            image::RgbaImage::from_raw(1340, 844, h.pixels())
+                .unwrap().save(PathBuf::from(dir).join(name)).unwrap();
+        }
+    };
+    let set = |url: &str| ImageSet {
+        sources: vec![ImageSource { url: url.into(), ..Default::default() }],
+        ..Default::default()
+    };
+    let mut app = Stage {
+        art: Art::default(),
+        movie: Default::default(),
+        cover: set("warm"),
+        glow: glow(&mut host.ctx),
+        scene: backdrop::Scene { mode: Backdrop::Gradient, playing: true, eco: false },
+    };
+    let covers: [(&str, [[f32; 3]; 4]); 4] = [
+        ("warm", [[214., 74., 48.], [240., 170., 70.], [120., 40., 110.], [40., 70., 150.]]),
+        ("cool", [[30., 90., 170.], [40., 190., 180.], [90., 60., 190.], [10., 30., 70.]]),
+        ("grey", [[20., 20., 20.], [230., 230., 230.], [120., 120., 120.], [60., 60., 60.]]),
+        ("white", [[250., 248., 244.], [240., 240., 240.], [255., 255., 255.], [235., 230., 225.]]),
+    ];
+    for (name, c) in covers {
+        // Four soft corners, like a blurred cover.
+        let mut px = Vec::new();
+        for i in 0..6400 {
+            let (x, y) = ((i % 80) as f32 / 79., (i / 80) as f32 / 79.);
+            for k in 0..3 {
+                let top = c[0][k] + (c[1][k] - c[0][k]) * x;
+                let low = c[2][k] + (c[3][k] - c[2][k]) * x;
+                px.push((top + (low - top) * y) as u8)
+            }
+            px.push(255)
+        }
+        app.art.insert(&mut host.ctx, name.into(), Some((1, 1, vec![255; 4], 0, px)));
+    }
+    // Mean change per channel between two frames, in the part without widgets.
+    let run = |h: &mut Headless, app: &mut Stage, seconds: f64| {
+        for _ in 0..(seconds * 30.) as usize {
+            h.step(app, 1. / 30., &[])
+        }
+        h.pixels()
+    };
+    let moved = |a: &[u8], b: &[u8]| {
+        let sum: u64 = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u64).sum();
+        sum as f32 / a.len() as f32
+    };
+
+    let first = run(&mut host, &mut app, 1.);
+    save(&host, "gradient-0s.png");
+    let later = run(&mut host, &mut app, 6.);
+    save(&host, "gradient-6s.png");
+    assert!(moved(&first, &later) > 1., "{}", moved(&first, &later));
+    app.scene.playing = false;
+    let paused = run(&mut host, &mut app, 0.1);
+    assert!(run(&mut host, &mut app, 3.) == paused);
+    assert!(!host.ctx.wants_repaint());
+    assert!(host.ctx.repaint_deadline().is_none_or(|at| at < 0.1));
+    app.scene.playing = true;
+    let resumed = run(&mut host, &mut app, 0.1);
+    assert!(moved(&paused, &resumed) < 1., "jumped after a pause");
+
+    for name in ["cool", "grey", "white"] {
+        app.cover = set(name);
+        run(&mut host, &mut app, 0.3);
+        save(&host, &format!("gradient-{name}-fading.png"));
+        run(&mut host, &mut app, 4.);
+        save(&host, &format!("gradient-{name}.png"));
+    }
+    app.scene.mode = Backdrop::Cover;
+    app.cover = set("warm");
+    let still = run(&mut host, &mut app, 2.);
+    save(&host, "cover.png");
+    assert!(run(&mut host, &mut app, 1.) == still);
+
+    // Canvas without a clip is the gradient, then the clip fades in over it.
+    app.scene.mode = Backdrop::Canvas;
+    let empty = run(&mut host, &mut app, 2.);
+    assert!(moved(&still, &empty) > 1.);
+    let mp4 = include_bytes!("../tests/fixtures/canvas_tiny.mp4").to_vec();
+    let frames = canvas_codec::decode(&mp4, 288, 512, worker::FPS).unwrap();
+    app.movie.video_loaded(host.ctx.time, frames);
+    run(&mut host, &mut app, 0.4);
+    save(&host, "canvas-fade-in.png");
+    let a = run(&mut host, &mut app, 1.);
+    save(&host, "canvas.png");
+    let b = run(&mut host, &mut app, 0.3);
+    assert!(moved(&empty, &a) > 1. && a != b);
+    // The clip alone sets the pace now: 20 fps, not the 30 of the gradient.
+    let mut frames = 0;
+    let end = host.ctx.time + 1.;
+    while host.ctx.time < end {
+        let next = host.ctx.repaint_deadline().unwrap() - host.ctx.time;
+        host.step(&mut app, next + 1e-4, &[]);
+        frames += 1;
+    }
+    assert!((19..=22).contains(&frames), "{frames} frames in a second");
+    app.scene.playing = false;
+    let paused = run(&mut host, &mut app, 0.1);
+    assert!(run(&mut host, &mut app, 2.) == paused);
+    app.scene.playing = true;
+
+    // The outgoing clip fades out over the gradient of the next track.
+    app.movie.change(&mut host.ctx);
+    app.cover = set("cool");
+    run(&mut host, &mut app, 0.4);
+    save(&host, "canvas-fade-out.png");
+    run(&mut host, &mut app, 3.);
+    save(&host, "canvas-next.png");
+    // A moving, bright picture is the hardest one to read text on.
+    let bright = (0..60)
+        .map(|n| {
+            let mut f = Vec::with_capacity(288 * 512 * 3 / 2);
+            f.extend((0..288 * 512).map(|i| {
+                let (x, y) = ((i % 288) as f32 / 288., (i / 288) as f32 / 512.);
+                let wave = (x * 5. + y * 9. + n as f32 * 0.105).sin() * (y * 14.).cos();
+                (170. + 80. * wave) as u8
+            }));
+            f.extend((0..288 * 256).map(|i| if i % 2 == 0 { 118 } else { 90 + (i / 288 / 4) as u8 }));
+            Arc::new(f)
+        })
+        .collect();
+    app.movie.video_loaded(host.ctx.time, bright);
+    let before = host.pixels();
+    let after = run(&mut host, &mut app, 2.);
+    assert!(moved(&before, &after) > 10.);
+    save(&host, "canvas-bright.png");
+    println!("frame: {:?}", host.info.last);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses a signed-in session and a GPU to check the Home overlay"]
 async fn live_home_news() {
@@ -202,6 +366,7 @@ async fn live_memory_navigation() {
     let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
     desk.v.restore = None;
     desk.extra.canvas = true;
+    desk.extra.backdrop = Backdrop::Cover;
     desk.player.set_auto_advance(false);
     desk.player.set_volume(0.);
     let mut app = Demo(desk, glow(&mut host.ctx));
