@@ -1632,14 +1632,14 @@ impl Desk {
             .map(|t| t.uri.as_str())
             .unwrap_or_default();
         if uri != self.movie.uri {
-            self.movie.clear(ctx);
+            self.movie.change(ctx);
             self.movie.uri = uri.to_owned();
-            if !cfg!(windows) || !uri.starts_with("spotify:track:") {
+            if !uri.starts_with("spotify:track:") {
                 self.movie.available = Some(false);
             }
         }
-        let can_canvas =
-            cfg!(windows) && uri.starts_with("spotify:track:") && !ctx.software_renderer();
+        let can_canvas = uri.starts_with("spotify:track:") && !ctx.software_renderer();
+        let backdrop = backdrop::wants_canvas(ctx, &self.extra);
         let panel = (self.v.pane == Pane::Details || self.v.expanded)
             && !ctx.software_renderer()
             && !uri.is_empty();
@@ -1647,7 +1647,7 @@ impl Desk {
         // depend on the first request completing. Failures are retried instead of cached as
         // "unavailable", which used to last until the next track change.
         if can_canvas
-            && self.extra.canvas
+            && (self.extra.canvas || backdrop)
             && self.movie.available.is_none()
             && self.movie.meta_task.is_none()
             && self.movie.meta_due(ctx.time)
@@ -1656,7 +1656,7 @@ impl Desk {
             self.movie.meta_task = Some(self.jobs.canvas_meta(uri.to_owned(), token));
         }
         let visible = panel && (self.v.pane == Pane::Details || self.v.stage.mode == 0);
-        if !visible || !self.extra.canvas {
+        if !(visible && self.extra.canvas || backdrop) {
             // Let the closing animation finish and avoid decoding again on a quick reopen.
             if !self.extra.canvas || ctx.time - self.movie.last_visible > 1. {
                 self.movie.release_video(ctx);

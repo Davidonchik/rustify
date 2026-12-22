@@ -208,6 +208,14 @@ pub enum CloseBehavior {
     MinimizeToTray,
     Quit,
 }
+/// What moves behind the app. Canvas falls back to the gradient.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Backdrop {
+    Cover,
+    Gradient,
+    #[default]
+    Canvas,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaylistSort {
@@ -318,6 +326,7 @@ pub struct Extras {
     pub fps_limit: FpsLimit,
     pub close_behavior: CloseBehavior,
     pub plain: bool,
+    pub backdrop: Backdrop,
     pub output: Option<String>,
     pub audio_quality: AudioQuality,
     #[serde(default)]
@@ -807,6 +816,17 @@ mod tests {
             Some(std::time::Duration::from_micros(11_111))
         );
         assert_eq!(FpsLimit::Adaptive.interval(), None);
+    }
+    #[test]
+    fn backdrop_defaults_to_canvas_in_old_files() {
+        let old = r#"{"canvas":false,"plain":true,"eco":true,"history":[]}"#;
+        let mut extras: Extras = serde_json::from_str(old).unwrap();
+        assert_eq!(extras.backdrop, Backdrop::Canvas);
+        assert!(extras.plain && extras.eco && !extras.canvas);
+        extras.backdrop = Backdrop::Gradient;
+        let saved = serde_json::to_vec(&extras).unwrap();
+        let extras: Extras = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(extras.backdrop, Backdrop::Gradient);
     }
     #[test]
     fn history() {

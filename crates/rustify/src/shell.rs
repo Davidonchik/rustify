@@ -172,6 +172,12 @@ impl Desk {
             wall.filter(|_| !self.extra.plain),
             g,
             hint.or(color).unwrap_or(0x9a60ac),
+            backdrop::Scene {
+                mode: self.extra.backdrop,
+                playing: self.audio.is_playing(),
+                eco: self.extra.eco,
+            },
+            &mut self.movie,
         );
         let top = if self.v.fullscreen { 12. } else { 42. };
         let compact_target = w < 1010. || self.extra.compact;

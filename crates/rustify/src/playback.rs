@@ -47,27 +47,50 @@ pub struct Movie {
     pub video_failures: u32,
     tex: Option<ImageId>,
     last: usize,
+    /// Opacity behind the app of this clip, and the clip fading out under it.
+    shown: f32,
+    old: Option<(ImageId, f32)>,
+    faded_at: f64,
 }
 impl Movie {
     pub fn busy(&self) -> bool {
         self.meta_task.is_some() || self.task.is_some()
     }
     pub fn clear(&mut self, ctx: &mut Context) {
+        self.change(ctx);
+        if let Some((id, _)) = self.old.take() {
+            ctx.remove_image(id)
+        }
+    }
+    /// Forgets the track. A clip still on the backdrop stays there to fade out.
+    pub fn change(&mut self, ctx: &mut Context) {
         if let Some(t) = self.meta_task.take() {
             t.abort()
         }
         self.release_video(ctx);
-        let token = self.token;
-        *self = Self::default();
-        self.token = token;
+        *self = Self {
+            token: self.token,
+            old: self.old,
+            faded_at: self.faded_at,
+            ..Self::default()
+        };
     }
     pub fn release_video(&mut self, ctx: &mut Context) {
         if let Some(t) = self.task.take() {
             t.abort()
         }
         if let Some(id) = self.tex.take() {
-            ctx.remove_image(id)
+            // Only one clip fades out at a time: the more visible one.
+            let gone = if self.shown > self.old.map_or(0., |o| o.1) {
+                self.old.replace((id, self.shown)).map(|o| o.0)
+            } else {
+                Some(id)
+            };
+            if let Some(id) = gone {
+                ctx.remove_image(id)
+            }
         }
+        self.shown = 0.;
         self.frames.clear();
         self.last = 0;
         self.video_retry_at = 0.;
@@ -146,30 +169,69 @@ impl Movie {
         };
         Some((sample(0), sample(w / 2)))
     }
-    pub fn draw(&mut self, ui: &mut Ui, a: Rect, playing: bool) {
+    /// Texture with the frame for now. Every place that shows the clip calls
+    /// this; only the first one in a frame uploads it.
+    fn frame(&mut self, ctx: &mut Context, playing: bool, wait: f64) -> Option<ImageId> {
         if self.frames.is_empty() {
-            return;
+            return None;
         }
         if playing {
-            let dt = (ui.ctx.time - self.start) * FPS;
-            ui.ctx.request_repaint_after(Duration::from_secs_f64(
-                ((1. - dt.fract()) / FPS).max(0.005),
+            let dt = (ctx.time - self.start) * FPS;
+            ctx.request_repaint_after(Duration::from_secs_f64(
+                ((1. - dt.fract()) / FPS).max(wait),
             ))
         } else {
-            self.start = ui.ctx.time - self.last as f64 / FPS
+            self.start = ctx.time - self.last as f64 / FPS
         }
         let idx = if playing {
-            ((ui.ctx.time - self.start) * FPS) as usize % self.frames.len()
+            ((ctx.time - self.start) * FPS) as usize % self.frames.len()
         } else {
             self.last
         };
         if idx != self.last || self.tex.is_none() {
-            self.tex = ui
-                .ctx
-                .upload_nv12(self.tex, VW, VH, self.frames[idx].clone());
+            self.tex = ctx.upload_nv12(self.tex, VW, VH, self.frames[idx].clone());
             self.last = idx
         }
-        if let Some(id) = self.tex {
+        self.tex
+    }
+    /// Clips to draw behind the app with their opacity, bottom first. Call it
+    /// every frame, also when `show` is off, so faded clips are freed.
+    pub fn backdrop(
+        &mut self,
+        ctx: &mut Context,
+        show: bool,
+        playing: bool,
+        eco: bool,
+    ) -> [Option<(ImageId, f32)>; 2] {
+        let step = if ctx.theme.reduce_motion {
+            1.
+        } else {
+            (ctx.time - self.faded_at).clamp(0., 0.1) as f32 / 0.8
+        };
+        self.faded_at = ctx.time;
+        let wait = if eco { 1. / 15. } else { 0.005 };
+        let tex = if show || self.shown > 0. {
+            self.frame(ctx, playing, wait)
+        } else {
+            None
+        };
+        let goal = if show && tex.is_some() { 1. } else { 0. };
+        self.shown += (goal - self.shown).clamp(-step, step);
+        if let Some((id, alpha)) = self.old.take() {
+            if alpha > step {
+                self.old = Some((id, alpha - step))
+            } else {
+                ctx.remove_image(id)
+            }
+        }
+        if self.shown != goal || self.old.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(if eco { 66 } else { 33 }))
+        }
+        let ease = |(id, t): (ImageId, f32)| (id, t * t * (3. - 2. * t));
+        [self.old.map(ease), tex.map(|id| ease((id, self.shown)))]
+    }
+    pub fn draw(&mut self, ui: &mut Ui, a: Rect, playing: bool) {
+        if let Some(id) = self.frame(ui.ctx, playing, 0.005) {
             let mut p = ui.painter();
             let mask = p.add_mask(a, 30., false, Default::default());
             p.with_mask(mask, |p| p.video_nv12(a, id, VW, VH))
@@ -1038,5 +1100,47 @@ mod tests {
         assert_eq!(m.available, Some(true));
         assert_eq!(m.frames.len(), 1);
         assert!(m.video_due(20.));
+    }
+    #[test]
+    fn backdrop_clips_upload_once_and_are_freed_after_fading() {
+        let mut ctx = Context::new();
+        let mut m = Movie::default();
+        let clip = || {
+            (0..3)
+                .map(|n| Arc::new(vec![n; (VW * VH * 3 / 2) as usize]))
+                .collect::<Vec<_>>()
+        };
+        m.video_loaded(0., clip());
+        ctx.time = 0.06;
+        // Now Playing and the backdrop share one upload of the second frame.
+        assert!(m.frame(&mut ctx, true, 0.005).is_some());
+        let [_, new] = m.backdrop(&mut ctx, true, true, false);
+        assert_eq!(new.map(|n| n.0), m.tex);
+        assert_eq!(Arc::strong_count(&m.frames[1]), 2);
+        for i in 0..12 {
+            ctx.time = 0.1 + i as f64 * 0.1;
+            m.backdrop(&mut ctx, true, true, false);
+        }
+        assert_eq!(m.shown, 1.);
+        // The next track keeps the old texture only until it has faded out.
+        let id = m.tex;
+        m.change(&mut ctx);
+        assert!(m.tex.is_none() && m.frames.is_empty());
+        ctx.time += 0.1;
+        let [old, new] = m.backdrop(&mut ctx, true, true, false);
+        assert!(old.map(|o| o.0) == id && old.unwrap().1 < 1. && new.is_none());
+        for _ in 0..12 {
+            ctx.time += 0.1;
+            m.backdrop(&mut ctx, true, true, false);
+        }
+        assert!(m.old.is_none());
+        // Signing out frees everything at once.
+        m.video_loaded(ctx.time, clip());
+        for _ in 0..12 {
+            ctx.time += 0.1;
+            m.backdrop(&mut ctx, true, false, false);
+        }
+        m.clear(&mut ctx);
+        assert!(m.tex.is_none() && m.old.is_none());
     }
 }

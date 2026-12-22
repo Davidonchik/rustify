@@ -43,6 +43,7 @@ Login uses the in-app OAuth device flow; the Windows Spotify session and
 - Spotify Connect (beta): control playback and switch devices from the player bar;
 - Ogg/FLAC/local file playback via ALSA (`cpal`);
 - Basic/Pro equalizer and effects Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
+- Canvas loops in Now Playing and behind the app (built-in H.264 decoder);
 - glass UI (Vulkan via wgpu, Wayland/X11 via winit);
 - media keys and headphone controls via MPRIS2 (`org.mpris.MediaPlayer2.rustify`):
   Play/Pause/Next/Previous/Stop/Seek and track metadata for desktop widgets and panels;
@@ -51,6 +52,5 @@ Login uses the in-app OAuth device flow; the Windows Spotify session and
 
 ## Limitations
 
-- Canvas video (MP4) is not decoded yet (stub instead of Windows Media Foundation);
 - Widevine / MP4 video tracks are not supported;
 - CI packages are built on Ubuntu 24.04 (glibc ≥ 2.39); local builds require the glibc of the build distribution.
