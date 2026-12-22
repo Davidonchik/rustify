@@ -45,11 +45,6 @@ pub struct PlayPlayEngine {
     cipher: Option<Cipher>,
 }
 
-/// Parse the operation tables in the background before a fetch needs them.
-pub(crate) fn preload() {
-    pcode::preload();
-}
-
 impl PlayPlayEngine {
     pub fn new() -> Result<Self, PlayPlayError> {
         let runtime = pcode::PcodeRuntime::new().map_err(PlayPlayError)?;

@@ -1934,10 +1934,14 @@ pub async fn load_track(pf: &Pathfinder, uri: &str) -> Result<Track, SpotifyErro
     Ok(parse_track(t, uri))
 }
 
-pub const DEFAULT_TIME_ZONE: &str = "Europe/Warsaw";
+/// Used when the system does not say which time zone it is in.
+pub const DEFAULT_TIME_ZONE: &str = "UTC";
 
+/// Loads Home for the system's time zone, which decides the greeting and the
+/// shelves for the time of day.
 pub async fn load_home(pf: &Pathfinder, facet: &str) -> Result<HomeData, SpotifyError> {
-    load_home_tz(pf, facet, DEFAULT_TIME_ZONE).await
+    let zone = crate::time_zone::local();
+    load_home_tz(pf, facet, zone.as_deref().unwrap_or(DEFAULT_TIME_ZONE)).await
 }
 
 pub async fn load_home_tz(
@@ -1988,8 +1992,55 @@ pub async fn load_search_with_shows(pf: &Pathfinder, query: &str) -> Result<(Sea
 }
 
 pub async fn load_album(pf: &Pathfinder, uri: &str) -> Result<AlbumPage, SpotifyError> {
-    let v = pf.get_album(uri).await?;
-    Ok(parse_album(&v, uri))
+    load_album_pages(uri, |offset| pf.get_album_page(uri, offset)).await
+}
+
+/// Collects all pages of an album. The first one must load; if a later one
+/// fails, the error is returned rather than an album that looks complete.
+async fn load_album_pages<F>(
+    uri: &str,
+    fetch: impl Fn(usize) -> F,
+) -> Result<AlbumPage, SpotifyError>
+where
+    F: std::future::Future<Output = Result<Value, SpotifyError>>,
+{
+    let items = |v: &Value| {
+        v.pointer("/data/albumUnion/tracksV2/items")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
+    };
+    // More tracks than any release has; only guards against a broken reply.
+    const MAX_TRACKS: usize = 5000;
+    // A reply can carry an error for one field next to a usable list.
+    let fetch = |offset| {
+        let reply = fetch(offset);
+        async move {
+            let reply = reply.await?;
+            if items(&reply) == 0 {
+                crate::pathfinder::ensure_no_errors(&reply)?;
+            }
+            Ok::<_, SpotifyError>(reply)
+        }
+    };
+    let first = fetch(0).await?;
+    let mut album = parse_album(&first, uri);
+    let total = first
+        .pointer("/data/albumUnion/tracksV2/totalCount")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
+    let page = crate::pathfinder::ALBUM_PAGE;
+    let mut last = items(&first);
+    let mut seen = last;
+    // Without a total, a full page means there may be another one.
+    while last > 0 && seen < MAX_TRACKS && total.map_or(last >= page, |total| seen < total) {
+        let reply = fetch(seen).await?;
+        last = items(&reply);
+        seen += last;
+        let mut next = parse_album(&reply, uri);
+        album.total_ms += next.total_ms;
+        album.tracks.append(&mut next.tracks);
+    }
+    Ok(album)
 }
 
 pub async fn load_artist(pf: &Pathfinder, uri: &str) -> Result<ArtistPage, SpotifyError> {
@@ -3433,6 +3484,76 @@ mod tests {
         assert_eq!(a.tracks[0].art.pick(300).as_deref(), Some("https://img/cover"));
         assert_eq!(a.tracks[0].album.as_ref().unwrap().uri, "spotify:album:al");
         assert_eq!(a.tracks[1].artist_names, "Radiohead");
+    }
+
+    fn album_reply(from: usize, count: usize, total: Option<usize>) -> Value {
+        let items: Vec<Value> = (from..from + count)
+            .map(|i| {
+                json!({"track": {"uri": format!("spotify:track:{i}"), "name": i.to_string(),
+                    "duration": {"totalMilliseconds": 10}}})
+            })
+            .collect();
+        let mut tracks = json!({ "items": items });
+        if let Some(total) = total {
+            tracks["totalCount"] = json!(total);
+        }
+        json!({"data": {"albumUnion": {"name": "Box", "tracksV2": tracks}}})
+    }
+
+    /// Loads an album of `size` tracks and returns it with the offsets asked for.
+    fn paged(size: usize, tell: bool) -> (AlbumPage, Vec<usize>) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let load = load_album_pages("spotify:album:box", |offset| {
+            asked.borrow_mut().push(offset);
+            let count = size.saturating_sub(offset).min(50);
+            let reply = album_reply(offset, count, tell.then_some(size));
+            async move { Ok(reply) }
+        });
+        let album = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(load)
+            .unwrap();
+        (album, asked.into_inner())
+    }
+
+    #[test]
+    fn long_albums_are_loaded_completely() {
+        for tell in [true, false] {
+            let (album, asked) = paged(120, tell);
+            assert_eq!(album.tracks.len(), 120);
+            assert_eq!(album.tracks[119].uri, "spotify:track:119");
+            assert_eq!(album.total_ms, 1200);
+            assert_eq!(album.title, "Box");
+            assert_eq!(asked, [0, 50, 100]);
+            assert_eq!(paged(12, tell).1, [0]);
+        }
+        assert_eq!(paged(100, true).1, [0, 50]);
+        assert_eq!(paged(100, false).0.tracks.len(), 100);
+    }
+
+    #[test]
+    fn a_missing_album_page_is_an_error() {
+        let refused = load_album_pages("spotify:album:box", |offset| async move {
+            Ok(match offset {
+                0 => album_reply(0, 50, Some(60)),
+                _ => json!({"data": null, "errors": [{"message": "no"}]}),
+            })
+        });
+        let load = load_album_pages("spotify:album:box", |offset| async move {
+            match offset {
+                0 => Ok(album_reply(0, 50, Some(60))),
+                _ => Err(SpotifyError::Status {
+                    status: 503,
+                    body: String::new(),
+                }),
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        assert!(rt.block_on(load).is_err());
+        assert!(rt.block_on(refused).is_err());
     }
 
     #[test]

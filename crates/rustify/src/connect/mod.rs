@@ -1377,6 +1377,7 @@ mod tests {
             user: session.username().unwrap_or_default(),
             tx: mpsc::channel().0,
             limit: Arc::new(tokio::sync::Semaphore::new(1)),
+            small: Arc::new(tokio::sync::Semaphore::new(1)),
             tracks: Default::default(),
         };
         let (tx, mut status) = watch::channel(ConnectState::default());

@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod art_cache;
 mod artist_modal;
 mod chrome;
 mod connect;
@@ -49,7 +50,7 @@ use std::{
     time::{Duration, Instant},
 };
 use ui_kit::*;
-use worker::{Event, Jobs};
+use worker::{Event, Jobs, Lane, Picture};
 
 enum Auth {
     Checking,
@@ -161,6 +162,13 @@ impl Rustify {
             let event = if !device {
                 match AuthSession::from_default().await {
                     Ok(s) => Auth::Ready(s),
+                    // A saved login that merely couldn't be checked is still good.
+                    Err(e)
+                        if login::poll_retryable(&e)
+                            && login::load_stored_session().is_some() =>
+                    {
+                        Auth::Start("Couldn’t reach Spotify. Check your connection and retry.")
+                    }
                     Err(_) => Auth::Start("Connect your Spotify account to get started."),
                 }
             } else {
@@ -184,13 +192,15 @@ impl Rustify {
             base: d.verification_uri,
             end,
         });
+        let mut wait = Duration::from_secs(d.interval.clamp(1, 60));
         loop {
-            tokio::time::sleep(Duration::from_secs(d.interval.clamp(1, 60))).await;
+            tokio::time::sleep(wait).await;
             if Instant::now() >= end {
                 break;
             }
             match login::poll_device_token(&d.device_code).await {
                 Ok(login::DevicePoll::Pending) => (),
+                Ok(login::DevicePoll::SlowDown) => wait += login::SLOW_DOWN,
                 Ok(login::DevicePoll::Denied) => {
                     return Auth::Start("Request declined. You can try again.")
                 }
@@ -199,6 +209,8 @@ impl Rustify {
                     session.username = login::fetch_current_username(&session.access_token).await;
                     return Auth::Approved(session);
                 }
+                // One lost request must not throw away a code that is still valid.
+                Err(e) if login::poll_retryable(&e) => (),
                 Err(_) => return Auth::Start("Couldn’t verify this code. Check your connection."),
             }
         }
@@ -449,6 +461,8 @@ fn run_app() -> Result<(), String> {
     let handoff = std::env::args_os()
         .skip(1)
         .any(|arg| arg.to_str() == Some("--replace-instance"));
+    #[cfg(windows)]
+    rustify_core::time_zone::set_platform_lookup(native::time_zone);
     let instance = match instance::acquire(handoff) {
         instance::Start::First(guard) => guard,
         instance::Start::Existing => return Ok(()),

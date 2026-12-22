@@ -11,6 +11,7 @@ const FADE_SECS: f32 = 0.12;
 
 pub struct Player {
     inner: PlayerInner,
+    lost: Arc<AtomicBool>,
 }
 
 enum PlayerInner {
@@ -142,13 +143,32 @@ fn run_stream_producer(
     }
 }
 
+/// Errors after which the callback is never run again. The others (a short
+/// underrun, an automatic reroute, no realtime priority) leave the stream alive.
+fn ends_stream(kind: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind::*;
+    matches!(
+        kind,
+        DeviceNotAvailable | StreamInvalidated | HostUnavailable
+    )
+}
+
+fn on_stream_error(lost: &Arc<AtomicBool>) -> impl FnMut(cpal::Error) + Send + 'static {
+    let lost = lost.clone();
+    move |err| {
+        eprintln!("audio stream error: {err}");
+        if ends_stream(err.kind()) {
+            lost.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 fn output(id: Option<&str>) -> Result<cpal::Device, String> {
     let host = cpal::default_host();
-    match id {
-        Some(raw) => raw.parse().ok().and_then(|id| host.device_by_id(&id)),
-        None => host.default_output_device(),
-    }
-    .ok_or_else(|| "audio output device unavailable".into())
+    // A chosen device that is unplugged must not leave the player silent.
+    id.and_then(|raw| host.device_by_id(&raw.parse().ok()?))
+        .or_else(|| host.default_output_device())
+        .ok_or_else(|| "audio output device unavailable".into())
 }
 
 impl Player {
@@ -230,6 +250,7 @@ impl Player {
         let eq_rt = eq.clone();
         let fade_step = 1.0 / (FADE_SECS * out_rate.max(1) as f32).max(1.0);
         let mut fx = EqRuntime::new(eq_rt, out_rate as f32, out_channels as usize);
+        let lost = Arc::new(AtomicBool::new(false));
         let stream = device
             .build_output_stream(
                 config,
@@ -293,7 +314,7 @@ impl Player {
                     pos.store(frame, Ordering::Relaxed);
                     gain_state.store(fade.to_bits(), Ordering::Relaxed);
                 },
-                |err| eprintln!("audio stream error: {err}"),
+                on_stream_error(&lost),
                 None,
             )
             .map_err(|e| format!("build output stream: {e}"))?;
@@ -312,6 +333,7 @@ impl Player {
                 gain,
                 eq,
             }),
+            lost,
         })
     }
 
@@ -376,6 +398,7 @@ impl Player {
         let fade_step = 1.0 / (FADE_SECS * out_rate.max(1) as f32).max(1.0);
         let eq_rt = shared.eq.clone();
         let mut fx = EqRuntime::new(eq_rt, out_rate as f32, out_ch);
+        let lost = Arc::new(AtomicBool::new(false));
         let stream = device
             .build_output_stream(
                 config,
@@ -433,7 +456,7 @@ impl Player {
                     }
                     sh.gain.store(fade.to_bits(), Ordering::Relaxed);
                 },
-                |err| eprintln!("audio stream error: {err}"),
+                on_stream_error(&lost),
                 None,
             )
             .map_err(|e| format!("build output stream: {e}"))?;
@@ -448,6 +471,7 @@ impl Player {
                 out_rate,
                 duration_ms,
             }),
+            lost,
         })
     }
 
@@ -499,6 +523,12 @@ impl Player {
             PlayerInner::Full(f) => f.finished.load(Ordering::Relaxed),
             PlayerInner::Stream(s) => s.shared.finished.load(Ordering::Relaxed),
         }
+    }
+
+    /// The output device is gone or was reconfigured, so this player will stay
+    /// silent. Playback has to be opened again.
+    pub fn device_lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
     }
 
     pub fn stream_error(&self) -> Option<String> {
@@ -590,5 +620,84 @@ impl Player {
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpal::ErrorKind;
+
+    #[test]
+    fn only_errors_that_end_the_stream_count_as_a_lost_device() {
+        for (kind, lost) in [
+            (ErrorKind::DeviceNotAvailable, true),
+            (ErrorKind::StreamInvalidated, true),
+            (ErrorKind::HostUnavailable, true),
+            (ErrorKind::DeviceChanged, false),
+            (ErrorKind::RealtimeDenied, false),
+            (ErrorKind::Xrun, false),
+        ] {
+            let flag = Arc::new(AtomicBool::new(false));
+            on_stream_error(&flag)(cpal::Error::new(kind));
+            assert_eq!(flag.load(Ordering::Relaxed), lost, "{kind:?}");
+        }
+    }
+
+    fn shared() -> Arc<StreamShared> {
+        Arc::new(StreamShared {
+            queue: Default::default(),
+            wake: Condvar::new(),
+            position_out: AtomicU64::new(0),
+            playing: AtomicBool::new(true),
+            finished: AtomicBool::new(false),
+            volume: AtomicU32::new(0),
+            gain: AtomicU32::new(0),
+            eq: Arc::new(EqShared::new()),
+        })
+    }
+
+    /// Takes samples the way the audio callback does until `done`.
+    fn drain(shared: &StreamShared, mut done: impl FnMut(&StreamQueue, usize) -> bool) -> usize {
+        let mut total = 0;
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(Instant::now() < until, "producer stalled");
+            {
+                let mut q = shared.queue.lock().unwrap();
+                total += q.samples.len();
+                q.samples.clear();
+                shared.wake.notify_one();
+                if done(&q, total) {
+                    return total;
+                }
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn producer_plays_a_download_and_reports_its_failure() {
+        let data = include_bytes!("../testdata/sweep.ogg");
+        let audio = crate::GrowingAudio::in_memory();
+        audio.push(&data[..data.len() / 2]).unwrap();
+        let reader = StreamDecoder::growing(audio.clone()).unwrap();
+        let shared = shared();
+        let worker = {
+            let shared = shared.clone();
+            thread::spawn(move || run_stream_producer(reader, shared, 48000, 2))
+        };
+        // More than a second plays while the rest is still missing.
+        drain(&shared, |q, n| {
+            assert!(!q.eof);
+            n > 48000 * 2
+        });
+        audio.fail("connection lost");
+        drain(&shared, |q, _| q.eof);
+        let error = shared.queue.lock().unwrap().error.clone();
+        assert!(error.unwrap().contains("connection lost"));
+        shared.queue.lock().unwrap().stop = true;
+        shared.wake.notify_one();
+        worker.join().unwrap();
     }
 }

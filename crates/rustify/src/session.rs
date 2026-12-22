@@ -140,7 +140,8 @@ impl Desk {
             api: ApiClient::from_session(&s),
             user: account.clone(),
             tx,
-            limit: Arc::new(tokio::sync::Semaphore::new(6)),
+            limit: Arc::new(tokio::sync::Semaphore::new(8)),
+            small: Arc::new(tokio::sync::Semaphore::new(12)),
             tracks: Default::default(),
         };
         let cache = AudioCache::new(
@@ -1237,7 +1238,7 @@ impl Desk {
             Quality::Reduced
         };
         ctx.theme.reduce_motion = self.extra.reduce;
-        for _ in 0..10 {
+        for _ in 0..16 {
             let Ok(evt) = self.rx.try_recv() else { break };
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
@@ -1523,6 +1524,7 @@ impl Desk {
             }
         }
         self.art.trim(ctx);
+        self.preload_covers(ctx);
         self.sync_canvas(ctx);
         self.resolve(ctx);
         if self.local.error_serial != self.v.error_serial {
@@ -1564,6 +1566,17 @@ impl Desk {
             420
         };
         ctx.request_repaint_after(Duration::from_millis(delay))
+    }
+    /// Has the next covers ready before their songs start.
+    fn preload_covers(&mut self, ctx: &Context) {
+        let next = self.audio.upcoming.first().map(|u| u.track.uri.as_str());
+        if next == self.v.cover_ahead.as_deref() {
+            return;
+        }
+        self.v.cover_ahead = next.map(str::to_owned);
+        for item in self.audio.upcoming.iter().take(3) {
+            self.art.preload(&self.jobs, &item.track.art, ctx.time);
+        }
     }
     fn sync_canvas(&mut self, ctx: &mut Context) {
         let uri = self

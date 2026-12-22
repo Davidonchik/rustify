@@ -775,30 +775,86 @@ struct ImageEntry {
 // Base RGBA surfaces, before GPU mipmaps. Keep visible covers through transitions.
 const ART_BUDGET: usize = 48 * 1024 * 1024;
 const MAX_PENDING_ART: usize = 24;
+const MAX_PENDING_SMALL: usize = 64;
+/// Seconds until a cover that could not be loaded is tried again.
+const ART_RETRY: f64 = 20.;
 
 #[derive(Default)]
 pub struct Art {
     images: HashMap<String, ImageEntry>,
     bytes: usize,
-    pending: HashSet<String>,
+    pending: HashMap<String, Lane>,
     failed: HashMap<String, f64>,
     wall: Option<ImageId>,
     previous: Option<ImageId>,
     since: f64,
 }
 impl Art {
-    fn reserve(&mut self, url: &str, now: f64, avatar: bool) -> bool {
+    fn reserve(&mut self, url: &str, now: f64, lane: Lane) -> bool {
+        let max = match lane {
+            Lane::Cover => MAX_PENDING_ART,
+            Lane::Small => MAX_PENDING_SMALL,
+            Lane::Avatar => 1,
+        };
         !url.is_empty()
-            && self.pending.len() < MAX_PENDING_ART + usize::from(avatar)
             && !self.images.contains_key(url)
-            && !self.pending.contains(url)
-            && self.failed.get(url).is_none_or(|t| now - t > 60.)
-            && self.pending.insert(url.to_owned())
+            && !self.pending.contains_key(url)
+            && self.pending.values().filter(|l| **l == lane).count() < max
+            && self.failed.get(url).is_none_or(|t| now - t > ART_RETRY)
+            && self.pending.insert(url.to_owned(), lane).is_none()
+    }
+
+    fn request(&mut self, jobs: &Jobs, url: String, now: f64, lane: Lane) {
+        if self.reserve(&url, now, lane) {
+            jobs.image(url, lane);
+        }
+    }
+
+    /// The smallest version of a cover, if there is one below `url`.
+    fn preview(art: &ImageSet, url: Option<&String>) -> Option<String> {
+        art.pick(1).filter(|small| Some(small) != url)
+    }
+
+    /// Loads what the player bar shows of a song that has not started yet.
+    pub fn preload(&mut self, jobs: &Jobs, art: &ImageSet, now: f64) {
+        let url = art.pick(80);
+        if let Some(small) = Self::preview(art, url.as_ref()) {
+            self.request(jobs, small, now, Lane::Small);
+        }
+        if let Some(url) = url {
+            self.request(jobs, url, now, Lane::Cover);
+        }
+    }
+
+    /// Whichever loaded version of a cover is the largest. When there is none
+    /// yet, asks for the smallest, which arrives long before the others.
+    fn stand_in(
+        &mut self,
+        ctx: &Context,
+        jobs: &Jobs,
+        art: &ImageSet,
+        url: Option<&String>,
+    ) -> Option<(ImageId, f64, f32)> {
+        let best = art
+            .sources
+            .iter()
+            .filter(|s| self.images.contains_key(&s.url))
+            .max_by_key(|s| s.width.or(s.height).unwrap_or(0))
+            .map(|s| s.url.clone());
+        match best {
+            Some(best) => self.lookup(ctx, jobs, best),
+            None => {
+                if let Some(small) = Self::preview(art, url) {
+                    self.request(jobs, small, ctx.time, Lane::Small);
+                }
+                None
+            }
+        }
     }
 
     pub fn preload_avatar(&mut self, jobs: &Jobs, art: &ImageSet, now: f64) {
-        if let Some(url) = art.pick(80).filter(|url| self.reserve(url, now, true)) {
-            jobs.image(url, true);
+        if let Some(url) = art.pick(80) {
+            self.request(jobs, url, now, Lane::Avatar);
         }
     }
 
@@ -807,9 +863,7 @@ impl Art {
             e.seen = ctx.frame;
             return Some((e.id, e.born, e.aspect));
         }
-        if self.reserve(&url, ctx.time, false) {
-            jobs.image(url, false);
-        }
+        self.request(jobs, url, ctx.time, Lane::Cover);
         None
     }
 
@@ -848,7 +902,7 @@ impl Art {
         &mut self,
         ctx: &mut Context,
         u: String,
-        data: Option<(u32, u32, Vec<u8>, u32, Vec<u8>)>,
+        data: Option<Picture>,
     ) {
         self.pending.remove(&u);
         if let Some((w, h, bytes, avg, backdrop)) = data {
@@ -873,7 +927,7 @@ impl Art {
             self.trim(ctx);
             ctx.request_repaint()
         } else {
-            self.failed.retain(|_, t| ctx.time - *t <= 60.);
+            self.failed.retain(|_, t| ctx.time - *t <= ART_RETRY);
             self.failed.insert(u, ctx.time);
         }
     }
@@ -1063,22 +1117,8 @@ impl Desk {
             instant = art.sources.iter().any(|s| {
                 url.as_ref().is_some_and(|u| &s.url != u) && self.art.images.contains_key(&s.url)
             });
-        } else {
-            let mut best: Option<(String, u32)> = None;
-            for s in &art.sources {
-                if self.art.images.contains_key(&s.url) {
-                    let w = s.width.or(s.height).unwrap_or(0);
-                    if best.as_ref().is_none_or(|(_, bw)| w > *bw) {
-                        best = Some((s.url.clone(), w));
-                    }
-                }
-            }
-            if let Some((u, _)) = best {
-                if let Some(entry) = self.art.lookup(ui.ctx, &self.jobs, u) {
-                    loaded = Some(entry);
-                    instant = true;
-                }
-            }
+        } else if let Some(entry) = self.art.stand_in(ui.ctx, &self.jobs, art, url.as_ref()) {
+            loaded = Some(entry);
         }
         let alpha = (if ui.ctx.theme.reduce_motion || instant {
             1.
@@ -1165,21 +1205,10 @@ impl Desk {
             .and_then(|u| self.art.lookup(ui.ctx, &self.jobs, u.clone()))
             .map(|(id, _, aspect)| (id, aspect));
         if loaded.is_none() {
-            let mut best: Option<(String, u32)> = None;
-            for s in &art.sources {
-                if self.art.images.contains_key(&s.url) {
-                    let w = s.width.or(s.height).unwrap_or(0);
-                    if best.as_ref().is_none_or(|(_, bw)| w > *bw) {
-                        best = Some((s.url.clone(), w));
-                    }
-                }
-            }
-            if let Some((u, _)) = best {
-                loaded = self
-                    .art
-                    .lookup(ui.ctx, &self.jobs, u)
-                    .map(|(id, _, aspect)| (id, aspect));
-            }
+            loaded = self
+                .art
+                .stand_in(ui.ctx, &self.jobs, art, target_url.as_ref())
+                .map(|(id, _, aspect)| (id, aspect));
         }
         let mut p = ui.painter();
         if a.width() > 90. {
@@ -1222,18 +1251,55 @@ mod tests {
     fn profile_photo_has_one_extra_slot_and_is_deduplicated() {
         let mut art = Art::default();
         for i in 0..MAX_PENDING_ART {
-            assert!(art.reserve(&i.to_string(), 0., false));
+            assert!(art.reserve(&i.to_string(), 0., Lane::Cover));
         }
-        assert!(!art.reserve("cover", 0., false));
-        assert!(art.reserve("avatar", 0., true));
-        assert!(!art.reserve("other", 0., true));
+        assert!(!art.reserve("cover", 0., Lane::Cover));
+        assert!(art.reserve("avatar", 0., Lane::Avatar));
+        assert!(!art.reserve("other", 0., Lane::Avatar));
         art.pending.clear();
-        assert!(art.reserve("avatar", 0., true));
-        assert!(!art.reserve("avatar", 0., false));
-        assert!(!art.reserve("avatar", 0., true));
+        assert!(art.reserve("avatar", 0., Lane::Avatar));
+        assert!(!art.reserve("avatar", 0., Lane::Cover));
+        assert!(!art.reserve("avatar", 0., Lane::Avatar));
         let mut ctx = Context::new();
         art.insert(&mut ctx, "avatar".into(), Some((1, 1, vec![0; 4], 0, vec![0; 80 * 80 * 4])));
-        assert!(!art.reserve("avatar", 1., true));
+        assert!(!art.reserve("avatar", 1., Lane::Avatar));
+    }
+
+    fn sized(url: &str, width: u32) -> ImageSource {
+        ImageSource {
+            url: url.into(),
+            width: Some(width),
+            height: Some(width),
+        }
+    }
+
+    #[test]
+    fn small_covers_have_their_own_queue() {
+        let mut art = Art::default();
+        for i in 0..MAX_PENDING_ART {
+            assert!(art.reserve(&i.to_string(), 0., Lane::Cover));
+        }
+        assert!(!art.reserve("large", 0., Lane::Cover));
+        assert!(art.reserve("small", 0., Lane::Small));
+        // Asked for once, whatever the queue.
+        assert!(!art.reserve("small", 0., Lane::Cover));
+        let mut ctx = Context::new();
+        art.insert(&mut ctx, "small".into(), None);
+        assert!(!art.reserve("small", ART_RETRY - 1., Lane::Small));
+        assert!(art.reserve("small", ART_RETRY + 1., Lane::Small));
+    }
+
+    #[test]
+    fn preview_is_the_smallest_other_version() {
+        let mut art = ImageSet {
+            sources: vec![sized("m", 300), sized("s", 64), sized("l", 640)],
+        };
+        let target = art.pick(80);
+        assert_eq!(target.as_deref(), Some("m"));
+        assert_eq!(Art::preview(&art, target.as_ref()).as_deref(), Some("s"));
+        art.sources.truncate(1);
+        assert_eq!(Art::preview(&art, art.pick(80).as_ref()), None);
+        assert_eq!(Art::preview(&ImageSet::default(), None), None);
     }
 
     #[test]
