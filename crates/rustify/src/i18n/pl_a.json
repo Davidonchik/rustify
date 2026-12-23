@@ -429,5 +429,9 @@
  "Episode / Chapter": "Odcinek / rozdział",
  "Version {version}  ·  {status}": "Wersja {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Wyczyść pamięć podręczną  ·  {size} MB",
- "Source: {sources}": "Źródło: {sources}"
+ "Source: {sources}": "Źródło: {sources}",
+ "Good morning": "Dzień dobry",
+ "Good afternoon": "Dzień dobry",
+ "Good evening": "Dobry wieczór",
+ "Good night": "Dobranoc"
 }

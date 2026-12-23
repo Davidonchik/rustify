@@ -8,6 +8,26 @@ use rustify_proto::USER_AGENT as SPOTIFY_UA;
 pub const SPOTIFY_DESKTOP_VERSION: &str = rustify_proto::DESKTOP_VERSION;
 pub const SPOTIFY_USER_AGENT: &str = SPOTIFY_UA;
 
+static ACCEPT_LANGUAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Sets the `Accept-Language` sent to Spotify, so its labels come back in the UI's language.
+pub fn set_accept_language(value: Option<String>) {
+    if let Ok(mut slot) = ACCEPT_LANGUAGE.lock() {
+        *slot = value;
+    }
+}
+
+fn accept_language() -> Option<String> {
+    ACCEPT_LANGUAGE.lock().ok().and_then(|v| v.clone())
+}
+
+/// The primary language tag ("id" from "id-ID,id;q=0.9").
+pub fn language_code() -> Option<String> {
+    let full = accept_language()?;
+    let first = full.split(',').next()?.split(';').next()?.to_string();
+    Some(first.split('-').next().unwrap_or(&first).to_string())
+}
+
 /// Thin authenticated HTTP client for Spotify spclient / api-partner.
 ///
 /// Can be built either from a static token (`ApiClient::new`) or from a shared
@@ -78,13 +98,17 @@ impl ApiClient {
     pub async fn get_json(&self, url: &str) -> Result<Value, SpotifyError> {
         let resp = self
             .send_auth(|token| {
-                self.http
+                let mut req = self.http
                     .get(url)
                     .header(AUTHORIZATION, format!("Bearer {token}"))
                     .header(ACCEPT, "application/json")
                     .header(USER_AGENT, SPOTIFY_UA)
                     .header("App-Platform", "Win32")
-                    .header("Spotify-App-Version", SPOTIFY_DESKTOP_VERSION)
+                    .header("Spotify-App-Version", SPOTIFY_DESKTOP_VERSION);
+                if let Some(lang) = accept_language() {
+                    req = req.header(reqwest::header::ACCEPT_LANGUAGE, lang);
+                }
+                req
             })
             .await?;
         decode_json(resp).await
@@ -115,15 +139,18 @@ impl ApiClient {
     pub async fn post_json(&self, url: &str, body: &Value) -> Result<Value, SpotifyError> {
         let resp = self
             .send_auth(|token| {
-                self.http
+                let mut req = self.http
                     .request(Method::POST, url)
                     .header(AUTHORIZATION, format!("Bearer {token}"))
                     .header(ACCEPT, "application/json")
                     .header(CONTENT_TYPE, "application/json")
                     .header(USER_AGENT, SPOTIFY_UA)
                     .header("App-Platform", "Win32")
-                    .header("Spotify-App-Version", SPOTIFY_DESKTOP_VERSION)
-                    .json(body)
+                    .header("Spotify-App-Version", SPOTIFY_DESKTOP_VERSION);
+                if let Some(lang) = accept_language() {
+                    req = req.header(reqwest::header::ACCEPT_LANGUAGE, lang);
+                }
+                req.json(body)
             })
             .await?;
         decode_json(resp).await

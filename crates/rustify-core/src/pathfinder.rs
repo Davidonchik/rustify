@@ -59,19 +59,19 @@ impl Pathfinder {
 
     /// `[verified]` home query with desktop variables.
     pub async fn home(&self, facet: &str, time_zone: &str) -> Result<Value, SpotifyError> {
-        self.persisted(
-            "home",
-            json!({
-                "includeHomeChapterVideoCards": false,
-                "homeEndUserIntegration": "INTEGRATION_DESKTOP",
-                "timeZone": time_zone,
-                "sp_t": "",
-                "facet": facet,
-                "sectionItemsLimit": 10,
-                "includeEpisodeContentRatingsV2": false
-            }),
-        )
-        .await
+        let mut variables = json!({
+            "includeHomeChapterVideoCards": false,
+            "homeEndUserIntegration": "INTEGRATION_DESKTOP",
+            "timeZone": time_zone,
+            "sp_t": "",
+            "facet": facet,
+            "sectionItemsLimit": 10,
+            "includeEpisodeContentRatingsV2": false
+        });
+        if let Some(code) = crate::client::language_code() {
+            variables["locale"] = json!(code);
+        }
+        self.persisted("home", variables).await
     }
 
     /// `[verified]` browseAll query for browse category tiles.
