@@ -274,6 +274,10 @@ async fn a_playlist_is_searched() {
         let all = l.tracks.len();
         let wanted = l.tracks[all / 2].clone();
         w.click(tr("Search in playlist"));
+        for n in 1..=6 {
+            w.frames(3);
+            w.save(&format!("96-{tag}-opens-{n}"));
+        }
         w.wait().await;
         // Letters that are shortcuts elsewhere end up in the field.
         w.text(&wanted.title.to_uppercase());
@@ -287,6 +291,7 @@ async fn a_playlist_is_searched() {
         assert_eq!(audio.now_playing.as_ref().map(|t| &t.title), Some(&wanted.title));
         assert_eq!(audio.context_uri, l.uri);
         assert!(!audio.upcoming.is_empty(), "the rest of the playlist comes next");
+        assert!(w.desk().v.list_search.is_some(), "a press on a song leaves the search open");
         w.click(tr("Title, artist or album"));
         w.text("zzzz");
         w.wait().await;
@@ -299,6 +304,11 @@ async fn a_playlist_is_searched() {
         assert!(w.desk().v.list_search.is_none(), "Escape closes the search");
         assert_eq!(w.desk().route, list("m_road"));
         w.save(&format!("99-{tag}-closed"));
+        w.click(tr("Search in playlist"));
+        w.wait().await;
+        w.press(vec2(w.size.0 as f32 * 0.6, 20.));
+        w.wait().await;
+        assert!(w.desk().v.list_search.is_none(), "a press elsewhere closes an empty search");
     }
 }
 #[tokio::test(flavor = "multi_thread")]

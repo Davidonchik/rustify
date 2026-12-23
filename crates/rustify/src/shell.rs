@@ -56,10 +56,6 @@ impl Desk {
             self.search_library(ctx, false)
         } else if self.v.searching || !self.v.query.is_empty() && !self.v.expanded {
             self.leave_search(ctx)
-        } else if self.v.editing && self.v.list_typing {
-            self.v.list_search = None;
-            self.v.list_typing = false;
-            ctx.set_focus(None)
         } else if self.v.editing {
             ctx.set_focus(None)
         } else if self.ab_available() && self.audio.ab_repeat != rustify_player::AbRepeat::Off {
