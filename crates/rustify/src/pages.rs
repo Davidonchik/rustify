@@ -290,6 +290,11 @@ impl Desk {
                 .insets(top_inset, insets.1)
                 .show(ui, |ui| {
                     ui.spacing = 10.;
+                    // Keep controls outside the scrollbar's 4 pt inset + 10 pt
+                    // hit area, even while it fades out or content is loading.
+                    if ui.ctx.theme.scroll_bars {
+                        ui.max_rect.max.x = (ui.max_rect.max.x - 14.).max(ui.cursor.x);
+                    }
                     self.page(ui, route, p)
                 });
             position = scroll_position(ui, "page").y;
