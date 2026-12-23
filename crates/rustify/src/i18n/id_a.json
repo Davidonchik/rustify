@@ -356,7 +356,7 @@
  "Rustify couldn’t start:": "Rustify tidak bisa dimulai:",
  "Saved to Your Library": "Disimpan ke Pustaka Anda",
  "Saving…": "Menyimpan…",
- "Show": "Show",
+ "Show": "Acara",
  "Single": "Single",
  "Sleep timer set for {count} minutes": "Timer tidur diatur {count} menit",
  "Spotify did not return a DJ session.": "Spotify tidak mengembalikan sesi DJ.",
@@ -433,5 +433,6 @@
  "Good morning": "Selamat pagi",
  "Good afternoon": "Selamat siang",
  "Good evening": "Selamat malam",
- "Good night": "Selamat malam"
+ "Good night": "Selamat malam",
+ "Now Playing": "Sedang Diputar"
 }
