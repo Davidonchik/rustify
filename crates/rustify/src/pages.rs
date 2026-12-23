@@ -804,6 +804,8 @@ impl Desk {
         }
         let dir = if self.v.home_dir == 0. { 1. } else { self.v.home_dir };
         let eased = 1. - (1. - t).powi(3);
+        // Swap the facet body immediately: never draw the old copy under the
+        // new one. A cached facet slides in slightly, a loading one fades in.
         let new_alpha = if switching && !reduce {
             if fade_only {
                 eased
@@ -818,20 +820,13 @@ impl Desk {
         } else {
             0.
         };
-        let old_alpha = if switching && !reduce && t < 1. { 1. - t } else { 0. };
         let entered = self.v.entered;
         if switching {
             self.v.entered = f64::NEG_INFINITY;
         }
-        let mut old_h = 0.;
-        if old_alpha > 0.001 {
-            if let Some(prev) = self.v.home_prev.clone() {
-                old_h = self.home_layer(ui, &prev, vec2(-dir * 8. * eased, 0.), old_alpha, top, w, 0);
-            }
-        }
-        let new_h = self.home_layer(ui, h, vec2(new_off, 0.), new_alpha, top, w, 1);
+        let new_h = self.home_layer(ui, h, vec2(new_off, 0.), new_alpha, top, w);
         self.v.entered = entered;
-        ui.allocate(vec2(w, new_h.max(old_h)));
+        ui.allocate(vec2(w, new_h));
         if t >= 1. {
             self.v.home_prev = None;
             self.v.home_fade_only = false;
@@ -860,14 +855,13 @@ impl Desk {
         alpha: f32,
         top: f32,
         w: f32,
-        tag: u8,
     ) -> f32 {
         let (layer, id, clip, mask, opacity, surface) =
             (ui.layer, ui.id, ui.clip, ui.mask, ui.opacity, ui.surface);
         let mut dui = Ui::new(
             ui.ctx,
             layer,
-            id.with(("home-layer", tag)),
+            id.with("home-layer"),
             rect(ui.max_rect.min.x + off.x, top + off.y, w, 6000.),
         );
         dui.clip = clip;
@@ -875,13 +869,7 @@ impl Desk {
         dui.opacity = opacity * alpha;
         dui.surface = surface;
         dui.spacing = 0.;
-        dui.enabled = tag == 1;
-        let entered = self.v.entered;
-        if tag == 0 {
-            self.v.entered = f64::NEG_INFINITY;
-        }
         self.home_body(&mut dui, h);
-        self.v.entered = entered;
         dui.used().height()
     }
     /// A line of choices, one of them taken. Returns another one when it is pressed.
