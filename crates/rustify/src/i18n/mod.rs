@@ -13,15 +13,17 @@ pub enum Language {
     Polish,
     German,
     Spanish,
+    Indonesian,
 }
 
 impl Language {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::English,
         Self::Russian,
         Self::Polish,
         Self::German,
         Self::Spanish,
+        Self::Indonesian,
     ];
 
     /// Name shown in the language picker, always in that language.
@@ -32,6 +34,7 @@ impl Language {
             Self::Polish => "Polski",
             Self::German => "Deutsch",
             Self::Spanish => "Español",
+            Self::Indonesian => "Bahasa Indonesia",
         }
     }
 
@@ -42,6 +45,7 @@ impl Language {
             Self::Polish => 2,
             Self::German => 3,
             Self::Spanish => 4,
+            Self::Indonesian => 5,
         }
     }
 
@@ -61,6 +65,7 @@ impl Language {
             "pl" => Self::Polish,
             "de" => Self::German,
             "es" | "ca" | "gl" => Self::Spanish,
+            "id" | "in" => Self::Indonesian,
             _ => Self::English,
         }
     }
@@ -82,6 +87,7 @@ impl Language {
                 0x15 => Self::Polish,
                 0x07 => Self::German,
                 0x0a => Self::Spanish,
+                0x21 => Self::Indonesian,
                 _ => Self::English,
             };
         }
@@ -118,12 +124,14 @@ fn catalog(lang: Language) -> Option<&'static Catalog> {
     static PL: OnceLock<Catalog> = OnceLock::new();
     static DE: OnceLock<Catalog> = OnceLock::new();
     static ES: OnceLock<Catalog> = OnceLock::new();
+    static ID: OnceLock<Catalog> = OnceLock::new();
     let (cell, a, b) = match lang {
         Language::English => return None,
         Language::Russian => (&RU, include_str!("ru_a.json"), include_str!("ru_b.json")),
         Language::Polish => (&PL, include_str!("pl_a.json"), include_str!("pl_b.json")),
         Language::German => (&DE, include_str!("de_a.json"), include_str!("de_b.json")),
         Language::Spanish => (&ES, include_str!("es_a.json"), include_str!("es_b.json")),
+        Language::Indonesian => (&ID, include_str!("id_a.json"), include_str!("id_b.json")),
     };
     Some(cell.get_or_init(|| {
         let mut map: Catalog = serde_json::from_str(a).expect("language catalog a");
@@ -195,7 +203,7 @@ pub fn format_count(n: u64) -> String {
         Language::English => text,
         // Spanish and Polish leave four-digit numbers ungrouped.
         Language::Spanish | Language::Polish if n < 10_000 => n.to_string(),
-        Language::German | Language::Spanish => text.replace(',', "."),
+        Language::German | Language::Spanish | Language::Indonesian => text.replace(',', "."),
         Language::Russian | Language::Polish => text.replace(',', "\u{a0}"),
     }
 }
