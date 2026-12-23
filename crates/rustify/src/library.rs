@@ -13,7 +13,7 @@ const RAIL_ITEM: f32 = 54.;
 /// Widths that covers in the column come close to, with a name below them and without.
 const COVER: f32 = 124.;
 const SMALL_COVER: f32 = 80.;
-const SHORTCUTS: [(&str, &str); 15] = [
+const SHORTCUTS: [(&str, &str); 16] = [
     ("Space", "Play or pause"),
     ("Ctrl ← →", "Previous or next"),
     ("Shift ← →", "5 seconds back or ahead"),
@@ -21,7 +21,8 @@ const SHORTCUTS: [(&str, &str); 15] = [
     ("Ctrl R", "Repeat"),
     ("Ctrl ↑ ↓", "Volume"),
     ("M", "Mute"),
-    ("Ctrl K", "Search"),
+    ("Ctrl F", "Search"),
+    ("Ctrl K", "Search in playlist"),
     ("Alt ← →", "Back or forward"),
     ("L", "Lyrics"),
     ("Q", "Queue"),

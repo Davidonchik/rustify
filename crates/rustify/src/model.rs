@@ -445,29 +445,42 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
     });
     order
 }
-/// Lower case without the accents of Latin letters, so "beyonce" finds Beyoncé.
+/// Lower case without accents, and with plain letters for those of another style, so "beyonce"
+/// finds Beyoncé and "make" finds 𝗠𝗔𝗞𝗘, ＭＡＫＥ and ᴍᴀᴋᴇ.
 pub fn plain_text(s: &str) -> String {
-    s.to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ñ' => 'n',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            '’' => '\'',
-            c => c,
+    const SMALL_CAPITALS: &str = "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘꞯʀꜱᴛᴜᴠᴡ";
+    icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd()
+        .normalize_iter(s.chars())
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .flat_map(char::to_lowercase)
+        .map(|c| match SMALL_CAPITALS.chars().position(|s| s == c) {
+            Some(n) => (b'a' + n as u8) as char,
+            None if c == '’' => '\'',
+            None => c,
         })
         .collect()
 }
-/// Whether every word of `q`, a [`plain_text`], is in the title, the artists or the album.
+/// Whether every word of `q`, a [`plain_text`], is in the title, the artists or the album. Signs
+/// and spaces may be left out: "death" finds D>E>A>T>H and D E A T H, and "asap" finds A$AP.
 pub fn track_matches(t: &Track, q: &str) -> bool {
     let album = t.album.as_ref().map_or("", |a| a.name.as_str());
     let text = plain_text(&format!("{}\n{}\n{album}", t.title, t.artist_names));
-    q.split_whitespace().all(|word| text.contains(word))
+    let bare = |s: &str| s.replace('$', "s").chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect::<String>();
+    let letters = bare(&text);
+    // From the start of a word on, or "dea" would find "Made a".
+    let spaced = |w: &str| {
+        letters.lines().any(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            (0..words.len()).any(|i| {
+                let mut rest = words[i..].iter().flat_map(|s| s.chars());
+                w.chars().all(|c| rest.next() == Some(c))
+            })
+        })
+    };
+    q.split_whitespace().all(|word| {
+        let w = bare(word);
+        text.contains(word) || !w.is_empty() && (letters.contains(&w) || spaced(&w))
+    })
 }
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -1055,6 +1068,20 @@ mod tests {
             assert!(track_matches(&t, &plain_text(q)), "{q}");
         }
         assert!(!track_matches(&t, "deja adele"));
+        let t = Track { title: "D>E>A>T>H>M>E>T>A>L".into(), artist_names: "A$AP Rocky, JAY-Z".into(), ..Default::default() };
+        for q in ["dea", "deathmetal", "d>e>a", "asap", "a$ap", "jayz", "jay-z death"] {
+            assert!(track_matches(&t, q), "{q}");
+        }
+        for q in ["?", "zrocky", "dead"] {
+            assert!(!track_matches(&t, q), "{q}");
+        }
+        for title in ["M A K E  I T  T O  T H E  M O R N I N G", "Make It to the Morning", "𝗠𝗔𝗞𝗘 𝑰𝑻 𝓣𝓸 𝕿𝖍𝖊 𝙼𝙾𝚁𝙽𝙸𝙽𝙶", "Ｍ Ａ Ｋ Ｅ Ｉ Ｔ Ｔ Ｏ Ｔ Ｈ Ｅ Ｍ Ｏ Ｒ Ｎ Ｉ Ｎ Ｇ", "ᴍᴀᴋᴇ ɪᴛ ᴛᴏ ᴛʜᴇ ᴍᴏʀɴɪɴɢ"] {
+            let t = Track { title: title.into(), artist_names: "PARTYNEXTDOOR".into(), ..Default::default() };
+            for q in ["makeittothemorning", "make it to the morning", "MAKEITTOTHEMORNING", "Make It", "morning", "party next make"] {
+                assert!(track_matches(&t, &plain_text(q)), "{q} in {title}");
+            }
+            assert!(!track_matches(&t, "makemorning") && !track_matches(&t, "gparty"));
+        }
     }
     #[test]
     fn a_place_stays_at_its_item_through_widths() {
