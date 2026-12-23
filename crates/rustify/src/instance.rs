@@ -327,6 +327,10 @@ mod imp {
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
+            #[cfg(target_os = "linux")]
+            if crate::tray::raise_running() {
+                return true;
+            }
             for (bin, args) in [
                 ("wmctrl", vec!["-a", "Rustify"]),
                 (

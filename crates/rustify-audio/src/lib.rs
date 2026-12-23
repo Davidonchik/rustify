@@ -1,10 +1,12 @@
-//! Ogg Vorbis decoding and Windows audio playback for the Rust Spotify engine.
+//! Ogg Vorbis decoding and audio playback for the Rust Spotify engine.
 
 pub mod eq;
 pub mod flac;
 pub mod local;
 pub mod ogg;
 pub mod playback;
+#[cfg(target_os = "linux")]
+mod pulse;
 mod spectrum;
 pub use spectrum::Spectrum;
 

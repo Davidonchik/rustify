@@ -1,6 +1,10 @@
 use crate::eq::{EqRuntime, EqShared, EQ_BANDS};
+#[cfg(target_os = "linux")]
+use crate::pulse;
 use crate::StreamDecoder;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(target_os = "linux")]
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -8,6 +12,36 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const FADE_SECS: f32 = 0.12;
+
+/// Hides a cut in the sound, as after a seek or when the decoder was late: what was heard last dies
+/// away while the rest fades in from silence. A jump between the two would click.
+struct Splice {
+    last: Vec<f32>,
+    rest: Vec<f32>,
+    decay: f32,
+}
+impl Splice {
+    fn new(channels: usize, rate: u32) -> Self {
+        let silence = vec![0.; channels];
+        let decay = (-1. / (0.004 * rate.max(1) as f32)).exp();
+        Self { last: silence.clone(), rest: silence, decay }
+    }
+    fn cut(&mut self) {
+        self.rest.copy_from_slice(&self.last)
+    }
+    fn frame(&mut self, frame: &mut [f32]) {
+        for ((x, rest), last) in frame.iter_mut().zip(&mut self.rest).zip(&mut self.last) {
+            *x += *rest;
+            *rest *= self.decay;
+            *last = *x
+        }
+    }
+    /// Nothing to play, so only what still dies away.
+    fn silence(&mut self, output: &mut [f32]) {
+        output.fill(0.);
+        output.chunks_exact_mut(self.last.len()).for_each(|frame| self.frame(frame))
+    }
+}
 
 pub struct Player {
     inner: PlayerInner,
@@ -19,8 +53,7 @@ enum PlayerInner {
 }
 
 struct FullInner {
-    _stream: cpal::Stream,
-    _device: cpal::Device,
+    stream: Stream,
     out_rate: u32,
     src_frames: u64,
     src_rate: u32,
@@ -54,8 +87,7 @@ struct StreamShared {
 }
 
 struct StreamInner {
-    _stream: cpal::Stream,
-    _device: cpal::Device,
+    stream: Stream,
     shared: Arc<StreamShared>,
     out_rate: u32,
     duration_ms: u64,
@@ -142,30 +174,169 @@ fn run_stream_producer(
     }
 }
 
-fn output(id: Option<&str>) -> Result<cpal::Device, String> {
-    let host = cpal::default_host();
-    match id {
-        Some(raw) => raw.parse().ok().and_then(|id| host.device_by_id(&id)),
-        None => host.default_output_device(),
+/// Whether this is a test, or the lab on made-up data. Neither may be heard, or disturb what is playing.
+#[cfg(any(test, feature = "lab"))]
+fn silent() -> bool {
+    cfg!(test) || std::env::var_os("RUSTIFY_FIXTURE").is_some()
+}
+
+/// Something that can take the sound.
+enum Output {
+    #[cfg(any(test, feature = "lab"))]
+    Silent,
+    #[cfg(target_os = "linux")]
+    Server(pulseaudio::Client, Option<String>),
+    Device(cpal::Device, cpal::StreamConfig),
+}
+
+/// Keeps an output playing until it is dropped.
+enum Stream {
+    #[cfg(any(test, feature = "lab"))]
+    Silent { _stream: Arc<()> },
+    #[cfg(target_os = "linux")]
+    Server(pulse::Stream),
+    Device {
+        _stream: cpal::Stream,
+        _device: cpal::Device,
+    },
+}
+
+// Only a sound server resamples for us and wants to know what plays.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+impl Output {
+    fn find(id: Option<&str>) -> Result<Self, String> {
+        #[cfg(any(test, feature = "lab"))]
+        if silent() {
+            return Ok(Self::Silent);
+        }
+        #[cfg(target_os = "linux")]
+        if id.is_none_or(|id| id.starts_with(pulse::SCHEME)) {
+            if let Some(server) = pulse::connect() {
+                let sink = id.and_then(|id| id.strip_prefix(pulse::SCHEME));
+                return Ok(Self::Server(server, sink.map(str::to_owned)));
+            }
+        }
+        let host = cpal::default_host();
+        let device = match id {
+            Some(raw) => raw.parse().ok().and_then(|id| host.device_by_id(&id)),
+            None => host.default_output_device(),
+        }
+        .ok_or("audio output device unavailable")?;
+        let config = device
+            .default_output_config()
+            .map_err(|e| format!("default output config: {e}"))?
+            .config();
+        Ok(Self::Device(device, config))
     }
-    .ok_or_else(|| "audio output device unavailable".into())
+
+    /// Sample rate and channels to play music of `rate` in.
+    fn format(&self, rate: u32) -> (u32, u16) {
+        match self {
+            #[cfg(any(test, feature = "lab"))]
+            Self::Silent => (rate.max(44_100), 2),
+            // The equalizer is made for 44.1 kHz and more.
+            #[cfg(target_os = "linux")]
+            Self::Server(..) => (rate.max(44_100), pulse::CHANNELS),
+            Self::Device(_, config) => (config.sample_rate, config.channels),
+        }
+    }
+
+    fn play(
+        self,
+        rate: u32,
+        title: &str,
+        mut fill: impl FnMut(&mut [f32]) + Send + 'static,
+    ) -> Result<Stream, String> {
+        match self {
+            #[cfg(any(test, feature = "lab"))]
+            Self::Silent => {
+                let stream = Arc::new(());
+                let playing = Arc::downgrade(&stream);
+                #[cfg(test)]
+                let title = title.to_owned();
+                thread::spawn(move || {
+                    let mut buffer = vec![0.; rate as usize / 100 * 2];
+                    let mut next = Instant::now();
+                    while playing.strong_count() > 0 {
+                        fill(&mut buffer);
+                        #[cfg(test)]
+                        clicks::TAPES.lock().unwrap().entry(title.clone()).or_default().extend(&buffer);
+                        next += Duration::from_millis(10);
+                        thread::sleep(next.saturating_duration_since(Instant::now()));
+                    }
+                });
+                Ok(Stream::Silent { _stream: stream })
+            }
+            #[cfg(target_os = "linux")]
+            Self::Server(server, sink) => {
+                pulse::play(&server, sink.as_deref(), rate, title, fill).map(Stream::Server)
+            }
+            Self::Device(device, config) => {
+                let stream = device
+                    .build_output_stream(
+                        config,
+                        move |output: &mut [f32], _| fill(output),
+                        |err| eprintln!("audio stream error: {err}"),
+                        None,
+                    )
+                    .map_err(|e| format!("build output stream: {e}"))?;
+                stream.play().map_err(|e| format!("play stream: {e}"))?;
+                Ok(Stream::Device {
+                    _stream: stream,
+                    _device: device,
+                })
+            }
+        }
+    }
+}
+
+/// ALSA lists a device once for every way to open it, a dozen times in all. `sysdefault` takes any
+/// format and shares the device with other apps. What it leaves out, like HDMI, has `plughw`,
+/// which at least takes any format.
+#[cfg(target_os = "linux")]
+fn one_way_each(list: Vec<(String, String)>) -> Vec<(String, String)> {
+    let shared = |id: &str| id.starts_with("alsa:sysdefault:CARD=");
+    // Some systems list cards by name and by number. By number is what cpal adds to all of them.
+    let direct = |id: &str| {
+        id.strip_prefix("alsa:plughw:CARD=")
+            .is_some_and(|card| card.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let names: HashSet<_> = list
+        .iter()
+        .filter(|(id, _)| shared(id))
+        .map(|(_, name)| name.clone())
+        .collect();
+    list.into_iter()
+        .filter(|(id, name)| shared(id) || direct(id) && !names.contains(name))
+        .collect()
 }
 
 impl Player {
     /// Stable host ID and user-facing name of each local audio output.
     pub fn outputs() -> Vec<(String, String)> {
+        #[cfg(any(test, feature = "lab"))]
+        if silent() {
+            return ["Headphones", "Speakers"].map(|name| (name.into(), name.into())).to_vec();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(server) = pulse::connect() {
+            return pulse::outputs(&server);
+        }
         let host = cpal::default_host();
         let Ok(devices) = host.output_devices() else {
             return Vec::new();
         };
-        devices
+        let list = devices
             .filter_map(|d| {
                 Some((
                     d.id().ok()?.to_string(),
                     d.description().ok()?.name().to_owned(),
                 ))
             })
-            .collect()
+            .collect();
+        #[cfg(target_os = "linux")]
+        let list = one_way_each(list);
+        list
     }
 
     pub fn play(samples: &[f32], sample_rate: u32, channels: u16) -> Result<Self, String> {
@@ -194,9 +365,18 @@ impl Player {
         id: Option<&str>,
         eq: Arc<EqShared>,
     ) -> Result<Self, String> {
-        Self::play_owned(samples.to_vec(), sample_rate, channels, id, eq, 1.)
+        Self::play_owned(
+            samples.to_vec(),
+            sample_rate,
+            channels,
+            id,
+            eq,
+            1.,
+            "Rustify",
+        )
     }
 
+    /// `title` is what mixers call the stream.
     pub fn play_owned(
         source: Vec<f32>,
         sample_rate: u32,
@@ -204,16 +384,12 @@ impl Player {
         id: Option<&str>,
         eq: Arc<EqShared>,
         initial_volume: f32,
+        title: &str,
     ) -> Result<Self, String> {
-        let device = output(id)?;
-        let supported = device
-            .default_output_config()
-            .map_err(|e| format!("default output config: {e}"))?;
-        let config: cpal::StreamConfig = supported.config();
-        let out_rate = config.sample_rate;
-        let out_channels = config.channels;
+        let output = Output::find(id)?;
         let src_channels = channels.max(1) as usize;
         let src_rate = sample_rate.max(1);
+        let (out_rate, out_channels) = output.format(src_rate);
         let src_frames = (source.len() / src_channels) as u64;
         let total_out_frames = src_frames as u64 * out_rate as u64 / src_rate as u64;
         let ratio = src_rate as f64 / out_rate as f64;
@@ -230,78 +406,71 @@ impl Player {
         let eq_rt = eq.clone();
         let fade_step = 1.0 / (FADE_SECS * out_rate.max(1) as f32).max(1.0);
         let mut fx = EqRuntime::new(eq_rt, out_rate as f32, out_channels as usize);
-        let stream = device
-            .build_output_stream(
-                config,
-                move |output: &mut [f32], _| {
-                    fx.begin_buffer();
-                    let frames = output.len() / out_channels as usize;
-                    let out_ch = out_channels as usize;
-                    let playing_now = plying.load(Ordering::Relaxed);
-                    let mut fade = f32::from_bits(gain_state.load(Ordering::Relaxed));
-                    if !playing_now && fade <= 0.0001 {
-                        gain_state.store(0f32.to_bits(), Ordering::Relaxed);
-                        for x in output.iter_mut() {
-                            *x = 0.0;
-                        }
-                        return;
-                    }
-                    let target = if playing_now { 1.0 } else { 0.0 };
-                    let volume = f32::from_bits(vol.load(Ordering::Relaxed));
-                    let mut frame = pos.load(Ordering::Relaxed);
-                    for i in 0..frames {
-                        if !playing_now && fade <= 0.0001 {
-                            for x in &mut output[i * out_ch..] {
-                                *x = 0.0;
-                            }
-                            break;
-                        }
-                        if fade < target {
-                            fade = (fade + fade_step).min(target);
-                        } else if fade > target {
-                            fade = (fade - fade_step).max(target);
-                        }
-                        if !playing_now && fade <= 0.0001 {
-                            for x in &mut output[i * out_ch..] {
-                                *x = 0.0;
-                            }
-                            break;
-                        }
-                        if frame >= total_out_frames {
-                            fin.store(true, Ordering::Relaxed);
-                            for x in &mut output[i * out_ch..] {
-                                *x = 0.0;
-                            }
-                            break;
-                        }
-                        let src_pos = frame as f64 * ratio;
-                        let i0 = src_pos.floor() as u64;
-                        let frac = (src_pos - i0 as f64) as f32;
-                        let i1 = (i0 + 1).min(src_frames.saturating_sub(1));
-                        let base0 = i0 as usize * src_channels;
-                        let base1 = i1 as usize * src_channels;
-                        let effective = volume * fade;
-                        for c in 0..out_ch {
-                            let sc = c % src_channels;
-                            let s0 = *source.get(base0 + sc).unwrap_or(&0.0);
-                            let s1 = *source.get(base1 + sc).unwrap_or(&s0);
-                            output[i * out_ch + c] = s0 + (s1 - s0) * frac;
-                        }
-                        fx.frame(&mut output[i * out_ch..(i + 1) * out_ch], effective);
-                        frame += 1;
-                    }
-                    pos.store(frame, Ordering::Relaxed);
-                    gain_state.store(fade.to_bits(), Ordering::Relaxed);
-                },
-                |err| eprintln!("audio stream error: {err}"),
-                None,
-            )
-            .map_err(|e| format!("build output stream: {e}"))?;
-        stream.play().map_err(|e| format!("play stream: {e}"))?;
+        let mut level = initial_volume.clamp(0., 1.5);
+        let mut splice = Splice::new(out_channels as usize, out_rate);
+        let mut next = 0;
+        let stream = output.play(out_rate, title, move |output: &mut [f32]| {
+            fx.begin_buffer();
+            let frames = output.len() / out_channels as usize;
+            let out_ch = out_channels as usize;
+            let playing_now = plying.load(Ordering::Relaxed);
+            let mut fade = f32::from_bits(gain_state.load(Ordering::Relaxed));
+            let volume = f32::from_bits(vol.load(Ordering::Relaxed));
+            if !playing_now && fade <= 0.0001 {
+                gain_state.store(0f32.to_bits(), Ordering::Relaxed);
+                level = volume;
+                splice.silence(output);
+                return;
+            }
+            let target = if playing_now { 1.0 } else { 0.0 };
+            let mut frame = pos.load(Ordering::Relaxed);
+            if frame != next {
+                splice.cut();
+                fade = 0.;
+            }
+            let mut played = frames;
+            for i in 0..frames {
+                if fade < target {
+                    fade = (fade + fade_step).min(target);
+                } else if fade > target {
+                    fade = (fade - fade_step).max(target);
+                }
+                if frame >= total_out_frames {
+                    fin.store(true, Ordering::Relaxed);
+                }
+                if frame >= total_out_frames || !playing_now && fade <= 0.0001 {
+                    played = i;
+                    break;
+                }
+                let src_pos = frame as f64 * ratio;
+                let i0 = src_pos.floor() as u64;
+                let frac = (src_pos - i0 as f64) as f32;
+                let i1 = (i0 + 1).min(src_frames.saturating_sub(1));
+                let base0 = i0 as usize * src_channels;
+                let base1 = i1 as usize * src_channels;
+                level += (volume - level).clamp(-fade_step, fade_step);
+                for c in 0..out_ch {
+                    let sc = c % src_channels;
+                    let s0 = *source.get(base0 + sc).unwrap_or(&0.0);
+                    let s1 = *source.get(base1 + sc).unwrap_or(&s0);
+                    output[i * out_ch + c] = s0 + (s1 - s0) * frac;
+                }
+                let out = &mut output[i * out_ch..(i + 1) * out_ch];
+                fx.frame(out, level * fade);
+                splice.frame(out);
+                frame += 1;
+            }
+            if played < frames {
+                splice.cut();
+                splice.silence(&mut output[played * out_ch..]);
+            }
+            next = frame;
+            pos.store(frame, Ordering::Relaxed);
+            gain_state.store(fade.to_bits(), Ordering::Relaxed);
+        })?;
         Ok(Self {
             inner: PlayerInner::Full(FullInner {
-                _stream: stream,
-                _device: device,
+                stream,
                 out_rate,
                 src_frames,
                 src_rate,
@@ -334,28 +503,32 @@ impl Player {
         id: Option<&str>,
         eq: Arc<EqShared>,
     ) -> Result<Self, String> {
-        Self::play_decoder(StreamDecoder::audio(data)?, duration_ms, id, eq, 1.)
+        Self::play_decoder(
+            StreamDecoder::audio(data)?,
+            duration_ms,
+            id,
+            eq,
+            1.,
+            "Rustify",
+        )
     }
 
+    /// `title` is what mixers call the stream.
     pub fn play_decoder(
         reader: StreamDecoder,
         duration_ms: u64,
         id: Option<&str>,
         eq: Arc<EqShared>,
         initial_volume: f32,
+        title: &str,
     ) -> Result<Self, String> {
         let duration_ms = if duration_ms == 0 {
             reader.duration_ms
         } else {
             duration_ms
         };
-        let device = output(id)?;
-        let supported = device
-            .default_output_config()
-            .map_err(|e| format!("default output config: {e}"))?;
-        let config: cpal::StreamConfig = supported.config();
-        let out_rate = config.sample_rate;
-        let out_channels = config.channels;
+        let output = Output::find(id)?;
+        let (out_rate, out_channels) = output.format(reader.rate);
         let shared = Arc::new(StreamShared {
             queue: Mutex::new(StreamQueue {
                 samples: VecDeque::with_capacity(
@@ -376,79 +549,91 @@ impl Player {
         let fade_step = 1.0 / (FADE_SECS * out_rate.max(1) as f32).max(1.0);
         let eq_rt = shared.eq.clone();
         let mut fx = EqRuntime::new(eq_rt, out_rate as f32, out_ch);
-        let stream = device
-            .build_output_stream(
-                config,
-                move |output: &mut [f32], _| {
-                    fx.begin_buffer();
-                    let frames = output.len() / out_ch;
-                    let playing_now = sh.playing.load(Ordering::Relaxed);
-                    let mut fade = f32::from_bits(sh.gain.load(Ordering::Relaxed));
-                    if !playing_now && fade <= 0.0001 {
-                        sh.gain.store(0f32.to_bits(), Ordering::Relaxed);
-                        for x in output.iter_mut() {
-                            *x = 0.0;
-                        }
-                        return;
-                    }
-                    let target = if playing_now { 1.0 } else { 0.0 };
-                    let volume = f32::from_bits(sh.volume.load(Ordering::Relaxed));
-                    let wanted = if playing_now {
-                        frames
-                    } else {
-                        frames.min((fade / fade_step).ceil() as usize)
-                    };
-                    let Ok(mut q) = sh.queue.lock() else {
-                        output.fill(0.);
-                        return;
-                    };
-                    let before = q.samples.len();
-                    let count = before.min(wanted * out_ch);
-                    let (a, b) = q.samples.as_slices();
-                    let first = a.len().min(count);
-                    output[..first].copy_from_slice(&a[..first]);
-                    output[first..count].copy_from_slice(&b[..count - first]);
-                    q.samples.drain(..count);
-                    sh.position_out
-                        .fetch_add((count / out_ch) as u64, Ordering::Relaxed);
-                    if q.eof && q.samples.is_empty() && playing_now {
-                        sh.finished.store(true, Ordering::Relaxed);
-                    }
-                    let low = (out_rate as usize / 8) * out_ch;
-                    if before > low && q.samples.len() <= low {
-                        sh.wake.notify_one();
-                    }
-                    drop(q);
-                    output[count..].fill(0.);
-                    for frame in output[..count].chunks_exact_mut(out_ch) {
-                        fade = if playing_now {
-                            (fade + fade_step).min(target)
-                        } else {
-                            (fade - fade_step).max(target)
-                        };
-                        fx.frame(frame, volume * fade);
-                    }
-                    if !playing_now && count < wanted * out_ch {
-                        fade = 0.;
-                    }
-                    sh.gain.store(fade.to_bits(), Ordering::Relaxed);
-                },
-                |err| eprintln!("audio stream error: {err}"),
-                None,
-            )
-            .map_err(|e| format!("build output stream: {e}"))?;
-        stream.play().map_err(|e| format!("play stream: {e}"))?;
+        let mut level = initial_volume.clamp(0., 1.5);
+        let mut splice = Splice::new(out_ch, out_rate);
+        let mut generation = 0;
+        let stream = output.play(out_rate, title, move |output: &mut [f32]| {
+            fx.begin_buffer();
+            let frames = output.len() / out_ch;
+            let playing_now = sh.playing.load(Ordering::Relaxed);
+            let mut fade = f32::from_bits(sh.gain.load(Ordering::Relaxed));
+            let volume = f32::from_bits(sh.volume.load(Ordering::Relaxed));
+            if !playing_now && fade <= 0.0001 {
+                sh.gain.store(0f32.to_bits(), Ordering::Relaxed);
+                level = volume;
+                splice.silence(output);
+                return;
+            }
+            let target = if playing_now { 1.0 } else { 0.0 };
+            let wanted = if playing_now {
+                frames
+            } else {
+                frames.min((fade / fade_step).ceil() as usize)
+            };
+            let Ok(mut q) = sh.queue.lock() else {
+                output.fill(0.);
+                return;
+            };
+            if std::mem::replace(&mut generation, q.generation) != q.generation {
+                splice.cut();
+                fade = 0.;
+            }
+            let before = q.samples.len();
+            let count = before.min(wanted * out_ch);
+            let (a, b) = q.samples.as_slices();
+            let first = a.len().min(count);
+            output[..first].copy_from_slice(&a[..first]);
+            output[first..count].copy_from_slice(&b[..count - first]);
+            q.samples.drain(..count);
+            sh.position_out
+                .fetch_add((count / out_ch) as u64, Ordering::Relaxed);
+            if q.eof && q.samples.is_empty() && playing_now {
+                sh.finished.store(true, Ordering::Relaxed);
+            }
+            let low = (out_rate as usize / 8) * out_ch;
+            if before > low && q.samples.len() <= low {
+                sh.wake.notify_one();
+            }
+            drop(q);
+            for frame in output[..count].chunks_exact_mut(out_ch) {
+                fade = if playing_now {
+                    (fade + fade_step).min(target)
+                } else {
+                    (fade - fade_step).max(target)
+                };
+                level += (volume - level).clamp(-fade_step, fade_step);
+                fx.frame(frame, level * fade);
+                splice.frame(frame);
+            }
+            if count < output.len() {
+                splice.cut();
+                fade = 0.;
+                splice.silence(&mut output[count..]);
+            }
+            sh.gain.store(fade.to_bits(), Ordering::Relaxed);
+        })?;
         let producer_shared = shared.clone();
         thread::spawn(move || run_stream_producer(reader, producer_shared, out_rate, out_channels));
         Ok(Self {
             inner: PlayerInner::Stream(StreamInner {
-                _stream: stream,
-                _device: device,
+                stream,
                 shared,
                 out_rate,
                 duration_ms,
             }),
         })
+    }
+
+    /// What takes the sound, for bug reports.
+    pub fn backend(&self) -> &'static str {
+        let (PlayerInner::Full(FullInner { stream, .. }) | PlayerInner::Stream(StreamInner { stream, .. })) = &self.inner;
+        match stream {
+            #[cfg(any(test, feature = "lab"))]
+            Stream::Silent { .. } => "silent lab output",
+            #[cfg(target_os = "linux")]
+            Stream::Server(_) => "PulseAudio protocol",
+            Stream::Device { .. } => cpal::default_host().id().name(),
+        }
     }
 
     pub fn set_volume(&self, value: f32) {
@@ -477,13 +662,16 @@ impl Player {
     }
 
     pub fn position_ms(&self) -> u64 {
-        match &self.inner {
-            PlayerInner::Full(f) => {
-                f.position.load(Ordering::Relaxed) * 1000 / f.out_rate.max(1) as u64
-            }
-            PlayerInner::Stream(s) => {
-                s.shared.position_out.load(Ordering::Relaxed) * 1000 / s.out_rate.max(1) as u64
-            }
+        let (stream, frames, rate) = match &self.inner {
+            PlayerInner::Full(f) => (&f.stream, &*f.position, f.out_rate),
+            PlayerInner::Stream(s) => (&s.stream, &s.shared.position_out, s.out_rate),
+        };
+        let ms = frames.load(Ordering::Relaxed) * 1000 / rate.max(1) as u64;
+        match stream {
+            // What the server still holds was not heard yet, and lyrics would run ahead of it.
+            #[cfg(target_os = "linux")]
+            Stream::Server(_) => ms.saturating_sub(pulse::BUFFER.as_millis() as u64),
+            _ => ms,
         }
     }
 
@@ -498,6 +686,21 @@ impl Player {
         match &self.inner {
             PlayerInner::Full(f) => f.finished.load(Ordering::Relaxed),
             PlayerInner::Stream(s) => s.shared.finished.load(Ordering::Relaxed),
+        }
+    }
+
+    /// The sound server went away, as when PipeWire restarts. Only a new player will be heard.
+    pub fn is_lost(&self) -> bool {
+        let stream = match &self.inner {
+            PlayerInner::Full(f) => &f.stream,
+            PlayerInner::Stream(s) => &s.stream,
+        };
+        match stream {
+            #[cfg(any(test, feature = "lab"))]
+            Stream::Silent { .. } => false,
+            #[cfg(target_os = "linux")]
+            Stream::Server(stream) => stream.is_lost(),
+            Stream::Device { .. } => false,
         }
     }
 
@@ -590,5 +793,127 @@ impl Player {
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod clicks {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// What every stream would have sent to the speakers, by its title.
+    pub static TAPES: std::sync::LazyLock<Mutex<HashMap<String, Vec<f32>>>> = std::sync::LazyLock::new(Default::default);
+    const RATE: u32 = 44_100;
+
+    fn tone() -> impl Iterator<Item = f32> {
+        (0..RATE * 4).map(|n| (n as f32 * std::f32::consts::TAU * 220. / RATE as f32).sin() * 0.9)
+    }
+    /// What a listener does to a song, while it is loud.
+    fn listen(player: Player, title: &str) {
+        let wait = |ms| thread::sleep(Duration::from_millis(ms));
+        let heard = || TAPES.lock().unwrap()[title].iter().step_by(2).copied().collect::<Vec<f32>>();
+        wait(250);
+        player.seek_ms(2_003).unwrap();
+        wait(200);
+        player.set_volume(0.2);
+        wait(50);
+        player.set_volume(1.);
+        wait(200);
+        player.pause();
+        wait(30);
+        // Into the fade of the pause.
+        player.seek_ms(1_001).unwrap();
+        wait(200);
+        player.set_volume(0.);
+        wait(50);
+        let muted = heard().len();
+        player.resume();
+        wait(200);
+        let heard = heard();
+        assert!(heard.iter().any(|x| *x > 0.85), "it was loud");
+        let jump = heard.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max);
+        assert!(jump < 0.04, "a jump of {jump}, and the tone itself makes steps of 0.028");
+        let rest = heard[muted..].iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!(rest < 1e-3, "muted while paused, and still {rest} on");
+    }
+
+    #[test]
+    fn nothing_a_listener_does_to_a_song_clicks() {
+        let samples: Vec<u8> = tone().flat_map(|x| ((x * 32_767.) as i16).to_le_bytes()).collect();
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((samples.len() as u32 + 36).to_le_bytes());
+        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav.extend([RATE, RATE * 2].map(u32::to_le_bytes).concat());
+        wav.extend(b"\x02\0\x10\0data");
+        wav.extend((samples.len() as u32).to_le_bytes());
+        wav.extend(samples);
+        let reader = StreamDecoder::open(Box::new(std::io::Cursor::new(wav)), "wav").unwrap();
+        listen(Player::play_decoder(reader, 0, None, Default::default(), 1., "song").unwrap(), "song")
+    }
+    #[test]
+    fn nor_to_the_voice_of_the_dj() {
+        listen(Player::play_owned(tone().collect(), RATE, 1, None, Default::default(), 1., "voice").unwrap(), "voice")
+    }
+}
+
+#[test]
+fn a_cut_in_the_sound_does_not_click() {
+    let tone = |n: usize| (n as f32 * std::f32::consts::TAU * 220. / 44_100.).cos();
+    let mut splice = Splice::new(1, 44_100);
+    let mut heard = Vec::new();
+    let mut play = |splice: &mut Splice, x: f32| {
+        let mut frame = [x];
+        splice.frame(&mut frame);
+        heard.push(frame[0])
+    };
+    (0..801).for_each(|n| play(&mut splice, tone(n)));
+    // The decoder is late, and then goes on somewhere else.
+    splice.cut();
+    (0..400).for_each(|_| play(&mut splice, 0.));
+    splice.cut();
+    let step = 1. / (FADE_SECS * 44_100.);
+    (0..8000).for_each(|n| play(&mut splice, tone(n + 57) * (n as f32 * step).min(1.)));
+    let jump = heard.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max);
+    assert!(jump < 0.04, "a jump of {jump}, and the tone itself makes steps of 0.03");
+    assert!(heard.iter().all(|x| x.abs() <= 1.), "and nothing gets louder than the music");
+    assert_eq!(*heard.last().unwrap(), tone(8056), "after that the music is untouched");
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alsa_devices_are_listed_once() {
+        let (mic, screen) = ("fifine Microphone, USB Audio", "HDA ATI HDMI, PL2445H");
+        let list = [
+            (
+                "alsa:null",
+                "Discard all samples (playback) or generate zero samples (capture)",
+            ),
+            ("alsa:default", "Default ALSA Output"),
+            ("alsa:plughw:CARD=HDMI,DEV=10", screen),
+            ("alsa:sysdefault:CARD=Microphone", mic),
+            ("alsa:front:CARD=Microphone,DEV=0", mic),
+            ("alsa:surround51:CARD=Microphone,DEV=0", mic),
+            ("alsa:hdmi:CARD=HDMI,DEV=4", screen),
+            ("alsa:hw:CARD=0,DEV=0", mic),
+            ("alsa:plughw:CARD=0,DEV=0", mic),
+            // Two screens of the same model.
+            ("alsa:plughw:CARD=2,DEV=10", screen),
+            ("alsa:plughw:CARD=2,DEV=11", screen),
+        ];
+        let list = list
+            .map(|(id, name)| (id.to_owned(), name.to_owned()))
+            .to_vec();
+        let ids: Vec<_> = one_way_each(list).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(
+            ids,
+            [
+                "alsa:sysdefault:CARD=Microphone",
+                "alsa:plughw:CARD=2,DEV=10",
+                "alsa:plughw:CARD=2,DEV=11"
+            ]
+        );
     }
 }

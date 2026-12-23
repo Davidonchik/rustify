@@ -493,18 +493,39 @@ impl Desk {
         };
         let home = self.dj.anchor;
         let layer = ctx.layer(id, Order::Popover);
-        let w = 452.;
-        let h = (ctx.screen.height() - 171.).clamp(340., 404.);
-        let x = (home.center().x - w * 0.5).clamp(14., (ctx.screen.right() - w - 14.).max(14.));
-        let target = rect(x, home.center().y - 62. - h, w, h);
-        let spread = smoothstep(0.14, 1., t);
-        let seed = home.width() * 0.5;
-        let size = Vec2::splat(seed).lerp(vec2(w, h), spread);
+        let screen = ctx.screen;
+        let margin = 14.;
+        let gap = 12.;
+        let w = 452f32.min((screen.width() - 2. * margin).max(200.));
+        let desired = (screen.height() - 171.).clamp(340., 404.);
+        let above_room = (home.top() - gap - margin).max(0.);
+        let below_room = (screen.bottom() - margin - home.bottom() - gap).max(0.);
+        let above = if above_room >= desired {
+            true
+        } else if below_room >= desired {
+            false
+        } else {
+            above_room >= below_room
+        };
+        let h = if above { above_room } else { below_room }.clamp(1., desired);
+        let x = (home.center().x - w * 0.5)
+            .clamp(margin, (screen.right() - w - margin).max(margin));
+        let y = if above {
+            home.top() - gap - h
+        } else {
+            home.bottom() + gap
+        }
+        .clamp(margin, (screen.bottom() - margin - h).max(margin));
+        let target = rect(x, y, w, h);
+        // The small drop leaves the button first, then expands from its lower edge.
+        let spread = smoothstep(0.17, 1., t);
+        let rise = smoothstep(0., 0.76, t);
+        let size = vec2(23., 23.).lerp(vec2(w, h), spread);
         let bottom = lerp(
-            home.center().y + seed * 0.5,
-            home.top() - 3.,
-            smoothstep(0., 0.38, t),
-        ) - (home.top() - 3. - target.bottom()) * smoothstep(0.38, 1., t);
+            home.center().y + 11.5,
+            if above { target.bottom().min(home.top()) } else { target.bottom() },
+            rise,
+        );
         let a = rect(
             lerp(home.center().x, target.center().x, spread) - size.x / 2.,
             bottom - size.y,
@@ -515,36 +536,46 @@ impl Desk {
             self.dj.bounds = a;
         }
         let radius = (30. + 26. * (1. - spread)).min(size.y * 0.5);
-        let anchor = Color::hex(0x095bb5).fade(0.88);
-        let tint = anchor.lerp(BLUE.fade(0.94), smoothstep(0.22, 0.55, t));
-        let mut shapes = vec![GlassShape::new(home, Corner::Capsule).tint(Some(anchor))];
-        if t > 0. {
-            shapes.push(GlassShape::new(a, radius).tint(Some(tint)));
-        }
-        // Keep a neck rooted at the lower edge even when the panel is clamped
-        // off-center. Retract its tip into the panel during the last few pixels.
+        // The button stays quiet next to the avatar until the DJ is open, speaks or is pointed at.
+        let speaks = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
+        let over = ctx.input.pointer.is_some_and(|p| home.contains(p));
+        let lit = ctx.animate_bool(id.with("lit"), self.dj.open || speaks || over, Tuning::SMOOTH).clamp(0., 1.).max(t);
         let pull = smoothstep(0.82, 1., t);
         let fuse = 24. * smoothstep(0., 0.32, t) * (1. - pull);
+        let mut shapes = vec![
+            GlassShape::new(home, Corner::Capsule).tint(Some(Color::hex(0x095bb5).fade(0.88 * lit)))
+        ];
+        if t > 0.001 {
+            shapes.push(GlassShape::new(a, radius).tint(Some(BLUE.fade(0.94))));
+        }
         if t > 0.38 && t < 1. {
-            let x = home.center().x.clamp(a.left() + radius, a.right() - radius);
+            let (min_x, max_x) = (a.left() + radius, a.right() - radius);
+            let x = if min_x <= max_x {
+                home.center().x.clamp(min_x, max_x)
+            } else {
+                a.center().x
+            };
             let width = lerp(10., 19., smoothstep(0.38, 0.65, t)) * (1. - 0.75 * pull);
             let reach = smoothstep(0.38, 0.52, t) * (1. - smoothstep(0.9, 1., t));
-            let tip = lerp(bottom - 26., home.top() + 2., reach);
-            let top = bottom - 38.;
-            let neck = rect(x - width * 0.5, top, width, tip - top);
-            shapes.push(GlassShape::new(neck, Corner::Capsule).tint(Some(tint)));
+            let neck = if above {
+                let tip = lerp(a.bottom() - 26., home.top() + 2., reach);
+                let top = a.bottom() - 38.;
+                (tip > top + 1.).then(|| rect(x - width * 0.5, top, width, tip - top))
+            } else {
+                let tip = lerp(a.top() + 26., home.bottom() - 2., reach);
+                let end = a.top() + 38.;
+                (end > tip + 1.).then(|| rect(x - width * 0.5, tip, width, end - tip))
+            };
+            if let Some(neck) = neck {
+                shapes.push(GlassShape::new(neck, Corner::Capsule).tint(Some(BLUE.fade(0.94))));
+            }
         }
         let mut glass = Glass::group(shapes, ctx.theme.regular).fuse(fuse);
         ctx.prepare_glass(id, &mut glass, false);
         let mut ui = Ui::new(ctx, layer, id, a);
         ui.surface = Surface::Glass { dark: 1. };
         ui.painter().glass(&glass);
-        let speaking = self
-            .audio
-            .now_playing
-            .as_ref()
-            .is_some_and(|t| t.narration.is_some());
-        let live = speaking && self.audio.is_playing();
+        let speaking = speaks;
         let level = ui.ctx.animate(
             id.with("voice"),
             if speaking && !self.extra.reduce {
@@ -554,23 +585,25 @@ impl Desk {
             },
             Tuning::new(0.095, 1.),
         );
-        if !self.extra.reduce && (live || self.dj.waiting()) {
-            ui.ctx.request_repaint_after(Duration::from_millis(32));
+        if !self.extra.reduce {
+            let ms = if self.extra.eco { 66 } else { 33 };
+            ui.ctx.request_repaint_after(Duration::from_millis(ms));
         }
-        let motion = if self.extra.reduce {
-            0.
-        } else if self.dj.waiting() {
-            ui.ctx.time as f32
-        } else if speaking {
-            self.audio.position_ms as f32 / 1000.
-        } else {
-            0.
-        };
+        let motion = if self.extra.reduce { 0. } else { ui.ctx.time as f32 };
         // The bottom of the layout contains the dark input well. Never let
         // it paint through the seed while it is still inside the DJ button.
-        if bottom < home.top() {
+        let clear_of_button = if above {
+            a.bottom() <= home.top() + 0.5
+        } else {
+            a.top() >= home.bottom() - 0.5
+        };
+        if clear_of_button {
             ui.interact(id.with("block"), a, Sense::Hover);
-            ui.opacity = smoothstep(0., 9., home.top() - bottom);
+            ui.opacity = if above {
+                smoothstep(0., 9., home.top() - a.bottom())
+            } else {
+                smoothstep(0., 9., a.top() - home.bottom())
+            };
             ui.painter().gradient(
                 a,
                 radius,
@@ -637,10 +670,10 @@ impl Desk {
             ) {
                 self.dj_escape(ui.ctx)
             }
-            let chat = sub(area, 20., 58., w - 40., h - 221.);
-            let actions = sub(area, 18., h - 151., w - 36., 70.);
+            let chat = sub(area, 20., 58., w - 40., (h - 221.).max(0.));
+            let actions = sub(area, 18., (h - 151.).max(58.), w - 36., 70.);
             self.dj_actions(&mut ui, actions, speaking);
-            let input = sub(area, 12., h - 66., w - 24., 54.);
+            let input = sub(area, 12., (h - 66.).max(128.), w - 24., 54.);
             let send = sub(input, input.width() - 47., 7., 40., 40.);
             self.dj_input(&mut ui, input, send);
             self.dj_messages(&mut ui, chat, send.center());
@@ -662,14 +695,15 @@ impl Desk {
         ui.painter().gradient(
             visual,
             Corner::Capsule,
-            Color::hex(0x398dff).fade(0.36),
-            Color::hex(0x0350aa).fade(0.55),
+            Color::hex(0x398dff).fade(0.36 * lit * (1. - fuse / 24.)),
+            Color::hex(0x0350aa).fade(0.55 * lit * (1. - fuse / 24.)),
             vec2(0.3, 1.),
         );
         if hov > 0.002 {
             ui.painter()
                 .fill(visual, Corner::Capsule, Color::white(0.09 * hov));
         }
+        ui.opacity = 0.6 + 0.4 * lit;
         jellyfish(
             &mut ui,
             visual.center(),
@@ -677,6 +711,7 @@ impl Desk {
             motion,
             level,
         );
+        ui.opacity = 1.;
         if r.hovered && !self.dj.open {
             tooltip(ui.ctx, r.id, home, tr("Spotify DJ"));
         }
@@ -916,7 +951,7 @@ fn draw_prompt(ui: &mut Ui, area: Rect, s: &str, origin: Vec2, t: f32, alpha: f3
     }
     let style = TextStyle::new(15.).weight(Weight::Medium);
     let layout = ui.layout_text(s, &style);
-    let width = (layout.size.x.ceil() + 30.).clamp(44., area.width() - 42.);
+    let width = (layout.size.x.ceil() + 30.).clamp(44., (area.width() - 42.).max(44.));
     let rise = 1. - (1. - smoothstep(0., 0.84, t)).powi(2);
     let open = smoothstep(0.24, 0.81, t);
     let bounce = smoothstep(0.56, 0.76, t) * (1. - smoothstep(0.76, 1., t));
@@ -1115,30 +1150,33 @@ fn draw_thinking(ui: &mut Ui, a: Rect, now: f64, reduce: bool) {
 
 fn jellyfish(ui: &mut Ui, c: Vec2, size: f32, time: f32, level: f32) {
     let mut p = ui.painter();
-    // At rest the silhouette leans right like the DJ mark. Speech opens the
+    // At rest the three orbs lean right like the DJ mark. Speech opens the
     // crease and lets the back layers ripple out from behind it.
-    let segments = if size > 80. { 104 } else { 44 };
-    let width = (size * 0.074).max(1.75);
+    let segments = if size > 80. { 104 } else { 48 };
+    let width = (size * 0.062).max(1.45);
     let radius = (size - width) * 0.5;
-    let fold = -0.88 + 0.26 * (time * 1.65).sin() + 0.10 * (time * 2.35 + 0.6).sin();
-    let swell = 0.38 + 0.22 * (time * 1.15 + 0.7).sin();
+    let fold = -0.82 + 0.34 * (time * 1.65).sin() + 0.14 * (time * 2.35 + 0.6).sin();
+    let swell = 0.42 + 0.30 * (time * 1.15 + 0.7).sin();
     for (i, color) in [Color::hex(0x1e95d7), Color::hex(0x1ed7bc), MINT]
         .into_iter()
         .enumerate()
     {
         let k = i as f32;
-        let phase = time * 2.35 + k * 0.62;
-        let dent_depth = 0.065 + 0.07 * k + level * 0.068;
-        let swell_depth = 0.19 - 0.04 * k + level * 0.045;
+        let layer = radius * (1. - 0.16 * k);
+        let phase = time * 2.2 + k * 1.15;
+        let local_fold = fold + 0.10 * k;
+        let local_swell = swell - 0.08 * k;
+        let dent_depth = 0.085 + 0.045 * k + level * 0.07;
+        let swell_depth = 0.145 - 0.03 * k + level * 0.045;
         let mut last = None;
         for n in 0..=segments {
             let angle = n as f32 / segments as f32 * TAU;
-            let dent = (5.2 * ((angle - fold - 0.05 * k).cos() - 1.)).exp();
-            let swell = (2.9 * ((angle - swell - 0.05 * k).cos() - 1.)).exp();
-            let r = radius
+            let dent = (5.2 * ((angle - local_fold).cos() - 1.)).exp();
+            let swell = (2.9 * ((angle - local_swell).cos() - 1.)).exp();
+            let r = layer
                 * (1. - dent_depth * dent
                     + swell_depth * swell
-                    + 0.020 * (angle * 2. + phase - 0.8).sin()
+                    + 0.028 * (angle * 2. + phase - 0.8).sin()
                     + level
                         * ((angle * 3. - phase * 1.45).sin() * 0.052
                             + (angle * 2. + phase).sin() * 0.038));

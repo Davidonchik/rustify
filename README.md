@@ -218,8 +218,8 @@ Updates replace `Rustify.exe` in place and show a short list of changes once on 
 
 You need Rust (edition 2021) and the system audio/graphics libraries:
 
-- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `pkg-config`;
-- macOS: Xcode Command Line Tools (CI uses `macos-latest`);
+- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `libssl-dev`, `build-essential`, `pkg-config`;
+- macOS: Xcode Command Line Tools (CI uses `macos-15-intel`);
 - Windows: MSVC toolchain and Windows SDK.
 
 ```sh

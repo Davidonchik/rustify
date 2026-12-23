@@ -312,11 +312,12 @@ impl ScrollArea {
         }
 
         // Scroll bars.
-        let recent = ui.ctx.time - s.last_move < 0.9;
+        let shown = ui.ctx.theme.scroll_bars;
+        let recent = shown && ui.ctx.time - s.last_move < 0.9;
         let mut engaged = false;
         let mut bars = Vec::new();
         for a in 0..2 {
-            if !on[a] || max[a] <= 1.0 {
+            if !shown || !on[a] || max[a] <= 1.0 {
                 continue;
             }
             let (t0, t1) = if a == 1 {

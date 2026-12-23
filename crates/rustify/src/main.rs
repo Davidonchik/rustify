@@ -6,11 +6,15 @@ mod chrome;
 mod connect;
 mod credits;
 mod css;
+mod debug_info;
 mod dj;
 mod equalizer;
 mod i18n;
 mod instance;
+#[cfg(feature = "lab")]
+mod lab;
 mod media;
+mod mini;
 mod model;
 mod stage;
 mod verse;
@@ -36,7 +40,7 @@ mod worker;
 
 use i18n::{format_count, format_duration_long, label, subtitle, tf, tr};
 use model::*;
-use rust_glass::{input::Key, prelude::*};
+use rust_glass::{context::HostCommand, input::Key, prelude::*};
 use rustify_core::{
     actions, canvas,
     catalog::*,
@@ -72,24 +76,52 @@ struct Rustify {
     start_minimized: bool,
     window: Option<Arc<Window>>,
     auth: Auth,
+    /// Whether the last connect attempt started the browser device flow.
+    auth_device: bool,
     rx: mpsc::Receiver<Auth>,
     task: Option<tokio::task::JoinHandle<()>>,
     desk: Option<Desk>,
     glow: Option<ImageId>,
     login_since: Option<f64>,
     css: css::CssWatcher,
+    /// See [`display_scale`]. `None` until there was a monitor to measure.
+    display: Option<f32>,
+    /// Saved interface settings used before the account session is ready.
+    stored_zoom: i8,
+    stored_reduce: bool,
+    mini: mini::MiniWindow,
+}
+/// The smallest window the layout is made for, in points.
+const MIN_SIZE: (f32, f32) = (760., 540.);
+/// The interface at 100 %, compared to the points its layout is counted in.
+const USUAL: f32 = 1.07;
+/// How much larger that is on a monitor with `points` along its short side. Monitors grow with
+/// their resolution, but only about half as fast: 1.15 for QHD and 1.41 for 4K without scaling.
+fn display_scale(points: f32) -> f32 {
+    (points / 1080.).sqrt().clamp(1., 1.5)
 }
 fn signed_out() -> PathBuf {
     user_data::data_dir().join("signed-out")
 }
 impl Rustify {
-    fn sync_tray_visibility(&self) {
-        if let Some(w) = &self.window {
-            let shown = w.is_visible() != Some(false) && w.is_minimized() != Some(true);
-            tray::set_visible(shown);
-        }
+    /// Measures the monitor of the window. Returns whether that changes how large things are.
+    fn measure_display(&mut self) -> bool {
+        let Some(w) = &self.window else { return false };
+        // Wayland tells which monitor a window is on once it is there, so the first look guesses.
+        let guess = cfg!(target_os = "linux") && self.display.is_none();
+        let monitor = w.current_monitor().or_else(|| guess.then(|| w.available_monitors().next())?);
+        // On Windows winit panics when asked for the size of a monitor that was just unplugged.
+        let Some(m) = monitor.filter(|m| !cfg!(windows) || m.refresh_rate_millihertz().is_some()) else { return false };
+        let size = m.size();
+        let display = display_scale(size.width.min(size.height) as f32 / w.scale_factor() as f32);
+        self.display.replace(display) != Some(display)
     }
-    fn pump_tray(&mut self) {
+    fn sync_tray_visibility(&self) {
+        tray::set_visible(self.window.as_ref().is_some_and(|w| {
+            w.is_visible() != Some(false) && w.is_minimized() != Some(true)
+        }));
+    }
+    fn pump_tray(&mut self, ctx: &mut Context) {
         let mut show = false;
         let mut hide = false;
         let mut quit = false;
@@ -116,16 +148,9 @@ impl Rustify {
             }
         }
         if quit {
-            self.shutdown();
-            std::process::exit(0);
-        }
-        if show {
-            if let Some(w) = &self.window {
-                w.set_visible(true);
-                w.set_minimized(false);
-                w.focus_window();
-                w.request_redraw();
-            }
+            ctx.host_commands.push(HostCommand::Close);
+        } else if show {
+            ctx.show_window();
             tray::set_visible(true);
             if let Some(d) = self.desk.as_mut() {
                 d.v.transition = Transition::Reveal;
@@ -135,28 +160,26 @@ impl Rustify {
                 d.v.prev_page = None;
                 d.v.loading_done = None;
                 d.v.loading_since = None;
+                d.v.home_prev = None;
+                d.v.home_pending = false;
+                d.v.home_fade_only = false;
             } else {
                 self.login_since = None;
             }
         } else if hide {
-            if let Some(w) = &self.window {
-                if !tray::can_hide() {
-                    w.set_minimized(true);
-                    return;
-                }
-                w.set_visible(false);
-            }
+            ctx.hide_window();
             tray::set_visible(false);
         }
     }
+    /// Everything that is quick. The slow rest is in `closed`, once the window is gone.
     fn shutdown(&mut self) {
         if let Some(d) = self.desk.as_mut() {
             d.save();
-            d.connect.close();
             d.player.stop();
             if let Some(r) = &d.presence {
                 r.clear()
             }
+            d.media = None;
         }
         tray::shutdown();
     }
@@ -182,6 +205,7 @@ impl Rustify {
         }
     }
     fn connect(&mut self, device: bool) {
+        self.auth_device = device;
         if let Some(t) = self.task.take() {
             t.abort()
         }
@@ -334,7 +358,11 @@ impl Rustify {
                     if update_primary(ui, slot, tr("Sign in with Spotify"), false, 0., false) {
                         self.connect(true)
                     } else if retry && update_secondary(ui, secondary, tr("Retry")) {
-                        self.connect(false)
+                        if self.auth_device || login::load_stored_session().is_none() {
+                            self.connect(true)
+                        } else {
+                            self.connect(false)
+                        }
                     }
                 }
                 _ => {
@@ -349,20 +377,28 @@ impl Rustify {
     }
 }
 impl App for Rustify {
+    fn zoom(&self) -> f32 {
+        USUAL
+            * self.display.unwrap_or(1.)
+            * self
+                .desk
+                .as_ref()
+                .map_or_else(|| zoom(self.stored_zoom), |d| zoom(d.extra.zoom))
+    }
     fn decorations(&self) -> bool {
         // Windows uses the custom traffic-light title strip; other desktops
         // get their native window decorations for moving/closing the window.
         !cfg!(windows)
     }
     fn minimized_interval(&self) -> Option<Duration> {
-        Some(Duration::from_millis(400))
+        Some(Duration::from_millis(if self.desk.as_ref().is_some_and(Desk::remote_ab_active) { 125 } else { 400 }))
     }
     fn minimized_update(&mut self) {
         self.poll_auth();
         self.sync_tray_visibility();
-        self.pump_tray();
         if let Some(d) = &mut self.desk {
             let a = d.player.snapshot();
+            d.poll_remote_ab_minimized(&a);
             if let Some(media) = &mut d.media {
                 d.v.media_error = media.sync(&a).is_err();
             }
@@ -392,17 +428,32 @@ impl App for Rustify {
             chrome::show_minimized(&w);
         }
         self.css.set_window(w.clone());
-        self.window = Some(w)
+        self.window = Some(w);
+        self.measure_display();
+    }
+    fn window_dropped(&mut self) {
+        self.window = None;
+        self.css.clear_window();
+        self.mini = mini::MiniWindow::default();
+        tray::set_visible(false);
+    }
+    fn woken(&mut self, ctx: &mut Context) {
+        self.pump_tray(ctx)
+    }
+    fn closed(&mut self) {
+        if let Some(d) = &self.desk {
+            d.connect.close()
+        }
     }
 
     fn setup(&mut self, ctx: &mut Context) {
+        tray::set_waker(ctx.waker());
         ctx.theme.dark = true;
         ctx.theme.accent = ACCENT;
-        ctx.theme.focus_ring = false;
         ctx.theme.body_size = 15.;
-        ctx.theme.glass_tint = 0.22;
-        ctx.theme.thick.blur = 32.;
-        ctx.theme.regular.blur = 24.;
+        ctx.theme.scroll_bars = false;
+        Look::default().apply(ctx);
+        ctx.theme.reduce_motion = self.stored_reduce;
         ctx.quality = Quality::Reduced;
         self.css.poll();
         css::apply_to_context(ctx, ACCENT);
@@ -411,21 +462,68 @@ impl App for Rustify {
             self.connect(false)
         }
     }
-    fn update(&mut self, ctx: &mut Context, _info: &FrameInfo) {
+    fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
         ctx.request_repaint_after(Duration::from_millis(400));
+        if self.measure_display() {
+            ctx.request_repaint()
+        }
         self.sync_tray_visibility();
-        self.pump_tray();
         self.poll_auth();
         self.css
             .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
         self.css.poll();
         css::apply_to_context(ctx, ACCENT);
+        if let Some(w) = self.window.as_deref() {
+            self.mini.observe(w);
+        }
+        let mut drew_mini = false;
         if let Some(d) = self.desk.as_mut() {
             d.tick(ctx);
-            d.shell(ctx, self.glow.unwrap());
+            if self.mini.active() && !d.can_mini_player() {
+                if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
+                d.v.mini_artwork.clear(ctx);
+                d.v.mini_lyrics.clear();
+            }
+            if self.mini.active() {
+                drew_mini = true;
+                if let Some(action) = d.mini_ui(ctx, self.glow.unwrap(), self.mini.lyrics_open()) {
+                    if action == mini::MiniAction::Restore {
+                        if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
+                        d.v.mini_artwork.clear(ctx);
+                        d.v.mini_lyrics.clear();
+                        ctx.set_focus(None);
+                        ctx.request_repaint();
+                    } else if action == mini::MiniAction::Lyrics {
+                        if let Some(w) = self.window.as_deref() { self.mini.toggle_lyrics(w); }
+                        ctx.request_repaint();
+                    } else {
+                        d.mini_action(action, ctx.time);
+                    }
+                }
+            } else {
+                d.shell(ctx, self.glow.unwrap());
+                if std::mem::take(&mut d.v.mini_requested) && d.can_mini_player() {
+                    if let Some(w) = self.window.as_deref() {
+                        if self.mini.enter(w) {
+                            d.v.search_history_open = false;
+                            d.v.editing = false;
+                            ctx.set_focus(None);
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+            }
             d.windows(self.window.as_deref());
+            d.copy_debug_info(ctx, self.window.as_deref(), info);
             if d.v.logout {
                 if std::fs::write(signed_out(), b"").is_ok() && login::logout().is_ok() {
+                    if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
+                    d.v.mini_artwork.clear(ctx);
+                    d.v.mini_lyrics.clear();
+                    self.stored_zoom = d.extra.zoom;
+                    self.stored_reduce = d.extra.reduce;
+                    d.extra.local_recent.clear();
+                    d.extra.hidden_recent.clear();
                     d.shutdown(ctx);
                     self.desk = None;
                     self.auth = Auth::Start(tr("Sign in to listen on this device."));
@@ -436,12 +534,16 @@ impl App for Rustify {
                 }
             }
         } else {
+            if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
             background(ctx, self.glow.unwrap(), 0x8056fa);
             self.login_screen(ctx)
         }
-        if let Some(w) = &self.window {
-            chrome::controls(ctx, w)
+        if !drew_mini {
+            if let Some(w) = &self.window {
+                chrome::controls(ctx, w)
+            }
         }
+        self.mini.finish_frame(ctx, drew_mini);
     }
     fn file_dropped(&mut self, _: &mut Context, p: &std::path::Path) {
         if let Some(d) = self.desk.as_mut() {
@@ -452,21 +554,25 @@ impl App for Rustify {
         }
     }
     fn close_requested(&mut self, ctx: &mut Context) -> bool {
-        let (minimize, restarting) = self
-            .desk
-            .as_ref()
-            .map_or((true, false), |d| {
-                (
-                    d.extra.close_behavior == CloseBehavior::MinimizeToTray,
-                    d.updater.restarting(),
-                )
-            });
-        if !restarting
-            && tray::enabled()
-            && tray::can_hide()
+        if self.mini.active()
             && !tray::exiting()
-            && minimize
+            && self.desk.as_ref().is_none_or(|d| !d.updater.installed && !d.updater.restarting())
         {
+            if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
+            if let Some(d) = self.desk.as_mut() {
+                d.v.mini_artwork.clear(ctx);
+                d.v.mini_lyrics.clear();
+            }
+            ctx.set_focus(None);
+            ctx.request_repaint();
+            return false;
+        }
+        let minimize = self.desk.as_ref().is_none_or(|d| {
+            d.extra.close_behavior == CloseBehavior::MinimizeToTray
+                && !d.updater.installed
+                && !d.updater.restarting()
+        });
+        if tray::enabled() && !tray::exiting() && minimize {
             ctx.hide_window();
             tray::set_visible(false);
             return false;
@@ -503,35 +609,43 @@ fn run_app() -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    let _enter = rt.enter();
+    let entered = rt.enter();
+    let stored = std::fs::read(user_data::data_dir().join("interface.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     let app = Rustify {
         #[cfg(windows)]
         start_minimized: startup == autostart::Mode::Minimized,
         window: None,
         auth: Auth::Start(tr("Sign in to listen on this device.")),
+        auth_device: false,
         rx: mpsc::channel().1,
         task: None,
         desk: None,
         glow: None,
         login_since: None,
         css: css::CssWatcher::new(css::default_css_path()),
+        display: None,
+        stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
+        stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
+        mini: mini::MiniWindow::default(),
     };
     let result = run(
         Options {
             #[cfg(windows)]
             visible: !app.start_minimized,
             title: tr("Rustify").into(),
+            app_id: "rustify".into(),
             icon: Some(chrome::app_icon()),
-            size: (1340., 844.),
-            min_size: (760., 540.),
+            size: (1340. * USUAL, 844. * USUAL),
+            min_size: MIN_SIZE,
             ..Default::default()
         },
         app,
     );
-    // Dropping the runtime would wait for blocking jobs (decoding, scans) and
-    // keep a closed app running.
-    drop(_enter);
-    rt.shutdown_timeout(Duration::from_secs(1));
+    drop(entered);
+    // Dropping the runtime would wait for a running file scan or an open folder dialog.
+    rt.shutdown_timeout(Duration::from_millis(250));
     drop(instance);
     result
 }
@@ -560,6 +674,15 @@ fn report_startup_error(error: &str) {
     }
     #[cfg(not(windows))]
     eprintln!("Rustify couldn’t start: {error}");
+}
+
+#[test]
+fn larger_monitors_get_a_larger_interface() {
+    let at = |points: f32| (display_scale(points) * 100.).round() / 100.;
+    assert_eq!([1080., 1440., 2160.].map(at), [1., 1.15, 1.41]);
+    assert_eq!(at(768.), 1., "a small one keeps its points");
+    assert_eq!(at(0.), 1., "and so does one of unknown size");
+    assert_eq!(at(8640.), 1.5);
 }
 
 fn main() {
@@ -599,4 +722,7 @@ struct Desk {
     updater: updater::Updater,
     news: Option<updater::News>,
     v: View,
+    look: Look,
+    #[cfg(feature = "lab")]
+    lab: lab::Lab,
 }

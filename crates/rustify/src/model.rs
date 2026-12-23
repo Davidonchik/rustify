@@ -92,7 +92,7 @@ impl Route {
 pub enum Page {
     Home(HomeData),
     Browse(Vec<BrowseCard>),
-    Search(SearchData, Vec<Card>),
+    Search(SearchData),
     Library(LibraryV3),
     List(PlaylistPage),
     Album(AlbumPage),
@@ -115,7 +115,7 @@ impl Page {
             Self::Show(p, ts) => (&p.show.name, &p.show.uri, ts),
             Self::Track(t) => (&t.title, &t.uri, std::slice::from_ref(t)),
             Self::Files(ts) => (tr("Local Files"), LOCAL, ts),
-            Self::Search(s, _) => (tr("Search"), "", &s.tracks),
+            Self::Search(s) => (tr("Search"), "", &s.tracks),
             _ => return None,
         })
     }
@@ -130,6 +130,65 @@ impl Page {
             Self::User(p) => p.color,
             _ => None,
         }
+    }
+}
+
+/// Local playlist cover art, keyed by the playlist URI. The image is copied
+/// into the app's data dir and loaded by the worker without network requests.
+pub fn playlist_cover_art(path: &str) -> ImageSet {
+    ImageSet {
+        sources: vec![ImageSource {
+            url: format!("rustify-cover:{path}"),
+            width: Some(640),
+            height: Some(640),
+        }],
+    }
+}
+
+pub fn apply_playlist_covers(page: &mut Page, covers: &HashMap<String, String>) {
+    let mut card = |c: &mut Card| {
+        if let Some(path) = covers.get(&c.uri) {
+            c.art = playlist_cover_art(path);
+        }
+    };
+    match page {
+        Page::List(l) => {
+            if let Some(path) = covers.get(&l.uri) {
+                l.art = playlist_cover_art(path);
+            }
+        }
+        Page::Library(l) => {
+            for item in &mut l.items {
+                if item.kind == LibraryKind::Playlist {
+                    if let Some(path) = covers.get(&item.uri) {
+                        item.art = playlist_cover_art(path);
+                    }
+                }
+            }
+        }
+        Page::Home(h) => {
+            for section in &mut h.sections {
+                for c in &mut section.cards {
+                    card(c);
+                }
+            }
+        }
+        Page::Search(s) => {
+            if let Some(TopResult::Card(c)) = s.top.as_mut() {
+                card(c);
+            }
+            for c in &mut s.playlists {
+                card(c);
+            }
+        }
+        Page::Recent(r) => {
+            for item in &mut r.items {
+                if let Some(path) = covers.get(&item.uri) {
+                    item.art = playlist_cover_art(path);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -153,11 +212,13 @@ pub enum Transition {
     Morph,
 }
 pub const MORPH_DURATION: f64 = 0.26;
+pub const PAGE_FADE: f64 = 0.26;
 pub const SPINNER_FADE: f64 = 0.26;
 #[derive(Clone)]
 pub struct CoverMorph {
     pub art: ImageSet,
-    pub round: bool,
+    /// Whether the cover is a circle where the flight starts and where it ends.
+    pub round: [bool; 2],
     pub fallback: Icon,
     pub from: Rect,
     pub to: Rect,
@@ -170,7 +231,8 @@ pub struct MorphBack {
     pub origin: Route,
     pub dest: Route,
     pub art: ImageSet,
-    pub round: bool,
+    /// Whether the cover is a circle in the card and on the page.
+    pub round: [bool; 2],
     pub fallback: Icon,
     pub card: Rect,
     pub hero: Option<Rect>,
@@ -203,10 +265,65 @@ impl FpsLimit {
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ArtworkQuality {
+    Low,
+    #[default]
+    Default,
+    Highest,
+}
+impl ArtworkQuality {
+    pub const ALL: [Self; 3] = [Self::Low, Self::Default, Self::Highest];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Default => "Default",
+            Self::Highest => "Highest",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CloseBehavior {
     #[default]
     MinimizeToTray,
     Quit,
+}
+/// How the library column shows what is saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum LibraryView {
+    CompactList,
+    #[default]
+    List,
+    CompactGrid,
+    Grid,
+}
+impl LibraryView {
+    pub const ALL: [(Self, &'static str, Icon); 4] = [
+        (Self::CompactList, "Compact list", Icon::ListCompact),
+        (Self::List, "Default list", Icon::List),
+        (Self::CompactGrid, "Compact grid", Icon::GridSmall),
+        (Self::Grid, "Default grid", Icon::Grid),
+    ];
+}
+/// Order of the library. Pinned entries stay on top in all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum LibrarySort {
+    #[default]
+    Recents,
+    Added,
+    Name,
+    Creator,
+}
+impl LibrarySort {
+    pub const ALL: [(Self, &'static str); 4] = [(Self::Recents, "Recents"), (Self::Added, "Recently added"), (Self::Name, "Alphabetical"), (Self::Creator, "Creator")];
+}
+/// Sizes of the interface, the same steps as in Spotify. The usual one is in the middle.
+const ZOOM: [f32; 7] = [0.7, 0.8, 0.9, 1., 1.1, 1.2, 1.3];
+/// Steps there are in either direction.
+pub const ZOOM_STEPS: i8 = 3;
+/// The factor `steps` away from the usual size.
+pub fn zoom(steps: i8) -> f32 {
+    ZOOM[(ZOOM_STEPS + steps.clamp(-ZOOM_STEPS, ZOOM_STEPS)) as usize]
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -313,13 +430,22 @@ pub struct Extras {
     pub discord_migrated: bool,
     pub canvas: bool,
     pub reduce: bool,
+    /// The library is folded to covers.
     pub compact: bool,
+    pub library_view: LibraryView,
+    pub library_sort: LibrarySort,
+    /// Width the listener gave the library. 0 is the usual one.
+    pub library_width: f32,
+    /// Steps larger or smaller than usual, for [`zoom`].
+    pub zoom: i8,
     pub eco: bool,
     pub fps_limit: FpsLimit,
     pub close_behavior: CloseBehavior,
     pub plain: bool,
     pub output: Option<String>,
     pub audio_quality: AudioQuality,
+    /// Change it with [`Desk::set_artwork`].
+    pub artwork: ArtworkQuality,
     #[serde(default)]
     pub language: Option<Language>,
     pub no_keys: bool,
@@ -361,6 +487,9 @@ pub struct Extras {
     pub eq_name: Option<String>,
     #[serde(default)]
     pub playlist_sort: HashMap<String, PlaylistSortSetting>,
+    /// Local cover images (playlist URI -> file path inside the data dir).
+    #[serde(default)]
+    pub playlist_covers: HashMap<String, String>,
 }
 fn normal_size() -> usize {
     1
@@ -432,19 +561,62 @@ pub struct View {
     pub edit_when_ready: Option<String>,
     pub membership: HashMap<String, bool>,
     pub revision: u64,
+    pub radio_seq: u64,
+    pub remote_ab: connect::RemoteAbRepeat,
+    pub mini_requested: bool,
+    pub mini_artwork: mini::MiniArtwork,
+    pub mini_lyrics: mini::MiniLyricsCache,
+    pub recent_start: Option<(String, f64)>,
     pub past: Vec<Route>,
     pub forward: Vec<Route>,
     pub entered: f64,
     pub query: String,
     pub search_at: Option<f64>,
     pub focus_search: bool,
+    /// Some text field has the keyboard, so letters are not shortcuts.
     pub editing: bool,
-    pub filter: usize,
+    /// The search field has it.
+    pub searching: bool,
+    /// Library filter, an index into `library::KINDS`. `None` shows everything.
+    pub kind: Option<usize>,
+    /// The library entry Tab lands on. Up and Down move it, so the list is one stop, not forty.
+    pub shelf_row: usize,
+    /// The filtered library, the whole one and the open folder, in order. Kept until something
+    /// they depend on changes.
+    pub found: [Option<library::Found>; 3],
+    /// The search of the library alone: whether it is open, has the keyboard, and what it says.
+    pub library_search: bool,
+    pub library_typing: bool,
+    pub library_focus: bool,
+    pub library_query: String,
+    /// The button that the menu of sort orders and views grows from.
+    pub library_sort: Rect,
+    /// The list that played last, and since when which ones did. Spotify learns that later.
+    pub library_last: String,
+    pub library_played: HashMap<String, String>,
+    /// The library shows covers only.
+    pub rail: bool,
+    /// The window is narrow enough to fold the library by itself, and the listener opened it.
+    pub library_narrow: bool,
+    pub library_open: bool,
+    /// The window is too narrow for the library to open at all, as in a small tile.
+    pub library_stuck: bool,
+    /// Where the edge of the library was drawn, and how far it is dragged, past limits too.
+    pub library_edge: Rect,
+    pub library_pull: f32,
+    /// Lists and texts that were asked to show everything.
+    pub opened: HashSet<String>,
+    /// Home categories stay in place while the next one loads.
+    pub chips: Vec<HomeChip>,
+    /// Glass that floats over the page: the player, and the search field of the rail.
+    pub floating: [Rect; 2],
+    /// The button the player menu grows from, and whether volume is in reach without it.
+    pub more: Rect,
+    pub more_has_volume: bool,
     pub local_filter: String,
     pub pane: Pane,
     pub last_pane: Pane,
     pub expanded: bool,
-    pub video: usize,
     pub seek: Option<f32>,
     pub menu: Option<menus::Menu>,
     pub menu_pos: Vec2,
@@ -455,12 +627,14 @@ pub struct View {
     pub submenu_pos: Vec2,
     pub submenu_time: f64,
     pub right_targets: Vec<(Rect, menus::Menu)>,
+    /// How many of them belong to the page, and so lie under the player.
+    pub page_targets: usize,
     pub create_add_track: Option<Track>,
     pub sleep: Option<SleepTimer>,
     pub credits: Option<credits::Modal>,
     pub logout: bool,
-    pub shelves: HashMap<Id, usize>,
-    pub descriptions: HashSet<Id>,
+    /// Settings asked for it. `Rustify::update` has the window and the timings it needs.
+    pub copy_debug_info: bool,
     pub cache_bytes: Option<u64>,
     pub scanning: bool,
     pub rescan: bool,
@@ -474,7 +648,6 @@ pub struct View {
     pub restore: Option<Route>,
     pub started: bool,
     pub outputs: Option<Vec<(String, String)>>,
-    pub history_tab: usize,
     pub fullscreen: bool,
     pub media_tried: bool,
     pub media_error: bool,
@@ -492,6 +665,8 @@ pub struct View {
     pub history_searches: Vec<RecentItem>,
     pub history_loading: bool,
     pub history_at: f64,
+    /// Kind of results the search page is narrowed to.
+    pub search_kind: &'static str,
     pub search_filter: usize,
     /// When the current UI language was picked, for the fade/slide swap.
     pub lang_at: f64,
@@ -508,7 +683,6 @@ pub struct View {
     pub side_index: usize,
     pub prev_route: Option<Route>,
     pub prev_page: Option<Arc<Page>>,
-    pub lib_pos: HashMap<String, f32>,
     pub home_prev: Option<HomeData>,
     pub home_dir: f32,
     pub home_at: f64,
@@ -647,6 +821,8 @@ pub fn friendly(e: &str) -> &'static str {
         tr("Couldn’t load this item. Check your connection and try again.")
     }
 }
+/// Order of the places in the library column. Pages slide in from the side they are on.
+
 fn parse_iso_seconds(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 19 {
@@ -736,6 +912,9 @@ pub fn format_added_at(iso: &str) -> String {
             ];
             return format!("{} {}, {}", MONTHS[(m - 1) as usize], d, y);
         }
+        if lang == Language::Spanish {
+            return format!("{d:02}/{m:02}/{y}");
+        }
         return format!("{d:02}.{m:02}.{y}");
     };
     tf(&ago_key(lang, n, unit), &[("count", &n.to_string())])
@@ -743,13 +922,11 @@ pub fn format_added_at(iso: &str) -> String {
 
 pub fn sidebar_index(route: &Route) -> Option<usize> {
     match route {
-        Route::Home(_) => Some(0),
-        Route::Search(_) => Some(1),
-        Route::Library(_) => Some(2),
-        Route::Item(u, _) if u == LIKED => Some(3),
-        Route::Recents(_) => Some(4),
-        Route::Files => Some(5),
-        Route::Settings => Some(7),
+        Route::Search(_) => Some(0),
+        Route::Home(_) => Some(1),
+        Route::Recents(_) => Some(2),
+        Route::Files => Some(3),
+        Route::Library(_) => Some(4),
         _ => None,
     }
 }
@@ -904,6 +1081,7 @@ mod tests {
         assert_eq!(extras.fps_limit, FpsLimit::Adaptive);
         assert_eq!(extras.close_behavior, CloseBehavior::MinimizeToTray);
         assert_eq!(extras.audio_quality, AudioQuality::Auto);
+        assert_eq!(extras.artwork, ArtworkQuality::Default);
         assert_eq!(extras.language, None);
         assert!(!extras.custom_css);
         assert_eq!(

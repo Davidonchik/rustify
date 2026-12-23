@@ -72,15 +72,14 @@ pub fn set_active(theme: CustomTheme) {
 pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
     let t = active();
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
-    ctx.theme.glass_tint = t
-        .glass_tint
-        .or(t.glass_opacity)
-        .unwrap_or(0.22)
-        .clamp(0.0, 1.0);
-    let thick_blur = t.blur.unwrap_or(32.0).max(0.0);
-    let regular_blur = t.blur.map(|b| (b * 0.75).max(0.0)).unwrap_or(24.0);
-    ctx.theme.thick.blur = thick_blur;
-    ctx.theme.regular.blur = regular_blur;
+    if let Some(tint) = t.glass_tint.or(t.glass_opacity) {
+        ctx.theme.glass_tint = tint.clamp(0.0, 1.0);
+    }
+    if let Some(blur) = t.blur {
+        let thick = blur.max(0.0);
+        ctx.theme.thick.blur = thick;
+        ctx.theme.regular.blur = (thick * 0.75).max(0.0);
+    }
 }
 
 pub fn default_css_path() -> PathBuf {
@@ -263,6 +262,12 @@ impl CssWatcher {
         }
     }
 
+    pub fn clear_window(&self) {
+        if let Ok(mut guard) = self.window.lock() {
+            *guard = None;
+        }
+    }
+
     fn read_theme(path: &Path) -> CustomTheme {
         std::fs::read_to_string(path)
             .ok()
@@ -283,10 +288,17 @@ impl CssWatcher {
         let _ = std::thread::Builder::new()
             .name("rustify-css-watch".into())
             .spawn(move || {
+                let mut pending: Option<(SystemTime, u64)> = None;
                 while !stop.load(Ordering::Relaxed) {
                     if enabled.load(Ordering::Relaxed) {
                         let sig = file_signature(&path);
                         if sig != last_sig && enabled.load(Ordering::Relaxed) {
+                            if sig.is_some() && pending != sig {
+                                pending = sig;
+                                std::thread::sleep(Duration::from_millis(180));
+                                continue;
+                            }
+                            pending = None;
                             last_sig = sig;
                             let theme = if sig.is_some() {
                                 // A save can truncate the file before writing it.
@@ -308,6 +320,8 @@ impl CssWatcher {
                                     w.request_redraw();
                                 }
                             }
+                        } else if sig == last_sig {
+                            pending = None;
                         }
                     }
                     std::thread::sleep(Duration::from_millis(180));
@@ -369,31 +383,7 @@ pub fn parse_css_with_stats(input: &str) -> (CustomTheme, usize) {
     let mut rules: Vec<(Vec<String>, Vec<(String, String)>)> = Vec::new();
 
     for (selectors_raw, body_raw) in split_blocks(&cleaned) {
-        let selectors: Vec<String> = selectors_raw
-            .split(',')
-            .map(|s| normalize_selector(s))
-            .filter(|s| !s.is_empty())
-            .collect();
-        if selectors.is_empty() {
-            continue;
-        }
-        let mut decls = Vec::new();
-        for decl in split_declarations(body_raw) {
-            if let Some((prop, val)) = decl.split_once(':') {
-                let prop = prop.trim().to_ascii_lowercase();
-                let val = val.trim().to_string();
-                if prop.is_empty() || val.is_empty() {
-                    continue;
-                }
-                if prop.starts_with("--") {
-                    vars.insert(prop.clone(), val.clone());
-                }
-                decls.push((prop, val));
-            }
-        }
-        if !decls.is_empty() {
-            rules.push((selectors, decls));
-        }
+        parse_css_block(selectors_raw, body_raw, &mut vars, &mut rules);
     }
 
     let mut theme = CustomTheme::default();
@@ -417,6 +407,48 @@ pub fn parse_css_with_stats(input: &str) -> (CustomTheme, usize) {
     }
 
     (theme, count)
+}
+
+fn parse_css_block(
+    selectors_raw: &str,
+    body_raw: &str,
+    vars: &mut HashMap<String, String>,
+    rules: &mut Vec<(Vec<String>, Vec<(String, String)>)>,
+) {
+    let raw = selectors_raw.trim();
+    if raw.starts_with('@') {
+        if body_raw.contains('{') {
+            for (sel, body) in split_blocks(body_raw) {
+                parse_css_block(sel, body, vars, rules);
+            }
+        }
+        return;
+    }
+    let selectors: Vec<String> = selectors_raw
+        .split(',')
+        .map(|s| normalize_selector(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if selectors.is_empty() {
+        return;
+    }
+    let mut decls = Vec::new();
+    for decl in split_declarations(body_raw) {
+        if let Some((prop, val)) = decl.split_once(':') {
+            let prop = prop.trim().to_ascii_lowercase();
+            let val = val.trim().to_string();
+            if prop.is_empty() || val.is_empty() {
+                continue;
+            }
+            if prop.starts_with("--") {
+                vars.insert(prop.clone(), val.clone());
+            }
+            decls.push((prop, val));
+        }
+    }
+    if !decls.is_empty() {
+        rules.push((selectors, decls));
+    }
 }
 
 fn strip_comments(input: &str) -> String {
@@ -961,9 +993,62 @@ fn apply_selector_prop(t: &mut CustomTheme, sel: &str, prop: &str, val: &str) ->
     false
 }
 
+fn color_at_start(s: &str) -> Option<Color> {
+    let s = s.trim();
+    let lower = s.to_ascii_lowercase();
+    let is_fn = ["rgba(", "rgb(", "hsla(", "hsl("]
+        .iter()
+        .any(|p| lower.starts_with(p));
+    let token = if is_fn {
+        let open = s.find('(')?;
+        let mut depth = 0usize;
+        let mut end = None;
+        for (i, ch) in s[open..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        end = Some(open + i + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        &s[..end?]
+    } else {
+        s.split(|c: char| c.is_whitespace() || c == ',')
+            .next()
+            .unwrap_or(s)
+    };
+    parse_color(token)
+}
+
 fn extract_border_color(val: &str) -> Option<Color> {
     if let Some(c) = parse_color(val) {
         return Some(c);
+    }
+    let lower = val.to_ascii_lowercase();
+    for prefix in ["rgba(", "rgb(", "hsla(", "hsl("] {
+        if let Some(start) = lower.find(prefix) {
+            let mut depth = 0usize;
+            for (i, ch) in val[start..].char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            if let Some(c) = parse_color(&val[start..start + i + 1]) {
+                                return Some(c);
+                            }
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
     for token in val.split_whitespace().rev() {
         if let Some(c) = parse_color(token) {
@@ -1020,13 +1105,7 @@ pub fn parse_gradient(val: &str) -> Option<(Color, Color)> {
     }
     parts.push(inner[start..].trim());
 
-    let colors: Vec<Color> = parts
-        .into_iter()
-        .filter_map(|p| {
-            // Strip optional color stop percentage/px at the end, e.g. "#111 0%"
-            parse_color(p).or_else(|| p.split_whitespace().next().and_then(parse_color))
-        })
-        .collect();
+    let colors: Vec<Color> = parts.into_iter().filter_map(color_at_start).collect();
 
     if colors.len() >= 2 {
         Some((colors[0], *colors.last().unwrap()))

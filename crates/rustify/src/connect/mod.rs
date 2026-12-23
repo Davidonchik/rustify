@@ -1,4 +1,6 @@
 //! Same-account Spotify Connect receiver. No LAN listener or pairing credentials.
+mod ab_repeat;
+pub(crate) use ab_repeat::{AbKey, RemoteAbRepeat};
 mod commands;
 mod event_sender;
 mod state;
@@ -29,6 +31,8 @@ fn timestamp() -> u64 {
         .unwrap_or_default()
         .as_millis() as u64
 }
+
+pub(crate) fn ab_clock_ms() -> u64 { timestamp() }
 
 // Only static labels and numbers. Transport errors may contain the access token.
 fn diagnostic(event: &'static str, detail: u64) {
@@ -775,6 +779,13 @@ enum Request {
         target: String,
         command: Value,
     },
+    AbSeek {
+        key: AbKey,
+        ms: u64,
+        queued: Instant,
+        valid: Arc<std::sync::atomic::AtomicBool>,
+        completion: mpsc::Sender<Option<u64>>,
+    },
     Transfer {
         from: String,
         to: String,
@@ -1046,6 +1057,14 @@ impl Receiver {
             target,
             json!({"endpoint": "seek_to", "value": ms, "position": ms}),
         );
+    }
+    pub(crate) fn seek_ab(&self, key: AbKey, ms: u64) -> ab_repeat::SeekReceipt {
+        let (tx, rx) = mpsc::channel();
+        let valid = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let _ = self.commands.send(Request::AbSeek {
+            key, ms, queued: Instant::now(), valid: valid.clone(), completion: tx,
+        });
+        ab_repeat::SeekReceipt { completion: rx, valid }
     }
     pub fn skip(&self, target: &str, step: i8) {
         self.command(
@@ -1336,6 +1355,26 @@ async fn handle_request(req: Request, client: &Client, view: &watch::Sender<Conn
                 Ok(()) => optimistic_command(view, &target, &command),
                 Err(e) => set_error(view, e),
             }
+        }
+        Request::AbSeek { key, ms, queued, valid, completion } => {
+            // Use the existing seek command only after rechecking the currently
+            // published playback occurrence and permission. Queued stale seeks
+            // are discarded without dispatch; in-flight seeks cannot be recalled.
+            let still_current = || valid.load(std::sync::atomic::Ordering::Acquire)
+                && AbKey::current(&view.borrow(), &key.device).as_ref() == Some(&key);
+            let mut ack = None;
+            if queued.elapsed() < ab_repeat::SEEK_TIMEOUT && still_current() {
+                let command = json!({"endpoint": "seek_to", "value": ms, "position": ms});
+                match timeout(ab_repeat::SEEK_TIMEOUT.saturating_sub(queued.elapsed()), client.send_command(&key.device, &command)).await {
+                    Ok(Ok(())) if still_current() => {
+                        optimistic_command(view, &key.device, &command);
+                        ack = Some(view.borrow().revision);
+                    }
+                    Ok(Err(e)) => set_error(view, e),
+                    _ => {}
+                }
+            }
+            let _ = completion.send(ack);
         }
         Request::Transfer { from, to, paused } => match client.transfer(&from, &to, paused).await {
             Ok(()) => {

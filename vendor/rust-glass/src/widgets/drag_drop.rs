@@ -196,7 +196,9 @@ impl Ui<'_> {
             ui.surface = if lift > 0.35 { plate_surface } else { self.surface };
             ui.painter().glass(&g);
             ui.opacity = if landing { 1.0 } else { smoothstep(0.0, 0.5, lift) };
+            ui.ctx.ghost = true;
             f(&mut ui);
+            ui.ctx.ghost = false;
             r.changed = dragging;
         }
         self.ctx.set(lift_id, grab);

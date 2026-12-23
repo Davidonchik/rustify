@@ -703,7 +703,13 @@ impl SpClient {
                     Ok(license) => {
                         let predownloaded = match predownload {
                             Some(Ok(bytes)) => Some(bytes),
-                            Some(Err(e)) => return Err(e),
+                            Some(Err(e)) => {
+                                self.clear_format_hint();
+                                all_forbidden = false;
+                                last_err = Some(e);
+                                order.remove(0);
+                                continue;
+                            }
                             None => None,
                         };
                         picked = Some((candidate, license, predownloaded));
@@ -758,9 +764,6 @@ impl SpClient {
             });
             return Err(err);
         };
-        if let Ok(mut guard) = shared_format_hint().lock() {
-            *guard = Some((chosen.format, Instant::now()));
-        }
         let mut enc = match predownloaded {
             Some(bytes) => bytes,
             None => {
@@ -783,6 +786,9 @@ impl SpClient {
             engine
                 .decrypt(0, &mut enc)
                 .map_err(|e| SpotifyError::Io(std::io::Error::other(e.to_string())))?;
+        }
+        if let Ok(mut guard) = shared_format_hint().lock() {
+            *guard = Some((chosen.format, Instant::now()));
         }
         // Some Spotify Ogg objects carry trailing container padding; decode
         // handles trimming, but keep decryption output byte-exact here.
@@ -832,6 +838,12 @@ impl SpClient {
 /// must never be selected for playback; their audio can have extra intro/outro.
 fn playback_audio_uri(v: &Value, uri: &str) -> Option<String> {
     let media = v.get("media")?.as_object()?;
+    // A linked music video can have a longer intro/outro even when its
+    // own item omits track_type. Check both the map key and resolved URI.
+    let videos: std::collections::HashSet<_> = media.values()
+        .filter_map(|entry| entry.get("video_version_uri")?.as_str())
+        .collect();
+    let mut audio = None;
     let mut fallback = None;
     for (key, entry) in media {
         let item = entry.get("item").unwrap_or(entry);
@@ -844,14 +856,19 @@ fn playback_audio_uri(v: &Value, uri: &str) -> Option<String> {
             .and_then(Value::as_str)
             .filter(|u| !u.is_empty())
             .unwrap_or(key.as_str());
-        if kind == "AUDIO" {
-            return (resolved != uri).then(|| resolved.to_string());
+        if videos.contains(key.as_str()) || videos.contains(resolved) {
+            continue;
         }
-        if fallback.is_none() {
+        if kind == "AUDIO" {
+            if resolved == uri {
+                return None;
+            }
+            audio.get_or_insert(resolved);
+        } else if fallback.is_none() || resolved == uri {
             fallback = Some(resolved);
         }
     }
-    fallback.filter(|r| *r != uri).map(str::to_string)
+    audio.or(fallback).filter(|r| *r != uri).map(str::to_string)
 }
 
 /// Parses the JSON returned by `/context-resolve/v1/autoplay`.
@@ -978,6 +995,33 @@ mod tests {
             }
         });
         assert_eq!(playback_audio_uri(&video_only, "spotify:track:video"), None);
+    }
+
+    #[test]
+    fn playback_media_skips_untyped_video_by_key_or_metadata() {
+        let v = serde_json::json!({
+            "media": {
+                "spotify:track:a": {"item": {"metadata": {"uri": "spotify:track:clip"}}},
+                "spotify:track:b": {"item": {"metadata": {"uri": "spotify:track:a"}}},
+                "spotify:track:song": {"video_version_uri": "spotify:track:a"}
+            }
+        });
+        assert_eq!(
+            playback_audio_uri(&v, "spotify:track:original").as_deref(),
+            Some("spotify:track:song")
+        );
+    }
+
+    #[test]
+    fn playback_media_keeps_requested_audio_among_multiple_versions() {
+        let v = serde_json::json!({
+            "media": {
+                "spotify:track:alternate": {"track_type": "AUDIO"},
+                "spotify:track:song": {"track_type": "AUDIO"}
+            }
+        });
+        assert_eq!(playback_audio_uri(&v, "spotify:track:song"), None);
+        assert_eq!(playback_audio_uri(&v, "spotify:track:alternate"), None);
     }
 
     #[test]

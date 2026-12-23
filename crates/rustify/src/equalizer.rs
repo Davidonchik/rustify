@@ -208,8 +208,7 @@ impl Extras {
         self.eq_detail = c.detail;
         self.eq_pro = c.pro;
         self.eq_preamp = c.manual;
-        self.eq_preset = EQ_CUSTOM;
-        self.eq_name = None;
+        self.edited();
     }
     fn restore_profile(&mut self, p: Profile) {
         self.set_curve(p.curve);
@@ -245,6 +244,10 @@ impl Extras {
             self.restore_profile(p)
         }
     }
+    fn edited(&mut self) {
+        self.eq_name = None;
+        self.eq_preset = EQ_CUSTOM;
+    }
     fn preset(&mut self, i: usize) {
         if let Some(&(_, basic)) = EQ_PRESETS.get(i) {
             self.set_curve(Curve {
@@ -264,12 +267,15 @@ impl Extras {
 pub struct Editor {
     response: bool,
     measured: Option<(EqConfig, u32, Vec<f32>)>,
+    /// Point of the response under inspection, from 0 to 256.
+    inspected: Option<usize>,
     spectrum: Option<Spectrum>,
-    levels: Vec<f32>,
+    pub levels: Vec<f32>,
     sampled: f64,
     undo: Option<Profile>,
     dragging: bool,
     naming: bool,
+    typing: bool,
     name: String,
     deleting: Option<String>,
     last_press: Option<usize>,
@@ -277,120 +283,96 @@ pub struct Editor {
     manual: Option<f32>,
     redo: bool,
 }
-fn db(v: f32) -> String {
-    if v.abs() < 0.05 {
-        tr("0 dB").into()
-    } else {
-        format!("{v:+} dB")
+fn effect_hint(e: EqEffect) -> &'static str {
+    match e {
+        EqEffect::None => tr("Optional sound effect"),
+        EqEffect::Underwater => tr("Steady muffled low-pass, deep underwater tone"),
+        EqEffect::UnderwaterWave => tr("Muffled low-pass with slow underwater drift"),
+        EqEffect::LoFi => tr("Band-limited, crunchy lo-fi texture"),
+        EqEffect::Telephone => tr("Narrow band and saturation like a phone call"),
+        EqEffect::Echo => tr("Slapback echo with soft feedback"),
+        EqEffect::Chorus => tr("Shimmering modulated stereo delay"),
+        EqEffect::Reverb => tr("Cavernous reverb tail"),
     }
+}
+fn signed(v: f32) -> String {
+    let v = (v * 10.).round() / 10.;
+    if v == 0. { "0".into() } else { format!("{v:+}").replace('-', "−") }
 }
 
 impl Desk {
     pub fn equalizer(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
-        let narrow = width < 590.;
+        let w = width - 32.;
+        let narrow = w < 560.;
         let name_row = self.v.eq.naming || self.v.eq.deleting.is_some();
-        let dy = if name_row { 48. } else { 0. };
-        let card = ui.allocate(vec2(width, 464. + dy + if narrow { 41. } else { 0. }));
+        let manual = self.extra.eq_preamp.is_some();
+        let spectrum = !self.extra.eq_no_spectrum;
+        let remote = spectrum && self.remote_target().is_some();
+        // A narrow card needs a line for the output, and one for the slider while there is one. Next
+        // to a side panel in the smallest window it is `tiny`: the row of presets breaks as well.
+        let tiny = w < 380.;
+        let (second, tools) = if tiny { (36., 40.) } else if narrow { (20., 0.) } else { (0., 0.) };
+        let low = second + tools;
+        let top = low + if name_row { 48. } else { 0. };
+        let view = top + if tiny && remote { 24. } else { 0. };
+        let trim = if narrow && manual { 38. } else { 0. };
+        let card = ui.allocate(vec2(width, 446. + view + trim));
         if !card.intersects(&ui.clip) {
             return;
         }
+        let line = |y: f32, h: f32| sub(card, 16., y, w, h);
         let before = self.extra.profile();
         let mut persist = false;
         let mut held = false;
-        let w = width - 32.;
-        surface(ui, card, 24., 0.);
-        let head = sub(card, 16., 10., w, 38.);
-        text(
-            ui,
-            sub(head, 1., 0., w - 230., 38.),
-            tr("Equalizer"),
-            19.,
-            Weight::Bold,
-            WHITE,
-        );
-        if w > 535. {
-            let device = match &self.extra.output {
-                None => tr("System default"),
-                Some(id) => self
-                    .v
-                    .outputs
-                    .as_ref()
-                    .and_then(|list| list.iter().find(|(k, _)| k == id))
-                    .map(|(_, v)| v.as_str())
-                    .unwrap_or(tr("Selected output")),
-            };
-            let b = sub(head, 115., 0., w - 359., 38.);
-            ui.painter().icon(
-                vec2(b.left() + 10., b.center().y),
-                16.,
-                Icon::Devices,
-                MUTED,
-            );
-            text(
-                ui,
-                sub(b, 25., 0., b.width() - 25., 38.),
-                device,
-                13.,
-                Weight::Medium,
-                MUTED,
-            );
-            let r = ui.interact(ui.make_id("profile-hint"), b, Sense::Hover);
-            if r.hovered {
-                tooltip(
-                    ui.ctx,
-                    r.id,
-                    b,
-                    tr("Settings are remembered for each output"),
-                )
+        surface(ui, card, 23., 0.);
+
+        let head = line(12., 36.);
+        let title_label = tr("Equalizer");
+        let title = ui.ctx.measure(title_label, 20., Weight::Bold).x;
+        text(ui, head, title_label, 20., Weight::Bold, WHITE);
+        let device = match &self.extra.output {
+            None => tr("System default"),
+            Some(id) => self.v.outputs.as_ref().and_then(|list| list.iter().find(|(k, _)| k == id)).map_or(tr("Selected output"), |(_, v)| v.as_str()),
+        };
+        let b = if tiny { sub(card, 16., 48., w - 164., 36.) } else if narrow { line(44., 20.) } else { sub(head, title + 14., 1., w - title - 246., 36.) };
+        if !narrow {
+            if let Some(icon_pos) = (b.left() >= head.left()).then_some(vec2(b.left() + 8., b.center().y)) {
+                ui.painter().icon(icon_pos, 16., Icon::Devices, MUTED);
             }
+        }
+        let device_text = if !narrow { sub(b, if b.width() > 24. { 22. } else { 0. }, 0., (b.width() - 22.).max(0.), b.height()) } else { b };
+        text(ui, device_text, device, 13., Weight::Medium, MUTED);
+        let r = ui.interact(ui.make_id("profile-hint"), b, Sense::Hover);
+        if r.hovered {
+            tooltip(ui.ctx, r.id, b, tr("Settings are remembered for each output"))
         }
         let mut mode = self.extra.eq_pro as usize;
-        if ui
-            .in_rect("eq-mode", sub(head, w - 226., 1., 154., 36.), |ui| {
-                ui.add(Segmented::new(&mut mode, &[tr("Basic"), tr("Pro")]).width(154.))
-            })
-            .changed()
-        {
+        let a = if tiny { sub(head, w - 154., 37., 154., 36.) } else { sub(head, w - 220., 1., 154., 36.) };
+        let mode_labels = [tr("Basic"), tr("Pro")];
+        if ui.in_rect("eq-mode", a, |ui| ui.add(Segmented::new(&mut mode, &mode_labels).width(154.))).changed() {
             self.extra.eq_pro = mode == 1;
-            if self.extra.eq_name.is_some() {
-                self.extra.eq_name = None;
-            }
+            self.extra.eq_name = None;
         }
-        ui.in_rect("eq-switch", sub(head, w - 54., 2., 54., 34.), |ui| {
-            ui.add(Toggle::new(&mut self.extra.eq_enabled).scale(0.86))
-        });
-        let on = ui.ctx.animate_bool(
-            ui.make_id("eq-brightness"),
-            self.extra.eq_enabled,
-            Tuning::SMOOTH,
-        );
-        let b = sub(card, 16., 57., w, 38.);
-        let compact = w < 530.;
-        let menu_w = (w - if compact { 191. } else { 335. }).clamp(112., 256.);
-        let mut selected = self
-            .extra
-            .eq_name
-            .as_ref()
-            .and_then(|name| self.extra.eq_saved.iter().position(|(n, _)| n == name))
-            .map(|k| EQ_CUSTOM + k)
-            .unwrap_or_else(|| {
-                if self.extra.eq_preset < EQ_CUSTOM {
-                    self.extra.eq_preset
-                } else {
-                    EQ_CUSTOM + self.extra.eq_saved.len()
-                }
-            });
+        switch(ui, "eq-switch", sub(head, w - 52., 0., 52., 36.), &mut self.extra.eq_enabled, tr("Equalizer"));
+
+        let b = line(56. + second, 36.);
+        let menu_w = if tiny { w } else { (w - 200.).min(256.) };
+        let saved = self.extra.eq_name.as_ref().and_then(|name| self.extra.eq_saved.iter().position(|(n, _)| n == name));
+        let mut selected = match saved {
+            Some(k) => EQ_CUSTOM + k,
+            None if self.extra.eq_preset < EQ_CUSTOM => self.extra.eq_preset,
+            None => EQ_CUSTOM + self.extra.eq_saved.len(),
+        };
+        let mut fits = |s: &str, room: f32| ui.ctx.measure(s, 14., Weight::Semibold).x <= menu_w - room;
         let short_names: Vec<_> = self
             .extra
             .eq_saved
             .iter()
             .map(|(name, _)| {
                 let mut short = name.clone();
-                if ui.ctx.measure(name, 14., Weight::Semibold).x > menu_w - 53. {
-                    while !short.is_empty()
-                        && ui.ctx.measure(&short, 14., Weight::Semibold).x > menu_w - 69.
-                    {
+                if !fits(name, 53.) {
+                    while !short.is_empty() && !fits(&short, 69.) {
                         short.pop();
                     }
                     short.push('…');
@@ -403,103 +385,33 @@ impl Desk {
         if selected == options.len() {
             options.push(tr("Custom"));
         }
-        let picked = ui.in_rect("eq-presets", sub(b, 0., 0., menu_w, 38.), |ui| {
-            ComboBox::new(&mut selected, &options)
-                .width(menu_w)
-                .max_height((ui.ctx.screen.height() * 0.48).min(368.))
-                .show(ui)
-        });
-        if picked {
+        if picker(ui, "eq-presets", sub(b, 0., 0., menu_w, 36.), &mut selected, &options) {
             self.extra.preset(selected);
             self.v.eq.naming = false;
             self.v.eq.deleting = None;
         }
-        let reset_label = tr("Reset");
-        let reset_w = if compact {
-            35.
-        } else {
-            (ui.ctx.measure(reset_label, 14., Weight::Semibold).x + 50.).max(90.)
-        };
-        let reset_x = w - reset_w;
-        let undo_x = if compact { w - 72. } else { reset_x - 5. - 35. };
-        let spectrum_label = tr("Spectrum");
-        let spectrum_w = (ui.ctx.measure(spectrum_label, 14., Weight::Semibold).x + 34.).max(106.);
-        let spectrum_x = if compact { w - 107. } else { undo_x - 6. - spectrum_w };
-        let right_start = if compact { w - 107. } else { spectrum_x };
+        let b = if tiny { b.translate(vec2(0., tools)) } else { sub(b, menu_w + 8., 0., w - menu_w - 8., 36.) };
         let add_label = tr("Save as preset");
-        let add_full_w = (ui.ctx.measure(add_label, 14., Weight::Semibold).x + 50.).max(153.);
-        let delete_space = if self.extra.eq_name.is_some() { 45. } else { 0. };
-        let max_add_w = (right_start - (menu_w + 7.) - delete_space - 6.).max(36.);
-        let add_w = if w >= 720. && max_add_w >= add_full_w {
-            add_full_w
-        } else {
-            36.
-        };
-        let add = sub(b, menu_w + 7., 0., add_w, 36.);
-        let adding = if add_w > 36. {
-            pill(
-                ui,
-                "eq-add",
-                add,
-                add_label,
-                Some(Icon::Plus),
-                self.v.eq.naming,
-            )
-        } else {
-            icon(
-                ui,
-                "eq-add",
-                add,
-                Icon::Plus,
-                add_label,
-                self.v.eq.naming,
-            )
-        };
-        if adding {
+        if icon(ui, "eq-add", sub(b, 0., 0., 36., 36.), Icon::Plus, add_label, self.v.eq.naming) {
             self.v.eq.naming = !self.v.eq.naming;
             self.v.eq.name.clear();
             self.v.eq.deleting = None;
         }
+        let mut left_end = 36.;
         if let Some(name) = &self.extra.eq_name {
-            if icon(
-                ui,
-                "eq-delete",
-                sub(b, menu_w + add_w + 9., 0., 36., 36.),
-                Icon::Trash,
-                tr("Delete saved preset"),
-                false,
-            ) {
+            if icon(ui, "eq-delete", sub(b, 38., 0., 36., 36.), Icon::Trash, tr("Delete saved preset"), false) {
                 self.v.eq.deleting = Some(name.clone());
                 self.v.eq.naming = false;
             }
+            left_end = 76.;
         }
-        let spectrum = !self.extra.eq_no_spectrum;
-        let spectrum_clicked = if compact {
-            icon(
-                ui,
-                "eq-spectrum",
-                sub(b, spectrum_x, 0., 34., 34.),
-                Icon::Music,
-                tr("Live spectrum"),
-                spectrum,
-            )
-        } else {
-            pill(
-                ui,
-                "eq-spectrum",
-                sub(b, spectrum_x, 0., spectrum_w, 35.),
-                spectrum_label,
-                None,
-                spectrum,
-            )
-        };
-        if spectrum_clicked {
-            self.extra.eq_no_spectrum = spectrum;
-            self.v.eq.levels.clear();
-            persist = true;
-        }
-        let swapping = self.v.eq.undo.is_some()
-            && undo_button(ui, sub(b, undo_x, 0., 35., 35.), self.v.eq.redo);
+        let reset_label = tr("Reset");
+        let reset_full = (ui.ctx.measure(reset_label, 14., Weight::Semibold).x + 40.).max(68.);
+        let compact_controls = b.width() - left_end < reset_full + 42.;
+        let reset_w = if compact_controls { 35. } else { reset_full.min((b.width() - left_end - 42.).max(35.)) };
+        let reset_x = (b.width() - reset_w).max(0.);
+        let undo_x = (reset_x - 6. - 35.).max(left_end);
+        let swapping = self.v.eq.undo.is_some() && undo_button(ui, sub(b, undo_x, 0., 35., 35.), self.v.eq.redo);
         if swapping {
             if let Some(previous) = self.v.eq.undo.take() {
                 self.extra.restore_profile(previous);
@@ -507,195 +419,116 @@ impl Desk {
             self.v.eq.naming = false;
             self.v.eq.deleting = None;
         }
-        let reset = if compact {
-            icon(
-                ui,
-                "eq-reset",
-                sub(b, reset_x, 0., 35., 35.),
-                Icon::Repeat,
-                tr("Reset to flat"),
-                false,
-            )
+        let reset_clicked = if compact_controls {
+            icon(ui, "eq-reset", sub(b, reset_x, 0., 35., 35.), Icon::Repeat, tr("Reset to flat"), false)
         } else {
-            pill(
-                ui,
-                "eq-reset",
-                sub(b, reset_x, 0., reset_w, 35.),
-                reset_label,
-                Some(Icon::Repeat),
-                false,
-            )
+            pill(ui, "eq-reset", sub(b, reset_x, 1., reset_w, 34.), reset_label, None, false)
         };
-        if reset {
+        if reset_clicked {
             self.extra.preset(0);
         }
         if name_row {
-            persist |= self.preset_editor(ui, sub(card, 16., 102., w, 40.));
+            persist |= self.preset_editor(ui, line(101. + low, 40.));
         }
-        let plot = sub(card, 13., 104. + dy, width - 26., 235.);
+
+        let on = ui.ctx.animate_bool(ui.make_id("eq-brightness"), self.extra.eq_enabled, Tuning::SMOOTH);
         let mut cfg = self.extra.eq_config();
-        if self.chart(ui, plot, &mut cfg, 0.48 + 0.52 * on, &mut held) {
+        if self.chart(ui, line(100. + top, 208.), &mut cfg, 0.48 + 0.52 * on, &mut held) {
             self.extra.eq_gains = BASIC.map(|i| cfg.gains[i]);
             if self.extra.eq_pro {
                 self.extra.eq_detail = DETAIL.map(|i| cfg.gains[i]);
             }
-            self.extra.eq_name = None;
-            self.extra.eq_preset = EQ_CUSTOM;
+            self.extra.edited();
         }
-        let foot = sub(card, 16., 347. + dy, w, 36.);
-        let mut auto = self.extra.eq_preamp.is_none();
-        let amp = self.player.equalizer().preamp_db();
-        if ui
-            .in_rect("auto-preamp", sub(foot, 0., 2., 49., 32.), |ui| {
-                ui.add(Toggle::new(&mut auto).scale(0.75))
-            })
-            .changed()
-        {
-            if auto {
-                self.v.eq.manual = self.extra.eq_preamp;
+
+        let b = line(312. + view, 30.);
+        let spectrum_label = tr("Spectrum");
+        let spectrum_w = (ui.ctx.measure(spectrum_label, 13., Weight::Semibold).x + 34.).max(80.);
+        let response_label = if self.v.eq.response { tr("Edit bands") } else { tr("Response") };
+        let response_w = (ui.ctx.measure(response_label, 13., Weight::Semibold).x + 34.).max(79.);
+        let spectrum_x = w - spectrum_w;
+        let response_x = spectrum_x - 5. - response_w;
+        let hint = if tiny { line(308. + top, 30.) } else { sub(b, 0., 0., (response_x - 8.).max(0.), 30.) };
+        if remote {
+            if link_text_ex(ui, "eq-connect", hint, tr("Play on Rustify to see the spectrum"), 12.5, Weight::Regular, WHITE).0 {
+                self.connect.refresh();
+                self.v.pane = Pane::Connect;
             }
-            self.extra.eq_preamp =
-                (!auto).then(|| self.v.eq.manual.unwrap_or((amp * 2.).round() * 0.5));
-            self.extra.eq_name = None;
-            self.extra.eq_preset = EQ_CUSTOM;
-        }
-        text(
-            ui,
-            sub(foot, 52., 0., 128., 36.),
-            tr("Auto preamp"),
-            14.,
-            Weight::Semibold,
-            WHITE,
-        );
-        let value = self.extra.eq_preamp.unwrap_or(amp);
-        center(
-            ui,
-            sub(foot, 166., 0., 83., 36.),
-            &db(value),
-            14.,
-            Weight::Semibold,
-            ACCENT,
-        );
-        if !auto {
-            let r = if narrow {
-                sub(foot, 0., 40., w, 34.)
+        } else if !tiny {
+            let hint_text = if self.v.eq.response {
+                tr("Frequency response   ·   Includes preamp gain")
+            } else if narrow && !manual {
+                tr("Automatic gain compensation")
+            } else if narrow {
+                tr("Adjust gain in 0.5 dB steps")
+            } else if self.extra.eq_pro {
+                tr("12 bands   ·   Drag to adjust   ·   Double-click to reset   ·   Arrow keys for fine tuning")
             } else {
-                sub(foot, 256., 2., (w - 401.).min(320.), 34.)
+                tr("6 bands   ·   Drag to adjust   ·   Double-click to reset")
             };
-            let mut v = value;
-            let response = ui.in_rect("eq-trim", r, |ui| {
-                ui.add(
-                    Slider::new(&mut v, -18.0..=6.)
-                        .width(r.width())
-                        .scale(0.76)
-                        .step(0.5)
-                        .tint(ACCENT),
-                )
-            });
-            held |= response.held;
-            if response.changed() {
-                self.extra.eq_preamp = Some(v);
-                self.extra.eq_name = None;
-                self.extra.eq_preset = EQ_CUSTOM;
-            }
+            text(ui, hint, hint_text, 12.5, Weight::Regular, MUTED);
         }
-        let fx_top = 386. + dy + if narrow { 41. } else { 0. };
-        let fx = sub(card, 16., fx_top, w, 36.);
-        text(
-            ui,
-            sub(fx, 2., 0., 74., 36.),
-            tr("Effect"),
-            14.,
-            Weight::Semibold,
-            WHITE,
-        );
-        let combo_w = (w * 0.32).clamp(170., 236.);
-        let mut fx_idx = EqEffect::from_index(self.extra.eq_effect as usize).index();
-        let names: Vec<&str> = EqEffect::ALL.iter().map(|e| tr(e.label())).collect();
-        let picked_fx = ui.in_rect("eq-effect", sub(fx, 76., 0., combo_w, 34.), |ui| {
-            ComboBox::new(&mut fx_idx, &names)
-                .width(combo_w)
-                .max_height((ui.ctx.screen.height() * 0.48).min(368.))
-                .show(ui)
-        });
-        if picked_fx {
-            self.extra.eq_effect = EqEffect::ALL[fx_idx.min(EqEffect::ALL.len() - 1)].index() as u8;
-        }
-        if w > 600. {
-            let selected_fx = EqEffect::from_index(self.extra.eq_effect as usize);
-            let hint = match selected_fx {
-                EqEffect::None => tr("Optional sound effect"),
-                EqEffect::Underwater => tr("Steady muffled low-pass, deep underwater tone"),
-                EqEffect::UnderwaterWave => tr("Muffled low-pass with slow underwater drift"),
-                EqEffect::LoFi => tr("Band-limited, crunchy lo-fi texture"),
-                EqEffect::Telephone => tr("Narrow band and saturation like a phone call"),
-                EqEffect::Echo => tr("Slapback echo with soft feedback"),
-                EqEffect::Chorus => tr("Shimmering modulated stereo delay"),
-                EqEffect::Reverb => tr("Cavernous reverb tail"),
-            };
-            let hint_color = if selected_fx != EqEffect::None && self.extra.eq_enabled {
-                ACCENT
-            } else {
-                MUTED
-            };
-            text(
-                ui,
-                sub(
-                    fx,
-                    76. + combo_w + 14.,
-                    0.,
-                    (w - combo_w - 106.).max(0.),
-                    36.,
-                ),
-                hint,
-                12.5,
-                Weight::Medium,
-                hint_color,
-            );
-        }
-        let response_label = if self.v.eq.response {
-            tr("Edit bands")
-        } else {
-            tr("Response")
-        };
-        let response_w = (ui.ctx.measure(response_label, 14., Weight::Semibold).x + 34.).max(111.);
-        if pill(
-            ui,
-            "eq-response",
-            sub(card, width - 17. - response_w, card.height() - 40., response_w, 32.),
-            response_label,
-            None,
-            self.v.eq.response,
-        ) {
+        if chip(ui, "eq-response", sub(b, response_x, 0., response_w, 30.), response_label, 13., self.v.eq.response) {
             self.v.eq.response ^= true;
             self.v.eq.levels.clear();
             ui.ctx.request_repaint();
         }
-        let note = if self.v.eq.response {
-            tr("Frequency response   ·   Includes preamp gain")
-        } else if narrow && auto {
-            tr("Automatic gain compensation")
-        } else if narrow {
-            tr("Adjust gain in 0.5 dB steps")
-        } else if self.extra.eq_pro {
-            tr("12 bands   ·   Drag to adjust   ·   Double-click to reset   ·   Arrow keys for fine tuning")
-        } else {
-            tr("6 bands   ·   Drag to adjust   ·   Double-click to reset")
-        };
-        let footer = sub(card, 18., card.height() - 35., w - 122., 23.);
-        if !self.extra.eq_no_spectrum && self.remote_target().is_some() {
-            let hint = if narrow {
-                tr("Spectrum: select Rustify in Connect")
-            } else {
-                tr("To see the live spectrum, select Rustify in Connect")
-            };
-            if link_text_ex(ui, "eq-connect", footer, hint, 12.5, Weight::Medium, ACCENT).0 {
-                self.connect.refresh();
-                self.v.pane = Pane::Connect;
-            }
-        } else {
-            text(ui, footer, note, 12.5, Weight::Regular, MUTED);
+        if chip(ui, "eq-spectrum", sub(b, spectrum_x, 0., spectrum_w, 30.), spectrum_label, 13., spectrum) {
+            self.extra.eq_no_spectrum = spectrum;
+            self.v.eq.levels.clear();
+            persist = true;
         }
+
+        let b = line(352. + view, 36.);
+        let mut auto = !manual;
+        let amp = self.player.equalizer().preamp_db();
+        let auto_label = tr("Auto preamp");
+        let x = 72. + ui.ctx.measure(auto_label, 14., Weight::Semibold).x;
+        text(ui, sub(b, 60., 0., x - 60., 36.), auto_label, 14., Weight::Semibold, WHITE);
+        if switch(ui, "auto-preamp", sub(b, 0., 0., x - 8., 36.), &mut auto, auto_label) {
+            if auto {
+                self.v.eq.manual = self.extra.eq_preamp;
+            }
+            self.extra.eq_preamp = (!auto).then(|| self.v.eq.manual.unwrap_or((amp * 2.).round() * 0.5));
+            self.extra.edited();
+        }
+        let mut value = self.extra.eq_preamp.unwrap_or(amp);
+        text(ui, sub(b, x, 0., 68., 36.), &format!("{} dB", signed(value)), 14., Weight::Medium, WHITE);
+        if manual {
+            let a = if narrow { sub(b, 0., 38., w, 32.) } else { sub(b, x + 68., 2., (w - x - 174.).min(320.), 32.) };
+            let r = ui.in_rect("eq-trim", a, |ui| {
+                ui.add(Slider::new(&mut value, -18.0..=6.).width(a.width()).scale(0.59).step(0.5).tint(WHITE).track_color(Color::white(0.18)))
+            });
+            ui.ctx.access_label(r.id, tr("Preamp"));
+            held |= r.held;
+            if r.changed() {
+                self.extra.eq_preamp = Some(value);
+                self.extra.edited();
+            }
+        }
+        // The switch says it too where there is no room.
+        if self.extra.eq_enabled || !tiny {
+            right(
+                ui,
+                sub(b, w - 98., 0., 98., 36.),
+                if self.extra.eq_enabled { tr("Limiter on") } else { tr("Equalizer off") },
+                13.,
+                Weight::Medium,
+                MUTED,
+            );
+        }
+
+        let b = line(392. + view + trim, 36.);
+        text(ui, sub(b, 0., 0., 52., 36.), tr("Effect"), 14., Weight::Semibold, WHITE);
+        let mut effect = EqEffect::from_index(self.extra.eq_effect as usize).index();
+        let effect_names: Vec<&str> = EqEffect::ALL.iter().map(|e| tr(e.label())).collect();
+        if picker(ui, "eq-effect", sub(b, 60., 0., 172., 36.), &mut effect, &effect_names) {
+            self.extra.eq_effect = effect as u8;
+        }
+        let fx = EqEffect::ALL.get(effect).copied().unwrap_or(EqEffect::None);
+        let fx_color = if fx != EqEffect::None && self.extra.eq_enabled { ACCENT } else { MUTED };
+        text(ui, sub(b, 244., 0., if tiny { 0. } else { (w - 244.).max(0.) }, 36.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
+
         if before != self.extra.profile() {
             if !self.v.eq.dragging {
                 self.v.eq.undo = Some(before);
@@ -726,10 +559,11 @@ impl Desk {
             self.v.eq.naming = false;
             self.v.eq.deleting = None;
         } else if let Some(n) = self.v.eq.deleting.clone() {
+            let question = tf("Delete “{name}”?", &[("name", &n)]);
             text(
                 ui,
                 sub(a, 0., 0., w - 144., 38.),
-                &tf("Delete “{name}”?", &[("name", &n)]),
+                &question,
                 14.,
                 Weight::Medium,
                 WHITE,
@@ -750,45 +584,38 @@ impl Desk {
                 return true;
             }
         } else if self.v.eq.naming {
-            let name = self.v.eq.name.trim().to_string();
+            let r = ui.in_rect("eq-name", sub(a, 0., 0., w - 156., 40.), |ui| {
+                ui.add(
+                    TextEdit::new(&mut self.v.eq.name)
+                        .hint(tr("Preset name"))
+                        .width(w - 156.),
+                )
+            });
+            self.v.editing |= r.focused;
+            // Enter takes the focus from the field before it gets here.
+            let typing = std::mem::replace(&mut self.v.eq.typing, r.focused);
+            let name = self.v.eq.name.trim();
             let exists = self
                 .extra
                 .eq_saved
                 .iter()
-                .position(|(n, _)| n.eq_ignore_ascii_case(&name));
-            let save_label = if exists.is_some() {
-                tr("Replace")
-            } else {
-                tr("Save")
-            };
-            let save_w =
-                (ui.ctx.measure(save_label, 14., Weight::Semibold).x + 50.).max(104.);
-            let save_x = w - 36. - 8. - save_w;
-            let input_w = (save_x - 8.).max(40.);
-            let r = ui.in_rect("eq-name", sub(a, 0., 0., input_w, 40.), |ui| {
-                ui.add(
-                    TextEdit::new(&mut self.v.eq.name)
-                        .hint(tr("Preset name"))
-                        .width(input_w),
-                )
-            });
-            self.v.editing |= r.focused;
+                .position(|(n, _)| n.eq_ignore_ascii_case(name));
             let clicked = pill(
                 ui,
                 "eq-save",
-                sub(a, save_x, 1., save_w, 36.),
-                save_label,
+                sub(a, w - 148., 1., 104., 36.),
+                if exists.is_some() { tr("Replace") } else { tr("Save") },
                 Some(Icon::Check),
                 true,
             );
-            if clicked || (r.focused && exists.is_none() && ui.ctx.input.take_key(Key::Enter)) {
+            if clicked || (typing && exists.is_none() && ui.ctx.input.take_key(Key::Enter)) {
                 if name.is_empty()
                     || name.chars().count() > 24
                     || name.chars().any(char::is_control)
                 {
                     ui.ctx
                         .toast(Some(Icon::Warning), tr("Enter a name of 1–24 characters"));
-                } else if EQ_PRESETS.iter().any(|(s, _)| s.eq_ignore_ascii_case(&name))
+                } else if EQ_PRESETS.iter().any(|(s, _)| s.eq_ignore_ascii_case(name))
                     || name.eq_ignore_ascii_case("custom")
                 {
                     ui.ctx
@@ -811,140 +638,34 @@ impl Desk {
         false
     }
 
-    fn chart(
-        &mut self,
-        ui: &mut Ui,
-        a: Rect,
-        cfg: &mut EqConfig,
-        dim: f32,
-        held: &mut bool,
-    ) -> bool {
+    /// White is what you set, violet is what plays.
+    fn chart(&mut self, ui: &mut Ui, a: Rect, cfg: &mut EqConfig, dim: f32, held: &mut bool) -> bool {
         let indices: &[usize] = if self.extra.eq_pro { &ALL } else { &BASIC };
-        let count = indices.len();
-        let graph = sub(a, 36., 43., a.width() - 47., 149.);
-        let dx = graph.width() / count as f32;
-        let mid = graph.center().y;
-        let scale = graph.height() / (2. * EQ_MAX_DB);
-        let mut changed = false;
-        let mut points = [Vec2::ZERO; 12];
-        let mut hover = [0.; 12];
-        let mut p = ui.painter();
-        p.gradient(
-            a,
-            17.,
-            Color::hex(0x12122c).fade(0.54),
-            Color::black(0.22),
-            vec2(0., 1.),
-        );
-        p.stroke(a, 17., 1., Color::white(0.076));
-        // Connect reports remote playback progress but supplies no audio samples.
-        let live = !self.extra.eq_no_spectrum
-            && self.remote_target().is_none()
-            && self.audio.is_playing()
-            && graph.intersects(&ui.clip);
-        if live {
-            let period = if self.extra.eco || self.extra.reduce {
-                0.085
-            } else {
-                0.033
-            };
-            let t = ui.ctx.time;
-            let bars = (((graph.width() / 8.) as usize).clamp(36, 132) / count) * count;
-            if t - self.v.eq.sampled >= period || self.v.eq.levels.len() != bars {
-                let edges: Vec<_> = (0..=bars)
-                    .map(|k| {
-                        if self.v.eq.response {
-                            log_hz(k as f32 / bars as f32)
-                        } else {
-                            frequency(indices, k as f32 * count as f32 / bars as f32 - 0.5)
-                        }
-                    })
-                    .collect();
-                self.v.eq.levels.resize(bars, 0.);
-                self.v
-                    .eq
-                    .spectrum
-                    .get_or_insert_with(Default::default)
-                    .read(self.player.equalizer(), &edges, &mut self.v.eq.levels);
-                self.v.eq.sampled = t;
-            }
-            ui.ctx.request_repaint_after(Duration::from_secs_f64(
-                (period - (t - self.v.eq.sampled)).max(0.001),
-            ));
-            let step = graph.width() / bars as f32;
-            let mut p = ui.painter();
-            for (i, &v) in self.v.eq.levels.iter().enumerate() {
-                if v < 0.015 {
-                    continue;
-                }
-                let h = graph.height() * v;
-                let b = rect(
-                    graph.left() + (i as f32 + 0.14) * step,
-                    graph.bottom() - h,
-                    step * 0.72,
-                    h,
-                );
-                p.gradient(
-                    b,
-                    Corner::Capsule,
-                    tint(i as f32 / bars as f32).fade(0.23 * dim),
-                    ACCENT.fade(0.025),
-                    vec2(0., 1.),
-                );
-            }
-        } else {
-            self.v.eq.levels.clear()
+        let graph = sub(a, 32., 24., a.width() - 32., 156.);
+        self.live_bars(ui, graph, indices);
+        for (label, y) in [("dB", graph.top() - 24.), ("Hz", graph.bottom() + 6.)] {
+            text(ui, rect(a.left(), y, 32., 20.), label, 12., Weight::Medium, MUTED);
         }
         if self.v.eq.response {
             let rate = self.player.equalizer().sample_rate();
-            if !matches!(&self.v.eq.measured,Some((c,hz,_)) if c==cfg && *hz==rate) {
+            if !matches!(&self.v.eq.measured, Some((c, hz, _)) if c == cfg && *hz == rate) {
                 let freqs: Vec<_> = (0..=256).map(|k| log_hz(k as f32 / 256.)).collect();
                 let mut values = vec![0.; freqs.len()];
                 cfg.response_db(rate as f32, &freqs, &mut values);
                 self.v.eq.measured = Some((*cfg, rate, values));
             }
             if let Some((_, _, values)) = &self.v.eq.measured {
-                response_plot(ui, graph, values, dim);
+                response_plot(ui, graph, values, dim, &mut self.v.eq.inspected);
             }
             return false;
         }
-        for i in -2..=2 {
-            let y = mid - i as f32 * 3. * scale;
-            ui.painter().line(
-                vec2(graph.left(), y),
-                vec2(graph.right(), y),
-                1.,
-                Color::white(if i == 0 { 0.2 } else { 0.065 }),
-            );
-            center(
-                ui,
-                rect(a.left() + 3., y - 10., 31., 20.),
-                ["−6", "−3", "0", "+3", "+6"][(i + 2) as usize],
-                11.,
-                Weight::Medium,
-                MUTED,
-            );
-        }
-        center(
-            ui,
-            sub(a, 1., 7., 35., 21.),
-            "dB",
-            11.,
-            Weight::Medium,
-            FAINT,
-        );
-        center(
-            ui,
-            sub(a, 1., 204., 35., 21.),
-            tr("Hz"),
-            11.,
-            Weight::Medium,
-            FAINT,
-        );
+        let scale = grid(ui, graph, EQ_MAX_DB);
+        let (dx, mid) = (graph.width() / indices.len() as f32, graph.center().y);
+        let mut changed = false;
         for (k, &i) in indices.iter().enumerate() {
             let x = graph.left() + (k as f32 + 0.5) * dx;
             let id = ui.make_id(("eq-point", i));
-            let hit = Rect::from_center_size(vec2(x, mid), vec2(dx - 1., graph.height() + 25.));
+            let hit = Rect::from_center_size(vec2(x, mid), vec2(dx - 1., graph.height() + 24.));
             let r = ui.interact(id, hit, Sense::Drag);
             ui.ctx.focusable(id);
             if r.pressed {
@@ -980,70 +701,103 @@ impl Desk {
                 changed = true;
             }
             if let Some(n) = ui.access(id, rust_glass::accessibility::Role::Slider, hit) {
-                n.label(tf(
-                    "{rate} Hz equalizer",
-                    &[("rate", &PRO_FREQ[i].to_string())],
-                ))
-                .numeric(v as f64, -6., 6., Some(0.5));
+                let label = tf("{rate} Hz equalizer", &[("rate", &PRO_FREQ[i].to_string())]);
+                n.label(label).numeric(v as f64, -6., 6., Some(0.5));
             }
             *held |= r.held;
             if r.hovered || r.held {
                 ui.ctx.cursor = rust_glass::context::Cursor::Grab;
             }
-            ui.focus_ring(id, hit, 10.);
-            let hot = ui
-                .ctx
-                .animate_bool(id.with("hover"), r.hovered || r.held, Tuning::SNAP);
-            hover[k] = hot;
+            let hot = ui.ctx.animate_bool(id.with("hover"), r.hovered || r.held, Tuning::SNAP);
+            let stem = 3. + press(ui, &r);
             let value_id = id.with("db");
             if r.held {
                 ui.ctx.set(value_id, rust_glass::animation::Spring::new(v));
             }
-            let value = ui.ctx.animate(value_id, v, Tuning::new(0.26, 0.87));
-            let y = mid - value * scale;
-            points[k] = vec2(x, y);
-            let hue = tint(k as f32 / (count - 1) as f32);
+            let y = mid - ui.ctx.animate(value_id, v, Tuning::new(0.26, 0.87)) * scale;
+            let size = if dx < 43. { vec2(18., 8.) } else { vec2(24., 10.) } + vec2(4., 2.) * hot;
+            let thumb = Rect::from_center_size(vec2(x, y), size);
+            let c = WHITE.fade(dim);
             let mut p = ui.painter();
-            p.line(
-                vec2(x, graph.top()),
-                vec2(x, graph.bottom()),
-                1.,
-                Color::white(0.048 + hot * 0.12),
-            );
-            if (y - mid).abs() > 1. {
-                p.line(
-                    vec2(x, mid),
-                    vec2(x, y),
-                    2.,
-                    hue.fade((0.23 + hot * 0.4) * dim),
-                );
+            p.fill(Rect::from_center_size(vec2(x, mid), vec2(4., 12. * scale)), Corner::Capsule, Color::white(0.14 * hot));
+            // The stem ends at the thumb, or both would show where they overlap at half strength.
+            let (from, to) = if y < mid { (thumb.bottom(), mid) } else { (mid, thumb.top()) };
+            if to > from {
+                p.fill(rect(x - stem * 0.5, from, stem, to - from), 0., c);
             }
-            let size = if dx < 43. { 10.5 } else { 12.5 };
-            let label = if v.abs() < 0.05 {
-                "0".to_string()
-            } else {
-                format!("{v:+}")
-            };
-            center(
-                ui,
-                rect(x - dx / 2., a.top() + 7., dx, 21.),
-                &label,
-                size,
-                Weight::Semibold,
-                if v == 0. { MUTED } else { hue.lerp(WHITE, 0.4) }.fade(dim),
-            );
-            center(
-                ui,
-                rect(x - dx / 2., a.top() + 204., dx, 21.),
-                LABELS[i],
-                size,
-                Weight::Medium,
-                MUTED.lerp(WHITE, hot),
-            );
+            p.fill(thumb, Corner::Capsule, c);
+            ui.focus_ring(id, thumb, Corner::Capsule);
+            // Too narrow for a number each: one at a time, and every other frequency.
+            let tight = dx < 34.;
+            if !tight {
+                let gain = if dx < 43. { 11.5 } else { 12.5 };
+                center(ui, rect(x - 24., graph.top() - 24., 48., 20.), &signed(v), gain, Weight::Semibold, if v == 0. || !self.extra.eq_enabled { MUTED } else { WHITE });
+            } else if r.hovered || r.held || ui.ctx.shows_focus(id) {
+                readout(ui, graph, x, PRO_FREQ[i], v);
+            }
+            if !tight || k % 2 == 0 {
+                center(ui, rect(x - 24., graph.bottom() + 6., 48., 20.), LABELS[i], 12., Weight::Medium, MUTED.lerp(WHITE, hot));
+            }
         }
-        curve(ui, &points[..count], &hover, dim, dx);
         changed
     }
+
+    /// The mark of the app for every band: five capsules, the third on its frequency. They show
+    /// real samples or rest.
+    fn live_bars(&mut self, ui: &mut Ui, graph: Rect, indices: &[usize]) {
+        // Connect reports remote playback progress but supplies no audio samples.
+        if self.extra.eq_no_spectrum || self.remote_target().is_some() || !graph.intersects(&ui.clip) {
+            return;
+        }
+        let live = self.audio.is_playing();
+        let awake = ui.ctx.animate_bool(ui.make_id("eq-awake"), live, Tuning::SNAP);
+        let bars = indices.len() * 5;
+        let fresh = self.v.eq.levels.len() != bars;
+        self.v.eq.levels.resize(bars, 0.);
+        if live {
+            let period = if self.extra.eco || self.extra.reduce { 0.085 } else { 0.033 };
+            let t = ui.ctx.time;
+            if t - self.v.eq.sampled >= period || fresh {
+                let edges: Vec<_> = (0..=bars)
+                    .map(|k| {
+                        if self.v.eq.response {
+                            log_hz(k as f32 / bars as f32)
+                        } else {
+                            frequency(indices, k as f32 / 5. - 0.5)
+                        }
+                    })
+                    .collect();
+                self.v.eq.spectrum.get_or_insert_with(Default::default).read(self.player.equalizer(), &edges, &mut self.v.eq.levels);
+                self.v.eq.sampled = t;
+            }
+            ui.ctx.request_repaint_after(Duration::from_secs_f64((period - (t - self.v.eq.sampled)).max(0.001)));
+        }
+        let pitch = graph.width() / bars as f32;
+        let width = (pitch * 0.64).min(12.);
+        let mut p = ui.painter();
+        for (i, v) in self.v.eq.levels.iter().enumerate() {
+            let height = (v * awake * graph.height()).max(width);
+            let mid = vec2(graph.left() + (i as f32 + 0.5) * pitch, graph.center().y);
+            let c = Color::white(0.12).lerp(ACCENT.fade(0.38), (height / width - 1.).min(1.));
+            p.fill(Rect::from_center_size(mid, vec2(width, height)), Corner::Capsule, c);
+        }
+    }
+}
+/// A switch that also takes clicks on the rest of `a`: alone it is only 27 high.
+fn switch(ui: &mut Ui, key: &str, a: Rect, on: &mut bool, label: &str) -> bool {
+    let before = *on;
+    let line = ui.interact(ui.make_id((key, "line")), a, Sense::Click);
+    if line.hovered {
+        ui.ctx.cursor = rust_glass::context::Cursor::Pointer
+    }
+    *on ^= line.clicked();
+    let r = ui.in_rect(key, sub(a, 0., 4.5, 52., 27.5), |ui| ui.add(Toggle::new(on).scale(0.86).tint(ACCENT)));
+    ui.ctx.access_label(r.id, label);
+    before != *on
+}
+fn picker(ui: &mut Ui, key: &str, a: Rect, selected: &mut usize, options: &[&str]) -> bool {
+    let most = (ui.ctx.screen.height() * 0.48).min(368.);
+    ui.in_rect(key, a, |ui| ComboBox::new(selected, options).width(a.width()).max_height(most).show(ui))
 }
 fn undo_button(ui: &mut Ui, a: Rect, redo: bool) -> bool {
     let label = if redo { tr("Redo") } else { tr("Undo") };
@@ -1072,166 +826,93 @@ fn undo_button(ui: &mut Ui, a: Rect, redo: bool) -> bool {
 fn log_hz(t: f32) -> f32 {
     20. * 1000f32.powf(t)
 }
-fn response_plot(ui: &mut Ui, g: Rect, values: &[f32], dim: f32) {
-    let span = (values.iter().map(|v| v.abs()).fold(6., f32::max) / 6.).ceil() * 6.;
-    let y = |v: f32| g.center().y - v / span * g.height() * 0.5;
+/// Lines from `-span` to `span` decibels. Returns the points per decibel; a thumb at either end
+/// stays inside of `g`.
+fn grid(ui: &mut Ui, g: Rect, span: f32) -> f32 {
+    let scale = (g.height() * 0.5 - 6.) / span;
     for i in -2..=2 {
         let v = i as f32 * span / 2.;
-        let label = if i == 0 { "0".into() } else { format!("{v:+}") };
-        ui.painter().line(
-            vec2(g.left(), y(v)),
-            vec2(g.right(), y(v)),
-            1.,
-            Color::white(if i == 0 { 0.22 } else { 0.08 }),
-        );
-        center(
-            ui,
-            rect(g.left() - 35., y(v) - 10., 34., 20.),
-            &label,
-            11.,
-            Weight::Medium,
-            MUTED,
-        );
+        let y = g.center().y - v * scale;
+        ui.painter().fill(rect(g.left(), y.round(), g.width(), 1.), 0., Color::white(if i == 0 { 0.2 } else { 0.06 }));
+        if i % 2 == 0 {
+            text(ui, rect(g.left() - 32., y - 10., 32., 20.), &signed(v), 12., Weight::Medium, MUTED);
+        }
     }
-    for f in [
-        20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000.,
-    ] {
+    scale
+}
+fn response_plot(ui: &mut Ui, g: Rect, values: &[f32], dim: f32, inspected: &mut Option<usize>) {
+    let scale = grid(ui, g, (values.iter().map(|v| v.abs()).fold(6., f32::max) / 6.).ceil() * 6.);
+    for f in [20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000.] {
+        if f > 10000. && g.width() < 420. {
+            break;
+        }
         let x = g.left() + (f / 20f32).log10() / 3. * g.width();
-        let label = if f >= 1000. {
-            format!("{}k", f / 1000.)
+        let label = if f >= 1000. { format!("{}k", f / 1000.) } else { f.to_string() };
+        let label_x = if g.left() + 8. <= g.right() - 12. {
+            x.clamp(g.left() + 8., g.right() - 12.)
         } else {
-            f.to_string()
+            g.center().x
         };
-        ui.painter().line(
-            vec2(x, g.top()),
-            vec2(x, g.bottom()),
-            1.,
-            Color::white(0.06),
-        );
-        center(
-            ui,
-            rect(x.min(g.right() - 9.) - 20., g.bottom() + 12., 40., 21.),
-            &label,
-            11.5,
-            Weight::Medium,
-            MUTED,
-        );
+        center(ui, rect(label_x - 20., g.bottom() + 6., 40., 20.), &label, 12., Weight::Medium, MUTED);
     }
-    let point = |i: usize| vec2(g.left() + g.width() * i as f32 / 256., y(values[i]));
+    let point = |i: usize| vec2(g.left() + g.width() * i as f32 / 256., g.center().y - values[i] * scale);
+    // Opaque also when off: the round ends of see-through segments would show as beads.
+    let c = Color::hex(0x5a5768).lerp(WHITE, dim);
     let mut p = ui.painter();
     for i in 1..values.len() {
-        let col = tint(i as f32 / 256.);
-        p.line(point(i - 1), point(i), 9., col.fade(0.07 * dim));
-        p.line(point(i - 1), point(i), 2.6, col.fade(dim));
+        p.line(point(i - 1), point(i), 2., c);
     }
-    let r = ui.interact(ui.make_id("eq-inspect"), g, Sense::Hover);
+    let id = ui.make_id("eq-inspect");
+    let r = ui.interact(id, g, Sense::Hover);
+    ui.ctx.focusable(id);
+    let mut i = inspected.unwrap_or(145);
     if let Some(pos) = r.pointer.filter(|_| r.hovered) {
-        let i = (((pos.x - g.left()) / g.width()).clamp(0., 1.) * 256.).round() as usize;
+        i = (((pos.x - g.left()) / g.width()).clamp(0., 1.) * 256.).round() as usize;
+    }
+    if r.focused {
+        i = (i + 4 * ui.ctx.input.take_key(Key::Right) as usize).min(256);
+        i = i.saturating_sub(4 * ui.ctx.input.take_key(Key::Left) as usize);
+    }
+    if let Some(hz) = ui.ctx.take_access_number(id) {
+        i = ((hz.clamp(20., 20000.) / 20.).log10() / 3. * 256.).round() as usize;
+    }
+    *inspected = Some(i);
+    let hz = log_hz(i as f32 / 256.);
+    if let Some(n) = ui.access(id, rust_glass::accessibility::Role::Slider, g) {
+        n.label(tr("Frequency response")).numeric(hz as f64, 20., 20000., None).value(level(hz, values[i]));
+    }
+    if r.hovered || ui.ctx.shows_focus(id) {
         let v = point(i);
-        ui.painter().line(
-            vec2(v.x, g.top()),
-            vec2(v.x, g.bottom()),
-            1.,
-            Color::white(0.36),
-        );
-        ui.painter().fill(
-            Rect::from_center_size(v, Vec2::splat(11.)),
-            Corner::Capsule,
-            WHITE,
-        );
-        let label = format!(
-            "{:.0} Hz   ·   {:+.2} dB",
-            log_hz(i as f32 / 256.),
-            values[i]
-        );
-        center(
-            ui,
-            rect(g.left(), g.top() - 36., g.width(), 24.),
-            &label,
-            14.,
-            Weight::Semibold,
-            WHITE,
-        );
+        let dot = Rect::from_center_size(v, Vec2::splat(8.));
+        ui.painter().fill(rect(v.x - 0.5, g.top(), 1., g.height()), 0., Color::white(0.36));
+        ui.painter().fill(dot, Corner::Capsule, WHITE);
+        ui.focus_ring(id, dot, Corner::Capsule);
+        readout(ui, g, v.x, hz, values[i]);
     } else {
         center(
             ui,
-            rect(g.left(), g.top() - 36., g.width(), 24.),
+            rect(g.left(), g.top() - 24., g.width(), 20.),
             tr("Hover to inspect gain"),
-            13.,
+            12.,
             Weight::Medium,
             MUTED,
         );
     }
 }
-fn tint(t: f32) -> Color {
-    let lilac = Color::hex(0xb69bff);
-    if t < 0.5 {
-        Color::hex(0x75dafa).lerp(lilac, t * 2.)
+fn level(hz: f32, db: f32) -> String {
+    format!("{hz:.0} Hz, {} dB", signed(db))
+}
+fn readout(ui: &mut Ui, g: Rect, x: f32, hz: f32, db: f32) {
+    let x = if g.left() + 70. <= g.right() - 70. {
+        x.clamp(g.left() + 70., g.right() - 70.)
     } else {
-        lilac.lerp(Color::hex(0xfaa3d7), 2. * t - 1.)
-    }
+        g.center().x
+    };
+    center(ui, rect(x - 70., g.top() - 24., 140., 20.), &level(hz, db), 12.5, Weight::Semibold, WHITE);
 }
 fn frequency(indices: &[usize], x: f32) -> f32 {
     let i = (x.floor().max(0.) as usize).min(indices.len() - 2);
     let a = PRO_FREQ[indices[i]];
     let b = PRO_FREQ[indices[i + 1]];
     (a * (b / a).powf(x - i as f32)).clamp(16., 22000.)
-}
-fn curve(ui: &mut Ui, points: &[Vec2], hover: &[f32], dim: f32, dx: f32) {
-    let n = points.len();
-    let mut p = ui.painter();
-    let slope = |i: usize| {
-        if i == 0 || i + 1 == n {
-            return 0.;
-        }
-        let a = points[i].y - points[i - 1].y;
-        let b = points[i + 1].y - points[i].y;
-        if a * b <= 0. {
-            0.
-        } else {
-            2. * a * b / (a + b)
-        }
-    };
-    // Monotone cubic interpolation through the editable gains.
-    let steps = ((dx / 7.).ceil() as usize).clamp(9, 36);
-    for (i, pair) in points.windows(2).enumerate() {
-        let a = pair[0];
-        let b = pair[1];
-        let mut prev = a;
-        for j in 1..=steps {
-            let t = j as f32 / steps as f32;
-            let y = a.y
-                + (b.y - a.y) * t * t * (3. - 2. * t)
-                + t * (1. - t) * ((1. - t) * slope(i) - t * slope(i + 1));
-            let next = vec2(a.x + t * (b.x - a.x), y);
-            let hue = tint((i as f32 + t) / (n - 1) as f32);
-            p.line(prev, next, 8., hue.fade(0.065 * dim));
-            p.line(prev, next, 2.7, hue.fade(dim));
-            prev = next;
-        }
-    }
-    for (i, &pt) in points.iter().enumerate() {
-        let h = hover[i];
-        let hue = tint(i as f32 / (n - 1) as f32);
-        let knob = Rect::from_center_size(pt, Vec2::splat(15. + 4. * h));
-        p.shadow(
-            knob,
-            Corner::Capsule,
-            11. + h * 4.,
-            hue.fade((0.42 + h * 0.25) * dim),
-        );
-        p.fill(
-            knob.shrink(-4. - 2. * h),
-            Corner::Capsule,
-            hue.fade((0.13 + 0.16 * h) * dim),
-        );
-        p.gradient(
-            knob,
-            Corner::Capsule,
-            WHITE.fade(dim),
-            hue.lerp(WHITE, 0.48).fade(dim),
-            vec2(0., 1.),
-        );
-        p.stroke(knob, Corner::Capsule, 1., WHITE.fade(dim));
-    }
 }

@@ -40,6 +40,8 @@
           cargoLock.lockFile = ./Cargo.lock;
           cargoBuildFlags = [ "--workspace" ];
           doCheck = false;
+          # The build has no repository to ask.
+          env.RUSTIFY_COMMIT = self.shortRev or self.dirtyShortRev or "";
 
           nativeBuildInputs = with pkgs; [
             pkg-config

@@ -16,6 +16,8 @@ pub struct Theme {
     pub accent: Color,
     /// Paint an outline on keyboard focus. Leaving it off preserves navigation.
     pub focus_ring: bool,
+    /// Show scroll bars while an area scrolls. Without them the wheel, touch and keys still scroll.
+    pub scroll_bars: bool,
     /// How tinted glass is, from 0 (clearest) to 1 (fully tinted). This is
     /// the system wide transparency setting of iOS 27. The material presets
     /// are tuned for [`Theme::DEFAULT_GLASS_TINT`].
@@ -62,6 +64,7 @@ impl Default for Theme {
             transition_darkness: None,
             accent: Color::BLUE,
             focus_ring: true,
+            scroll_bars: true,
             glass_tint: Theme::DEFAULT_GLASS_TINT,
             adaptive: true,
             reduce_transparency: false,

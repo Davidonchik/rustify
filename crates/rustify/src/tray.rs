@@ -11,6 +11,24 @@ pub enum Command {
     Quit,
 }
 
+static WAKER: std::sync::OnceLock<rust_glass::context::Waker> = std::sync::OnceLock::new();
+
+/// Commands do not wait for the next frame: a hidden window has none.
+pub fn set_waker(waker: Option<rust_glass::context::Waker>) {
+    if let Some(waker) = waker {
+        let _ = WAKER.set(waker);
+    }
+}
+
+fn wake() {
+    if let Some(waker) = WAKER.get() {
+        waker.wake()
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use imp::raise_running;
+
 pub fn next() -> Option<Command> {
     imp::next()
 }
@@ -97,6 +115,8 @@ mod imp {
 
     const BUS_NAME: &str = "org.kde.StatusNotifierItem.rustify";
     const ITEM_PATH: &str = "/StatusNotifierItem";
+    const ITEM: &str = "org.kde.StatusNotifierItem";
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
     const MENU_PATH: &str = "/MenuBar";
     type Pixmap = (i32, i32, Vec<u8>);
     type Props = HashMap<String, OwnedValue>;
@@ -118,6 +138,7 @@ mod imp {
                 queue.push_back(command);
             }
         }
+        super::wake();
     }
 
     fn tip() -> String {
@@ -219,6 +240,14 @@ mod imp {
         fn context_menu(&self, _x: i32, _y: i32) {}
         fn secondary_activate(&self, _x: i32, _y: i32) {}
         fn scroll(&self, _delta: i32, _orientation: String) {}
+        /// Our own addition, for `raise_running`. `false` when it is too late to come back.
+        fn raise(&self) -> bool {
+            let stays = !EXITING.load(Ordering::Relaxed);
+            if stays {
+                push(Command::Show)
+            }
+            stays
+        }
     }
 
     fn toggle_visibility() {
@@ -337,27 +366,54 @@ mod imp {
         }
     }
 
-    fn start() -> Option<()> {
-        let conn = zbus::blocking::connection::Builder::session()
-            .ok()?
-            .name(BUS_NAME)
-            .ok()?
-            .serve_at(ITEM_PATH, StatusItem)
-            .ok()?
-            .serve_at(MENU_PATH, Menu)
-            .ok()?
+    fn serve() -> zbus::Result<zbus::blocking::Connection> {
+        zbus::blocking::connection::Builder::session()?
+            .name(BUS_NAME)?
+            .serve_at(ITEM_PATH, StatusItem)?
+            .serve_at(MENU_PATH, Menu)?
             .build()
-            .ok()?;
+    }
+
+    fn register(conn: &zbus::blocking::Connection) -> bool {
         conn.call_method(
-            Some("org.kde.StatusNotifierWatcher"),
+            Some(WATCHER),
             "/StatusNotifierWatcher",
-            Some("org.kde.StatusNotifierWatcher"),
+            Some(WATCHER),
             "RegisterStatusNotifierItem",
             &(BUS_NAME,),
         )
-        .ok()?;
-        let _ = CONN.set(conn);
-        Some(())
+        .is_ok()
+    }
+
+    /// Keeps the icon in the tray, also when the bar starts later or restarts. While there is
+    /// no tray, closing the window quits.
+    fn follow_watcher(conn: &zbus::blocking::Connection) -> zbus::Result<()> {
+        let bus = zbus::blocking::fdo::DBusProxy::new(conn)?;
+        let mut changes = bus.receive_name_owner_changed_with_args(&[(0, WATCHER)])?;
+        let mut there = true;
+        loop {
+            // A bar that has just started may need a moment before it answers.
+            let registered = there
+                && (0..10).any(|_| {
+                    register(conn) || {
+                        std::thread::sleep(Duration::from_millis(300));
+                        false
+                    }
+                });
+            ACTIVE.store(registered, Ordering::Relaxed);
+            let Some(change) = changes.next() else {
+                return Ok(());
+            };
+            there = change.args()?.new_owner().is_some();
+        }
+    }
+
+    /// Shows the window of the Rustify that is already running.
+    pub fn raise_running() -> bool {
+        zbus::blocking::connection::Builder::session()
+            .and_then(|b| b.method_timeout(Duration::from_secs(1)).build())
+            .and_then(|conn| conn.call_method(Some(BUS_NAME), ITEM_PATH, Some(ITEM), "Raise", &()))
+            .is_ok_and(|reply| reply.body().deserialize().unwrap_or(false))
     }
 
     pub fn init(_window: std::sync::Arc<rust_glass::winit::window::Window>) {
@@ -368,13 +424,15 @@ mod imp {
         let _ = std::thread::Builder::new()
             .name("rustify-tray".into())
             .spawn(|| {
-                while start().is_none() {
-                    std::thread::sleep(Duration::from_secs(3));
-                }
-                ACTIVE.store(true, Ordering::Relaxed);
-                loop {
-                    std::thread::park_timeout(Duration::from_secs(3600));
-                }
+                let conn = loop {
+                    match serve() {
+                        Ok(conn) => break conn,
+                        Err(_) => std::thread::sleep(Duration::from_secs(3)),
+                    }
+                };
+                let _ = CONN.set(conn.clone());
+                let _ = follow_watcher(&conn);
+                ACTIVE.store(false, Ordering::Relaxed);
             });
     }
     pub fn next() -> Option<Command> {
@@ -409,7 +467,7 @@ mod imp {
                 let _ = conn.emit_signal(
                     None::<&str>,
                     ITEM_PATH,
-                    "org.kde.StatusNotifierItem",
+                    ITEM,
                     "NewToolTip",
                     &(),
                 );
@@ -433,6 +491,10 @@ mod imp {
     }
     pub fn shutdown() {
         ACTIVE.store(false, Ordering::Relaxed);
+        // The icon goes with the window, and a second start no longer finds this one.
+        if let Some(conn) = CONN.get() {
+            let _ = conn.clone().close();
+        }
     }
 
     pub fn refresh_language() {
@@ -468,6 +530,7 @@ mod imp {
                 queue.push_back(command);
             }
         }
+        super::wake();
     }
 
     define_class!(
@@ -883,6 +946,7 @@ mod imp {
                 queue.push_back(command);
             }
         }
+        super::wake();
     }
 
     fn quit(raw: isize) {

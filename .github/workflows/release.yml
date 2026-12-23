@@ -32,7 +32,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --release --workspace
+        run: cargo build --locked --release --workspace
       - name: Package
         shell: pwsh
         run: ./scripts/package-windows.ps1
@@ -57,7 +57,7 @@ jobs:
             libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev \
             libzstd-dev zlib1g-dev rpm libarchive-tools file curl
       - name: Build
-        run: cargo build --release --workspace
+        run: cargo build --locked --release --workspace
       - name: Package
         run: |
           chmod +x scripts/package-linux.sh
@@ -86,8 +86,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build universal binaries
         run: |
-          cargo build --release --target x86_64-apple-darwin --workspace
-          cargo build --release --target aarch64-apple-darwin --workspace
+          cargo build --locked --release --target x86_64-apple-darwin --workspace
+          cargo build --locked --release --target aarch64-apple-darwin --workspace
           mkdir -p dist/mac
           lipo -create -output dist/mac/Rustify \
             target/x86_64-apple-darwin/release/Rustify \

@@ -261,6 +261,9 @@ pub struct Context {
     /// Appearance and accessibility settings.
     pub theme: Theme,
     pub(crate) paint: Paint,
+    /// Name, kind, API and driver of the GPU behind the window, for bug
+    /// reports. Empty without a window.
+    pub graphics: String,
     /// Text layout and fonts.
     pub text: TextEngine,
     /// Seconds since the app started.
@@ -324,6 +327,8 @@ pub struct Context {
     drawn: Vec<usize>,
     drag: Option<Drag>,
     morphs: HashMap<Id, Morph>,
+    /// Drawing a lifted drag copy: register no hits, focus targets or scroll areas.
+    pub(crate) ghost: bool,
 }
 
 /// A widget's state, with the frame and time it was last used.
@@ -362,6 +367,7 @@ impl Context {
             input: Input::new(),
             theme: Theme::default(),
             paint: Paint::default(),
+            graphics: String::new(),
             text: TextEngine::new(),
             time: 0.0,
             dt: 0.0,
@@ -406,6 +412,7 @@ impl Context {
             drawn: Vec::new(),
             drag: None,
             morphs: HashMap::new(),
+            ghost: false,
         }
     }
 
@@ -824,7 +831,7 @@ impl Context {
     /// Parts outside `clip` do not react. Only the topmost widget under the
     /// pointer is hovered.
     pub fn interact(&mut self, id: Id, rect: Rect, clip: Rect, layer: usize, sense: Sense) -> Response {
-        if self.hidden > 0 {
+        if self.hidden > 0 || self.ghost {
             return Response::idle(id, rect, None);
         }
         if self.reveal.is_some_and(|(wanted, _)| wanted == id) {
@@ -870,10 +877,14 @@ impl Context {
         }
     }
 
+    /// Lets only the widgets drawn after this take keyboard focus (for modal dialogs).
+    pub fn clear_focus_list(&mut self) {
+        self.focus_list.clear();
+    }
     /// Lets `id` take keyboard focus with Tab. Call it every frame the widget is
     /// visible.
     pub fn focusable(&mut self, id: Id) {
-        if self.hidden > 0 {
+        if self.hidden > 0 || self.ghost {
             return;
         }
         self.focus_list.push(id);
@@ -1336,6 +1347,20 @@ impl Context {
     pub fn set_popup(&mut self, id: Id, open: bool) {
         self.open_popups.insert(id, open);
         self.repaint = true;
+    }
+    /// Closes every open popup. Returns whether any popup was open.
+    pub fn close_popups(&mut self) -> bool {
+        let mut any = false;
+        for open in self.open_popups.values_mut() {
+            if *open {
+                *open = false;
+                any = true;
+            }
+        }
+        if any {
+            self.repaint = true;
+        }
+        any
     }
     /// Opens the popup `id` if it is closed, and closes it if it is open.
     pub fn toggle_popup(&mut self, id: Id) {

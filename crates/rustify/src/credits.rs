@@ -72,6 +72,7 @@ impl Desk {
         let mut retry = false;
         let mut open_uri: Option<String> = None;
         let panel_rect = area.scale_from_center(1. - 0.05 * (1. - t), 1. - 0.05 * (1. - t));
+        ctx.clear_focus_list();
         Panel::new(("credits-modal", m.opened.to_bits()), panel_rect)
             .presence(t)
             .order(Order::Popup)
@@ -100,12 +101,12 @@ impl Desk {
                     close = true;
                 }
                 let title_row = row(ui, 25.);
-                text(ui, title_row, &m.track.title, 16., Weight::Semibold, WHITE);
+                text(ui, title_row, item_title(&m.track.uri, &m.track.title), 16., Weight::Semibold, WHITE);
                 let artist_row = row(ui, 22.);
                 text(
                     ui,
                     artist_row,
-                    &m.track.artist_names,
+                    i18n::label(&m.track.artist_names),
                     13.5,
                     Weight::Regular,
                     MUTED,
@@ -246,8 +247,7 @@ impl Desk {
         }
         if close && !closing {
             m.closing = Some(now);
-        } else if !closing {
-            self.v.credits = Some(m);
         }
+        self.v.credits = Some(m);
     }
 }

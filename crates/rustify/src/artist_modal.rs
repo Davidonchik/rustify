@@ -361,6 +361,7 @@ impl Desk {
         let mut close = outside;
         let mut nav: Option<String> = None;
         let panel_rect = area.scale_from_center(1. - 0.05 * (1. - t), 1. - 0.05 * (1. - t));
+        ctx.clear_focus_list();
         Panel::new(("artist-modal", m.opened.to_bits()), panel_rect)
             .presence(t)
             .order(Order::Popup)
@@ -631,6 +632,19 @@ impl Desk {
                                     }
                                     ui.space(18.);
                                     self.modal_left(ui, p, w);
+                                }
+                            } else if let Some(why) = self.errors.get(&Route::item(&m.uri)).copied() {
+                                lower(ui);
+                                if state(
+                                    ui,
+                                    Icon::Wifi,
+                                    tr("Couldn’t open this page"),
+                                    why,
+                                    Some((tr("Try again"), Icon::Repeat)),
+                                ) {
+                                    let r = Route::item(&m.uri);
+                                    self.errors.remove(&r);
+                                    self.reload(r);
                                 }
                             } else if !self.loading.contains_key(&Route::item(&m.uri)) {
                                 self.ensure(&Route::item(&m.uri));

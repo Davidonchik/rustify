@@ -441,7 +441,7 @@ impl Widget for TextEdit<'_> {
             }
         }
         if shown.is_empty() && composing.is_none() {
-            p.text(origin, &hint, s.tertiary_color());
+            p.text(origin, &hint, s.secondary_color());
         }
         p.text(origin, &l, text_color);
         if caret_on {

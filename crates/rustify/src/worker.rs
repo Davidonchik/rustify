@@ -8,8 +8,9 @@ pub enum Event {
     Account(String, String),
     Saved(String, u64, bool),
     Page(Route, u64, Result<Arc<Page>, &'static str>),
+    /// `Err(true)` if the server does not have the picture.
+    Art(String, Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>),
     SearchMore(Route, SearchGroup, u64, Result<SearchData, &'static str>),
-    Art(String, Option<(u32, u32, Vec<u8>, u32, Vec<u8>)>),
     Canvas(String, u64, Result<Option<canvas::CanvasInfo>, ()>),
     Movie(String, u64, Vec<Arc<Vec<u8>>>),
     History(Option<Vec<RecentItem>>),
@@ -19,7 +20,7 @@ pub enum Event {
     Cache(Option<u64>),
     ArtistYear(String, Option<u32>),
     DjAccess(Option<bool>),
-    Radio(String, String, Result<Vec<Track>, &'static str>),
+    Radio(String, String, u64, Result<Vec<Track>, &'static str>),
     LibraryFolder(String, u64, Result<Vec<LibraryItem>, &'static str>),
     Credits(String, Result<TrackCredits, &'static str>),
     ConnectTracks(Vec<String>, Vec<Track>),
@@ -84,6 +85,10 @@ impl Jobs {
         });
     }
     pub(crate) async fn fetch(&self, r: &Route) -> Result<Page, SpotifyError> {
+        #[cfg(feature = "lab")]
+        if let Some(page) = lab::fixture::page(r).await {
+            return page;
+        }
         let api = &self.api;
         let pf = Pathfinder::new(api.clone());
         let sp = SpClient::new(api.clone());
@@ -92,8 +97,7 @@ impl Jobs {
             Route::Home(f) => Page::Home(load_home(&pf, f).await?),
             Route::Search(q) if q.is_empty() => Page::Browse(load_browse(&pf).await?),
             Route::Search(q) => {
-                let (s, shows) = load_search_with_shows(&pf, q).await?;
-                Page::Search(s, shows)
+                Page::Search(load_search(&pf, q).await?)
             }
             Route::Library(f) => Page::Library(if f.is_empty() {
                 load_library_v3(&pf, user).await?
@@ -139,6 +143,23 @@ impl Jobs {
         })
     }
     pub fn image(&self, url: String, avatar: bool) {
+        fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
+            use std::path::Component;
+            let raw = url.strip_prefix("rustify-cover:")?;
+            let path = PathBuf::from(raw);
+            let covers = rustify_core::user_data::data_dir().join("covers");
+            if !path.is_absolute()
+                || !path.starts_with(&covers)
+                || path.components().any(|c| c == Component::ParentDir)
+            {
+                return None;
+            }
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            if !meta.file_type().is_file() || meta.len() > 8 * 1024 * 1024 {
+                return None;
+            }
+            std::fs::read(&path).ok()
+        }
         let j = self.clone();
         tokio::spawn(async move {
             // The profile photo has its own slot, even while Home is fetching covers.
@@ -150,14 +171,21 @@ impl Jobs {
                 };
                 Some(slot)
             };
-            let data = tokio::time::timeout(
-                Duration::from_secs(14),
-                j.api
-                    .get_public_bytes(&url, &[("User-Agent", "Spotify/1.3.14.3042")]),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok);
+            let (data, gone) = if let Some(bytes) = local_cover_bytes(&url) {
+                (Some(bytes), false)
+            } else {
+                let data = tokio::time::timeout(
+                    Duration::from_secs(14),
+                    j.api
+                        .get_public_bytes(&url, &[("User-Agent", "Spotify/1.3.14.3042")]),
+                )
+                .await;
+                let gone = matches!(&data, Ok(Err(SpotifyError::Status { status: 404, .. })));
+                let data = data.ok().and_then(Result::ok);
+                #[cfg(feature = "lab")]
+                let data = data.or_else(|| lab::fixture::image(&url));
+                (data, gone)
+            };
             let img = tokio::task::spawn_blocking(move || {
                 let data = data?;
                 let img = image::load_from_memory(&data).ok()?;
@@ -171,17 +199,16 @@ impl Jobs {
                         *c = (l * 1.12 + (*c as f32 - l) * 1.62).clamp(0., 255.) as u8
                     }
                 }
-                let (w, h, rgba) = if img.width().max(img.height()) > 600 {
-                    let thumb = img.thumbnail(600, 600);
-                    drop(img);
-                    (thumb.width(), thumb.height(), thumb.into_rgba8().into_raw())
+                // The big player at a scale of 2. Larger originals only cost memory.
+                let img = if img.width().max(img.height()) > 1280 {
+                    img.resize(1280, 1280, image::imageops::FilterType::Lanczos3)
                 } else {
-                    (img.width(), img.height(), img.into_rgba8().into_raw())
+                    img
                 };
                 Some((
-                    w,
-                    h,
-                    rgba,
+                    img.width(),
+                    img.height(),
+                    img.into_rgba8().into_raw(),
                     u32::from_be_bytes([0, avg[0], avg[1], avg[2]]),
                     backdrop,
                 ))
@@ -189,7 +216,7 @@ impl Jobs {
             .await
             .ok()
             .flatten();
-            j.send(Event::Art(url, img));
+            j.send(Event::Art(url, img.ok_or(gone)));
         });
     }
     pub fn outputs(&self) {
@@ -242,7 +269,10 @@ impl Jobs {
         let j = self.clone();
         tokio::spawn(async move {
             let pf = Pathfinder::new(j.api.clone());
-            let searches = load_recent_searches(&pf).await.ok();
+            let searches = tokio::time::timeout(Duration::from_secs(40), load_recent_searches(&pf))
+                .await
+                .ok()
+                .and_then(Result::ok);
             j.send(Event::History(searches));
         });
     }
@@ -260,7 +290,7 @@ impl Jobs {
             let _ = save_recent_searches(&pf, &[uri]).await;
         });
     }
-    pub fn radio(&self, label: String, context: String, seed: String) {
+    pub fn radio(&self, label: String, context: String, seed: String, request: u64) {
         let j = self.clone();
         tokio::spawn(async move {
             let sp = SpClient::new(j.api.clone());
@@ -281,7 +311,7 @@ impl Jobs {
             let result = load_autoplay(&sp, &j.api, &context, &seed)
                 .await
                 .map_err(|_| tr("Couldn't start radio. Try again."));
-            j.send(Event::Radio(label, context, result));
+            j.send(Event::Radio(label, context, request, result));
         });
     }
     pub fn library_folder(&self, folder: String, request: u64) {
@@ -289,10 +319,16 @@ impl Jobs {
         tokio::spawn(async move {
             let pf = Pathfinder::new(j.api.clone());
             let user = (!j.user.is_empty()).then_some(j.user.as_str());
-            let result = load_library_folder(&pf, user, Some(&folder))
-                .await
-                .map(|library| library.items)
-                .map_err(|_| tr("Couldn't load this folder."));
+            let result = tokio::time::timeout(
+                Duration::from_secs(40),
+                load_library_folder(&pf, user, Some(&folder)),
+            )
+            .await
+            .map_err(|_| tr("Request timed out. Try again."))
+            .and_then(|x| {
+                x.map(|library| library.items)
+                    .map_err(|_| tr("Couldn't load this folder."))
+            });
             j.send(Event::LibraryFolder(folder, request, result));
         });
     }
@@ -300,9 +336,13 @@ impl Jobs {
         let j = self.clone();
         tokio::spawn(async move {
             let pf = Pathfinder::new(j.api.clone());
-            let result = load_track_credits(&pf, &uri)
-                .await
-                .map_err(|_| tr("Couldn't load credits."));
+            let result = tokio::time::timeout(
+                Duration::from_secs(40),
+                load_track_credits(&pf, &uri),
+            )
+            .await
+            .map_err(|_| tr("Request timed out. Try again."))
+            .and_then(|x| x.map_err(|_| tr("Couldn't load credits.")));
             j.send(Event::Credits(uri, result));
         });
     }

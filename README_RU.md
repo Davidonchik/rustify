@@ -219,8 +219,8 @@ Spotify Connect сообщает о воспроизведении как об �
 
 Нужны Rust (edition 2021) и системные библиотеки для звука и графики:
 
-- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `pkg-config`;
-- macOS: Xcode Command Line Tools (CI использует `macos-latest`);
+- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `libssl-dev`, `build-essential`, `pkg-config`;
+- macOS: Xcode Command Line Tools (CI использует `macos-15-intel`);
 - Windows: инструменты MSVC и Windows SDK.
 
 ```sh

@@ -41,13 +41,23 @@ Login uses the in-app OAuth device flow; the Windows Spotify session and
 
 - catalog, search, library, playlists, likes, queue, autoplay, and lyrics;
 - Spotify Connect (beta): control playback and switch devices from the player bar;
-- Ogg/FLAC/local file playback via ALSA (`cpal`);
+- Ogg/FLAC/local file playback through PipeWire or PulseAudio, and straight through ALSA (`cpal`) where neither runs.
+  Mixers and visualizers find the stream by `application.name` and `node.name` (`Rustify`) and `media.role` (`music`);
+  `media.name` is the song;
 - Basic/Pro equalizer and effects Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - glass UI (Vulkan via wgpu, Wayland/X11 via winit);
 - media keys and headphone controls via MPRIS2 (`org.mpris.MediaPlayer2.rustify`):
   Play/Pause/Next/Previous/Stop/Seek and track metadata for desktop widgets and panels;
+- closing to the tray, on any bar with a StatusNotifier tray. Without one, closing quits. Starting Rustify again
+  brings a hidden window back. The app id and X11 class for window rules are `rustify`;
 - opening links via `xdg-open` and folder picking via `zenity`/`kdialog`;
 - Discord Rich Presence via Unix sockets (`$XDG_RUNTIME_DIR`/`$TMPDIR`/`/tmp`).
+
+## If the sound crackles
+
+PipeWire needs realtime priority to deliver sound on time. Without it, any load on the CPU tears holes into the
+sound of every app, not only of Rustify. Check with `journalctl --user -b -u pipewire | grep mod.rt`: if it says
+`Realtime scheduling disabled`, install `rtkit` and log in again.
 
 ## Limitations
 

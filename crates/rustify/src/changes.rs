@@ -23,6 +23,7 @@ pub struct Undo {
     delete: Option<String>,
     message: &'static str,
     membership: Option<(String, bool)>,
+    liked: Option<(String, bool)>,
 }
 impl Change {
     fn message(&self) -> &'static str {
@@ -124,7 +125,7 @@ impl Change {
             Page::Library(lib) => {
                 let items = &mut lib.items;
                 match self {
-                    Save(i, true) if root => items.insert(0, i.clone()),
+                    Save(i, true) if root => items.insert(0, LibraryItem { added_at: session::iso(session::now_ms()), ..i.clone() }),
                     Save(i, false) => items.retain(|x| x.uri != i.uri),
                     Delete(u) => items.retain(|x| x.uri != *u),
                     Create(n, f) if root => items.insert(
@@ -137,6 +138,7 @@ impl Change {
                                 LibraryKind::Playlist
                             },
                             subtitle: tr("Saving…").into(),
+                            added_at: session::iso(session::now_ms()),
                             ..Default::default()
                         },
                     ),
@@ -240,6 +242,11 @@ impl Desk {
                 c.preview(Arc::make_mut(p), r == &Route::library())
             }
         }
+        let liked = if let Like(t, _) = &c {
+            Some((t.uri.clone(), self.likes.contains(&t.uri)))
+        } else {
+            None
+        };
         if let Like(t, val) = &c {
             if *val {
                 self.likes.insert(t.uri.clone());
@@ -269,13 +276,14 @@ impl Desk {
             },
             message: c.message(),
             membership,
+            liked,
         });
         let j = self.jobs.clone();
         tokio::spawn(async move {
-            let result = c
-                .apply(&j)
-                .await
-                .map_err(|_| tr("Couldn’t save changes. Refreshing from Spotify."));
+            let result = match tokio::time::timeout(Duration::from_secs(40), c.apply(&j)).await {
+                Ok(Ok(new)) => Ok(new),
+                _ => Err(tr("Couldn’t save changes. Refreshing from Spotify.")),
+            };
             j.send(Event::Changed(result));
         });
     }
@@ -289,6 +297,13 @@ impl Desk {
                 self.v.create_add_track = None;
                 if let Some((u, value)) = undo.membership {
                     self.v.membership.insert(u, value);
+                }
+                if let Some((u, was)) = undo.liked {
+                    if was {
+                        self.likes.insert(u);
+                    } else {
+                        self.likes.remove(&u);
+                    }
                 }
                 self.pages.extend(undo.pages);
                 if let Some(Page::List(l)) = self.pages.get(&Route::item(LIKED)).map(AsRef::as_ref)
