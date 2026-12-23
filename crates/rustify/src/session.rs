@@ -1236,7 +1236,7 @@ impl Desk {
                 if now_uri.as_deref() == Some(uri.as_str()) {
                     if self.audio.is_playing()
                         && self.audio.duration_ms > 0
-                        && self.audio.position_ms + 900 >= self.audio.duration_ms
+                        && self.audio.position_ms + (900. * self.audio.speed()) as u64 >= self.audio.duration_ms
                     {
                         self.pause_active();
                         ended = true;
