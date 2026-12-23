@@ -11,17 +11,20 @@ use updater::{update_primary, update_secondary, CURRENT_VERSION};
 
 mod drives;
 mod install;
+pub(crate) use install::same_target;
 
 static INSTALLED: OnceLock<bool> = OnceLock::new();
 
 pub fn portable_action(ui: &mut Ui, child: &mut Option<Child>) {
     if !INSTALLED.get().copied().unwrap_or(false)
         && child.is_none()
-        && action(ui, "Install setup version", Icon::Download, false)
+        && action(ui, tr("Install setup version"), Icon::Download, false)
     {
         match std::env::current_exe().and_then(|exe| Command::new(exe).arg("--install").spawn()) {
             Ok(process) => *child = Some(process),
-            Err(_) => ui.ctx.toast(Some(Icon::Warning), "Couldn’t open Setup."),
+            Err(_) => ui
+                .ctx
+                .toast(Some(Icon::Warning), tr("Couldn’t open Setup.")),
         }
     }
 }
@@ -50,7 +53,7 @@ pub fn startup() -> Option<Result<(), String>> {
     }
     let existing = install::registered();
     if remove && !install::installed(&exe) {
-        return Some(Err("Rustify is not installed here.".into()));
+        return Some(Err(tr("Rustify is not installed here.").into()));
     }
     let dir = existing
         .as_deref()
@@ -67,9 +70,9 @@ pub fn startup() -> Option<Result<(), String>> {
     Some(run(
         Options {
             title: if remove {
-                "Uninstall Rustify"
+                tr("Uninstall Rustify")
             } else {
-                "Rustify Setup"
+                tr("Rustify Setup")
             }
             .into(),
             icon: Some(chrome::app_icon()),
@@ -132,7 +135,7 @@ impl Setup {
                 ctx.request_repaint_after(Duration::from_millis(32));
                 return;
             }
-            Err(_) => Err("Setup stopped unexpectedly. Please try again.".into()),
+            Err(_) => Err(tr("Setup stopped unexpectedly. Please try again.").into()),
             Ok(r) => r,
         };
         self.task = None;
@@ -148,7 +151,8 @@ impl Setup {
                 if Command::new(player).current_dir(&self.dir).spawn().is_err() {
                     self.finishing = false;
                     self.existing = true;
-                    self.error = "Installed. Couldn’t start Rustify. Try the Start menu.".into();
+                    self.error =
+                        tr("Installed. Couldn’t start Rustify. Try the Start menu.").into();
                 } else {
                     ctx.host_commands.push(HostCommand::Close);
                 }
@@ -162,7 +166,7 @@ impl Setup {
         text(
             ui,
             sub(a, 0., 144., w, 24.),
-            "Installation folder",
+            tr("Installation folder"),
             14.,
             Weight::Semibold,
             WHITE,
@@ -190,7 +194,7 @@ impl Setup {
                 ui,
                 "browse",
                 sub(a, w - 102., 175., 102., 40.),
-                "Browse…",
+                tr("Browse…"),
                 None,
                 false,
             ) {
@@ -208,7 +212,7 @@ impl Setup {
             }
         }
         ui.in_rect("desktop", sub(a, 0., 234., w, 32.), |ui| {
-            ui.checkbox(&mut self.desktop, "Create a desktop shortcut");
+            ui.checkbox(&mut self.desktop, tr("Create a desktop shortcut"));
         });
         self.drives.button(
             ui,
@@ -223,25 +227,28 @@ impl Setup {
         let w = a.width();
         let busy = self.task.is_some() || self.finishing;
         let title = if self.remove {
-            "Uninstall Rustify?"
+            tr("Uninstall Rustify?")
         } else if self.existing {
-            "Reinstall Rustify"
+            tr("Reinstall Rustify")
         } else {
-            "Install Rustify"
+            tr("Install Rustify")
         };
         let subtitle = if self.remove {
-            "This removes the app and its shortcuts.".into()
+            tr("This removes the app and its shortcuts.").into()
         } else if self.existing {
-            "Reinstall closes any open Rustify window first.".into()
+            tr("Reinstall closes any open Rustify window first.").into()
         } else {
-            format!("For your Windows account  ·  {CURRENT_VERSION}")
+            tf(
+                "For your Windows account  ·  {version}",
+                &[("version", CURRENT_VERSION)],
+            )
         };
         welcome_header(ui, title, &subtitle, t, busy);
         if self.remove {
             center(
                 ui,
                 sub(a, 0., 165., w, 32.),
-                "Your music, account and preferences will stay on this PC.",
+                tr("Your music, account and preferences will stay on this PC."),
                 15.,
                 Weight::Medium,
                 WHITE,
@@ -259,9 +266,9 @@ impl Setup {
         }
         if busy {
             let msg = if self.remove {
-                "Removing Rustify…"
+                tr("Removing Rustify…")
             } else {
-                "Installing Rustify…"
+                tr("Installing Rustify…")
             };
             center(
                 ui,
@@ -287,14 +294,14 @@ impl Setup {
             );
         }
         let label = if self.remove {
-            "Uninstall"
+            tr("Uninstall")
         } else if self.existing {
-            "Reinstall"
+            tr("Reinstall")
         } else {
-            "Install"
+            tr("Install")
         };
         let primary = sub(a, 142., 306., w - 142., 58.);
-        if update_secondary(ui, sub(a, 0., 306., 130., 58.), "Cancel") {
+        if update_secondary(ui, sub(a, 0., 306., 130., 58.), tr("Cancel")) {
             ui.ctx.host_commands.push(HostCommand::Close);
         }
         if update_primary(ui, primary, label, false, 0., false) {
@@ -317,9 +324,9 @@ impl App for Setup {
     fn setup(&mut self, ctx: &mut Context) {
         ctx.theme.dark = true;
         ctx.theme.body_size = 15.;
+        ctx.theme.scroll_bars = false;
         ctx.theme.control_height = 40.;
         ctx.theme.accent = Color::hex(0x518fff);
-        ctx.theme.focus_ring = true;
         ctx.quality = Quality::Reduced;
         self.glow = Some(glow(ctx));
         if !self.remove {

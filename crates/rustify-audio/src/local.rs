@@ -1,7 +1,6 @@
 //! Local audio file decoding/probing (MP3, AAC/M4A, FLAC, Ogg Vorbis, WAV)
 //! using Symphonia. Used for local-files playback and scanning.
 
-use crate::growing::{GrowingAudio, GrowingReader};
 use crate::ogg::DecodedAudio;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -9,10 +8,10 @@ use std::path::Path;
 use std::sync::Arc;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
-use symphonia::core::errors::{Error as SymError, SeekErrorKind};
+use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::meta::{Limit, MetadataOptions, MetadataRevision, StandardVisualKey};
 use symphonia::core::probe::Hint;
 
 fn extension_of(path: &Path) -> String {
@@ -54,8 +53,6 @@ pub struct StreamDecoder {
     pub(crate) rate: u32,
     pub(crate) channels: usize,
     pub(crate) duration_ms: u64,
-    /// The download being played, and whether the open reader can seek in it.
-    growing: Option<(Arc<GrowingAudio>, bool)>,
 }
 
 impl StreamDecoder {
@@ -65,21 +62,7 @@ impl StreamDecoder {
     }
 
     pub fn cached(file: File) -> Result<Self, String> {
-        Self::container(Box::new(file))
-    }
-
-    /// Plays a download from its start while the rest is still arriving.
-    /// Blocks until the first packet can be decoded.
-    pub fn growing(audio: Arc<GrowingAudio>) -> Result<Self, String> {
-        let source = GrowingReader::new(&audio);
-        let seekable = source.is_seekable();
-        let mut stream = Self::container(Box::new(source))?;
-        stream.growing = Some((audio, seekable));
-        Ok(stream)
-    }
-
-    fn container(source: Box<dyn MediaSource>) -> Result<Self, String> {
-        let mut source = MediaSourceStream::new(source, Default::default());
+        let mut source = MediaSourceStream::new(Box::new(file), Default::default());
         let mut header = [0; 27];
         source.read_exact(&mut header).map_err(|e| e.to_string())?;
         if header.starts_with(b"fLaC") {
@@ -126,7 +109,7 @@ impl StreamDecoder {
         self.rate
     }
 
-    fn open(source: Box<dyn MediaSource>, ext: &str) -> Result<Self, String> {
+    pub(crate) fn open(source: Box<dyn MediaSource>, ext: &str) -> Result<Self, String> {
         Self::probe(MediaSourceStream::new(source, Default::default()), ext)
     }
 
@@ -163,7 +146,6 @@ impl StreamDecoder {
             rate: 0,
             channels: 0,
             duration_ms: 0,
-            growing: None,
         };
         if !stream.advance()? {
             return Err("decoded zero audio samples".into());
@@ -187,67 +169,31 @@ impl StreamDecoder {
             (tb.numer as u64 * self.rate as u64, tb.denom as u64)
         });
         let ts = self.start_ts + start.saturating_mul(den) / num;
-        // A reader opened during the download only moves forward. Start over:
-        // with a seekable one if everything has arrived by now, otherwise skip
-        // ahead from the start as the bytes come in.
-        if let Some((audio, false)) = &self.growing {
-            let (rate, channels, duration_ms) = (self.rate, self.channels, self.duration_ms);
-            let next = Self::growing(audio.clone())?;
-            if (next.rate, next.channels) != (rate, channels) {
-                return Err("invalid or changing audio format".into());
-            }
-            *self = next;
-            self.duration_ms = self.duration_ms.max(duration_ms);
-            // The first packet is already decoded and out of the reader's
-            // reach, so positions close to it are found by decoding on.
-            if start < self.rate as u64 {
-                while !self.skip_to(frame, num, den) {
-                    if !self.advance()? {
-                        return Ok(false);
-                    }
-                }
-                return Ok(true);
-            }
-        }
-        match self.format.seek(
-            SeekMode::Accurate,
-            SeekTo::TimeStamp {
-                ts,
-                track_id: self.track,
-            },
-        ) {
-            Ok(_) => {}
-            // Past the last sample: the track is over, not broken.
-            Err(SymError::SeekError(SeekErrorKind::OutOfRange)) => return Ok(false),
-            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                return Ok(false)
-            }
-            Err(e) => return Err(format!("seek: {e}")),
-        }
+        self.format
+            .seek(
+                SeekMode::Accurate,
+                SeekTo::TimeStamp {
+                    ts,
+                    track_id: self.track,
+                },
+            )
+            .map_err(|e| format!("seek: {e}"))?;
         self.decoder.reset();
         while self.advance()? {
-            if self.skip_to(frame, num, den) {
+            // A preroll packet can decode to zero frames (notably Vorbis).
+            let packet_frame = self
+                .packet_ts
+                .saturating_sub(self.start_ts)
+                .saturating_mul(num)
+                / den;
+            let skip = frame.saturating_sub(packet_frame);
+            let count = (self.samples().len() / self.channels) as u64;
+            if skip < count {
+                self.skip = skip as usize * self.channels;
                 return Ok(true);
             }
         }
         Ok(false)
-    }
-
-    /// Drops the samples before `frame` from the current packet. False if the
-    /// packet ends before it.
-    fn skip_to(&mut self, frame: u64, num: u64, den: u64) -> bool {
-        // A preroll packet can decode to zero frames (notably Vorbis).
-        let packet_frame = self
-            .packet_ts
-            .saturating_sub(self.start_ts)
-            .saturating_mul(num)
-            / den;
-        let skip = frame.saturating_sub(packet_frame);
-        let count = (self.samples().len() / self.channels) as u64;
-        if skip < count {
-            self.skip = skip as usize * self.channels;
-        }
-        skip < count
     }
 
     pub(crate) fn advance(&mut self) -> Result<bool, String> {
@@ -341,9 +287,225 @@ pub fn probe_duration_ms(path: &Path) -> Option<u64> {
     }
 }
 
+fn embedded_cover_path_allowed(path: &Path) -> bool {
+    use std::path::Component;
+    let Some(text) = path.to_str() else { return false };
+    if !path.is_absolute()
+        || text.len() > 32_768
+        || text.starts_with("//")
+        || text.starts_with("\\\\")
+        || text.contains(['\0', '\n', '\r'])
+        || path.components().any(|part| part == Component::ParentDir)
+    {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        matches!(path.components().next(),
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
+            && !text.as_bytes().get(2..).is_some_and(|rest| rest.contains(&b':'))
+    }
+    #[cfg(not(windows))]
+    {
+        !text.contains(':')
+    }
+}
+
+fn is_plain_cover_entry(metadata: &std::fs::Metadata, file: bool) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    if file { metadata.is_file() } else { metadata.is_dir() }
+}
+
+fn open_embedded_cover_file(path: &Path) -> Option<File> {
+    if !embedded_cover_path_allowed(path) {
+        return None;
+    }
+    // Walk root-to-leaf without following links before opening the optional
+    // artwork. This deliberately doesn't classify OS-mounted filesystems.
+    let ancestors: Vec<_> = path.ancestors().take_while(|p| p.has_root()).collect();
+    for entry in ancestors.into_iter().rev() {
+        let metadata = std::fs::symlink_metadata(entry).ok()?;
+        if !is_plain_cover_entry(&metadata, entry == path) {
+            return None;
+        }
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Avoid following a replaced leaf or blocking on a swapped-in FIFO.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = options.open(path).ok()?;
+    is_plain_cover_entry(&file.metadata().ok()?, true).then_some(file)
+}
+
+/// Read a user-provided lyrics sidecar immediately beside an existing local
+/// audio file. No scanning, URLs, UNC/device paths, symlinks or special files.
+/// Use the same guarded open as embedded artwork and a strict byte bound.
+pub fn read_lyric_sidecar(audio: &Path) -> Option<(bool, Vec<u8>)> {
+    const MAX: u64 = 128 * 1024;
+    // Validate the original path without following a saved link or opening an
+    // unsupported host/device path. Never inspect unrelated siblings.
+    drop(open_embedded_cover_file(audio)?);
+    use std::io::Read;
+    for (timed, ext) in [(true, "lrc"), (true, "LRC"), (false, "txt"), (false, "TXT")] {
+        let path=audio.with_extension(ext);
+        if path==audio { continue; }
+        let Some(file)=open_embedded_cover_file(&path) else {continue;};
+        if file.metadata().ok()?.len()>MAX {continue;}
+        let mut bytes=Vec::new();
+        if file.take(MAX+1).read_to_end(&mut bytes).is_ok() && bytes.len() as u64<=MAX {
+            return Some((timed,bytes));
+        }
+    }
+    None
+}
+
+/// Read a bounded embedded JPEG/PNG cover from a user-selected local file.
+/// This probes metadata only: no audio decode, provider or network request.
+pub fn probe_embedded_cover(path: &Path) -> Option<Vec<u8>> {
+    const MAX: usize = 8 * 1024 * 1024;
+    fn select(rev: &MetadataRevision) -> Option<Vec<u8>> {
+        rev.visuals().iter()
+            .filter(|v| v.data.len() <= MAX &&
+                matches!(v.media_type.as_str(), "image/jpeg" | "image/png"))
+            .min_by_key(|v| v.usage != Some(StandardVisualKey::FrontCover))
+            .map(|v| v.data.to_vec())
+    }
+    let file = open_embedded_cover_file(path)?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    let ext = extension_of(path);
+    if !ext.is_empty() { hint.with_extension(&ext); }
+    let limits = MetadataOptions {
+        limit_metadata_bytes: Limit::Maximum(MAX),
+        limit_visual_bytes: Limit::Maximum(MAX),
+    };
+    let mut probed = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &limits).ok()?;
+    if let Some(cover) = probed.metadata.get().as_mut()
+        .and_then(|m| m.skip_to_latest()).and_then(select) { return Some(cover); }
+    probed.format.metadata().skip_to_latest().and_then(select)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_cover_is_local_only_and_missing_is_none() {
+        let mut tag = Vec::new();
+        // ID3v2.3 APIC front cover, bounded test bytes; underlying file is WAV.
+        let payload = [b"\0image/png\0\x03\0".as_slice(), b"synthetic-cover"].concat();
+        tag.extend_from_slice(b"APIC");
+        tag.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        tag.extend_from_slice(&[0, 0]);
+        tag.extend_from_slice(&payload);
+        let n=tag.len() as u32;
+        let size=[(n>>21) as u8&127,(n>>14) as u8&127,(n>>7) as u8&127,n as u8&127];
+        let bytes=[b"ID3\x03\0\0".as_slice(),&size,&tag,&wav()].concat();
+        let tmp = std::env::temp_dir();
+        #[cfg(unix)]
+        let tmp = tmp.canonicalize().unwrap();
+        let path=tmp.join(format!("rustify-cover-{}-{}.wav", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::write(&path,&bytes).unwrap();
+        let found=probe_embedded_cover(&path);
+        std::fs::write(&path,wav()).unwrap();
+        let missing=probe_embedded_cover(&path);
+        let _=std::fs::remove_file(&path);
+        assert_eq!(found.as_deref(),Some(b"synthetic-cover".as_slice()));
+        assert!(missing.is_none());
+    }
+
+    #[test]
+    fn artwork_lexical_checks_reject_remote_and_device_paths_without_io() {
+        for text in [
+            "https://example.invalid/audio.wav",
+            "file:///tmp/audio.wav",
+            "//example.invalid/share/audio.wav",
+            r"\\example.invalid\share\audio.wav",
+            r"\\?\UNC\example.invalid\share\audio.wav",
+            r"\\.\PIPE\audio.wav",
+            "relative/audio.wav",
+        ] {
+            // Check this predicate directly: this test must never access any
+            // UNC path or network share, including if the predicate regresses.
+            assert!(!embedded_cover_path_allowed(Path::new(text)), "{text:?}");
+        }
+        #[cfg(windows)]
+        {
+            assert!(embedded_cover_path_allowed(Path::new(r"C:\music\audio.wav")));
+            assert!(!embedded_cover_path_allowed(Path::new(r"C:\music\audio.wav:stream")));
+        }
+        #[cfg(unix)]
+        assert!(embedded_cover_path_allowed(Path::new("/tmp/music/audio.wav")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn artwork_rejects_directories_and_symbolic_leaf_or_parent() {
+        use std::os::unix::fs::symlink;
+        let tmp = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "rustify-cover-links-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        std::fs::create_dir(&tmp).unwrap();
+        let fixture = Fixture(tmp);
+        let real = fixture.0.join("real");
+        let regular = real.join("audio.wav");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(&regular, wav()).unwrap();
+        let leaf = fixture.0.join("leaf.wav");
+        let parent = fixture.0.join("parent");
+        symlink(&regular, &leaf).unwrap();
+        symlink(&real, &parent).unwrap();
+        assert!(open_embedded_cover_file(&regular).is_some());
+        assert!(open_embedded_cover_file(&leaf).is_none());
+        assert!(open_embedded_cover_file(&parent.join("audio.wav")).is_none());
+        assert!(open_embedded_cover_file(&real).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lyric_sidecar_guard_rejects_links_and_oversized_text(){
+        use std::os::unix::fs::symlink;
+        let dir=std::env::temp_dir().canonicalize().unwrap().join(format!("rustify-sidecar-{}-{}",std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio=dir.join("song.wav");
+        std::fs::write(&audio,wav()).unwrap();
+        let outside=dir.join("unrelated.txt");
+        std::fs::write(&outside,b"not the selected lyrics").unwrap();
+        symlink(&outside,audio.with_extension("lrc")).unwrap();
+        assert!(read_lyric_sidecar(&audio).is_none());
+        std::fs::remove_file(audio.with_extension("lrc")).unwrap();
+        std::fs::write(audio.with_extension("lrc"),vec![b'x';128*1024+1]).unwrap();
+        assert!(read_lyric_sidecar(&audio).is_none());
+        std::fs::remove_file(audio.with_extension("lrc")).unwrap();
+        std::fs::write(audio.with_extension("txt"),b"explicit local fixture").unwrap();
+        assert_eq!(read_lyric_sidecar(&audio),Some((false,b"explicit local fixture".to_vec())));
+        let _=std::fs::remove_dir_all(dir);
+    }
 
     fn wav() -> Vec<u8> {
         let mut bytes = b"RIFF".to_vec();
@@ -362,6 +524,20 @@ mod tests {
             bytes.extend(sample.to_le_bytes());
         }
         bytes
+    }
+
+    /// A square wave at almost full scale. Every lossy codec overshoots there, as with loud masters.
+    #[test]
+    fn peaks_above_full_scale_survive_the_decoder() {
+        let mut stream = StreamDecoder::open(Box::new(Cursor::new(&include_bytes!("loud.ogg")[..])), "ogg").unwrap();
+        let mut peaks = 0;
+        loop {
+            peaks += stream.samples().iter().filter(|s| s.abs() > 1.01).count();
+            if !stream.advance().unwrap() {
+                break;
+            }
+        }
+        assert!(peaks > 100, "{peaks} samples above full scale: the rest was cut off, which crackles at any volume");
     }
 
     #[test]
@@ -386,107 +562,6 @@ mod tests {
         for (i, sample) in audio.samples.iter().enumerate() {
             assert_eq!(*sample, i as f32 / 32768.);
         }
-    }
-
-    const SWEEP_OGG: &[u8] = include_bytes!("../testdata/sweep.ogg");
-    const SWEEP_FLAC: &[u8] = include_bytes!("../testdata/sweep.flac");
-
-    fn rest(stream: &mut StreamDecoder) -> Vec<f32> {
-        let mut out = stream.samples().to_vec();
-        while stream.advance().unwrap() {
-            out.extend_from_slice(stream.samples());
-        }
-        out
-    }
-
-    fn close(a: &[f32], b: &[f32]) -> bool {
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4)
-    }
-
-    /// A download that delivers half of the file and then waits for a signal.
-    fn half_arrived(data: &'static [u8]) -> (Arc<GrowingAudio>, std::sync::mpsc::Sender<()>) {
-        let audio = GrowingAudio::in_memory();
-        let (go, wait) = std::sync::mpsc::channel::<()>();
-        let (first, second) = data.split_at(data.len() / 2);
-        audio.push(first).unwrap();
-        let writer = audio.clone();
-        std::thread::spawn(move || {
-            let _ = wait.recv();
-            for part in second.chunks(4096) {
-                writer.push(part).unwrap();
-            }
-            writer.finish();
-        });
-        (audio, go)
-    }
-
-    #[test]
-    fn growing_audio_starts_early_and_matches_the_full_file() {
-        for data in [SWEEP_OGG, SWEEP_FLAC] {
-            let whole = rest(&mut StreamDecoder::audio(Arc::new(data.to_vec())).unwrap());
-            let (audio, go) = half_arrived(data);
-            // Opens and decodes although half of the file is still missing.
-            let mut stream = StreamDecoder::growing(audio.clone()).unwrap();
-            assert!(audio.is_running());
-            go.send(()).unwrap();
-            let mut got = rest(&mut stream);
-            // The end trim is only known once the last page is there, so a
-            // streamed Vorbis track can keep a little of its padding.
-            assert!(got.len() >= whole.len() && got.len() - whole.len() < 4096 * 2);
-            got.truncate(whole.len());
-            assert!(close(&got, &whole));
-        }
-    }
-
-    #[test]
-    fn growing_audio_seeks_during_and_after_the_download() {
-        for data in [SWEEP_OGG, SWEEP_FLAC] {
-            let mut full = StreamDecoder::audio(Arc::new(data.to_vec())).unwrap();
-            let whole = rest(&mut StreamDecoder::audio(Arc::new(data.to_vec())).unwrap());
-            let rate = full.rate as u64;
-            let (audio, go) = half_arrived(data);
-            let mut stream = StreamDecoder::growing(audio.clone()).unwrap();
-            let mut check = |stream: &mut StreamDecoder, frame: u64| {
-                for s in [&mut full, stream] {
-                    assert!(s.seek(frame).unwrap());
-                    let at = frame as usize * s.channels;
-                    let n = s.samples().len();
-                    assert!(n > 0 && close(s.samples(), &whole[at..at + n]), "{frame}");
-                }
-            };
-            // Forward, back and to the start within the half that arrived.
-            for frame in [rate * 2, rate / 2, 0, rate * 3 / 2, 0, 1] {
-                check(&mut stream, frame);
-                assert!(audio.is_running());
-            }
-            // Into the missing half: waits for it instead of failing.
-            go.send(()).unwrap();
-            check(&mut stream, rate * 5);
-            while audio.is_running() {
-                std::thread::yield_now();
-            }
-            for frame in [rate * 4, rate] {
-                check(&mut stream, frame);
-            }
-            assert!(!stream.seek(rate * 600).unwrap());
-            assert!(stream.seek(0).unwrap());
-        }
-    }
-
-    #[test]
-    fn interrupted_download_is_an_error_not_the_end_of_the_track() {
-        let audio = GrowingAudio::in_memory();
-        audio.push(&SWEEP_OGG[..SWEEP_OGG.len() / 2]).unwrap();
-        let mut stream = StreamDecoder::growing(audio.clone()).unwrap();
-        audio.fail("connection lost");
-        let err = loop {
-            match stream.advance() {
-                Ok(true) => {}
-                Ok(false) => panic!("reported a normal end"),
-                Err(e) => break e,
-            }
-        };
-        assert!(err.contains("connection lost"), "{err}");
     }
 
     #[test]

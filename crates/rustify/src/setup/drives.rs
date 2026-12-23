@@ -56,9 +56,9 @@ fn space(path: &HSTRING) -> Option<(u64, u64)> {
 pub(super) fn check_space(dir: &Path, required: u64) -> Result<(), String> {
     if let Some(parent) = dir.ancestors().find(|p| p.is_dir()) {
         if space(&HSTRING::from(parent.as_os_str())).is_some_and(|(free, _)| free < required) {
-            return Err(format!(
-                "Not enough free space. Rustify needs {}.",
-                size(required)
+            return Err(tf(
+                "Not enough free space. Rustify needs {size}.",
+                &[("size", &size(required))],
             ));
         }
     }
@@ -82,8 +82,8 @@ fn scan() -> Vec<Drive> {
             let _ = unsafe { GetVolumeInformationW(&root, Some(&mut buf), None, None, None, None) };
             let len = buf.iter().position(|&n| n == 0).unwrap_or(buf.len());
             let name = match len {
-                0 if kind == 2 => "External Drive".into(),
-                0 => "Local Disk".into(),
+                0 if kind == 2 => tr("External Drive").into(),
+                0 => tr("Local Disk").into(),
                 _ => String::from_utf16_lossy(&buf[..len]),
             };
             Some(Drive {
@@ -135,9 +135,9 @@ impl Picker {
             .map(|(letter, free, total)| Drive {
                 letter,
                 name: match letter {
-                    'C' => "Windows",
-                    'D' => "Music",
-                    _ => "External Drive",
+                    'C' => tr("Windows"),
+                    'D' => tr("Music"),
+                    _ => tr("External Drive"),
                 }
                 .into(),
                 removable: letter == 'E',
@@ -235,7 +235,7 @@ impl Picker {
         let (hover, down) = if locked {
             (0., 0.)
         } else {
-            let (r, hover) = hit(ui, "drive", a, "Choose installation drive");
+            let (r, hover) = hit(ui, "drive", a, tr("Choose installation drive"));
             if r.clicked() {
                 self.open = true;
                 self.cursor = None;
@@ -249,10 +249,15 @@ impl Picker {
         let a = a.scale_from_center(1. - 0.035 * down, 1. - 0.035 * down);
         let drive = self.items.iter().find(|d| Some(d.letter) == selected);
         let label = match (drive, selected) {
-            (Some(d), _) => format!("{}:  ·  {} free", d.letter, size(d.free)),
-            (None, Some(c)) if self.loading.is_some() => format!("{c}:   ·   Checking…"),
-            (None, Some(c)) => format!("{c}:   ·   Unavailable"),
-            _ => "Choose drive".to_string(),
+            (Some(d), _) => tf(
+                "{drive}:  ·  {free} free",
+                &[("drive", &d.letter.to_string()), ("free", &size(d.free))],
+            ),
+            (None, Some(c)) if self.loading.is_some() => {
+                tf("{drive}:   ·   Checking…", &[("drive", &c.to_string())])
+            }
+            (None, Some(c)) => tf("{drive}:   ·   Unavailable", &[("drive", &c.to_string())]),
+            _ => tr("Choose drive").to_string(),
         };
         let mut glass = ui.ctx.theme.regular;
         glass.shadow_radius = 8.;
@@ -386,13 +391,13 @@ impl Picker {
                 center(
                     ui,
                     sub(a, 68., 26., w - 136., 38.),
-                    "Choose a drive",
+                    tr("Choose a drive"),
                     21.,
                     Weight::Bold,
                     WHITE,
                 );
                 let x = sub(a, w - 56., 26., 36., 36.);
-                let (close, hover) = hit(ui, "dismiss", x.expand(4.), "Close drive picker");
+                let (close, hover) = hit(ui, "dismiss", x.expand(4.), tr("Close drive picker"));
                 let x = x.shrink(press(ui, &close) * 2.);
                 surface(ui, x, 18., hover);
                 ui.painter().icon(x.center(), 19., Icon::Close, WHITE);
@@ -405,9 +410,9 @@ impl Picker {
                 ui.painter().stroke(list, 22., 1., Color::white(0.065));
                 if self.items.is_empty() {
                     let msg = if self.loading.is_some() {
-                        "Checking drives…"
+                        tr("Checking drives…")
                     } else {
-                        "No available drives"
+                        tr("No available drives")
                     };
                     center(ui, list, msg, 14., Weight::Medium, MUTED);
                     return;
@@ -474,8 +479,11 @@ impl Drive {
         t: f32,
     ) -> bool {
         let name = format!("{} ({}:)", self.name, self.letter);
-        let detail = format!("{} free of {}", size(self.free), size(self.total));
-        let state = if current { ", selected" } else { "" };
+        let detail = tf(
+            "{free} free of {total}",
+            &[("free", &size(self.free)), ("total", &size(self.total))],
+        );
+        let state = if current { tr(", selected") } else { "" };
         let (r, hover) = hit(ui, self.letter, slot, &format!("{name}, {detail}{state}"));
         let down = press(ui, &r);
         let checked = ui

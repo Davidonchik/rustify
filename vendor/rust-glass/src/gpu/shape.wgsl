@@ -174,7 +174,16 @@ fn fs(in: VOut) -> @location(0) vec4f {
             let texels = abs(s.uv.zw - s.uv.xy) * vec2f(textureDimensions(image));
             let ratio = texels / max(half * 2.0, vec2f(1.0));
             let lod = max(log2(max(max(ratio.x, ratio.y), 0.001)), 0.0);
-            let t = textureSampleLevel(image, samp, in.t, lod);
+            var t = textureSampleLevel(image, samp, in.t, 0.0);
+            if (lod > 0.0) {
+                // The mipmap closest in size is a blurred one. Four samples of a finer one, spread
+                // over the pixel, keep more detail and flicker less while the image moves.
+                let fine = max(lod - 1.25, 0.0);
+                let q = (s.uv.zw - s.uv.xy) / max(half * 2.0, vec2f(1.0)) * 0.2 * min(lod, 1.0);
+                let r = vec2f(q.x, -q.y);
+                t = (textureSampleLevel(image, samp, in.t + q, fine) + textureSampleLevel(image, samp, in.t - q, fine)
+                    + textureSampleLevel(image, samp, in.t + r, fine) + textureSampleLevel(image, samp, in.t - r, fine)) * 0.25;
+            }
             color = vec4f(t.rgb * s.color.rgb, t.a * s.color.a);
         } else {
             let t = clamp(dot((p - s.rect.xy) / max(half * 2.0, vec2f(1.0)), s.uv.xy), 0.0, 1.0);

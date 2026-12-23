@@ -1,8 +1,7 @@
 use crate::auth::AuthSession;
 use crate::error::SpotifyError;
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, RANGE, USER_AGENT};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use reqwest::Method;
-use std::time::Duration;
 use serde_json::Value;
 use rustify_proto::USER_AGENT as SPOTIFY_UA;
 
@@ -64,6 +63,16 @@ impl ApiClient {
             }
         }
         Ok(resp)
+    }
+
+    /// Forces a fresh access token from the backing session. Used when a
+    /// PlayPlay license call returns 403 for every format, which can happen
+    /// when an access token was invalidated by another Spotify process.
+    pub async fn force_refresh(&self) -> bool {
+        match &self.session {
+            Some(session) => session.refresh().await.is_ok(),
+            None => false,
+        }
     }
 
     pub async fn get_json(&self, url: &str) -> Result<Value, SpotifyError> {
@@ -169,59 +178,13 @@ impl ApiClient {
         let resp = req.send().await?;
         decode_bytes(resp).await
     }
-
-    /// Unauthenticated GET that hands over the body as it arrives. `offset`
-    /// asks for the rest of a file after an interrupted download.
-    pub async fn open_public(
-        &self,
-        url: &str,
-        offset: u64,
-    ) -> Result<reqwest::Response, SpotifyError> {
-        let resp = self
-            .http
-            .request(Method::GET, url)
-            .header(RANGE, format!("bytes={offset}-"))
-            .send()
-            .await?;
-        let status = resp.status().as_u16();
-        if !resp.status().is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(SpotifyError::Status { status, body });
-        }
-        if offset > 0 && status != 206 {
-            return Err(SpotifyError::Status {
-                status,
-                body: "server ignored the range request".into(),
-            });
-        }
-        Ok(resp)
-    }
 }
-
-/// Longest wait for a connection to open.
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Longest silence while waiting for a reply or for its next chunk. A slow but
-/// moving download never hits this.
-pub const READ_TIMEOUT: Duration = Duration::from_secs(20);
-/// Whole-request limit for sign-in and token calls, which hold the session lock.
-const AUTH_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn build_http() -> reqwest::Client {
-    builder(READ_TIMEOUT)
+    crate::proxy::client_builder()
+        .user_agent(SPOTIFY_UA)
         .build()
         .expect("build reqwest client")
-}
-
-fn builder(read: Duration) -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
-        .user_agent(SPOTIFY_UA)
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(read)
-}
-
-/// Client for the short sign-in and token requests.
-pub(crate) fn auth_http() -> Result<reqwest::Client, reqwest::Error> {
-    builder(AUTH_TIMEOUT).timeout(AUTH_TIMEOUT).build()
 }
 
 async fn decode_json(resp: reqwest::Response) -> Result<Value, SpotifyError> {

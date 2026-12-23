@@ -45,8 +45,9 @@ impl<'a> Toggle<'a> {
 impl Widget for Toggle<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let k = self.scale;
-        let size = vec2(60.0, 27.0) * k;
-        let rest = vec2(36.0, 23.0) * k;
+        let flat = ui.ctx.theme.flat.is_some();
+        let size = if flat { vec2(42.0, 24.0) } else { vec2(60.0, 27.0) } * k;
+        let rest = if flat { vec2(20.0, 20.0) } else { vec2(36.0, 23.0) } * k;
         let lifted = vec2(52.0, 35.0) * k;
         let st = TextStyle::new(ui.ctx.theme.body_size);
         let text = (!self.label.is_empty()).then(|| ui.layout_text(self.label, &st));

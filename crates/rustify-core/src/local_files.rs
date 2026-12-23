@@ -59,6 +59,7 @@ impl LocalFile {
             track_number: 0,
             disc_number: 0,
             playcount: None,
+            added_at: String::new(),
             narration: None,
         }
     }
@@ -237,6 +238,17 @@ pub fn track_for_uri(uri: &str) -> Option<Track> {
 
 pub fn all_tracks() -> Vec<Track> {
     load_registry().iter().map(LocalFile::as_track).collect()
+}
+
+/// Probe embedded artwork only on a caller-selected local path.
+pub fn embedded_cover(path: &Path) -> Option<Vec<u8>> {
+    rustify_audio::local::probe_embedded_cover(path)
+}
+
+/// Read an optional bounded user-provided local lyric sidecar using the
+/// guarded local-artwork file policy. No network or folder scan.
+pub fn lyric_sidecar(path: &Path) -> Option<(bool, Vec<u8>)> {
+    rustify_audio::local::read_lyric_sidecar(path)
 }
 
 /// True for local-file URIs handled without any Spotify network request.

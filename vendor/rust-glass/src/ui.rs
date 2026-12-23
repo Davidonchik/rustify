@@ -642,7 +642,7 @@ impl<'a> Ui<'a> {
     /// Draws the keyboard focus ring around `rect` while `id` has focus from the
     /// keyboard.
     pub fn focus_ring(&mut self, id: Id, rect: Rect, corner: impl Into<Corner>) {
-        if self.ctx.shows_focus(id) {
+        if self.ctx.theme.focus_ring && self.ctx.shows_focus(id) {
             let c = self.ctx.theme.accent;
             self.painter().stroke(rect.expand(3.5), corner, 2.5, c.alpha(0.85));
         }

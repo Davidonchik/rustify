@@ -209,14 +209,19 @@ async fn dpop_refresh(
             .unwrap_or("")
             .to_string(),
         new_nonce,
-        new_refresh_token: None,
+        new_refresh_token: body
+            .get("refresh_token")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
     })
 }
 
 /// Refreshes a standard (non-DPoP) OAuth refresh token, e.g. one obtained via
 /// the device authorization flow.
 pub async fn refresh_plain(refresh_token: &str) -> Result<RefreshedToken, SpotifyError> {
-    let client = crate::client::auth_http()?;
+    let client = crate::proxy::client_builder()
+        .user_agent(crate::client::SPOTIFY_USER_AGENT)
+        .build()?;
     let body = format!(
         "grant_type=refresh_token&refresh_token={}&client_id={}",
         form_encode(refresh_token),
@@ -456,8 +461,19 @@ impl AuthSession {
     }
 
     async fn refresh_locked(&self, state: &mut SessionState) -> Result<String, SpotifyError> {
-        if let Some(dbrts) = self.inner.dbrts.as_ref() {
-            let nonce = if state.nonce.is_empty() {
+        if let Some(cached) = self.inner.dbrts.clone() {
+            // The official desktop app refreshes/rotates the DPoP session in
+            // `dbrts`. Reload it before every refresh so an already running
+            // Rustify does not keep using a stale refresh token or nonce.
+            let fresh = Dbrts::load_default().ok().filter(|fresh| {
+                let old = cached.username.trim();
+                let new = fresh.username.trim();
+                new.is_empty() || old.is_empty() || old.eq_ignore_ascii_case(new)
+            });
+            let dbrts = fresh.as_ref().unwrap_or(&cached);
+            let nonce = if fresh.is_some() && !dbrts.nonce.is_empty() {
+                dbrts.nonce.clone()
+            } else if state.nonce.is_empty() {
                 dbrts.nonce.clone()
             } else {
                 state.nonce.clone()
@@ -546,7 +562,9 @@ async fn post_token(
         form_encode(&dbrts.refresh_token),
         CLIENT_ID
     );
-    let client = crate::client::auth_http()?;
+    let client = crate::proxy::client_builder()
+        .user_agent(crate::client::SPOTIFY_USER_AGENT)
+        .build()?;
     let resp = client
         .post(TOKEN_URL)
         .header("DPoP", proof)

@@ -149,6 +149,7 @@ pub(crate) struct Paint {
     /// Global material adjustments, from the theme.
     pub glass_tint: f32,
     pub reduce_transparency: bool,
+    pub flat: Option<Color>,
     pub software: bool,
     pub increase_contrast: bool,
 }
@@ -574,11 +575,41 @@ impl Painter<'_> {
         self.opacity = opacity;
     }
 
+    /// Glass as a plain surface, see [`Theme::flat`](crate::Theme::flat).
+    fn flat_glass(&mut self, g: &Glass, face: Color) {
+        const RADIUS: f32 = 8.0;
+        let m = &g.material;
+        // A lens only bends what is painted already. Without a color of its own nothing is left of it.
+        let lens = m.glass_tint_response < 0.1;
+        for sh in &g.shapes {
+            let tint = sh.tint.or(m.tint);
+            let color = match tint {
+                Some(t) if lens => t.alpha(1.0),
+                Some(t) => face.lerp(t.alpha(1.0), t.a),
+                None if lens => continue,
+                None => face,
+            };
+            let corner = match sh.corner {
+                Corner::Radius(r) => Corner::Radius(r.min(RADIUS)),
+                corner => corner,
+            };
+            // Controls lie flat, only what floats over the content casts a shadow.
+            if m.shadow > 0.2 {
+                let under = sh.rect.translate(vec2(0.0, m.shadow_y * 0.5));
+                self.shadow(under, corner, m.shadow_radius, Color::black(0.5 * g.presence));
+            }
+            self.fill(sh.rect, corner, color.fade(g.presence));
+        }
+    }
+
     /// Paints a glass element. It bends and blurs everything painted before
     /// it, on this layer and below.
     pub fn glass(&mut self, g: &Glass) {
         if self.hidden || g.presence <= 0.001 || g.shapes.is_empty() || self.opacity <= 0.001 {
             return;
+        }
+        if let Some(face) = self.paint.flat {
+            return self.flat_glass(g, face);
         }
         let s = self.paint.ppp;
         let m: &Material = &g.material;

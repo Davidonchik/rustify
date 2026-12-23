@@ -23,6 +23,25 @@ extern "system" {
     ) -> i32;
 }
 
+#[cfg(windows)]
+pub fn show_minimized(w: &Window) {
+    if let Ok(handle) = w.window_handle() {
+        if let RawWindowHandle::Win32(raw) = handle.as_raw() {
+            unsafe {
+                let _ = ShowWindow(HWND(raw.hwnd.get() as _), SW_SHOWMINNOACTIVE);
+            }
+            return;
+        }
+    }
+    w.set_visible(true);
+    w.set_minimized(true);
+}
+
+/// Zoom of the interface in percent. The title strip grows with it, and the hit test below
+/// learns it from here.
+#[cfg(windows)]
+static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+
 // Native non-client hit tests run before press/move events can be batched
 // by the frame limiter. No Rust pointers are retained by the window.
 #[cfg(windows)]
@@ -88,7 +107,8 @@ unsafe extern "system" fn test_frame(
                     return LRESULT(code as isize);
                 }
             }
-            if y < 36. && x < w - 105. {
+            let zoom = ZOOM.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.;
+            if y < 36. * zoom && x < w - 105. * zoom {
                 return LRESULT(HTCAPTION as isize);
             }
         }
@@ -98,6 +118,8 @@ unsafe extern "system" fn test_frame(
 
 #[cfg(windows)]
 pub fn controls(ctx: &mut Context, w: &Window) {
+    let zoom = ctx.pixels_per_point / w.scale_factor() as f32;
+    ZOOM.store((zoom * 100.).round() as u32, std::sync::atomic::Ordering::Relaxed);
     if w.fullscreen().is_some() {
         return;
     }
@@ -123,7 +145,7 @@ pub fn controls(ctx: &mut Context, w: &Window) {
     .enumerate()
     {
         let b = rect(a.right() - 100. + n as f32 * 29., 7., 26., 26.);
-        let (r, t) = hit(&mut ui, label, b, label);
+        let (r, t) = hit(&mut ui, label, b, tr(label));
         let d = press(&mut ui, &r);
         let mut p = ui.painter();
         p.fill(b.shrink(6.5 - 2. * t + d), Corner::Capsule, Color::hex(col));

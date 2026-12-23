@@ -59,6 +59,33 @@ fn fill_at(line: &lyrics::LyricLine, now: u64, length: u64) -> impl Fn(usize) ->
     }
 }
 
+/// First byte and time of every word. A line without word timings is shared out by length.
+fn word_starts(line: &lyrics::LyricLine, length: u64) -> Vec<(usize, u64)> {
+    let text = &line.words;
+    let begins = |at: usize| text[..at].chars().next_back().is_none_or(char::is_whitespace);
+    if !line.syllables.is_empty() {
+        // Japanese and Chinese have no spaces, so there every cue counts.
+        let spaced = text.contains(char::is_whitespace);
+        return line.syllables.iter().filter(|c| !spaced || begins(c.start)).map(|c| (c.start, c.start_ms)).collect();
+    }
+    let sung = length.min(6000) as f32 * 0.9;
+    text.char_indices()
+        .filter(|(at, c)| !c.is_whitespace() && begins(*at))
+        .map(|(at, _)| (at, line.start_ms + (sung * at as f32 / text.len() as f32) as u64))
+        .collect()
+}
+/// Words light up whole, one after the other. The second value is how long the look stays as it is.
+fn word_at(line: &lyrics::LyricLine, now: u64, length: u64) -> (impl Fn(usize) -> (f32, f32), Option<u64>) {
+    const RISE: u64 = 140;
+    let starts = word_starts(line, length);
+    let n = starts.partition_point(|w| w.1 <= now);
+    let (from, since) = n.checked_sub(1).map_or((0, RISE), |i| (starts[i].0, now - starts[i].1));
+    let until = starts.get(n).map_or(usize::MAX, |w| w.0);
+    let amount = (since as f32 / RISE as f32).min(1.);
+    let next = if since < RISE { Some(0) } else { starts.get(n).map(|w| w.1 - now) };
+    (move |byte| (if byte >= until { 0. } else if byte >= from { amount } else { 1. }, 0.), next)
+}
+
 impl Desk {
     pub fn verse(&mut self, ui: &mut Ui, a: Rect, song: &Track, pos: u64, big: bool, old: bool) {
         let key = Route::Lyrics(song.uri.clone());
@@ -74,13 +101,13 @@ impl Desk {
                 spinner(ui, a.center(), 1.);
                 return;
             }
-            center(ui, a, "Lyrics unavailable", 21., Weight::Bold, WHITE);
+            center(ui, a, tr("Lyrics unavailable"), 21., Weight::Bold, WHITE);
             if song.uri.starts_with("spotify:track:")
                 && pill(
                     ui,
                     "retry",
                     Rect::from_center_size(a.center() + vec2(0., 54.), vec2(112., 36.)),
-                    "Retry",
+                    tr("Retry"),
                     Some(Icon::Repeat),
                     false,
                 )
@@ -90,13 +117,19 @@ impl Desk {
             return;
         };
         if l.lines.is_empty() {
-            center(ui, a, "Instrumental", 22., Weight::Bold, MUTED);
+            center(ui, a, tr("Instrumental"), 22., Weight::Bold, MUTED);
             return;
         }
         let now = pos.saturating_add_signed(self.extra.offset as i64);
         let active = active_line(l, now);
         let width = a.width().min(1380.);
-        let size = if big {
+        // Left aligned on the color of the cover, and what is sung stays white.
+        let flat = big && css::spotify();
+        // Black text needs a cover that is bright enough, and the big player is dark at the bottom.
+        let dark = self.v.expanded || self.cover_color(Some((&song.art, song.color))).luma() < 0.36;
+        let size = if flat {
+            (width * 0.034).clamp(24., 48.)
+        } else if big {
             (width * 0.045).clamp(29., 64.)
         } else {
             20.
@@ -105,7 +138,7 @@ impl Desk {
         let style = TextStyle::new(size)
             .weight(Weight::Bold)
             .wrap(wrap)
-            .align(if big {
+            .align(if big && !flat {
                 TextAlign::Center
             } else if l.is_rtl {
                 TextAlign::Right
@@ -117,15 +150,13 @@ impl Desk {
             .provider_display_name
             .as_deref()
             .or(l.provider.as_deref())
-            .unwrap_or("Lyrics");
-        center(
-            ui,
-            rect(b.left(), b.bottom() + 4., width, 24.),
-            provider,
-            12.,
-            Weight::Medium,
-            MUTED,
-        );
+            .unwrap_or(tr("Lyrics"));
+        let source = rect(b.left(), b.bottom() + 4., width, 24.);
+        if flat {
+            text(ui, source.translate(vec2(6., 0.)), provider, 13., Weight::Medium, Color::white(0.7))
+        } else {
+            center(ui, source, provider, 12., Weight::Medium, MUTED)
+        }
         ui.in_rect(("verse", &song.uri, big), b, |ui| {
             let id = ui.make_id(("metric", wrap.to_bits(), size.to_bits(), l.lines.len()));
             let pad = size * 0.78;
@@ -199,7 +230,7 @@ impl Desk {
                         };
                         let layout = ui.layout_text(text, &style);
                         let origin = vec2(
-                            if big {
+                            if big && !flat {
                                 b.center().x
                             } else if l.is_rtl {
                                 b.right() - 8.
@@ -208,7 +239,7 @@ impl Desk {
                             },
                             r.center().y,
                         );
-                        let x = if big {
+                        let x = if big && !flat {
                             origin.x - layout.size.x * 0.5
                         } else if l.is_rtl {
                             origin.x - layout.size.x
@@ -216,40 +247,46 @@ impl Desk {
                             origin.x
                         };
                         let at = vec2(x, r.center().y - layout.size.y * 0.5);
-                        let scale = if self.extra.reduce {
+                        let scale = if self.extra.reduce || flat {
                             1.
                         } else {
                             1. + lit * if big { 0.12 } else { 0.065 }
                         };
-                        let sweep = on && !self.extra.no_sweep && !self.extra.reduce;
+                        let mode = if self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
+                        let sweep = on && mode != LyricMode::Line;
                         let shade = if l.sync_type == "UNSYNCED" {
                             WHITE
+                        } else if flat {
+                            let sung = active.is_some_and(|n| i < n);
+                            match (sung, dark) {
+                                (true, _) => Color::white(0.7),
+                                (_, true) => Color::white(0.42),
+                                _ => Color::black(0.62),
+                            }
+                            .lerp(WHITE, h)
                         } else {
                             let dim = (0.43 - distance * 0.78).clamp(0.16, 0.43);
                             let tint = song
                                 .color
                                 .map(Color::hex)
-                                .unwrap_or(ACCENT)
+                                .unwrap_or(accent_color())
                                 .lerp(WHITE, 0.80);
                             tint.fade(dim).lerp(WHITE, h * 0.24)
                         };
                         if sweep {
                             let length = interval(l, i, song.duration_ms);
-                            ui.painter().text_scaled_fill(
-                                at,
-                                &layout,
-                                [shade, Color::WHITE],
-                                scale,
-                                origin,
-                                fill_at(line, now, length),
-                            );
-                            if !old
-                                && self.audio.is_playing()
-                                && now.saturating_sub(line.start_ms) < length
-                            {
-                                ui.ctx.request_repaint_after(Duration::from_millis(
-                                    if self.extra.eco { 33 } else { 16 },
-                                ))
+                            let colors = [shade, Color::WHITE];
+                            let next = if mode == LyricMode::Word {
+                                let (fill, next) = word_at(line, now, length);
+                                ui.painter().text_scaled_fill(at, &layout, colors, scale, origin, fill);
+                                next
+                            } else {
+                                ui.painter().text_scaled_fill(at, &layout, colors, scale, origin, fill_at(line, now, length));
+                                (now.saturating_sub(line.start_ms) < length).then_some(0)
+                            };
+                            if let Some(ms) = next.filter(|_| !old && self.audio.is_playing()) {
+                                let frame = if self.extra.eco { 33 } else { 16 };
+                                ui.ctx.request_repaint_after(Duration::from_millis(ms.max(frame)))
                             }
                         } else {
                             let color = shade.lerp(WHITE, lit.max(h * 0.50));
@@ -330,6 +367,26 @@ fn timed_clusters_respect_gaps_seeks_and_utf8() {
     assert_eq!(gap(2), (1., 0.));
     assert_eq!(gap(4), (0., 0.));
     assert_eq!(fill_at(&line, 115, 900)(0), (0., 0.));
+}
+
+#[test]
+fn words_light_up_whole_and_wait_for_the_next() {
+    let mut line = lyrics::LyricLine { start_ms: 1000, words: "uh-uh да ну".into(), ..Default::default() };
+    let cue = |start, start_ms| lyrics::Syllable { start, start_ms, end_ms: None };
+    line.syllables = vec![cue(0, 1000), cue(3, 1200), cue(6, 1500), cue("uh-uh да ".len(), 2400)];
+    assert_eq!(word_starts(&line, 3000), [(0, 1000), (6, 1500), (11, 2400)], "a syllable is not a word");
+    let (fill, next) = word_at(&line, 1700, 3000);
+    assert_eq!((fill(0).0, fill(6).0, fill(11).0, next), (1., 1., 0., Some(700)));
+    let (fill, next) = word_at(&line, 1570, 3000);
+    assert_eq!((fill(6).0, next), (0.5, Some(0)));
+    assert_eq!(word_at(&line, 900, 3000).0(0).0, 0.);
+    assert_eq!(word_at(&line, 9000, 3000).1, None);
+    let kanji = lyrics::LyricLine { words: "夜に駆ける".into(), syllables: vec![cue(0, 1000), cue(3, 1300), cue(6, 1600)], ..line.clone() };
+    assert_eq!(word_starts(&kanji, 3000).len(), 3, "no spaces, so every cue is a word");
+    line.syllables.clear();
+    let shared = word_starts(&line, 3000);
+    assert_eq!((shared.len(), shared[0]), (3, (0, 1000)));
+    assert!(shared.is_sorted_by_key(|w| w.1) && shared[2].1 < 3700);
 }
 
 #[test]

@@ -19,33 +19,22 @@ trap 'rm -rf "$WORK"' EXIT
 COMMON="$WORK/common"
 mkdir -p "$COMMON/usr/bin" "$COMMON/usr/share/applications" \
          "$COMMON/usr/share/icons/hicolor/512x512/apps" \
+         "$COMMON/usr/share/metainfo" \
          "$COMMON/usr/share/doc/rustify"
 
 install -m 755 "$BIN" "$COMMON/usr/bin/Rustify"
 install -m 755 "$CLI" "$COMMON/usr/bin/rustify-cli"
 strip --strip-unneeded "$COMMON/usr/bin/Rustify" "$COMMON/usr/bin/rustify-cli" 2>/dev/null || true
 install -m 755 "$COMMON/usr/bin/Rustify" "$OUT/Rustify-${VERSION}-linux-x86_64"
-install -m 644 "$ROOT/assets/rustify_logo.png" "$COMMON/usr/share/icons/hicolor/512x512/apps/rustify.png"
+install -m 644 "$ROOT/assets/rustify_logo.png" "$COMMON/usr/share/icons/hicolor/512x512/apps/io.github.davidonchik.Rustify.png"
+install -m 644 "$ROOT/packaging/linux/io.github.davidonchik.Rustify.desktop" "$COMMON/usr/share/applications/io.github.davidonchik.Rustify.desktop"
+install -m 644 "$ROOT/packaging/linux/io.github.davidonchik.Rustify.metainfo.xml" "$COMMON/usr/share/metainfo/io.github.davidonchik.Rustify.metainfo.xml"
 install -m 644 "$ROOT/README.md" "$COMMON/usr/share/doc/rustify/README.md"
 install -m 644 "$ROOT/LINUX.md" "$COMMON/usr/share/doc/rustify/LINUX.md"
 install -m 644 "$ROOT/LICENSE" "$COMMON/usr/share/doc/rustify/LICENSE"
 if [ -f "$ROOT/crates/rustify-core/src/playplay/data/NOTICE.md" ]; then
     install -m 644 "$ROOT/crates/rustify-core/src/playplay/data/NOTICE.md" "$COMMON/usr/share/doc/rustify/PLAYPLAY_NOTICE.md"
 fi
-
-cat > "$COMMON/usr/share/applications/rustify.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Rustify
-GenericName=Music Player
-Comment=Independent Spotify client
-Exec=Rustify
-Icon=rustify
-Terminal=false
-Categories=AudioVideo;Audio;Player;
-Keywords=music;spotify;player;streaming;
-StartupNotify=true
-EOF
 
 cat > "$COMMON/usr/share/doc/rustify/copyright" <<EOF
 Rustify ${VERSION}
@@ -103,17 +92,19 @@ equalizer with effects, local files and Discord Rich Presence.
 %setup -q
 %build
 %install
-mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/applications %{buildroot}/usr/share/icons/hicolor/512x512/apps %{buildroot}/usr/share/doc/rustify
+mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/applications %{buildroot}/usr/share/metainfo %{buildroot}/usr/share/icons/hicolor/512x512/apps %{buildroot}/usr/share/doc/rustify
 install -m 0755 usr/bin/Rustify %{buildroot}/usr/bin/Rustify
 install -m 0755 usr/bin/rustify-cli %{buildroot}/usr/bin/rustify-cli
-install -m 0644 usr/share/applications/rustify.desktop %{buildroot}/usr/share/applications/rustify.desktop
-install -m 0644 usr/share/icons/hicolor/512x512/apps/rustify.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/rustify.png
+install -m 0644 usr/share/applications/io.github.davidonchik.Rustify.desktop %{buildroot}/usr/share/applications/io.github.davidonchik.Rustify.desktop
+install -m 0644 usr/share/metainfo/io.github.davidonchik.Rustify.metainfo.xml %{buildroot}/usr/share/metainfo/io.github.davidonchik.Rustify.metainfo.xml
+install -m 0644 usr/share/icons/hicolor/512x512/apps/io.github.davidonchik.Rustify.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/io.github.davidonchik.Rustify.png
 cp -a usr/share/doc/rustify/. %{buildroot}/usr/share/doc/rustify/
 %files
 /usr/bin/Rustify
 /usr/bin/rustify-cli
-/usr/share/applications/rustify.desktop
-/usr/share/icons/hicolor/512x512/apps/rustify.png
+/usr/share/applications/io.github.davidonchik.Rustify.desktop
+/usr/share/metainfo/io.github.davidonchik.Rustify.metainfo.xml
+/usr/share/icons/hicolor/512x512/apps/io.github.davidonchik.Rustify.png
 /usr/share/doc/rustify
 %changelog
 * Sun Dec 20 2026 Rustify <rustify@localhost> - ${VERSION}-1
@@ -125,6 +116,7 @@ cp "$(find "$WORK/rpmbuild/RPMS" -name '*.rpm' | head -1)" "$OUT/rustify-${VERSI
 # Portable tar.gz
 mkdir -p "$WORK/tar/rustify-${VERSION}-linux-x86_64"
 cp "$COMMON/usr/bin/Rustify" "$COMMON/usr/bin/rustify-cli" "$ROOT/assets/rustify_logo.png" \
+   "$COMMON/usr/share/metainfo/io.github.davidonchik.Rustify.metainfo.xml" \
    "$ROOT/README.md" "$ROOT/LINUX.md" "$ROOT/LICENSE" "$COMMON/usr/share/doc/rustify/copyright" \
    "$WORK/tar/rustify-${VERSION}-linux-x86_64/"
 if [ -f "$COMMON/usr/share/doc/rustify/PLAYPLAY_NOTICE.md" ]; then
@@ -137,22 +129,26 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 PREFIX="${PREFIX:-$HOME/.local}"
 BIN="$PREFIX/bin"
 DATA="${XDG_DATA_HOME:-$PREFIX/share}"
-mkdir -p "$BIN" "$DATA/applications" "$DATA/icons/hicolor/512x512/apps"
+mkdir -p "$BIN" "$DATA/applications" "$DATA/metainfo" "$DATA/icons/hicolor/512x512/apps"
 install -m 755 "$DIR/Rustify" "$BIN/Rustify"
 install -m 755 "$DIR/rustify-cli" "$BIN/rustify-cli"
-install -m 644 "$DIR/rustify_logo.png" "$DATA/icons/hicolor/512x512/apps/rustify.png"
-cat > "$DATA/applications/rustify.desktop" <<DESKTOP
+install -m 644 "$DIR/rustify_logo.png" "$DATA/icons/hicolor/512x512/apps/io.github.davidonchik.Rustify.png"
+install -m 644 "$DIR/io.github.davidonchik.Rustify.metainfo.xml" "$DATA/metainfo/io.github.davidonchik.Rustify.metainfo.xml"
+cat > "$DATA/applications/io.github.davidonchik.Rustify.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Rustify
+GenericName=Music Player
 Comment=Independent Spotify client
 Exec="$BIN/Rustify"
-Icon=rustify
+Icon=io.github.davidonchik.Rustify
 Terminal=false
 Categories=AudioVideo;Audio;Player;
+Keywords=music;spotify;player;streaming;
 StartupNotify=true
+StartupWMClass=rustify
 DESKTOP
-chmod 644 "$DATA/applications/rustify.desktop"
+chmod 644 "$DATA/applications/io.github.davidonchik.Rustify.desktop"
 echo "Installed: $BIN/Rustify"
 EOF
 chmod 755 "$WORK/tar/rustify-${VERSION}-linux-x86_64/Rustify" "$WORK/tar/rustify-${VERSION}-linux-x86_64/rustify-cli" "$WORK/tar/rustify-${VERSION}-linux-x86_64/install.sh"
@@ -160,43 +156,30 @@ tar -C "$WORK/tar" -czf "$OUT/rustify-${VERSION}-linux-x86_64.tar.gz" "rustify-$
 
 # AppImage
 APPDIR="$WORK/AppDir"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/512x512/apps" "$APPDIR/usr/share/doc/rustify"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/512x512/apps" "$APPDIR/usr/share/metainfo" "$APPDIR/usr/share/doc/rustify"
 cp -a "$COMMON/." "$APPDIR/"
-cp "$COMMON/usr/share/applications/rustify.desktop" "$APPDIR/rustify.desktop"
-cp "$ROOT/assets/rustify_logo.png" "$APPDIR/rustify.png"
+cp "$COMMON/usr/share/applications/io.github.davidonchik.Rustify.desktop" "$APPDIR/io.github.davidonchik.Rustify.desktop"
+cp "$ROOT/assets/rustify_logo.png" "$APPDIR/io.github.davidonchik.Rustify.png"
 cp "$ROOT/assets/rustify_logo.png" "$APPDIR/.DirIcon"
 printf '#!/bin/sh\nset -e\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/bin/Rustify" "$@"\n' > "$APPDIR/AppRun"
 chmod 755 "$APPDIR/AppRun"
 TOOLS="${TOOLS:-$ROOT/dist/.cache-tools}"
 mkdir -p "$TOOLS"
-# Fixed versions with known checksums: the tool runs during the release build and
-# the runtime becomes part of every AppImage.
-fetch_tool() {
-    file="$1" url="$2" sum="$3"
-    if ! echo "$sum  $file" | sha256sum -c --status 2>/dev/null; then
-        curl -L --fail --retry 3 -m 180 -o "$file" "$url"
-        echo "$sum  $file" | sha256sum -c -
-    fi
-}
-if [ -z "${APPIMAGETOOL:-}" ]; then
-    APPIMAGETOOL="$TOOLS/appimagetool-1.9.1-x86_64.AppImage"
-    fetch_tool "$APPIMAGETOOL" \
-        "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" \
-        ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+APPIMAGETOOL="${APPIMAGETOOL:-$TOOLS/appimagetool-x86_64.AppImage}"
+if [ ! -x "$APPIMAGETOOL" ]; then
+    curl -L --fail --retry 3 -m 180 -o "$APPIMAGETOOL" \
+        "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
     chmod +x "$APPIMAGETOOL"
 fi
-RUNTIME="$TOOLS/runtime-20251108-x86_64"
-fetch_tool "$RUNTIME" \
-    "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64" \
-    2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream --runtime-file "$RUNTIME" "$APPDIR" "$OUT/Rustify-${VERSION}-x86_64.AppImage" > "$WORK/appimagetool.log" 2>&1 || { cat "$WORK/appimagetool.log"; exit 1; }
+ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream "$APPDIR" "$OUT/Rustify-${VERSION}-x86_64.AppImage" > "$WORK/appimagetool.log" 2>&1 || { cat "$WORK/appimagetool.log"; exit 1; }
 
 # Arch Linux
 AROOT="$WORK/arch"
-mkdir -p "$AROOT/usr/bin" "$AROOT/usr/share/applications" "$AROOT/usr/share/icons/hicolor/512x512/apps" "$AROOT/usr/share/doc/rustify"
+mkdir -p "$AROOT/usr/bin" "$AROOT/usr/share/applications" "$AROOT/usr/share/metainfo" "$AROOT/usr/share/icons/hicolor/512x512/apps" "$AROOT/usr/share/doc/rustify"
 cp "$COMMON/usr/bin/Rustify" "$COMMON/usr/bin/rustify-cli" "$AROOT/usr/bin/"
-cp "$COMMON/usr/share/applications/rustify.desktop" "$AROOT/usr/share/applications/"
-cp "$COMMON/usr/share/icons/hicolor/512x512/apps/rustify.png" "$AROOT/usr/share/icons/hicolor/512x512/apps/"
+cp "$COMMON/usr/share/applications/io.github.davidonchik.Rustify.desktop" "$AROOT/usr/share/applications/"
+cp "$COMMON/usr/share/metainfo/io.github.davidonchik.Rustify.metainfo.xml" "$AROOT/usr/share/metainfo/"
+cp "$COMMON/usr/share/icons/hicolor/512x512/apps/io.github.davidonchik.Rustify.png" "$AROOT/usr/share/icons/hicolor/512x512/apps/"
 cp -a "$COMMON/usr/share/doc/rustify/." "$AROOT/usr/share/doc/rustify/"
 BUILDDATE=$(date +%s)
 SIZE=$(du -sb "$AROOT" | cut -f1)

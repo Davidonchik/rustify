@@ -51,21 +51,23 @@ impl Desk {
         if p.verified || p.is_registered {
             items.push((
                 0,
-                "Spotify verified this artist's profile after confirming enough active fans and authentic activity. Learn more…".into(),
+                tr("Spotify verified this artist's profile after confirming enough active fans and authentic activity. Learn more…").into(),
             ));
         }
         if p.release_count > 0 {
             let count = if p.release_count > 100 {
-                "over 100".to_string()
+                tr("over 100").to_string()
             } else {
                 p.release_count.to_string()
             };
             let text = match year {
-                Some(y) => format!(
-                    "Releasing music since {y}, with {count} albums, EPs, singles or remixes on Spotify worldwide."
+                Some(y) => tf(
+                    "Releasing music since {year}, with {count} albums, EPs, singles or remixes on Spotify worldwide.",
+                    &[("year", &y.to_string()), ("count", &count)],
                 ),
-                None => format!(
-                    "With {count} albums, EPs, singles or remixes available on Spotify worldwide."
+                None => tf(
+                    "With {count} albums, EPs, singles or remixes available on Spotify worldwide.",
+                    &[("count", &count)],
                 ),
             };
             items.push((1, text));
@@ -74,11 +76,14 @@ impl Desk {
             let names = p.editorial_playlists.join(", ");
             items.push((
                 2,
-                format!("Spotify editors feature this artist on editorial playlists: {names}."),
+                tf(
+                    "Spotify editors feature this artist on editorial playlists: {names}.",
+                    &[("names", &names)],
+                ),
             ));
         }
         if p.verified || p.is_registered {
-            items.push((3, "Profile verified by Spotify for Artists.".into()));
+            items.push((3, tr("Profile verified by Spotify for Artists.").into()));
         }
         items
     }
@@ -106,18 +111,21 @@ impl Desk {
         ui.in_rect(("artist-beta", &p.uri), area.shrink(16.), |ui| {
             ui.spacing = 0.;
             let head = row(ui, head_h);
-            let hw = ui.ctx.measure("Artist information", 16.5, Weight::Bold).x;
+            let hw = ui
+                .ctx
+                .measure(tr("Artist information"), 16.5, Weight::Bold)
+                .x;
             text(
                 ui,
                 sub(head, 0., 0., hw + 4., head_h),
-                "Artist information",
+                tr("Artist information"),
                 16.5,
                 Weight::Bold,
                 WHITE,
             );
             let badge = sub(head, hw + 10., 7., 42., 20.);
             ui.painter().fill(badge, 7., Color::white(0.16));
-            center(ui, badge, "Beta", 11.5, Weight::Semibold, MUTED);
+            center(ui, badge, tr("Beta"), 11.5, Weight::Semibold, MUTED);
             ui.space(8.);
             let count = items.len();
             for (idx, ((kind, line), h)) in items.iter().zip(heights).enumerate() {
@@ -126,10 +134,10 @@ impl Desk {
                 match kind {
                     0 | 3 => verified_badge(ui, ic.center(), 20.),
                     1 => {
-                        ui.painter().icon(ic.center(), 18., Icon::Music, ACCENT);
+                        ui.painter().icon(ic.center(), 18., Icon::Music, accent_color());
                     }
                     _ => {
-                        ui.painter().icon(ic.center(), 18., Icon::Library, ACCENT);
+                        ui.painter().icon(ic.center(), 18., Icon::Library, accent_color());
                     }
                 }
                 ui.in_rect(
@@ -174,7 +182,7 @@ impl Desk {
             text(
                 ui,
                 sub(b, 34., 0., (b.width() - 34.).max(40.), 28.),
-                &format!("Published by {}", p.name),
+                &tf("Published by {name}", &[("name", &p.name)]),
                 13.5,
                 Weight::Medium,
                 MUTED,
@@ -207,11 +215,11 @@ impl Desk {
         };
         ui.spacing = 0.;
         if p.followers > 0 {
-            num_big(ui, p.followers, "Followers");
+            num_big(ui, p.followers, tr("Followers"));
             ui.space(12.);
         }
         if p.monthly_listeners > 0 {
-            num_big(ui, p.monthly_listeners, "Monthly listeners");
+            num_big(ui, p.monthly_listeners, tr("Monthly listeners"));
             ui.space(14.);
         }
         if !p.top_cities.is_empty() {
@@ -233,7 +241,10 @@ impl Desk {
                 text(
                     ui,
                     sub(b, 0., 21., b.width(), 20.),
-                    &format!("{} listeners", format_count(city.listeners)),
+                    &tf(
+                        "{count} listeners",
+                        &[("count", &format_count(city.listeners))],
+                    ),
                     12.5,
                     Weight::Regular,
                     MUTED,
@@ -244,8 +255,8 @@ impl Desk {
         if !p.external_links.is_empty() {
             for link in &p.external_links {
                 let label = match link.name.to_ascii_uppercase().as_str() {
-                    "FACEBOOK" => "Facebook".to_string(),
-                    "INSTAGRAM" => "Instagram".to_string(),
+                    "FACEBOOK" => tr("Facebook").to_string(),
+                    "INSTAGRAM" => tr("Instagram").to_string(),
                     "TWITTER" | "X" => "X".to_string(),
                     other => {
                         let lower = other.to_lowercase();
@@ -258,7 +269,7 @@ impl Desk {
                 };
                 let b = row(ui, 36.);
                 let (r, h) = hit(ui, ("artist-social", &link.url), b, &label);
-                let c = WHITE.lerp(ACCENT, h);
+                let c = WHITE.lerp(accent_color(), h);
                 self.modal_social_glyph(ui, sub(b, 0., 5., 24., 24.), &link.name, c);
                 text(
                     ui,
@@ -275,7 +286,7 @@ impl Desk {
                         vec2(x, b.center().y + 12.),
                         vec2(x + w, b.center().y + 12.),
                         1.2,
-                        ACCENT.fade(h.min(1.)),
+                        accent_color().fade(h.min(1.)),
                     );
                 }
                 if r.clicked() {
@@ -291,7 +302,7 @@ impl Desk {
             ui,
             ("artist-report", &p.uri),
             sub(b, 0., 0., 112., 36.),
-            "Report",
+            tr("Report"),
             Some(Icon::Warning),
             false,
         ) {
@@ -350,6 +361,7 @@ impl Desk {
         let mut close = outside;
         let mut nav: Option<String> = None;
         let panel_rect = area.scale_from_center(1. - 0.05 * (1. - t), 1. - 0.05 * (1. - t));
+        ctx.clear_focus_list();
         Panel::new(("artist-modal", m.opened.to_bits()), panel_rect)
             .presence(t)
             .order(Order::Popup)
@@ -394,7 +406,7 @@ impl Desk {
                     }
                 }
                 let xb = rect(full.right() - 46., full.top() + 9., 34., 34.);
-                let (xr, xh) = hit(ui, "artist-modal-close", xb, "Close");
+                let (xr, xh) = hit(ui, "artist-modal-close", xb, tr("Close"));
                 let xd = press(ui, &xr);
                 {
                     let mut p = ui.painter();
@@ -519,9 +531,9 @@ impl Desk {
                                     ("artist-gallery", i),
                                     b,
                                     if i == 0 {
-                                        "Previous photo"
+                                        tr("Previous photo")
                                     } else {
-                                        "Next photo"
+                                        tr("Next photo")
                                     },
                                 );
                                 r = Some(resp);
@@ -620,6 +632,19 @@ impl Desk {
                                     }
                                     ui.space(18.);
                                     self.modal_left(ui, p, w);
+                                }
+                            } else if let Some(why) = self.errors.get(&Route::item(&m.uri)).copied() {
+                                lower(ui);
+                                if state(
+                                    ui,
+                                    Icon::Wifi,
+                                    tr("Couldn’t open this page"),
+                                    why,
+                                    Some((tr("Try again"), Icon::Repeat)),
+                                ) {
+                                    let r = Route::item(&m.uri);
+                                    self.errors.remove(&r);
+                                    self.reload(r);
                                 }
                             } else if !self.loading.contains_key(&Route::item(&m.uri)) {
                                 self.ensure(&Route::item(&m.uri));

@@ -31,6 +31,8 @@ pub enum Weight {
     Semibold,
     /// 700.
     Bold,
+    /// 900, for very large titles.
+    Black,
 }
 
 impl Weight {
@@ -40,6 +42,7 @@ impl Weight {
             Weight::Medium => 500,
             Weight::Semibold => 600,
             Weight::Bold => 700,
+            Weight::Black => 900,
         }
     }
 }

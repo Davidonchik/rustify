@@ -197,6 +197,7 @@ impl Thumb {
         let lift = self.lift.value.max(0.0);
         // A tap lifts less than a sustained press. Blend back to the full
         // lens on a hold, without discontinuities when the tap clock expires.
+        let lifted = if ctx.theme.flat.is_some() { rest } else { lifted };
         let mut base = rest.lerp(lifted, lift);
         if flex.speed_only && let Some((start, _)) = self.tap {
             let hold = crate::geometry::smoothstep(0.13, 0.32, (ctx.time - start) as f32);

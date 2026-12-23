@@ -18,7 +18,7 @@ version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
 test -n "$version" && git tag "v$version" && git push origin "refs/tags/v$version"
 ```
 
-For a local build on a Mac with Rust 1.90 or newer and Xcode Command Line Tools:
+For a local build on a Mac with Rust and Xcode Command Line Tools:
 
 ```sh
 cargo build --locked --release --workspace
@@ -47,11 +47,18 @@ After downloading and verifying SHA-256, it replaces `.app` from the zip via
 `ditto` using a helper script that waits for the old process to exit, swaps
 `Rustify.app`, and opens the new version.
 
+Because macOS builds are currently ad-hoc signed, updating `Rustify.app` changes
+its code signature. On the first launch after an update, macOS will ask for
+permission to access your `com.rustify.Rustify` Keychain entry. Enter your Mac
+login password and click **Always Allow** so Rustify can unlock your encrypted
+session — future launches of that version will not ask again. This prompt is
+expected and protects your Spotify tokens from being read by other apps.
+
 ## macOS integration
 
 - UI: `rust-glass` (wgpu Metal + winit) with native windows and Cmd shortcuts;
 - audio: `cpal` CoreAudio;
-- data: `~/Library/Application Support/rustify`;
+- data: `~/Library/Application Support/rustify` (with `session.json` encrypted using a key stored in the macOS login Keychain);
 - local-files folder picker: `osascript` (NSOpenPanel via AppleScript);
 - opening links: `open` (Report, login, and profile links);
 - Discord Rich Presence: Unix sockets (`$TMPDIR/discord-ipc-*` and
@@ -65,5 +72,6 @@ After downloading and verifying SHA-256, it replaces `.app` from the zip via
 
 ## Limitations (same as Linux)
 
-- Canvas videos are only shown on Windows;
+- Canvas video (MP4) is not decoded on macOS yet (stub instead of Windows
+  Media Foundation);
 - Widevine / MP4 video tracks are not supported.

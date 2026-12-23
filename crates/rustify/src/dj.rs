@@ -3,6 +3,10 @@ use rust_glass::geometry::{lerp, smoothstep};
 use rustify_core::dj::{self, URI};
 use std::f32::consts::TAU;
 
+mod mark;
+mod thought;
+use thought::{Action, Thought};
+
 const MINT: Color = Color::hex(0x19e68c);
 const ICE: Color = Color::hex(0xd2e6ff);
 const BLUE: Color = Color::hex(0x2860ba);
@@ -55,6 +59,8 @@ pub struct PanelState {
     feed: Feed,
     old_feed: Option<Feed>,
     feed_at: f64,
+    thought: Option<Thought>,
+    last_tick: f64,
     last_clip: String,
     suggestion: usize,
 }
@@ -77,9 +83,11 @@ impl Default for PanelState {
             prompt: String::new(),
             old_prompt: None,
             prompt_at: -1.,
-            feed: Feed::Line("DJ X here. What can I play for you?".into()),
+            feed: Feed::Line(tr("DJ X here. What can I play for you?").into()),
             old_feed: None,
             feed_at: -1.,
+            thought: None,
+            last_tick: 0.,
             last_clip: String::new(),
             suggestion: 0,
         }
@@ -95,9 +103,8 @@ impl PanelState {
     }
     pub fn cancel(&mut self) {
         if self.feed == Feed::Thinking {
-            self.feed = Feed::Line("Request canceled.".into());
-            self.old_feed = None;
-            self.feed_at = -1.;
+            // Playback can cancel a request outside the painter, without a Context.
+            self.fail(self.last_tick.max(self.feed_at), tr("Request canceled."));
         }
         self.job = None;
         self.applying = None;
@@ -107,9 +114,26 @@ impl PanelState {
         self.skip_pending = false;
         self.segment = None;
     }
+    fn begin(&mut self, now: f64, action: Action) {
+        self.show_feed(now, Feed::Thinking);
+        self.thought = Some(Thought::new(now, action));
+    }
+    fn fail(&mut self, now: f64, message: &str) {
+        if let Some(thought) = &mut self.thought {
+            thought.failed = true;
+        }
+        self.show_feed(now, Feed::Line(message.into()));
+    }
     fn show_feed(&mut self, now: f64, feed: Feed) {
         if self.feed == feed {
             return;
+        }
+        if self.feed == Feed::Thinking {
+            if let Some(thought) = &mut self.thought {
+                thought.finish(now);
+            }
+        } else {
+            self.thought = None;
         }
         self.old_feed = Some(std::mem::replace(&mut self.feed, feed));
         self.feed_at = now;
@@ -117,6 +141,9 @@ impl PanelState {
     fn show_prompt(&mut self, now: f64, text: &str) {
         if text.is_empty() {
             return;
+        }
+        if text == tr(SUGGESTIONS[self.suggestion]) {
+            self.suggestion = (self.suggestion + 1) % SUGGESTIONS.len();
         }
         let old = std::mem::replace(&mut self.prompt, text.to_owned());
         self.old_prompt =
@@ -138,6 +165,192 @@ mod tests {
     use super::*;
 
     #[test]
+    fn liquid_lip_tracks_the_orb_on_both_sides() {
+        for size in [18., 30., 54.] {
+            for above in [true, false] {
+                for x in [14., 220., 466. - size] {
+                    let home = rect(x, 450., size, size);
+                    let target = rect(14., if above { 116. } else { home.bottom() + 10. }, 452., 324.);
+                    assert_eq!(liquid_panel(home, target, above, 0.).0, home);
+                    assert_eq!(liquid_panel(home, target, above, 1.).0, target);
+                    for step in 1..100 {
+                        let t = step as f32 / 100.;
+                        let (body, radius, fuse) = liquid_panel(home, target, above, t);
+                        assert!(body.width().min(body.height()) >= 2. * radius);
+                        assert!(body.left() >= 14. && body.right() <= 466.);
+                        let gap = if above { home.top() - body.bottom() } else { body.top() - home.bottom() };
+                        if t < 0.78 {
+                            assert!(gap < fuse * 0.5);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "lab")]
+    struct Demo(Desk, ImageId);
+    #[cfg(feature = "lab")]
+    impl App for Demo {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            background(ctx, self.1, 0x8056fa);
+            self.0.dj_panel(ctx);
+        }
+    }
+
+    #[cfg(feature = "lab")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+    async fn thought_frames() {
+        use rust_glass::{headless::Headless, input::Event as E};
+        assert!(crate::lab::fixture::active());
+        std::env::set_var("SPOTIFY_ACCESS_TOKEN", "fixture");
+        let out = PathBuf::from(std::env::var_os("LAB_OUT").unwrap());
+        std::fs::create_dir_all(&out).unwrap();
+        for (width, height, scale) in [(452, 600, 1), (340, 511, 1), (340, 600, 2)] {
+            let (w, h) = ((width + 28) * scale, height * scale);
+            let mut host = Headless::new(w, h, scale as f32).unwrap();
+            host.ctx.theme.dark = true;
+            host.ctx.set_accessibility(true);
+            let mut app = Demo(Desk::new(AuthSession::from_default().await.unwrap()), glow(&mut host.ctx));
+            let save = |host: &mut Headless, name: &str| {
+                image::RgbaImage::from_raw(w, h, host.pixels()).unwrap()
+                    .save(out.join(format!("dj-{width}-{scale}x-{name}.png"))).unwrap();
+            };
+            if scale == 2 {
+                i18n::set(i18n::Language::Russian);
+            }
+            app.0.dj_button(rect(84., 32., 34., 34.));
+            app.0.open_dj();
+            host.settle(&mut app, 0.8);
+            assert_eq!(app.0.dj.bounds.width().round(), width as f32);
+            save(&mut host, "idle");
+            let start = host.ctx.time;
+            app.0.dj.show_prompt(start, tr("Late night synthwave"));
+            app.0.dj.begin(start, Action::Request);
+            app.0.dj.applying = Some((1, None));
+            host.settle(&mut app, 1.25);
+            save(&mut host, "working");
+            let toggle = |host: &mut Headless, app: &mut Demo, open| {
+                let button = host.ctx.access_nodes().iter().find(|n| n.expanded == Some(open)).unwrap();
+                let point = button.rect.center();
+                host.step(app, 0.05, &[E::PointerMoved(point)]);
+                host.step(app, 0.05, &[E::PointerDown]);
+                host.step(app, 0.05, &[E::PointerUp]);
+                host.step(app, 0.05, &[E::PointerLeft]);
+                host.settle(app, 0.45);
+                assert!(host.ctx.access_nodes().iter().any(|n| n.expanded == Some(!open)));
+            };
+            toggle(&mut host, &mut app, true);
+            save(&mut host, "folded");
+            toggle(&mut host, &mut app, false);
+            app.0.dj.applying = None;
+            let reply = tr("Your set is ready.");
+            app.0.dj.show_feed(host.ctx.time, Feed::Line(reply.into()));
+            host.settle(&mut app, 0.6);
+            assert_eq!(host.ctx.access_nodes().iter().filter(|n| n.label == reply).count(), 1);
+            save(&mut host, "done");
+            let (_tx, rx) = mpsc::channel();
+            app.0.dj.job = Some(Job {
+                rx, append: true, revision: 1, task: tokio::spawn(std::future::pending()),
+            });
+            host.step(&mut app, 0.3, &[]);
+            let loading = tr("Loading more music from DJ…");
+            assert_eq!(host.ctx.access_nodes().iter().filter(|n| n.label == loading).count(), 1);
+            save(&mut host, "refill");
+            app.0.dj.job = None;
+            host.step(&mut app, 0.1, &[]);
+            toggle(&mut host, &mut app, false);
+            save(&mut host, "expanded");
+            host.ctx.theme.reduce_motion = true;
+            app.0.extra.reduce = true;
+            app.0.dj.show_prompt(host.ctx.time, tr("Melodic techno for a morning workout"));
+            app.0.dj.begin(host.ctx.time, Action::Request);
+            app.0.dj.applying = Some((1, None));
+            host.step(&mut app, 1.3, &[]);
+            save(&mut host, "reduced");
+            let still = host.pixels();
+            host.step(&mut app, 0.4, &[]);
+            let later = host.pixels();
+            // Same mark and orbit, even as the timer advances.
+            for y in 90 * scale..(height - 258) * scale {
+                let range = ((y * w + 35 * scale) * 4) as usize..((y * w + 65 * scale) * 4) as usize;
+                assert!(still[range.clone()] == later[range]);
+            }
+            app.0.dj.applying = None;
+            let narration = "Let’s get moving. First up, a track you used to play on repeat. Then I’ve got a few new releases with that same pulsing bass and a slower finish for the way home.";
+            app.0.dj.show_feed(host.ctx.time, Feed::Line(narration.into()));
+            host.step(&mut app, 0.1, &[]);
+            save(&mut host, "long");
+            app.0.dj.show_prompt(host.ctx.time, tr(PICK));
+            app.0.dj.begin(host.ctx.time, Action::Pick);
+            host.step(&mut app, 0.8, &[]);
+            app.0.dj.last_tick = host.ctx.time;
+            app.0.dj.cancel();
+            host.step(&mut app, 0.1, &[]);
+            assert!(!host.ctx.access_nodes().iter().any(|n| n.expanded.is_some()));
+            save(&mut host, "canceled");
+            if width == 340 && scale == 1 {
+                for lang in [i18n::Language::German, i18n::Language::Polish, i18n::Language::Spanish] {
+                    i18n::set(lang);
+                    app.0.dj.suggestion = 3;
+                    app.0.dj.show_prompt(host.ctx.time, tr("Late night synthwave"));
+                    app.0.dj.begin(host.ctx.time, Action::Request);
+                    app.0.dj.applying = Some((1, None));
+                    host.step(&mut app, 1.4, &[]);
+                    save(&mut host, &format!("{lang:?}"));
+                }
+            }
+        }
+        i18n::set(i18n::Language::English);
+    }
+
+    #[cfg(feature = "lab")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+    async fn liquid_frames() {
+        use rust_glass::headless::Headless;
+        assert!(crate::lab::fixture::active());
+        std::env::set_var("SPOTIFY_ACCESS_TOKEN", "fixture");
+        let out = PathBuf::from(std::env::var_os("LAB_OUT").unwrap());
+        std::fs::create_dir_all(&out).unwrap();
+        for (w, h, x, y) in [(540, 540, 34., 30.), (480, 540, 430., 460.), (460, 540, 30., 270.)] {
+            let mut host = Headless::new(w, h, 1.).unwrap();
+            host.ctx.theme.dark = true;
+            let mut app = Demo(Desk::new(AuthSession::from_default().await.unwrap()), glow(&mut host.ctx));
+            app.0.dj_access = Some(true);
+            app.0.dj_button(rect(x, y, 34., 34.));
+            let save = |host: &mut Headless, name: &str| {
+                image::RgbaImage::from_raw(w, h, host.pixels()).unwrap()
+                    .save(out.join(format!("dj-{w}-{name}.png"))).unwrap();
+            };
+            for frame in 0..=96 {
+                match frame {
+                    1 => app.0.open_dj(),
+                    40 => {
+                        app.0.dj.show_prompt(host.ctx.time, "Late night synthwave");
+                        app.0.dj.begin(host.ctx.time, Action::Request);
+                    }
+                    75 => app.0.dj_close(),
+                    _ => {}
+                }
+                host.step(&mut app, 1. / 60., &[]);
+                if matches!(frame, 4 | 8 | 12 | 44 | 50 | 57 | 73 | 81 | 87) {
+                    save(&mut host, &frame.to_string());
+                }
+            }
+            host.ctx.theme.reduce_motion = true;
+            app.0.extra.reduce = true;
+            app.0.open_dj();
+            host.step(&mut app, 1. / 60., &[]);
+            assert!(app.0.dj.bounds.width() >= 430.);
+            app.0.dj_close();
+            host.step(&mut app, 1. / 60., &[]);
+            assert_eq!(host.ctx.get::<rust_glass::animation::Spring>(Id::new("dj-chat").with("split")).value, 0.);
+        }
+    }
+
+    #[test]
     fn replacing_an_in_flight_prompt_doesnt_flash_it_in_the_final_slot() {
         let mut panel = PanelState::default();
         panel.show_prompt(1., PICK);
@@ -150,18 +363,50 @@ mod tests {
     }
 
     #[test]
+    fn sending_a_suggestion_replaces_it_without_repeating_the_prompt() {
+        let mut panel = PanelState::default();
+        let suggestion = tr(SUGGESTIONS[0]);
+        panel.show_prompt(1., suggestion);
+        assert_eq!(panel.prompt, suggestion);
+        assert_ne!(tr(SUGGESTIONS[panel.suggestion]), suggestion);
+    }
+
+    #[test]
     fn cancel_clears_thinking_and_keeps_draft() {
         let mut panel = PanelState {
             draft: "Next request".into(),
             applying: Some((1, None)),
             ..Default::default()
         };
-        panel.show_feed(1., Feed::Thinking);
+        panel.begin(1., Action::Request);
+        panel.last_tick = 2.5;
         assert!(panel.waiting());
         panel.cancel();
         assert!(!panel.busy() && panel.feed != Feed::Thinking);
         assert_eq!(panel.draft, "Next request");
+        assert!(panel.thought.as_ref().unwrap().failed);
+        assert_eq!(panel.feed_at, 2.5);
+        panel.show_feed(3., Feed::Line("New narration".into()));
+        assert!(panel.thought.is_none());
     }
+}
+
+/// Keep the near lip inside the orb while the far edge stretches out.
+/// The glass field blends both contours until the last few points of travel.
+fn liquid_panel(home: Rect, target: Rect, above: bool, t: f32) -> (Rect, f32, f32) {
+    let spread = smoothstep(0.10, 0.96, t);
+    let reach = smoothstep(0., 0.94, t);
+    let lift = smoothstep(0.28, 1., t);
+    let release = smoothstep(0.78, 1., t);
+    let mut body = home.lerp(&target, spread);
+    body.min.y = lerp(home.top(), target.top(), if above { reach } else { lift });
+    body.max.y = lerp(home.bottom(), target.bottom(), if above { lift } else { reach });
+    let diameter = home.width().min(home.height());
+    let cap = body.width().min(body.height()) * 0.5;
+    let inset = (home.center().x - body.left()).min(body.right() - home.center().x);
+    let radius = lerp(inset.max(diameter * 0.5).min(42.), 30., release).min(cap);
+    let fuse = diameter.min(36.) * smoothstep(0., 0.42, t) * (1. - release);
+    (body, radius, fuse)
 }
 
 impl Desk {
@@ -174,16 +419,20 @@ impl Desk {
             {
                 self.dj.show_feed(
                     ctx.time,
-                    Feed::Line("Enter a request of up to 500 characters.".into()),
+                    Feed::Line(tr("Enter a request of up to 500 characters.").into()),
                 );
                 return;
             }
-            self.dj
-                .show_prompt(ctx.time, prompt.as_deref().unwrap_or(PICK));
+            let shown = match prompt.as_deref() {
+                Some(q) if SUGGESTIONS.contains(&q) => tr(q),
+                Some(q) => q,
+                None => tr(PICK),
+            };
+            self.dj.show_prompt(ctx.time, shown);
             if prompt.is_some() {
                 self.dj.draft.clear();
             }
-            self.dj.show_feed(ctx.time, Feed::Thinking);
+            self.dj.begin(ctx.time, if prompt.is_some() { Action::Request } else { Action::Pick });
             self.v.pending_play = None;
             self.v.restore = None;
             self.dj.skip_pending = false;
@@ -203,7 +452,7 @@ impl Desk {
                 }
             })
             .await
-            .unwrap_or(Err("Spotify DJ timed out. Try again."));
+            .unwrap_or(Err(tr("Spotify DJ timed out. Try again.")));
             let _ = tx.send(result);
         });
         let revision = self
@@ -219,6 +468,7 @@ impl Desk {
     }
 
     pub fn dj_tick(&mut self, ctx: &mut Context) {
+        self.dj.last_tick = ctx.time;
         let active = self.remote_target().is_none() && self.audio.context_uri == URI;
         if self.local.empty_next_serial != self.v.empty_next_serial {
             self.v.empty_next_serial = self.local.empty_next_serial;
@@ -235,9 +485,11 @@ impl Desk {
                 } else if self.dj.waiting() {
                     self.dj.advance_from = current;
                 }
-                ctx.toast(Some(Icon::Info), "Loading more music from DJ…");
+                if !self.dj.open || !self.dj.job.as_ref().is_some_and(|job| job.append) {
+                    ctx.toast(Some(Icon::Info), tr("Loading more music from DJ…"));
+                }
             } else if self.remote_target().is_none() {
-                ctx.toast(Some(Icon::Info), "No more tracks in the queue.");
+                ctx.toast(Some(Icon::Info), tr("No more tracks in the queue."));
             }
         }
         // A fade can leave the previous queue visible for several UI frames.
@@ -262,7 +514,7 @@ impl Desk {
                         .is_some_and(|t| t.uri == uri)
                 {
                     if self.audio.upcoming.is_empty() {
-                        ctx.toast(Some(Icon::Info), "DJ found no playable tracks.");
+                        ctx.toast(Some(Icon::Info), tr("DJ found no playable tracks."));
                     } else {
                         self.player.next();
                     }
@@ -282,20 +534,23 @@ impl Desk {
             let result = match job.rx.try_recv() {
                 Ok(r) => r,
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => Err("DJ stopped responding. Try again."),
+                Err(_) => Err(tr("DJ stopped responding. Try again.")),
             };
             let append = job.append;
             let revision = job.revision;
             self.dj.job = None;
             match result {
-                Ok(page) => {
+                Ok(mut page) => {
+                    for track in page.tracks.iter_mut().filter(|t| t.narration.is_some()) {
+                        track.title = tr("DJ is speaking").into();
+                    }
                     self.dj.applying = Some((revision, append.then_some(page.tracks.len())));
                     self.dj.next = page.next;
                     self.dj.refill_for = None;
                     if page.missed_voice && !self.extra.skip_dj_speech {
                         ctx.toast(
                             Some(Icon::Info),
-                            "Some DJ speech is unavailable. Music will continue.",
+                            tr("Some DJ speech is unavailable. Music will continue."),
                         )
                     }
                     if append {
@@ -313,24 +568,30 @@ impl Desk {
                         }
                         if page.tracks.first().is_some_and(|t| t.narration.is_none()) {
                             self.dj
-                                .show_feed(ctx.time, Feed::Line("Your set is ready.".into()));
+                                .show_feed(ctx.time, Feed::Line(tr("Your set is ready.").into()));
                         }
-                        self.player
-                            .play_context("Spotify DJ".into(), URI.into(), page.tracks, 0);
+                        self.player.play_context(
+                            tr("Spotify DJ").into(),
+                            URI.into(),
+                            page.tracks,
+                            0,
+                        );
                     }
                 }
                 Err(e) => {
+                    // `rustify_core::dj` reports fixed English messages.
+                    let message = tr(e);
                     if append {
                         self.dj.next = None
                     }
                     if e == dj::UNAVAILABLE {
                         self.set_dj_access(false);
                     }
-                    self.dj.show_feed(ctx.time, Feed::Line(e.to_owned()));
+                    self.dj.fail(ctx.time, message);
                     self.dj.skip_pending = false;
                     self.dj.advance_from = None;
                     if !self.dj.open {
-                        ctx.toast(Some(Icon::Warning), e)
+                        ctx.toast(Some(Icon::Warning), message)
                     }
                 }
             }
@@ -406,6 +667,17 @@ impl Desk {
         self.v.search_history_open = false;
         self.v.menu = None;
     }
+    /// A DJ card or link opens the DJ menu, or says why this account cannot use it.
+    pub fn open_dj_checked(&mut self, ctx: &mut Context) {
+        if self.dj_access == Some(true) {
+            self.open_dj();
+        } else {
+            if self.dj_access.is_none() {
+                self.jobs.dj_access();
+            }
+            ctx.toast(Some(Icon::Warning), tr(rustify_core::dj::UNAVAILABLE));
+        }
+    }
     fn dj_close(&mut self) {
         self.dj.open = false;
         self.dj.editing = false;
@@ -448,15 +720,13 @@ impl Desk {
                     .upcoming
                     .get(index)
                     .is_some_and(|u| u.track.narration.is_some());
-                self.dj.show_prompt(ctx.time, PICK);
-                self.dj.show_feed(
-                    ctx.time,
-                    if voice {
-                        Feed::Thinking
-                    } else {
-                        Feed::Line("Your set is ready.".into())
-                    },
-                );
+                self.dj.show_prompt(ctx.time, tr(PICK));
+                if voice {
+                    self.dj.begin(ctx.time, Action::Queued);
+                } else {
+                    self.dj.thought = None;
+                    self.dj.show_feed(ctx.time, Feed::Line(tr("Your set is ready.").into()));
+                }
                 self.player.play_upcoming(index);
                 return;
             }
@@ -471,71 +741,80 @@ impl Desk {
             return;
         }
         let id = Id::new("dj-chat");
+        let split = id.with("split");
         let t = if self.extra.reduce {
-            self.dj.open as u8 as f32
+            let value = self.dj.open as u8 as f32;
+            ctx.set(split, rust_glass::animation::Spring::new(value));
+            value
         } else {
             let tuning = if self.dj.open {
                 Tuning::new(0.60, 0.88)
             } else {
                 Tuning::new(0.48, 0.90)
             };
-            ctx.animate_bool(id.with("split"), self.dj.open, tuning)
+            ctx.animate_bool(split, self.dj.open, tuning)
                 .clamp(0., 1.)
         };
         let home = self.dj.anchor;
         let layer = ctx.layer(id, Order::Popover);
-        let w = 452.;
-        let h = (ctx.screen.height() - 171.).clamp(340., 404.);
-        let x = (home.center().x - w * 0.5).clamp(14., (ctx.screen.right() - w - 14.).max(14.));
-        let target = rect(x, home.center().y - 62. - h, w, h);
-        let spread = smoothstep(0.14, 1., t);
-        let seed = home.width() * 0.5;
-        let size = Vec2::splat(seed).lerp(vec2(w, h), spread);
-        let bottom = lerp(
-            home.center().y + seed * 0.5,
-            home.top() - 3.,
-            smoothstep(0., 0.38, t),
-        ) - (home.top() - 3. - target.bottom()) * smoothstep(0.38, 1., t);
-        let a = rect(
-            lerp(home.center().x, target.center().x, spread) - size.x / 2.,
-            bottom - size.y,
-            size.x,
-            size.y,
-        );
+        let screen = ctx.screen;
+        let margin = 14.;
+        let gap = (home.height() * 0.36).clamp(5., 12.);
+        let w = 452f32.min((screen.width() - 2. * margin).max(1.));
+        let desired = (screen.height() - 171.).clamp(340., 404.);
+        let above_room = (home.top() - gap - margin).max(0.);
+        let below_room = (screen.bottom() - margin - home.bottom() - gap).max(0.);
+        let above = if above_room >= desired {
+            true
+        } else if below_room >= desired {
+            false
+        } else {
+            above_room >= below_room
+        };
+        let h = if above { above_room } else { below_room }.clamp(1., desired);
+        let x = (home.center().x - w * 0.5)
+            .clamp(margin, (screen.right() - w - margin).max(margin));
+        let y = if above {
+            home.top() - gap - h
+        } else {
+            home.bottom() + gap
+        }
+        .clamp(margin, (screen.bottom() - margin - h).max(margin));
+        let target = rect(x, y, w, h);
+        let (a, radius, fuse) = liquid_panel(home, target, above, t);
+        let spread = smoothstep(0.24, 0.94, t);
         if self.dj.open {
             self.dj.bounds = a;
         }
-        let radius = (30. + 26. * (1. - spread)).min(size.y * 0.5);
-        let anchor = Color::hex(0x095bb5).fade(0.88);
-        let tint = anchor.lerp(BLUE.fade(0.94), smoothstep(0.22, 0.55, t));
-        let mut shapes = vec![GlassShape::new(home, Corner::Capsule).tint(Some(anchor))];
-        if t > 0. {
-            shapes.push(GlassShape::new(a, radius).tint(Some(tint)));
-        }
-        // Keep a neck rooted at the lower edge even when the panel is clamped
-        // off-center. Retract its tip into the panel during the last few pixels.
-        let pull = smoothstep(0.82, 1., t);
-        let fuse = 24. * smoothstep(0., 0.32, t) * (1. - pull);
-        if t > 0.38 && t < 1. {
-            let x = home.center().x.clamp(a.left() + radius, a.right() - radius);
-            let width = lerp(10., 19., smoothstep(0.38, 0.65, t)) * (1. - 0.75 * pull);
-            let reach = smoothstep(0.38, 0.52, t) * (1. - smoothstep(0.9, 1., t));
-            let tip = lerp(bottom - 26., home.top() + 2., reach);
-            let top = bottom - 38.;
-            let neck = rect(x - width * 0.5, top, width, tip - top);
-            shapes.push(GlassShape::new(neck, Corner::Capsule).tint(Some(tint)));
+        let speaks = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
+        let over = ctx.input.pointer.is_some_and(|p| home.contains(p));
+        let lit = ctx.animate_bool(id.with("lit"), self.dj.open || speaks || over, Tuning::SMOOTH).clamp(0., 1.).max(t);
+        let tint = Color::hex(0x095bb5).fade(0.88 * lit);
+        let flat = ctx.theme.flat.is_some();
+        let panel_fade = smoothstep(0.0, 0.24, t);
+        let mut shapes = vec![GlassShape::new(home, Corner::Capsule).tint(Some(tint))];
+        if !flat && t > 0.001 {
+            shapes.push(GlassShape::new(a, radius).tint(Some(tint.lerp(BLUE.fade(0.94), spread).fade(panel_fade))));
         }
         let mut glass = Glass::group(shapes, ctx.theme.regular).fuse(fuse);
         ctx.prepare_glass(id, &mut glass, false);
         let mut ui = Ui::new(ctx, layer, id, a);
         ui.surface = Surface::Glass { dark: 1. };
         ui.painter().glass(&glass);
-        let speaking = self
-            .audio
-            .now_playing
-            .as_ref()
-            .is_some_and(|t| t.narration.is_some());
-        let live = speaking && self.audio.is_playing();
+        if flat && t > 0.001 {
+            // Flat surfaces cannot fuse, so paint the panel as one rounded shape.
+            // Otherwise its 8 px glass corner peeks out behind the larger gradient.
+            ui.opacity = panel_fade;
+            ui.painter().gradient(
+                a,
+                radius,
+                BLUE,
+                Color::hex(0x1e4f9b),
+                vec2(0.24, 1.),
+            );
+            ui.opacity = 1.;
+        }
+        let speaking = speaks;
         let level = ui.ctx.animate(
             id.with("voice"),
             if speaking && !self.extra.reduce {
@@ -545,41 +824,37 @@ impl Desk {
             },
             Tuning::new(0.095, 1.),
         );
-        if !self.extra.reduce && (live || self.dj.waiting()) {
-            ui.ctx.request_repaint_after(Duration::from_millis(32));
+        // At rest it would move by less than a pixel, and keep an idle window drawing for that.
+        let moves = !self.extra.reduce && lit > 0.01;
+        if moves {
+            let ms = if self.extra.eco { 66 } else { 33 };
+            ui.ctx.request_repaint_after(Duration::from_millis(ms));
         }
-        let motion = if self.extra.reduce {
-            0.
-        } else if self.dj.waiting() {
-            ui.ctx.time as f32
-        } else if speaking {
-            self.audio.position_ms as f32 / 1000.
-        } else {
-            0.
-        };
-        // The bottom of the layout contains the dark input well. Never let
-        // it paint through the seed while it is still inside the DJ button.
-        if bottom < home.top() {
+        let motion = if moves { ui.ctx.time as f32 } else { 0. };
+        if t > 0.36 {
             ui.interact(id.with("block"), a, Sense::Hover);
-            ui.opacity = smoothstep(0., 9., home.top() - bottom);
-            ui.painter().gradient(
-                a,
-                radius,
-                BLUE.fade(0.66 * spread),
-                Color::hex(0x1e4f9b).fade(0.86 * spread),
-                vec2(0.24, 1.),
-            );
+            ui.opacity = smoothstep(0.36, 0.88, t);
+            if !flat {
+                ui.painter().gradient(
+                    a,
+                    radius,
+                    BLUE.fade(0.66 * spread),
+                    Color::hex(0x1e4f9b).fade(0.86 * spread),
+                    vec2(0.24, 1.),
+                );
+            }
             // The content is already laid out inside the liquid; the moving glass
             // outline reveals it instead of crossfading the whole panel in.
-            let mask =
-                ui.painter()
-                    .add_mask(a, radius, false, rust_glass::paint::Feather::default());
+            let edge = (1. - smoothstep(0.65, 1., t)) * 36.;
+            let mask = ui.painter().add_mask(a, radius, false, rust_glass::paint::Feather {
+                left: edge, top: edge, right: edge, bottom: edge,
+            });
             ui.mask = mask;
-            ui.enabled = true;
-            ui.clip = a.shrink(4.);
-            let area = rect(a.center().x - w / 2., a.bottom() - h, w, h);
+            ui.enabled = self.dj.open;
+            ui.clip = a.shrink(4.).intersect(target);
+            let area = target;
             let head = sub(area, 18., 13., w - 36., 36.);
-            jellyfish(
+            mark::logo(
                 &mut ui,
                 vec2(head.left() + 18., head.center().y),
                 31.,
@@ -589,15 +864,19 @@ impl Desk {
             text(
                 &mut ui,
                 sub(head, 44., 0., 86., 36.),
-                "DJ X",
+                tr("DJ X"),
                 17.,
                 Weight::Bold,
                 WHITE,
             );
-            let label = "Auto-skip voice";
+            let label = tr("Auto-skip voice");
             let row = sub(head, head.width() - 226., 0., 172., 36.);
-            let caption = sub(row, 0., 0., 121., 36.);
-            text(&mut ui, caption, label, 15., Weight::Medium, WHITE);
+            let available = (row.left() + 114. - (head.left() + 92.)).max(1.);
+            let width = available.min(ui.ctx.measure(label, 15., Weight::Medium).x.ceil().max(114.));
+            let caption = sub(row, 114. - width, 0., width, 36.);
+            let font = if width < 110. { 14. } else { 15. };
+            let layout = fitted_label(&mut ui, caption, label, TextStyle::new(font).weight(Weight::Medium));
+            ui.painter().text(vec2(caption.left(), (caption.center().y - layout.size.y / 2.).round()), &layout, WHITE);
             let clicked = hit(&mut ui, "auto-label", caption, label).0.clicked();
             if clicked {
                 self.extra.skip_dj_speech = !self.extra.skip_dj_speech;
@@ -623,15 +902,16 @@ impl Desk {
                 "fold",
                 sub(head, head.width() - 36., 0., 36., 36.),
                 Icon::ChevronDown,
-                "Collapse DJ",
+                tr("Collapse DJ"),
                 false,
             ) {
                 self.dj_escape(ui.ctx)
             }
-            let chat = sub(area, 20., 58., w - 40., h - 221.);
-            let actions = sub(area, 18., h - 151., w - 36., 70.);
-            self.dj_actions(&mut ui, actions, speaking);
-            let input = sub(area, 12., h - 66., w - 24., 54.);
+            let action_h = if h < 305. { 42. } else { 70. };
+            let chat = sub(area, 20., 58., w - 40., (h - 151. - action_h).max(0.));
+            let actions = sub(area, 18., (h - 81. - action_h).max(58.), w - 36., action_h);
+            self.dj_actions(&mut ui, actions, speaking, motion);
+            let input = sub(area, 12., (h - 66.).max(100.), w - 24., 54.);
             let send = sub(input, input.width() - 47., 7., 40., 40.);
             self.dj_input(&mut ui, input, send);
             self.dj_messages(&mut ui, chat, send.center());
@@ -647,29 +927,30 @@ impl Desk {
         ui.clip = Rect::EVERYTHING;
         ui.mask = 0;
         ui.opacity = 1.;
-        let (r, hov) = hit(&mut ui, "dj", home, "Spotify DJ");
+        let (r, hov) = hit(&mut ui, "dj", home, tr("Spotify DJ"));
         let down = press(&mut ui, &r);
         let visual = home.shrink(down * 2.);
         ui.painter().gradient(
             visual,
             Corner::Capsule,
-            Color::hex(0x398dff).fade(0.36),
-            Color::hex(0x0350aa).fade(0.55),
+            Color::hex(0x398dff).fade(0.36 * lit * (1. - fuse / 36.)),
+            Color::hex(0x0350aa).fade(0.55 * lit * (1. - fuse / 36.)),
             vec2(0.3, 1.),
         );
         if hov > 0.002 {
             ui.painter()
                 .fill(visual, Corner::Capsule, Color::white(0.09 * hov));
         }
-        jellyfish(
+        mark::logo(
             &mut ui,
             visual.center(),
-            visual.width() * 0.74,
+            visual.width() - 2.,
             motion,
             level,
         );
+        ui.opacity = 1.;
         if r.hovered && !self.dj.open {
-            tooltip(ui.ctx, r.id, home, "Spotify DJ");
+            tooltip(ui.ctx, r.id, home, tr("Spotify DJ"));
         }
         if r.clicked() {
             if self.dj.open {
@@ -683,54 +964,69 @@ impl Desk {
     fn dj_messages(&mut self, ui: &mut Ui, a: Rect, origin: Vec2) {
         let now = ui.ctx.time;
         let reduce = ui.ctx.theme.reduce_motion;
-        let duration = if reduce { 0.12 } else { SEND_TIME };
-        let prompt_x = if self.dj.prompt_at < 0. {
+        let prompt_x = if reduce || self.dj.prompt_at < 0. {
             1.
         } else {
-            ((now - self.dj.prompt_at) / duration).clamp(0., 1.) as f32
+            ((now - self.dj.prompt_at) / SEND_TIME).clamp(0., 1.) as f32
         };
         let feed_x = if reduce || self.dj.feed_at < 0. {
             1.
         } else {
             ((now - self.dj.feed_at) / 0.38).clamp(0., 1.) as f32
         };
-        let prompt_out = smoothstep(0., if reduce { 0.5 } else { 0.32 }, prompt_x);
-        let feed_out = smoothstep(0., 0.30, feed_x);
-        let feed_in = if self.dj.feed_at < 0. {
-            1.
-        } else {
-            smoothstep(0.06, 0.58, feed_x)
-        };
+        let prompt_out = smoothstep(0., 0.34, prompt_x);
+        let feed_out = smoothstep(0., 0.64, feed_x);
+        let feed_in = smoothstep(0.16, 0.94, feed_x) * smoothstep(0.38, 0.98, prompt_x);
         if prompt_x < 1. || feed_x < 1. {
             ui.ctx.request_repaint();
         }
-        if !reduce && matches!(self.dj.feed, Feed::Thinking) {
-            ui.ctx.request_repaint_after(Duration::from_millis(16));
-        }
         let has_prompt = !self.dj.prompt.is_empty() || self.dj.old_prompt.is_some();
-        let prompt_y = if has_prompt { 42. } else { 0. };
+        let compact = has_prompt && a.height() < 76.;
+        let (reply, slot) = if compact {
+            let split = (a.width() * 0.46).max(194.).min(a.width() * 0.65);
+            (sub(a, 0., 0., split, a.height()),
+             sub(a, split, (a.height() - 36.) * 0.5, a.width() - split, 36.))
+        } else {
+            let y = if has_prompt { 42. } else { 0. };
+            (sub(a, 0., y, a.width(), a.height() - y), sub(a, 0., 1., a.width(), 36.))
+        };
         ui.in_rect("messages", a, |ui| {
             ui.clip = ui.clip.intersect(a);
-            let reply = sub(a, 0., prompt_y, a.width(), a.height() - prompt_y);
             if feed_out < 1. {
-                if let Some(old) = &self.dj.old_feed {
-                    draw_feed(ui, reply, old, 1. - feed_out, -10. * feed_out, now, reduce);
+                if let Some(Feed::Line(old)) = &self.dj.old_feed {
+                    let old_area = if self.dj.old_prompt.is_none() && self.dj.feed_at == self.dj.prompt_at {
+                        a
+                    } else {
+                        reply
+                    };
+                    draw_line(ui, old_area, old, 1. - feed_out, -6. * feed_out);
                 }
             }
-            draw_feed(
-                ui,
-                reply,
-                &self.dj.feed,
-                feed_in,
-                12. * (1. - feed_in),
-                now,
-                reduce,
-            );
+            let refilling = self.dj.job.as_ref().is_some_and(|job| job.append)
+                && matches!(self.dj.feed, Feed::Line(_)) && reply.height() >= 52.;
+            let mut body = reply;
+            if refilling {
+                body.max.y -= 24.;
+                thought::refill(ui, rect(body.left(), body.bottom(), body.width(), 24.));
+            }
+            if let Some(thought) = &mut self.dj.thought {
+                let enter = if reduce { 1. } else {
+                    smoothstep(0.38, 0.98, prompt_x)
+                };
+                body = thought.draw(ui, body, enter);
+            }
+            if let Feed::Line(s) = &self.dj.feed {
+                draw_line(ui, body, s, feed_in, 7. * (1. - feed_in));
+                if let Some(n) = ui.access(ui.make_id("reply"), rust_glass::accessibility::Role::Label, body) {
+                    n.label(s);
+                }
+            }
         });
         // Paint above the input and action cards, still inside the panel mask.
-        let slot = sub(a, 0., 1., a.width(), 36.);
         if prompt_out >= 1. {
-            self.dj.old_prompt = None;
+            if feed_out >= 1. {
+                self.dj.old_prompt = None;
+            }
         } else if let Some(old) = &self.dj.old_prompt {
             let offset = if reduce { 0. } else { -7. * prompt_out };
             draw_prompt(
@@ -743,21 +1039,19 @@ impl Desk {
             );
         }
         if !self.dj.prompt.is_empty() {
-            let (flight, alpha) = if reduce {
-                (1., smoothstep(0.35, 1., prompt_x))
-            } else {
-                (prompt_x, smoothstep(0., 0.12, prompt_x))
-            };
-            draw_prompt(ui, slot, &self.dj.prompt, origin, flight, alpha);
+            draw_prompt(ui, slot, &self.dj.prompt, origin, prompt_x, 1.);
+            if let Some(n) = ui.access(ui.make_id("sent"), rust_glass::accessibility::Role::Label, slot) {
+                n.label(&self.dj.prompt);
+            }
         }
         if reduce || feed_x >= 1. {
             self.dj.old_feed = None;
         }
     }
-    fn dj_actions(&mut self, ui: &mut Ui, a: Rect, speaking: bool) {
+    fn dj_actions(&mut self, ui: &mut Ui, a: Rect, speaking: bool, motion: f32) {
         let first = sub(a, 0., 0., 121., a.height());
         let skip = speaking && !self.extra.skip_dj_speech;
-        let label = if skip { "Skip speech" } else { PICK };
+        let label = if skip { tr("Skip speech") } else { tr(PICK) };
         let (r, hover) = hit(ui, "pick", first, label);
         let d = press(ui, &r);
         ui.painter().fill(
@@ -765,15 +1059,14 @@ impl Desk {
             16.,
             Color::white(0.135 + hover * 0.09),
         );
-        jellyfish(ui, vec2(first.center().x, first.top() + 21.), 23., 0., 0.);
-        center(
-            ui,
-            sub(first, 0., 37., 121., 24.),
-            label,
-            14.,
-            Weight::Bold,
-            WHITE,
-        );
+        let compact = a.height() < 60.;
+        if !compact {
+            mark::logo(ui, vec2(first.center().x, first.top() + 21.), 23., motion, 0.);
+        }
+        let caption = if compact { first } else { sub(first, 0., 32., 121., 34.) };
+        let style = TextStyle::new(14.).weight(Weight::Bold).align(TextAlign::Center);
+        let layout = fitted_label(ui, caption.shrink(2.), label, style);
+        ui.painter().text_centered(caption, &layout, WHITE, 1.);
         if r.clicked() {
             if skip {
                 self.dj_skip_speech(ui.ctx)
@@ -781,19 +1074,20 @@ impl Desk {
                 self.dj_pick(ui.ctx)
             }
         }
-        let next = sub(a, a.width() - 35., 16., 36., 38.);
+        let next = sub(a, a.width() - 35., (a.height() - 38.) * 0.5, 36., 38.);
         if icon(
             ui,
             "suggestions",
             next,
             Icon::ChevronRight,
-            "More requests",
+            tr("More requests"),
             false,
         ) {
             self.dj.suggestion = (self.dj.suggestion + 1) % SUGGESTIONS.len();
         }
         let card = sub(a, 131., 0., a.width() - 170., a.height());
-        let query = SUGGESTIONS[self.dj.suggestion];
+        let raw = SUGGESTIONS[self.dj.suggestion];
+        let query = tr(raw);
         let (r, h) = hit(ui, ("suggestion", self.dj.suggestion), card, query);
         let ease = ui.ctx.animate_bool(
             ui.make_id(("suggest", self.dj.suggestion)),
@@ -803,22 +1097,20 @@ impl Desk {
         ui.painter().fill(card, 16., Color::white(0.035 + h * 0.08));
         ui.painter()
             .stroke(card, 16., 1., Color::white(0.24 + h * 0.16));
-        let layout = ui.layout_text(
-            query,
-            &TextStyle::new(15.)
-                .weight(Weight::Medium)
-                .wrap(card.width() - 28.),
-        );
+        let inset = if card.width() < 160. { 10. } else { 14. };
+        let content = sub(card, inset, 5., card.width() - inset * 2., card.height() - 10.);
+        let style = TextStyle::new(if compact { 13. } else { 15. }).weight(Weight::Medium);
+        let layout = fitted_label(ui, content, query, style);
         ui.painter().text(
             vec2(
-                (card.left() + 14. + (1. - ease) * 10.).round(),
+                (content.left() + (1. - ease) * 10.).round(),
                 (card.center().y - layout.size.y / 2.).round(),
             ),
             &layout,
             ICE,
         );
         if r.clicked() && !self.dj.waiting() {
-            self.dj_load(ui.ctx, false, Some(query.into()))
+            self.dj_load(ui.ctx, false, Some(raw.into()))
         }
     }
     fn dj_input(&mut self, ui: &mut Ui, a: Rect, button: Rect) {
@@ -836,7 +1128,7 @@ impl Desk {
         let r = ui.in_rect("prompt", field, |ui| {
             ui.add(
                 TextEdit::new(&mut self.dj.draft)
-                    .hint("Ask DJ for music…")
+                    .hint(tr("Ask DJ for music…"))
                     .width(field.width()),
             )
         });
@@ -848,9 +1140,9 @@ impl Desk {
             .animate_bool(ui.make_id("to-send"), ready, Tuning::new(0.18, 0.87))
             .clamp(0., 1.);
         let label = if busy {
-            "DJ is choosing music"
+            tr("DJ is choosing music")
         } else {
-            "Send request"
+            tr("Send request")
         };
         let (r, h) = hit(ui, "action", button, label);
         let d = press(ui, &r);
@@ -900,50 +1192,82 @@ impl Desk {
     }
 }
 
+fn fitted_label(
+    ui: &mut Ui,
+    a: Rect,
+    label: &str,
+    style: TextStyle,
+) -> std::rc::Rc<rust_glass::text::TextLayout> {
+    let style = style.wrap(a.width().max(1.));
+    for font in (13..=style.size as u32).rev() {
+        let layout = ui.layout_text(label, &TextStyle { size: font as f32, ..style });
+        if layout.size.y <= a.height() {
+            return layout;
+        }
+    }
+    bounded_text(ui, label, TextStyle { size: 12., ..style }, a.height())
+}
+
+fn bounded_text(
+    ui: &mut Ui,
+    s: &str,
+    style: TextStyle,
+    height: f32,
+) -> std::rc::Rc<rust_glass::text::TextLayout> {
+    let layout = ui.layout_text(s, &style);
+    if layout.size.y <= height {
+        return layout;
+    }
+    let line = layout.caret(0).2;
+    let rows = (height / line).floor().max(1.);
+    let width = style.wrap.unwrap_or(layout.size.x);
+    let ellipsis = ui.ctx.measure("…", style.size, style.weight).x;
+    let end = layout.hit(vec2(width - ellipsis - 4., (rows - 0.5) * line));
+    ui.layout_text(&format!("{}…", s[..end].trim_end()), &style)
+}
+
 fn draw_prompt(ui: &mut Ui, area: Rect, s: &str, origin: Vec2, t: f32, alpha: f32) {
     if alpha <= 0.002 || area.width() < 1. {
         return;
     }
     let style = TextStyle::new(15.).weight(Weight::Medium);
     let layout = ui.layout_text(s, &style);
-    let width = (layout.size.x.ceil() + 30.).clamp(44., area.width() - 42.);
-    let rise = 1. - (1. - smoothstep(0., 0.84, t)).powi(2);
-    let open = smoothstep(0.24, 0.81, t);
-    let bounce = smoothstep(0.56, 0.76, t) * (1. - smoothstep(0.76, 1., t));
-    let w = lerp(18., width, open) + 5. * bounce;
-    let h = lerp(18., 36., rise) + 9. * (rise - open) - 3. * bounce;
-    let right = lerp(origin.x + 9., area.right(), rise);
-    let y = lerp(origin.y, area.center().y, rise) - 4. * bounce;
-    let bubble = rect(right - w, y - h * 0.5, w, h);
+    let width = (layout.size.x.ceil() + 30.).clamp(44., (area.width() - 42.).max(44.));
+    // The leading edge lifts first. The tail catches up as the message unfurls.
+    let lead = smoothstep(0., 0.69, t);
+    let tail = smoothstep(0.13, 0.79, t);
+    let open = smoothstep(0.45, 0.95, t);
+    let w = lerp(40. - 16. * (lead - tail), width, open);
+    let right = lerp(origin.x + 20., area.right(), lead);
+    let top = lerp(origin.y - 20., area.top(), lead);
+    let bottom = lerp(origin.y + 20., area.bottom(), tail);
+    let h = lerp(40., 36., lead);
+    let bubble = rect(right - w, top, w, h);
+    let y = bubble.center().y;
     let base = ui.opacity;
     ui.opacity = base * alpha;
     let mut p = ui.painter();
-    if t < 0.8 {
-        let ripple = smoothstep(0., 0.38, t);
-        p.stroke(
-            Rect::from_center_size(origin, Vec2::splat(35. + 22. * ripple)),
-            Corner::Capsule,
-            2.,
-            MINT.fade(0.6 * (1. - ripple)),
-        );
-        for (lag, drift, size) in [(0.04, -28., 12.), (0.10, 9., 8.), (0.16, -12., 6.)] {
-            let u = smoothstep(lag, lag + 0.62, t);
-            let arc = (u * TAU * 0.5).sin().max(0.);
-            let dest = vec2(right - w * 0.24, y);
-            let pos = origin.lerp(dest, u) + vec2(drift * arc, 0.);
-            let drop = Rect::from_center_size(pos, vec2(size, size * (1. + arc)));
-            p.fill(drop, Corner::Capsule, MINT.lerp(ICE, u).fade(arc));
+    let stretch = (bottom - bubble.bottom()).max(0.);
+    if stretch > 0.5 {
+        let pull = (stretch / 48.).min(1.);
+        let head = vec2(right - h * 0.5, y);
+        let point = |u: f32| head + vec2(5. * pull * (u * TAU * 0.5).sin(), stretch * u);
+        for i in (1..=24).rev() {
+            let u = i as f32 / 24.;
+            let neck = 1. - pull * (0.62 * (u * TAU * 0.5).sin() + 0.28 * u);
+            p.line(point(u), point(u - 1. / 24.), w.min(h) * neck,
+                MINT.lerp(Color::hex(0x2466cd), lead * (1. - u)));
         }
     }
     p.gradient(
         bubble,
         Corner::Capsule,
         MINT.lerp(Color::hex(0x397de2), open),
-        Color::hex(0x2466cd),
+        MINT.lerp(Color::hex(0x2466cd), lead),
         vec2(0.4, 1.),
     );
-    p.stroke(bubble, Corner::Capsule, 1., ICE.fade(0.26));
-    ui.opacity *= smoothstep(0.69, 0.9, t);
+    p.stroke(bubble, Corner::Capsule, 1., ICE.fade(0.26 * open));
+    ui.opacity *= smoothstep(0.60, 0.94, t);
     let clip = ui.clip;
     ui.clip = clip.intersect(bubble.shrink(5.));
     text(
@@ -958,187 +1282,24 @@ fn draw_prompt(ui: &mut Ui, area: Rect, s: &str, origin: Vec2, t: f32, alpha: f3
     ui.opacity = base;
 }
 
-fn draw_feed(ui: &mut Ui, a: Rect, feed: &Feed, alpha: f32, dy: f32, now: f64, reduce: bool) {
-    if alpha <= 0.002 || a.height() < 1. {
+fn draw_line(ui: &mut Ui, a: Rect, s: &str, alpha: f32, dy: f32) {
+    if alpha <= 0.002 || a.height() < 18. {
         return;
     }
     let base = ui.opacity;
     ui.opacity = base * alpha;
-    match feed {
-        Feed::Thinking => draw_thinking(ui, a.translate(vec2(0., dy)), now, reduce),
-        Feed::Line(s) => {
-            let inner = rect(
-                a.left() + 3.,
-                a.top(),
-                (a.width() - 22.).max(10.),
-                a.height(),
-            );
-            let mut layout = ui.layout_text(
-                s,
-                &TextStyle::new(16.).weight(Weight::Bold).wrap(inner.width()),
-            );
-            for size in [27., 25., 23., 21., 19., 18., 17.] {
-                let candidate = ui.layout_text(
-                    s,
-                    &TextStyle::new(size)
-                        .weight(Weight::Bold)
-                        .wrap(inner.width()),
-                );
-                if candidate.size.y <= inner.height() {
-                    layout = candidate;
-                    break;
-                }
-            }
-            if layout.size.y > inner.height() {
-                let id = Id::new(("dj-fit", s, inner.height().to_bits()));
-                let short = ui
-                    .ctx
-                    .try_get::<std::rc::Rc<String>>(id)
-                    .unwrap_or_else(|| {
-                        let line = layout.caret(0).2;
-                        let rows = (inner.height() / line).floor().max(1.);
-                        let end = layout.hit(vec2(inner.width() - 24., (rows - 0.5) * line));
-                        let short = std::rc::Rc::new(format!("{}…", s[..end].trim_end()));
-                        ui.ctx.set(id, short.clone());
-                        short
-                    });
-                layout = ui.layout_text(
-                    &short,
-                    &TextStyle::new(16.).weight(Weight::Bold).wrap(inner.width()),
-                );
-            }
-            let old_clip = ui.clip;
-            ui.clip = ui.clip.intersect(a);
-            ui.painter().text(
-                vec2(
-                    inner.left().round(),
-                    (inner.center().y - layout.size.y * 0.5 + dy).round(),
-                ),
-                &layout,
-                WHITE,
-            );
-            ui.clip = old_clip;
-        }
-    }
+    let style = TextStyle::new(16.).weight(Weight::Bold).wrap((a.width() - 22.).max(10.));
+    let layout = [27., 25., 23., 21., 19., 18., 17.]
+        .into_iter()
+        .map(|size| ui.layout_text(s, &TextStyle { size, ..style }))
+        .find(|l| l.size.y <= a.height())
+        .unwrap_or_else(|| bounded_text(ui, s, style, a.height()));
+    let old_clip = ui.clip;
+    ui.clip = ui.clip.intersect(a);
+    let y = (a.center().y - layout.size.y * 0.5 + dy).round();
+    ui.painter().text(vec2((a.left() + 3.).round(), y), &layout, WHITE);
+    ui.clip = old_clip;
     ui.opacity = base;
-}
-
-fn draw_thinking(ui: &mut Ui, a: Rect, now: f64, reduce: bool) {
-    let time = if reduce { 0.35 } else { (now % 24.) as f32 };
-    let cycle = time * TAU / 24.;
-    let c = a.center() - vec2(0., 13.);
-    let width = a.width().min(276.);
-    let height = ((a.height() - 32.) * 0.35).min(29.);
-    let mut p = ui.painter();
-    p.shadow(
-        Rect::from_center_size(c, vec2(width * 0.62, height)),
-        Corner::Capsule,
-        21.,
-        Color::hex(0x28ebd8).fade(0.19),
-    );
-    for (i, color) in [Color::hex(0x54adff), Color::hex(0x38f2e7), MINT]
-        .into_iter()
-        .enumerate()
-    {
-        let k = i as f32;
-        let offset = k * TAU / 3.;
-        let phase = cycle * (8. + k) + offset;
-        let pulse = 0.81 + 0.19 * (cycle * 5. + offset).sin();
-        let head = (time * (10. + k) / 24. + k / 3.).fract();
-        let point = |u: f32| {
-            let envelope = (u * TAU * 0.5).sin();
-            let wave = (u * TAU * (1.4 + k * 0.17) - phase).sin()
-                + 0.22 * (u * TAU * 3. + cycle * 6. + offset).sin();
-            c + vec2((u - 0.5) * width, wave * envelope * height * pulse)
-        };
-        let mut last = point(0.);
-        let mut edge = last;
-        for n in 1..=64 {
-            let u = n as f32 / 64.;
-            let next = point(u);
-            let light = (1. - (u - head).abs() * 7.).max(0.).powi(2);
-            let fade = (u * TAU * 0.5).sin().max(0.);
-            let fold = (u * TAU * 1.75 - phase + 1.2).sin() * fade;
-            let rim = next + vec2(0., fold * 6.);
-            let tone = color.lerp(Color::hex(0x57ffbf), u * 0.46);
-            p.line(last, next, 3. + 9. * fold.abs(), tone.fade(0.11 * fade));
-            p.line(edge, rim, 1.1, tone.fade(0.5 * fade));
-            p.line(
-                last,
-                next,
-                1.3 + fade + light * 1.5,
-                tone.lerp(WHITE, light).fade(fade),
-            );
-            last = next;
-            edge = rim;
-        }
-        let pos = point(head);
-        let fade = (head * TAU * 0.5).sin();
-        p.shadow(
-            Rect::from_center_size(pos, Vec2::splat(18.)),
-            Corner::Capsule,
-            9.,
-            color.fade(0.65 * fade),
-        );
-        for (size, tone) in [(9., color.fade(0.42)), (4., WHITE)] {
-            p.fill(
-                Rect::from_center_size(pos, Vec2::splat(size)),
-                Corner::Capsule,
-                tone.fade(fade),
-            );
-        }
-        if !reduce {
-            for j in 1..=3 {
-                let age = (head + j as f32 * 0.23).fract();
-                let sparkle = point(age) - vec2(0., 4. + 7. * age);
-                p.fill(
-                    Rect::from_center_size(sparkle, Vec2::splat(2.)),
-                    Corner::Capsule,
-                    ICE.fade(0.75 * (age * TAU * 0.5).sin()),
-                );
-            }
-        }
-    }
-    let label = Rect::from_center_size(c + vec2(0., height + 16.), vec2(width, 22.));
-    center(ui, label, "Thinking…", 15., Weight::Semibold, ICE);
-}
-
-fn jellyfish(ui: &mut Ui, c: Vec2, size: f32, time: f32, level: f32) {
-    let mut p = ui.painter();
-    // At rest the silhouette leans right like the DJ mark. Speech opens the
-    // crease and lets the back layers ripple out from behind it.
-    let segments = if size > 80. { 104 } else { 44 };
-    let width = (size * 0.074).max(1.75);
-    let radius = (size - width) * 0.5;
-    let fold = -0.88 + 0.26 * (time * 1.65).sin() + 0.10 * (time * 2.35 + 0.6).sin();
-    let swell = 0.38 + 0.22 * (time * 1.15 + 0.7).sin();
-    for (i, color) in [Color::hex(0x1e95d7), Color::hex(0x1ed7bc), MINT]
-        .into_iter()
-        .enumerate()
-    {
-        let k = i as f32;
-        let phase = time * 2.35 + k * 0.62;
-        let dent_depth = 0.065 + 0.07 * k + level * 0.068;
-        let swell_depth = 0.19 - 0.04 * k + level * 0.045;
-        let mut last = None;
-        for n in 0..=segments {
-            let angle = n as f32 / segments as f32 * TAU;
-            let dent = (5.2 * ((angle - fold - 0.05 * k).cos() - 1.)).exp();
-            let swell = (2.9 * ((angle - swell - 0.05 * k).cos() - 1.)).exp();
-            let r = radius
-                * (1. - dent_depth * dent
-                    + swell_depth * swell
-                    + 0.020 * (angle * 2. + phase - 0.8).sin()
-                    + level
-                        * ((angle * 3. - phase * 1.45).sin() * 0.052
-                            + (angle * 2. + phase).sin() * 0.038));
-            let v = c + vec2(angle.cos(), angle.sin()) * r;
-            if let Some(from) = last {
-                p.line(from, v, width, color)
-            }
-            last = Some(v)
-        }
-    }
 }
 
 pub fn artwork(ui: &mut Ui, a: Rect, audio: &PlayerState) {
@@ -1148,7 +1309,7 @@ pub fn artwork(ui: &mut Ui, a: Rect, audio: &PlayerState) {
         (0., 0.)
     } else {
         (
-            audio.position_ms as f32 / 1000.,
+            ui.ctx.time as f32,
             ui.ctx.animate(
                 ui.make_id("dj-amplitude"),
                 audio.dj_level,
@@ -1156,5 +1317,5 @@ pub fn artwork(ui: &mut Ui, a: Rect, audio: &PlayerState) {
             ),
         )
     };
-    jellyfish(ui, a.center(), size * 0.74, time, level);
+    mark::logo(ui, a.center(), size * 0.74, time, level);
 }

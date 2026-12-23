@@ -40,6 +40,8 @@
           cargoLock.lockFile = ./Cargo.lock;
           cargoBuildFlags = [ "--workspace" ];
           doCheck = false;
+          # The build has no repository to ask.
+          env.RUSTIFY_COMMIT = self.shortRev or self.dirtyShortRev or "";
 
           nativeBuildInputs = with pkgs; [
             pkg-config
@@ -61,22 +63,11 @@
 
           postInstall = ''
             install -Dm644 assets/rustify_logo.png \
-              $out/share/icons/hicolor/512x512/apps/rustify.png
-
-            mkdir -p $out/share/applications
-            cat > $out/share/applications/rustify.desktop <<'EOF'
-            [Desktop Entry]
-            Type=Application
-            Name=Rustify
-            GenericName=Music Player
-            Comment=Independent Spotify client
-            Exec=Rustify
-            Icon=rustify
-            Terminal=false
-            Categories=AudioVideo;Audio;Player;
-            Keywords=music;spotify;player;streaming;
-            StartupNotify=true
-            EOF
+              $out/share/icons/hicolor/512x512/apps/io.github.davidonchik.Rustify.png
+            install -Dm644 packaging/linux/io.github.davidonchik.Rustify.desktop \
+              $out/share/applications/io.github.davidonchik.Rustify.desktop
+            install -Dm644 packaging/linux/io.github.davidonchik.Rustify.metainfo.xml \
+              $out/share/metainfo/io.github.davidonchik.Rustify.metainfo.xml
 
             wrapProgram $out/bin/Rustify \
               --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs}
@@ -85,8 +76,6 @@
           meta = with lib; {
             description = "Independent native Spotify client with a Liquid Glass UI";
             homepage = "https://github.com/Davidonchik/rustify";
-            # The binary also embeds CC BY-NC-SA 4.0 data, see the README. Listing
-            # that here would mark the package unfree and block `nix run`.
             license = licenses.mit;
             platforms = platforms.linux;
             mainProgram = "Rustify";

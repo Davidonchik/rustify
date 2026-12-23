@@ -68,7 +68,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Установщик</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для Windows"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для Windows"></a>
       <br><br>
       <a href="#установка-в-windows">Как установить</a>
     </td>
@@ -77,7 +77,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/macos.svg" width="60" alt=""><br>
       <strong>macOS</strong><br>
       <sub>Apple silicon и Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для macOS (DMG)"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для macOS (DMG)"></a>
       <br><br>
       <a href="MACOS.md#running-on-a-mac">Первый запуск</a>
     </td>
@@ -86,20 +86,20 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify_0.1.7_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify-0.1.7-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify-0.1.7-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-x86_64.AppImage"><b>Другие дистрибутивы</b> · AppImage</a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify_0.1.8_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-x86_64.AppImage"><b>Другие дистрибутивы</b> · AppImage</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.1.7">Rustify 0.1.7</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-windows-x86_64.exe">Портативная версия для Windows</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-macos-universal.zip">ZIP для macOS</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify-0.1.7-linux-x86_64.tar.gz">tar.gz для Linux</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/SHA256SUMS.txt">Контрольные суммы SHA-256</a>
+  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.1.8">Rustify 0.1.8</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-windows-x86_64.exe">Портативная версия для Windows</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-macos-universal.zip">ZIP для macOS</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-linux-x86_64.tar.gz">tar.gz для Linux</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/SHA256SUMS.txt">Контрольные суммы SHA-256</a>
 </p>
 
 <details>
@@ -110,28 +110,28 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify_0.1.7_amd64.deb &&
-sudo apt install ./rustify_0.1.7_amd64.deb
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify_0.1.8_amd64.deb &&
+sudo apt install ./rustify_0.1.8_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify-0.1.7-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.1.7-1.x86_64.rpm
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.1.8-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify-0.1.7-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.1.7-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.1.8-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · Права root не нужны
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
@@ -165,6 +165,8 @@ environment.systemPackages = [ inputs.rustify.packages.${pkgs.system}.default ];
 
 Пакеты `.deb`, `.rpm`, Arch, AppImage и `.tar.gz` остаются стандартными вариантами загрузки для остальных дистрибутивов Linux.
 
+Rustify также подготовлен для публикации в Linux-репозиториях и магазинах: AUR (`rustify`), Flatpak/Flathub (`io.github.davidonchik.Rustify`), Snap Store (`rustify`) и Nix/NixOS flake. Пакеты `.flatpak` и `.snap` прикладываются к релизам на GitHub; автоматическая публикация в AUR и Snap Store включается секретами `AUR_SSH_PRIVATE_KEY` и `SNAPCRAFT_STORE_CREDENTIALS`, а первичная отправка в Flathub выполняется вручную. Подробности, команды установки и настройка — в [LINUX.md](LINUX.md#package-repositories-and-stores).
+
 ## Возможности
 
 - вход через OAuth Device Flow;
@@ -173,13 +175,16 @@ environment.systemPackages = [ inputs.rustify.packages.${pkgs.system}.default ];
 - поточное воспроизведение Ogg Vorbis, FLAC и локальных файлов с небольшим аудиобуфером и дисковым кэшем;
 - выбор качества потока: Auto, Lossless, High (320 kbps), Normal (160 kbps) и Low (96 kbps);
 - эквалайзер Basic/Pro (6/12 полос), пресеты, автопредусиление, лимитер, анализатор спектра и эффекты: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
-- тексты песен, Canvas (только в Windows) и Discord Rich Presence со встроенным приложением;
+- две версии интерфейса, Spotify и Liquid Glass: выбор при первом запуске и в настройках;
+- микс: песни плейлиста переходят друг в друга в такт, с темпом, тональностью и редактором каждого перехода;
+- тексты песен из Spotify и LRCLIB с подсветкой по словам, по строкам или заливкой;
+- Canvas и Discord Rich Presence со встроенным приложением;
 - системные мультимедийные клавиши и управление с гарнитуры: SMTC в Windows, MPRIS2 в Linux, Now Playing в macOS;
 - Spotify DJ для подходящих аккаунтов Premium: откройте DJ рядом с ползунком громкости, затем введите запрос, выберите подсказку или позвольте DJ выбрать самому. Голосовые вставки DJ идут в обход музыкального эквалайзера. Используйте **Skip speech**, чтобы пропустить одну вставку, или **Auto-skip voice**, чтобы пропускать их все автоматически;
 - [Spotify Connect (бета)](#spotify-connect-бета) для двустороннего управления воспроизведением и переключения устройств;
 - автообновления из GitHub Releases в панели в стиле iOS: **Update Now / Not Now**, прогресс загрузки/пауза и проверка контрольной суммы SHA-256;
 - единственный запущенный экземпляр: повторный запуск Rustify выводит открытое окно на передний план, а переустановка автоматически закрывает его;
-- Windows: установщик для текущего пользователя и портативный `.exe`; Linux: `.deb`, `.rpm`, `.pkg.tar.zst`, AppImage, `.tar.gz` и NixOS/Nix flake; macOS: универсальные `.dmg` и `.zip`.
+- Windows: установщик для текущего пользователя и портативный `.exe`; Linux: `.deb`, `.rpm`, `.pkg.tar.zst`, AppImage, `.tar.gz`, Flatpak, Snap, AUR и NixOS/Nix flake; macOS: универсальные `.dmg` и `.zip`.
 
 ## Discord Rich Presence
 
@@ -199,6 +204,16 @@ Spotify Connect сообщает о воспроизведении как об �
 
 Удалённое управление громкостью зависит от устройства. Если ползунок неактивен, изменяйте громкость на устройстве, которое воспроизводит музыку.
 
+## Прокси
+
+Прокси выбирается в **Settings → Proxy** или кнопкой **Proxy settings** на экране входа:
+
+- **Auto** (по умолчанию) берёт системный прокси в Windows и macOS, а также переменные `HTTPS_PROXY` и `ALL_PROXY` в любой системе. PAC-скрипты и системный прокси, где указан только SOCKS, не читаются.
+- **No proxy** всегда подключается напрямую.
+- **HTTP**, **SOCKS4** и **SOCKS5** требуют хост и порт. Для HTTP и SOCKS5 можно указать имя пользователя и пароль. SOCKS5-прокси сам определяет адреса по именам, при SOCKS4 это делает ваша система.
+
+**Apply and reconnect** останавливает воспроизведение и текущие загрузки и заново подключается к Spotify. Выбор действует на всё, что загружает Rustify, включая Spotify Connect и обновления. Пароль хранится так же, как вход в аккаунт: в Windows и macOS зашифрован, в Linux лежит в файле, доступном только вам.
+
 ## Установка в Windows
 
 Запустите портативный `.exe` напрямую или установите Rustify в свой аккаунт Windows через **Setup**.
@@ -212,20 +227,20 @@ Spotify Connect сообщает о воспроизведении как об �
 | ОС | Сборка / запуск |
 | --- | --- |
 | Windows | `cargo build --locked --release --workspace`, затем запустите `target\release\Rustify.exe`. Команда `.\scripts\package-windows.ps1` создаёт оба файла для скачивания в `dist\windows`. |
-| Linux | Соберите из исходников командой `cargo build --locked --release --workspace`; зависимости и инструкции — в [LINUX.md](LINUX.md) |
+| Linux | Соберите из исходников командой `cargo build --release --workspace`; зависимости и инструкции — в [LINUX.md](LINUX.md) |
 | macOS | Workflow `.github/workflows/release.yml` собирает универсальные бандлы `.app`/`.dmg`/`.zip`; см. [MACOS.md](MACOS.md) |
 
 ## Сборка из исходников
 
-Нужны Rust 1.90 или новее и системные библиотеки для звука и графики:
+Нужны Rust (edition 2021) и системные библиотеки для звука и графики:
 
-- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `libssl-dev`, `libzstd-dev`, `zlib1g-dev`, `pkg-config`;
-- macOS: Xcode Command Line Tools;
+- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `libssl-dev`, `build-essential`, `pkg-config`;
+- macOS: Xcode Command Line Tools (CI использует `macos-15-intel`);
 - Windows: инструменты MSVC и Windows SDK.
 
 ```sh
-cargo build --locked --release --workspace
-cargo test --locked --workspace
+cargo build --release --workspace
+cargo test --offline --workspace
 ```
 
 ## Поддержка

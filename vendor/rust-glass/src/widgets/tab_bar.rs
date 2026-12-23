@@ -169,7 +169,7 @@ impl<'a> TabBar<'a> {
             Feather { left: 6.0, top: 6.0, right: 6.0, bottom: 6.0 },
         );
         p.with_mask(over, |p| p.glass(&warp));
-        if ctx.shows_focus(id) {
+        if ctx.theme.focus_ring && ctx.shows_focus(id) {
             let mut p = ctx.painter(layer, Rect::EVERYTHING);
             p.stroke(body.expand(3.5), Corner::Capsule, 2.5, accent);
         }

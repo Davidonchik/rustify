@@ -388,6 +388,21 @@ fn program() -> Result<Arc<Program>, String> {
     Ok(program)
 }
 
+/// Start parsing the operation tables in the background if they are not cached.
+pub(crate) fn preload() {
+    let cache = program_cache();
+    let cached = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .current
+        .is_some();
+    if !cached {
+        std::thread::spawn(|| {
+            let _ = program();
+        });
+    }
+}
+
 #[test]
 fn memory_reads_and_writes_across_pages() {
     let mut image = Vec::new();

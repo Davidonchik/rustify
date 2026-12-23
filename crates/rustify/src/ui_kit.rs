@@ -1,5 +1,5 @@
 use super::*;
-use std::hash::Hash;
+use std::{borrow::Cow, hash::Hash};
 pub const WHITE: Color = Color::hex(0xfaf9ff);
 pub const MUTED: Color = Color::hex(0xb9b7cb);
 pub const FAINT: Color = Color::hex(0x9896af);
@@ -22,6 +22,50 @@ pub fn faint_color() -> Color {
 pub fn ink_color() -> Color {
     css::active().ink.unwrap_or(INK)
 }
+/// Sizes and glass of the layout, in points. The lab build changes them while the app runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "lab", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "lab", serde(default))]
+pub struct Look {
+    /// Blur radius of glass.
+    pub blur: f32,
+    /// How milky glass is, from 0 to 1.
+    pub tint: f32,
+    /// Brightest the artwork behind text may get, from 0 to 255. 54 keeps grey text at 4.5:1,
+    /// also on a tile.
+    pub light: f32,
+    /// Corner radius of panels.
+    pub radius: f32,
+    /// Space around and between panels.
+    pub gap: f32,
+    /// Width of the library and of the inspector.
+    pub side: f32,
+    /// Height of a track row.
+    pub row: f32,
+    /// Width of a cover in a shelf.
+    pub card: f32,
+    /// Space between covers.
+    pub space: f32,
+}
+impl Default for Look {
+    fn default() -> Self {
+        Self { blur: 28., tint: 0.22, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 168., space: 18. }
+    }
+}
+impl Look {
+    pub fn of(skin: Skin) -> Self {
+        match skin {
+            Skin::Glass => Self::default(),
+            Skin::Spotify => Self { radius: 8., gap: 8., side: 320., row: 56., card: 172., space: 24., ..Self::default() },
+        }
+    }
+    pub fn apply(&self, ctx: &mut Context) {
+        ctx.theme.thick.blur = self.blur;
+        ctx.theme.regular.blur = self.blur * 0.75;
+        ctx.theme.glass_tint = self.tint;
+        ctx.theme.flat = css::spotify().then_some(Color::hex(0x282828));
+    }
+}
 pub fn glow(ctx: &mut Context) -> ImageId {
     let mut pixels = Vec::with_capacity(256 * 256 * 4);
     for i in 0..65536 {
@@ -33,6 +77,9 @@ pub fn glow(ctx: &mut Context) -> ImageId {
     ctx.add_image(256, 256, pixels)
 }
 pub fn background(ctx: &mut Context, g: ImageId, color: u32) {
+    background_bleed(ctx, g, color, 0.);
+}
+pub fn background_bleed(ctx: &mut Context, g: ImageId, color: u32, bleed: f32) {
     let s = ctx.screen;
     let (w, h) = (s.width(), s.height());
     let (hue, sat, _) = Color::hex(color).to_hsv();
@@ -42,7 +89,7 @@ pub fn background(ctx: &mut Context, g: ImageId, color: u32) {
     let bottom = theme.bg_bottom.unwrap_or(Color::hex(0x090911));
     let glow_col = theme.bg_glow.unwrap_or_else(|| c.fade(0.46));
     let mut p = ctx.background();
-    p.gradient(s, 0., top, bottom, vec2(0.25, 1.));
+    p.gradient(s.expand(bleed), 0., top, bottom, vec2(0.25, 1.));
     if glow_col.a > 0.001 {
         p.image(
             Rect::from_center_size(vec2(w * 0.68, h * 0.04), vec2(w * 1.7, h * 1.6)),
@@ -51,23 +98,6 @@ pub fn background(ctx: &mut Context, g: ImageId, color: u32) {
             UV,
             glow_col,
         );
-    }
-}
-pub fn logo(ui: &mut Ui, a: Rect) {
-    let mut p = ui.painter();
-    let z = a.width();
-    for (i, h) in [0.35, 0.73, 1., 0.62, 0.34].iter().enumerate() {
-        let b = Rect::from_center_size(
-            a.center() + vec2((i as f32 - 2.) * z * 0.185, 0.),
-            vec2(z * 0.13, z * h),
-        );
-        p.gradient(
-            b,
-            Corner::Capsule,
-            Color::hex(0xffdbff),
-            Color::hex(0x9670ff),
-            vec2(0.2, 1.),
-        )
     }
 }
 pub fn welcome_panel(id: impl Hash, screen: Rect, t: f32, offset: f32) -> Panel {
@@ -120,8 +150,8 @@ pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bo
         p.gradient(
             bar,
             Corner::Capsule,
-            Color::hex(0xffdbff).fade(alpha),
-            Color::hex(0x9670ff).fade(alpha),
+            if css::spotify() { accent_color() } else { Color::hex(0xffdbff) }.fade(alpha),
+            if css::spotify() { accent_color() } else { Color::hex(0x9670ff) }.fade(alpha),
             vec2(0.2, 1.),
         );
     }
@@ -217,7 +247,9 @@ pub fn link_text_ex(
     }
     let b = rect(a.left(), a.top(), w, a.height());
     let (r, h) = hit(ui, key, b, label);
-    let c = base.lerp(ACCENT, h);
+    let base = themed_text_color(base);
+    let accent = accent_color();
+    let c = base.lerp(accent, h);
     draw_text(ui, b, label, size, weight, c, false);
     if h > 0.01 {
         let y = a.center().y + size * 0.52 + 1.;
@@ -225,7 +257,7 @@ pub fn link_text_ex(
             vec2(b.left(), y),
             vec2(b.right(), y),
             1.25,
-            ACCENT.fade(h.min(1.)),
+            accent.fade(h.min(1.)),
         );
     }
     (r.clicked(), r.secondary_clicked)
@@ -250,9 +282,10 @@ pub fn artist_links(
     targets: &mut Vec<(Rect, ArtistRef)>,
 ) -> Option<ArtistHit> {
     if artists.is_empty() {
-        text(ui, a, fallback, size, weight, base);
+        text(ui, a, i18n::label(fallback), size, weight, base);
         return None;
     }
+    let base = themed_text_color(base);
     let mut clicked = None;
     let mut x = a.left();
     let style = TextStyle::new(size).weight(weight);
@@ -299,6 +332,15 @@ pub fn artist_links(
 pub fn verified_badge(ui: &mut Ui, center: Vec2, size: f32) {
     let mut p = ui.painter();
     p.icon(center, size, Icon::VerifiedBadge, Color::hex(0xc5f0c9));
+}
+
+/// Draws the explicit-content badge at the start of `a` and returns the
+/// horizontal offset for the following text.
+pub fn explicit_badge(ui: &mut Ui, a: Rect) -> f32 {
+    let badge = rect(a.left(), a.center().y - 9., 19., 18.);
+    ui.painter().fill(badge, 5.5, Color::white(0.26));
+    center(ui, badge, "E", 12.5, Weight::Bold, WHITE);
+    24.
 }
 
 #[derive(Clone)]
@@ -493,7 +535,7 @@ pub fn draw_bio(
                 layout.line_h,
             );
             let (r, h) = hit(ui, id.with(("bio-link", i)), a, &w.text);
-            let c = WHITE.lerp(ACCENT, h);
+            let c = text_color().lerp(accent_color(), h);
             ui.painter().text(pos, &l, c);
             if h > 0.01 {
                 let y = origin.y + w.y + size * 1.16;
@@ -501,7 +543,7 @@ pub fn draw_bio(
                     vec2(a.left(), y),
                     vec2(a.left() + a.width(), y),
                     1.2,
-                    ACCENT.fade(h.min(1.)),
+                    accent_color().fade(h.min(1.)),
                 );
             }
             if r.clicked() {
@@ -514,13 +556,9 @@ pub fn draw_bio(
     clicked
 }
 
-pub fn title(ui: &mut Ui, s: &str) {
-    let a = row(ui, 48.);
-    text(ui, a, s, 33., Weight::Bold, text_color())
-}
 pub fn heading(ui: &mut Ui, s: &str) {
     let a = row(ui, 35.);
-    text(ui, a, s, 22., Weight::Bold, text_color())
+    text(ui, a, s, 22., Weight::Bold, WHITE)
 }
 pub fn para(ui: &mut Ui, s: &str) {
     if !s.is_empty() {
@@ -572,14 +610,22 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
     let d = press(ui, &r);
     let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SMOOTH);
     let b = a.shrink(d * 2.);
-    let theme = css::active();
     let acc = accent_color();
     let txt = text_color();
-    let mut_c = theme.icon_color.unwrap_or_else(muted_color);
+    let mut muted = muted_color();
+    let theme = css::active();
+    if let Some(c) = theme.icon_color {
+        muted = c;
+    }
     let c = if i == Icon::Heart { PINK } else { acc };
     let mode = matches!(i, Icon::Shuffle | Icon::Repeat | Icon::RepeatOne);
     let mut p = ui.painter();
-    if mode {
+    if css::spotify() {
+        if mode {
+            let dot = Rect::from_center_size(vec2(a.center().x, a.bottom() - 2.), vec2(4., 4.));
+            p.fill(dot, Corner::Capsule, acc.fade(t))
+        }
+    } else if mode {
         p.gradient(
             b,
             Corner::Capsule,
@@ -593,8 +639,7 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
     } else {
         p.fill(b, Corner::Capsule, Color::white(h * 0.115 + t * 0.065));
     }
-    let side = b.width().min(b.height());
-    // Keep toolbar glyphs on the same raster and pixel grid throughout the press.
+    let side = a.width().min(a.height());
     let size = match i {
         Icon::TrackDetails
         | Icon::Lyrics
@@ -609,17 +654,21 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
             }
         }
         Icon::Volume | Icon::VolumeLow | Icon::VolumeX => 22.,
-        _ if mode => side.min(40.) * (0.63 + 0.025 * h),
-        _ => side * (0.56 + 0.035 * h),
+        _ if mode => side.min(40.) * 0.63,
+        _ => side * 0.56,
     };
-    p.icon(a.center(), size, i, mut_c.lerp(txt, h).lerp(c, t));
+    p.icon(a.center(), size, i, muted.lerp(txt, h).lerp(c, t));
     if r.hovered && !label.is_empty() {
         tooltip(ui.ctx, r.id, r.rect, label)
     }
     r.clicked()
 }
 pub fn play(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool) -> bool {
-    let (r, h) = hit(ui, key, a, if on { "Pause" } else { "Play" });
+    play_in(ui, key, a, on, loading, false)
+}
+/// The play button. `plain` is the one of the player, which Spotify keeps white.
+pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, plain: bool) -> bool {
+    let (r, h) = hit(ui, key, a, if on { tr("Pause") } else { tr("Play") });
     let d = press(ui, &r);
     let t = ui.ctx.animate_bool(r.id.with("play"), on, Tuning::PRESS);
     let b = a.expand(1.45 * h - 2.8 * d);
@@ -642,6 +691,7 @@ pub fn play(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool) -> bo
         .or(theme.button_active_color)
         .unwrap_or_else(ink_color)
         .fade(op);
+    let (top, bottom, fg) = if plain && css::spotify() { (text_color(), text_color(), ink_color()) } else { (top, bottom, fg) };
     let mut p = ui.painter();
     p.shadow(b, Corner::Capsule, 12., Color::black(0.28 * op));
     p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
@@ -726,27 +776,189 @@ pub fn pill(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, i: Option<Icon>, on: 
     center(ui, label, s, 14., Weight::Semibold, c);
     r.clicked()
 }
+/// A button that is only an outline, as Spotify draws Follow.
+pub fn outline(ui: &mut Ui, key: impl Hash, a: Rect, s: &str) -> bool {
+    let (r, h) = hit(ui, key, a, s);
+    ui.painter().stroke(a.expand(h), Corner::Capsule, 1., muted_color().lerp(text_color(), h));
+    center(ui, a, s, 14., Weight::Bold, WHITE);
+    r.clicked()
+}
 pub fn action(ui: &mut Ui, label: &str, i: Icon, primary: bool) -> bool {
     let w = ui.ctx.measure(label, 14., Weight::Semibold).x + 51.;
     let a = ui.allocate(vec2(w, 36.));
     pill(ui, label, a, label, Some(i), primary)
 }
-pub fn empty(ui: &mut Ui, i: Icon, s: &str, detail: &str) {
-    let a = row(ui, 144.);
-    ui.painter()
-        .icon(a.center() - vec2(0., 38.), 32., i, accent_color());
-    center(ui, a, s, 19., Weight::Semibold, text_color());
-    center(
-        ui,
-        a.translate(vec2(0., 30.)),
-        detail,
-        14.,
-        Weight::Regular,
-        muted_color(),
-    )
+/// Right-aligned text, for columns of numbers.
+pub fn right(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
+    let w = ui.ctx.measure(s, size, weight).x.min(a.width());
+    text(ui, rect(a.right() - w - 0.5, a.top(), w + 1., a.height()), s, size, weight, c)
+}
+
+/// The five bars of the logo mark the current track; they move while it plays.
+pub fn bars(ui: &mut Ui, mid: Vec2, size: f32, playing: bool) {
+    // Low quality is the energy saver.
+    let moving = playing && !ui.ctx.theme.reduce_motion && ui.ctx.quality != Quality::Low;
+    if moving {
+        ui.ctx.request_repaint_after(Duration::from_millis(66));
+    }
+    let time = (ui.ctx.time % 3600.) as f32;
+    let mut p = ui.painter();
+    for (i, rest) in [0.35, 0.73, 1., 0.62, 0.34].into_iter().enumerate() {
+        let k = if moving { rest * (0.62 + 0.38 * (time * 5.2 + i as f32 * 1.7).sin()) } else { rest * 0.8 };
+        let b = Rect::from_center_size(mid + vec2((i as f32 - 2.) * size * 0.2, 0.), vec2(size * 0.12, size * k));
+        p.fill(b, Corner::Capsule, accent_color());
+    }
+}
+
+/// A centered message with its action right below it.
+pub fn state(ui: &mut Ui, i: Icon, title: &str, detail: &str, action: Option<(&str, Icon)>) -> bool {
+    let a = row(ui, if action.is_some() { 226. } else { 164. });
+    ui.painter().icon(vec2(a.center().x, a.top() + 56.), 34., i, muted_color());
+    center(ui, sub(a, 0., 86., a.width(), 28.), title, 18., Weight::Semibold, text_color());
+    center(ui, sub(a, 0., 114., a.width(), 24.), detail, 14., Weight::Regular, muted_color());
+    action.is_some_and(|(label, i)| {
+        let w = ui.ctx.measure(label, 14., Weight::Semibold).x + 58.;
+        pill(ui, label, Rect::from_center_size(vec2(a.center().x, a.top() + 176.), vec2(w, 38.)), label, Some(i), true)
+    })
+}
+
+/// Placeholder in the shape of a page that is on its way.
+pub fn skeleton(ui: &mut Ui, head: f32, line: f32) {
+    let k = if ui.ctx.theme.reduce_motion { 1. } else { 0.78 + 0.22 * ((ui.ctx.time * 3.4) as f32).sin() };
+    ui.ctx.request_repaint_after(Duration::from_millis(66));
+    let c = Color::white(0.085 * k);
+    if head > 0. {
+        let a = row(ui, head);
+        let mut p = ui.painter();
+        p.fill(sub(a, 0., 0., head, head), head * 0.14, c);
+        p.fill(sub(a, head + 24., head * 0.2, a.width() * 0.36, 28.), 9., c);
+        p.fill(sub(a, head + 24., head * 0.2 + 42., a.width() * 0.22, 14.), 6., c);
+        ui.space(14.);
+    }
+    for i in 0..9 {
+        let a = row(ui, line - ui.spacing);
+        let z = a.height() - 8.;
+        let mut p = ui.painter();
+        p.fill(sub(a, 40., 4., z, z), z * 0.18, c);
+        p.fill(sub(a, 54. + z, a.height() * 0.5 - 13., a.width() * (0.2 + 0.05 * (i % 4) as f32), 11.), 5., c);
+        p.fill(sub(a, 54. + z, a.height() * 0.5 + 4., a.width() * 0.13, 9.), 4., c);
+    }
+}
+
+/// Rectangles of a grid with `n` cells. Those out of view are left out.
+pub fn cells(ui: &mut Ui, n: usize, cols: usize, gap: Vec2, h: f32) -> Vec<(usize, Rect)> {
+    let lines = n.div_ceil(cols);
+    let a = row(ui, (lines as f32 * (h + gap.y) - gap.y).max(0.));
+    let w = (a.width() + gap.x) / cols as f32 - gap.x;
+    let line = |y: f32| ((y - a.top()) / (h + gap.y)).max(0.);
+    let (first, last) = (line(ui.clip.top()).floor() as usize, line(ui.clip.bottom()).ceil() as usize);
+    (first * cols..(last * cols).min(n))
+        .map(|i| (i, sub(a, (i % cols) as f32 * (w + gap.x), (i / cols) as f32 * (h + gap.y), w, h)))
+        .filter(|(_, b)| b.intersects(&ui.clip))
+        .collect()
+}
+
+/// Where items of these widths go in lines no wider than `w`: x, and the number of the line.
+pub fn flow(widths: &[f32], gap: f32, w: f32) -> Vec<(f32, usize)> {
+    let (mut x, mut line) = (0., 0);
+    let mut out = Vec::with_capacity(widths.len());
+    for a in widths {
+        if x > 0. && x + a > w + 0.5 {
+            (x, line) = (0., line + 1)
+        }
+        out.push((x, line));
+        x += a + gap
+    }
+    out
+}
+
+/// Wrapped text, cut to `lines`.
+pub fn clamp(ui: &mut Ui, s: &str, size: f32, weight: Weight, w: f32, lines: usize) -> std::rc::Rc<rust_glass::text::TextLayout> {
+    let style = TextStyle::new(size).weight(weight).wrap(w);
+    let whole = ui.layout_text(s, &style);
+    let max = ui.layout_text("A", &style).size.y * (lines as f32 + 0.5);
+    if whole.size.y <= max {
+        return whole;
+    }
+    let (mut low, mut high) = (0, s.chars().count());
+    while low < high {
+        let n = (low + high).div_ceil(2);
+        if ui.layout_text(&ellipsize(s, n), &style).size.y <= max { low = n } else { high = n - 1 }
+    }
+    ui.layout_text(&ellipsize(s, low), &style)
+}
+
+/// A message that is alone on its page does not stick to the top edge.
+pub fn lower(ui: &mut Ui) {
+    let h = ui.ctx.screen.height();
+    ui.space((h * 0.16 / 4.).round() * 4.)
+}
+
+pub fn page_title(ui: &mut Ui, s: &str) {
+    let a = row(ui, 40.);
+    text(ui, a, s, 30., Weight::Bold, WHITE)
+}
+
+/// Text size of a section title.
+pub fn section_size() -> f32 {
+    if css::spotify() { 24. } else { 20. }
+}
+pub fn section_title(ui: &mut Ui, s: &str) {
+    let a = row(ui, 32.);
+    text(ui, a, s, section_size(), Weight::Bold, WHITE)
+}
+
+/// A small choice in a line of choices. The chosen one is filled.
+pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) -> bool {
+    let (r, h) = hit(ui, key, a, s);
+    let d = press(ui, &r);
+    let t = ui.ctx.animate_bool(r.id.with("sel"), on, Tuning::SNAP);
+    ui.painter().fill(a.shrink(d), Corner::Capsule, Color::white(0.09 + 0.07 * h).lerp(text_color(), t));
+    center(ui, a, s, size, Weight::Semibold, text_color().lerp(ink_color(), t));
+    r.clicked()
+}
+
+/// A tooltip to the right of `a`. Above it would cover the neighbor in the rail.
+pub fn beside(ui: &mut Ui, id: Id, a: Rect, label: &str) {
+    let half = (ui.ctx.measure(label, 12., Weight::Medium).x + 22.) * 0.5;
+    let mid = vec2(a.right() + 12. + half, a.center().y + 22.);
+    tooltip(ui.ctx, id, Rect::from_center_size(mid, Vec2::ZERO), label)
+}
+
+/// Corner radius of a square cover. Spotify prints labels into the corners of its own covers,
+/// so it has to stay small.
+pub fn cover_radius(width: f32) -> f32 {
+    if css::spotify() {
+        return if width > 90. { 6. } else { 4. };
+    }
+    (width * 0.05).clamp(6., 20.)
+}
+/// Colors of a cover that is not there yet.
+fn placeholder(fallback: Icon) -> (u32, u32) {
+    match fallback {
+        Icon::Heart => (0x6439ed, 0xe7beff),
+        _ if css::spotify() => (0x333333, 0x282828),
+        _ => (0x50496d, 0x211e32),
+    }
+}
+pub fn folder_art(ui: &mut Ui, a: Rect) {
+    ui.painter().fill(a, cover_radius(a.width()), Color::white(0.1));
+    ui.painter().icon(a.center(), a.width() * 0.44, Icon::Folder, accent_color())
 }
 pub fn spinner(ui: &mut Ui, mid: Vec2, alpha: f32) {
-    sized_spinner(ui, mid, alpha, 16.);
+    let tick = (ui.ctx.time * 12.) as usize;
+    let mut p = ui.painter();
+    for i in 0..12 {
+        let a = i as f32 * std::f32::consts::TAU / 12.;
+        let d = vec2(a.sin(), -a.cos());
+        p.line(
+            mid + d * 9.,
+            mid + d * 16.,
+            3.5,
+            Color::white(alpha * (1. - ((tick + 12 - i) % 12) as f32 * 0.073)),
+        )
+    }
+    ui.ctx.request_repaint_after(Duration::from_millis(75));
 }
 pub fn sized_spinner(ui: &mut Ui, mid: Vec2, alpha: f32, radius: f32) {
     let tick = (ui.ctx.time * 12.) as usize;
@@ -763,6 +975,12 @@ pub fn sized_spinner(ui: &mut Ui, mid: Vec2, alpha: f32, radius: f32) {
     }
     ui.ctx.request_repaint_after(Duration::from_millis(75));
 }
+/// Luma that all but the brightest twentieth of an RGBA picture stays below.
+fn brightest(rgba: &[u8]) -> f32 {
+    let mut luma: Vec<f32> = rgba.chunks_exact(4).map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).collect();
+    luma.sort_by(f32::total_cmp);
+    luma.get(luma.len() * 19 / 20).copied().unwrap_or(0.)
+}
 struct ImageEntry {
     id: ImageId,
     bytes: usize,
@@ -771,100 +989,123 @@ struct ImageEntry {
     seen: u64,
     aspect: f32,
     blur: ImageId,
+    light: f32,
+    /// Loaded for another artwork quality, and not asked for since.
+    old: bool,
 }
-// Base RGBA surfaces, before GPU mipmaps. Keep visible covers through transitions.
-const ART_BUDGET: usize = 48 * 1024 * 1024;
-const MAX_PENDING_ART: usize = 24;
-const MAX_PENDING_SMALL: usize = 64;
-/// Seconds until a cover that could not be loaded is tried again.
-const ART_RETRY: f64 = 20.;
+// Base RGBA surfaces, before GPU mipmaps, which add a third. Keep the memory
+// cache small; older covers reload quickly from the on-disk cover cache.
+const ART_BUDGET: usize = 64 * 1024 * 1024;
+const MAX_ART_IMAGES: usize = 96;
+const MAX_PENDING_ART: usize = 16;
+/// Covers are kept no larger than this until one is shown larger. A power of two, because older
+/// GPUs round textures with mipmaps up to one: 640 pixels take as much memory as 1024.
+pub const COVER_PX: u32 = 512;
 
 #[derive(Default)]
 pub struct Art {
     images: HashMap<String, ImageEntry>,
     bytes: usize,
-    pending: HashMap<String, Lane>,
-    failed: HashMap<String, f64>,
+    pending: HashSet<String>,
+    /// URLs already shown (or loaded from disk) in this session: their
+    /// re-insertion must not fade from a placeholder again.
+    known: HashSet<u64>,
+    /// Pictures that were shown larger than [`COVER_PX`], and are loaded in full since.
+    full: HashSet<String>,
+    /// When, and whether the server said that there is no such picture.
+    failed: HashMap<String, (f64, bool)>,
     wall: Option<ImageId>,
     previous: Option<ImageId>,
     since: f64,
 }
+fn url_hash(url: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in url.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+/// Every address a picture may be loaded under.
+fn urls(art: &ImageSet) -> impl Iterator<Item = Cow<'_, str>> {
+    art.sources.iter().map(|s| Cow::Borrowed(s.url.as_str())).chain(art.best_url().map(Cow::Owned))
+}
 impl Art {
-    fn reserve(&mut self, url: &str, now: f64, lane: Lane) -> bool {
-        let max = match lane {
-            Lane::Cover => MAX_PENDING_ART,
-            Lane::Small => MAX_PENDING_SMALL,
-            Lane::Avatar => 1,
-        };
+    /// The file for a cover whose longer side is `side` points.
+    fn source(&self, art: &ImageSet, side: f32, ppp: f32, quality: ArtworkQuality, now: f64) -> Option<String> {
+        let px = side * ppp;
+        match quality {
+            // At least 1, so that a source of unknown size does not pass for the smallest.
+            ArtworkQuality::Low => art.pick((px / 2.5).ceil().max(1.) as u32),
+            ArtworkQuality::Highest if side > 230. => art
+                .best_url()
+                .filter(|u| self.failed.get(u).is_none_or(|(t, gone)| !gone && now - t > 60.))
+                .or_else(|| art.pick(u32::MAX)),
+            ArtworkQuality::Highest if side > 90. => art.pick(u32::MAX),
+            // A picture drawn at nearly its own size turns soft, so it has to be a bit larger.
+            _ => art.pick((px * 1.3).max(80.) as u32),
+        }
+    }
+
+    fn reserve(&mut self, url: &str, now: f64, avatar: bool) -> bool {
         !url.is_empty()
+            && self.pending.len() < MAX_PENDING_ART + usize::from(avatar)
             && !self.images.contains_key(url)
-            && !self.pending.contains_key(url)
-            && self.pending.values().filter(|l| **l == lane).count() < max
-            && self.failed.get(url).is_none_or(|t| now - t > ART_RETRY)
-            && self.pending.insert(url.to_owned(), lane).is_none()
+            && !self.pending.contains(url)
+            && self.failed.get(url).is_none_or(|(t, _)| now - t > 60.)
+            && self.pending.insert(url.to_owned())
     }
 
-    fn request(&mut self, jobs: &Jobs, url: String, now: f64, lane: Lane) {
-        if self.reserve(&url, now, lane) {
-            jobs.image(url, lane);
+    pub fn preload_avatar(&mut self, ctx: &Context, jobs: &Jobs, art: &ImageSet, quality: ArtworkQuality) {
+        // 30 is how large `Desk::me` draws it.
+        let url = self.source(art, 30., ctx.pixels_per_point, quality, ctx.time);
+        if let Some(url) = url.filter(|url| self.reserve(url, ctx.time, true)) {
+            jobs.image(url, true, false);
         }
     }
 
-    /// The smallest version of a cover, if there is one below `url`.
-    fn preview(art: &ImageSet, url: Option<&String>) -> Option<String> {
-        art.pick(1).filter(|small| Some(small) != url)
-    }
-
-    /// Loads what the player bar shows of a song that has not started yet.
-    pub fn preload(&mut self, jobs: &Jobs, art: &ImageSet, now: f64) {
-        let url = art.pick(80);
-        if let Some(small) = Self::preview(art, url.as_ref()) {
-            self.request(jobs, small, now, Lane::Small);
-        }
-        if let Some(url) = url {
-            self.request(jobs, url, now, Lane::Cover);
+    fn request(&mut self, ctx: &Context, jobs: &Jobs, url: String) {
+        if self.reserve(&url, ctx.time, false) {
+            let full = self.full.contains(&url);
+            jobs.image(url, false, full);
         }
     }
 
-    /// Whichever loaded version of a cover is the largest. When there is none
-    /// yet, asks for the smallest, which arrives long before the others.
-    fn stand_in(
-        &mut self,
-        ctx: &Context,
-        jobs: &Jobs,
-        art: &ImageSet,
-        url: Option<&String>,
-    ) -> Option<(ImageId, f64, f32)> {
-        let best = art
-            .sources
-            .iter()
-            .filter(|s| self.images.contains_key(&s.url))
-            .max_by_key(|s| s.width.or(s.height).unwrap_or(0))
-            .map(|s| s.url.clone());
-        match best {
-            Some(best) => self.lookup(ctx, jobs, best),
-            None => {
-                if let Some(small) = Self::preview(art, url) {
-                    self.request(jobs, small, ctx.time, Lane::Small);
-                }
-                None
+    /// Image, time it appeared and aspect of a cover whose longer side is `side` points. Until the
+    /// right file is there, the largest loaded one stands in. A cover that was already visible in
+    /// another size appeared at minus infinity, so it does not fade in again.
+    fn picture(&mut self, ctx: &Context, jobs: &Jobs, art: &ImageSet, side: f32, quality: ArtworkQuality) -> Option<(ImageId, f64, f32)> {
+        let url = self.source(art, side, ctx.pixels_per_point, quality, ctx.time)?;
+        // As in `source`, a picture has to be a bit larger than it is drawn.
+        let failed = self.failed.get(&url).is_some_and(|(t, _)| ctx.time - t <= 60.);
+        if side * ctx.pixels_per_point * 1.3 > COVER_PX as f32 && !failed && !self.full.contains(&url) && !self.pending.contains(&url) {
+            self.full.insert(url.clone());
+            if self.images.contains_key(&url) && self.pending.insert(url.clone()) {
+                jobs.image(url.clone(), false, true)
             }
         }
-    }
-
-    pub fn preload_avatar(&mut self, jobs: &Jobs, art: &ImageSet, now: f64) {
-        if let Some(url) = art.pick(80) {
-            self.request(jobs, url, now, Lane::Avatar);
-        }
-    }
-
-    fn lookup(&mut self, ctx: &Context, jobs: &Jobs, url: String) -> Option<(ImageId, f64, f32)> {
-        if let Some(e) = self.images.get_mut(&url) {
-            e.seen = ctx.frame;
-            return Some((e.id, e.born, e.aspect));
-        }
-        self.request(jobs, url, ctx.time, Lane::Cover);
-        None
+        let other = urls(art).filter(|u| *u != url).filter_map(|u| Some((self.images.get(&*u)?.bytes, u))).max_by_key(|x| x.0).map(|x| x.1);
+        let shown = other.is_some();
+        let e = if let Some(e) = self.images.get_mut(&url) {
+            e.old = false;
+            // Another source was already on screen (or the morph overlay):
+            // swap to the requested one instantly instead of flashing a placeholder.
+            if shown {
+                e.born = f64::NEG_INFINITY;
+            }
+            e
+        } else {
+            // A file that is not listed is large and may be missing: the listed one covers the wait.
+            if !shown && art.sources.iter().all(|s| s.url != url) {
+                self.request(ctx, jobs, art.pick(u32::MAX)?)
+            }
+            self.request(ctx, jobs, url);
+            let e = self.images.get_mut(&*other?)?;
+            e.born = f64::NEG_INFINITY;
+            e
+        };
+        e.seen = ctx.frame;
+        Some((e.id, e.born, e.aspect))
     }
 
     pub fn idle(&self) -> bool {
@@ -878,12 +1119,14 @@ impl Art {
         *self = Self::default();
     }
     pub fn trim(&mut self, ctx: &mut Context) {
-        while self.bytes > ART_BUDGET || self.images.len() > 160 {
+        loop {
+            let full = self.bytes > ART_BUDGET || self.images.len() > MAX_ART_IMAGES;
             let Some(key) = self
                 .images
                 .iter()
                 .filter(|(_, e)| {
-                    ctx.frame.saturating_sub(e.seen) > 1
+                    (full || e.old)
+                        && ctx.frame.saturating_sub(e.seen) > 1
                         && Some(e.blur) != self.wall
                         && Some(e.blur) != self.previous
                 })
@@ -902,39 +1145,79 @@ impl Art {
         &mut self,
         ctx: &mut Context,
         u: String,
-        data: Option<Picture>,
+        data: Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>,
+    ) {
+        self.insert_with(ctx, u, data, false);
+    }
+
+    pub fn insert_with(
+        &mut self,
+        ctx: &mut Context,
+        u: String,
+        data: Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>,
+        cached: bool,
     ) {
         self.pending.remove(&u);
-        if let Some((w, h, bytes, avg, backdrop)) = data {
-            if self.images.contains_key(&u) {
-                return;
+        let (w, h, bytes, avg, backdrop) = match data {
+            Ok(data) => data,
+            Err(gone) => {
+                self.full.remove(&u);
+                self.failed.retain(|_, (t, gone)| *gone || ctx.time - *t <= 60.);
+                self.failed.insert(u, (ctx.time, gone));
+                return ctx.request_repaint();
             }
-            self.failed.remove(&u);
-            let size = bytes.len() + backdrop.len();
-            self.bytes += size;
-            self.images.insert(
-                u,
-                ImageEntry {
-                    bytes: size,
-                    blur: ctx.add_image(80, 80, backdrop),
-                    id: ctx.add_image(w, h, bytes),
-                    avg,
-                    born: ctx.time,
-                    seen: ctx.frame,
-                    aspect: w as f32 / h as f32,
-                },
-            );
-            self.trim(ctx);
-            ctx.request_repaint()
-        } else {
-            self.failed.retain(|_, t| ctx.time - *t <= ART_RETRY);
-            self.failed.insert(u, ctx.time);
+        };
+        // Nothing there is blurred, and one pixel stands in for the backdrop.
+        let backdrop = if css::spotify() { vec![0; 4] } else { backdrop };
+        let size = bytes.len() + backdrop.len();
+        self.failed.remove(&u);
+        if let Some(e) = self.images.get_mut(&u) {
+            // The same picture in full. Its backdrop may be the wallpaper right now, and stays.
+            if size > e.bytes {
+                let full = ctx.add_image(w, h, bytes);
+                ctx.remove_image(std::mem::replace(&mut e.id, full));
+                self.bytes += size - e.bytes;
+                e.bytes = size;
+                e.born = f64::NEG_INFINITY;
+                self.trim(ctx);
+                ctx.request_repaint()
+            }
+            return;
         }
+        if self.known.len() > 8192 {
+            self.known.clear();
+        }
+        let seen_before = !self.known.insert(url_hash(&u));
+        let born = if cached || seen_before {
+            f64::NEG_INFINITY
+        } else {
+            ctx.time
+        };
+        let light = brightest(&backdrop);
+        let edge = (backdrop.len() as f32 / 4.).sqrt() as u32;
+        self.bytes += size;
+        self.images.insert(
+            u,
+            ImageEntry {
+                bytes: size,
+                blur: ctx.add_image(edge, edge, backdrop),
+                id: ctx.add_image(w, h, bytes),
+                avg,
+                born,
+                seen: ctx.frame,
+                aspect: w as f32 / h as f32,
+                light,
+                old: false,
+            },
+        );
+        self.trim(ctx);
+        ctx.request_repaint()
     }
-    pub fn wallpaper(&mut self, ctx: &mut Context, art: Option<&ImageSet>, g: ImageId, color: u32) {
+    /// `light` is the brightest the picture may get behind text, from 0 to 255.
+    pub fn wallpaper(&mut self, ctx: &mut Context, art: Option<&ImageSet>, g: ImageId, color: u32, light: f32) {
         let id = art.and_then(|art| {
-            art.sources.iter().find_map(|s| {
-                self.images.get_mut(&s.url).map(|e| {
+            urls(art).find_map(|u| {
+                self.images.get_mut(&*u).map(|e| {
                     e.seen = ctx.frame;
                     e.blur
                 })
@@ -1006,17 +1289,56 @@ impl Art {
                     Color::hex(0x080714).fade(0.48 * wall_alpha * ov),
                     Color::hex(0x080714).fade(0.75 * wall_alpha * ov),
                     vec2(-0.14, 1.),
-                )
+                );
+                drop(p);
+                // Bright covers get a second veil, as strong as grey text needs, that moves with the crossfade.
+                let bright = self.images.values().filter(|e| Some(e.blur) == self.wall).map(|e| e.light).fold(0., f32::max);
+                let bright = ctx.animate(Id::new("wall-light"), bright, Tuning::SMOOTH);
+                let veil = |kept: f32| {
+                    Color::hex(0x080714)
+                        .fade((1. - light / (bright * kept).max(1.)).clamp(0., 1.) * wall_alpha * ov)
+                };
+                ctx.background().gradient(s, 0., veil(0.52), veil(0.25), vec2(-0.14, 1.))
             }
         }
     }
+    /// Mini player may reuse an image already present in the ordinary cover
+    /// cache. A cache miss is deliberately a fallback, not an extra request.
+    pub(crate) fn cached_mini_cover(&mut self, ui: &mut Ui, a: Rect, art: &ImageSet) -> bool {
+        let Some(source) = art.sources.iter().filter(|s| self.images.contains_key(&s.url))
+            .max_by_key(|s| s.width.or(s.height).unwrap_or(0)) else {
+            return false;
+        };
+        let Some(entry) = self.images.get_mut(&source.url) else {
+            return false;
+        };
+        entry.seen = ui.ctx.frame;
+        let ratio = entry.aspect.max(0.01);
+        let target = (a.width() / a.height().max(1.)).max(0.01);
+        let uv = if ratio > target {
+            let w = target / ratio;
+            rect((1. - w) * 0.5, 0., w, 1.)
+        } else {
+            let h = ratio / target;
+            rect(0., (1. - h) * 0.5, 1., h)
+        };
+        ui.painter().image(a, 0., entry.id, uv, WHITE);
+        true
+    }
     pub fn color(&self, art: &ImageSet) -> Option<u32> {
-        art.sources
-            .iter()
-            .find_map(|s| self.images.get(&s.url).map(|i| i.avg))
+        urls(art).find_map(|u| self.images.get(&*u).map(|i| i.avg))
     }
 }
 impl Desk {
+    /// Covers on screen stay until they have arrived in the new quality.
+    pub fn set_artwork(&mut self, ctx: &mut Context, quality: ArtworkQuality) {
+        self.extra.artwork = quality;
+        self.art.images.values_mut().for_each(|e| e.old = true);
+        self.art.trim(ctx);
+        self.save();
+        ctx.request_repaint()
+    }
+
     pub fn cover(&mut self, ui: &mut Ui, a: Rect, art: &ImageSet, round: bool, fallback: Icon) {
         self.cover_ex(ui, a, art, round, fallback, false, 1., 0.)
     }
@@ -1043,8 +1365,7 @@ impl Desk {
         if !ui.clip.intersects(&area) || area.width() < 2. || area.height() < 2. {
             return;
         }
-        let url = art.pick(if area.width() > 230. { 640 } else { 250 });
-        let loaded = url.and_then(|url| self.art.lookup(ui.ctx, &self.jobs, url));
+        let loaded = self.art.picture(ui.ctx, &self.jobs, art, area.width().max(area.height()), self.extra.artwork);
         let alpha = if ui.ctx.theme.reduce_motion {
             1.
         } else {
@@ -1096,30 +1417,11 @@ impl Desk {
         let corner = if round {
             Corner::Capsule
         } else {
-            Corner::Radius((a.width() * 0.17).min(42.))
+            Corner::Radius(cover_radius(a.width()))
         };
         let big = a.width() > 90.;
-        let url = art.pick(if a.width() > 230. {
-            520
-        } else if big {
-            250
-        } else {
-            80
-        });
-        let target_loaded = url
-            .as_ref()
-            .is_some_and(|u| self.art.images.contains_key(u));
-        let mut loaded = url
-            .as_ref()
-            .and_then(|u| self.art.lookup(ui.ctx, &self.jobs, u.clone()));
-        let mut instant = false;
-        if target_loaded {
-            instant = art.sources.iter().any(|s| {
-                url.as_ref().is_some_and(|u| &s.url != u) && self.art.images.contains_key(&s.url)
-            });
-        } else if let Some(entry) = self.art.stand_in(ui.ctx, &self.jobs, art, url.as_ref()) {
-            loaded = Some(entry);
-        }
+        let loaded = self.art.picture(ui.ctx, &self.jobs, art, a.width().max(a.height()), self.extra.artwork);
+        let instant = loaded.is_some_and(|(_, born, _)| born == f64::NEG_INFINITY);
         let alpha = (if ui.ctx.theme.reduce_motion || instant {
             1.
         } else {
@@ -1135,11 +1437,7 @@ impl Desk {
             p.shadow(a, corner, 19., Color::black(0.38))
         }
         if loaded.is_none() || (!instant && alpha < 1.) {
-            let (hi, lo) = if fallback == Icon::Heart {
-                (0x6439ed, 0xe7beff)
-            } else {
-                (0x50496d, 0x211e32)
-            };
+            let (hi, lo) = placeholder(fallback);
             p.gradient(a, corner, Color::hex(hi), Color::hex(lo), vec2(0.65, 1.));
             p.icon(
                 a.center(),
@@ -1171,50 +1469,34 @@ impl Desk {
         if shade > 0.001 {
             p.fill(a, corner, Color::black(shade));
         }
-        p.stroke(a, corner, 1., Color::white(0.12))
+        if !css::spotify() {
+            p.stroke(a, corner, 1., Color::white(0.12))
+        }
     }
 
     /// Floating artwork used by shared-element page transitions. Prefers the
     /// largest already loaded source so the card never flashes its fallback.
+    /// `round` goes from 0, a square cover, to 1, a circle.
     pub fn morph_cover(
         &mut self,
         ui: &mut Ui,
         a: Rect,
         art: &ImageSet,
-        round: bool,
+        round: f32,
         fallback: Icon,
         alpha: f32,
     ) {
         if !ui.clip.intersects(&a) || a.width() < 0.5 {
             return;
         }
-        let corner = if round {
-            Corner::Capsule
-        } else {
-            Corner::Radius((a.width() * 0.17).min(42.))
-        };
-        let target_url = art.pick(if a.width() > 230. {
-            520
-        } else if a.width() > 90. {
-            250
-        } else {
-            80
-        });
-        let mut loaded = target_url
-            .as_ref()
-            .and_then(|u| self.art.lookup(ui.ctx, &self.jobs, u.clone()))
-            .map(|(id, _, aspect)| (id, aspect));
-        if loaded.is_none() {
-            loaded = self
-                .art
-                .stand_in(ui.ctx, &self.jobs, art, target_url.as_ref())
-                .map(|(id, _, aspect)| (id, aspect));
-        }
+        let square = cover_radius(a.width());
+        let corner = Corner::Circular(square + (a.width() * 0.5 - square) * round);
+        let loaded = self.art.picture(ui.ctx, &self.jobs, art, a.width().max(a.height()), self.extra.artwork);
         let mut p = ui.painter();
         if a.width() > 90. {
             p.shadow(a, corner, 19., Color::black(0.38 * alpha));
         }
-        if let Some((id, aspect)) = loaded {
+        if let Some((id, _, aspect)) = loaded {
             let aspect = aspect.max(0.01);
             let target = (a.width() / a.height().max(1.)).max(0.01);
             let (ux, uy, uw, uh) = if aspect > target {
@@ -1226,11 +1508,7 @@ impl Desk {
             };
             p.image(a, corner, id, rect(ux, uy, uw, uh), WHITE.fade(alpha.min(1.)));
         } else {
-            let (hi, lo) = if fallback == Icon::Heart {
-                (0x6439ed, 0xe7beff)
-            } else {
-                (0x50496d, 0x211e32)
-            };
+            let (hi, lo) = placeholder(fallback);
             p.gradient(a, corner, Color::hex(hi), Color::hex(lo), vec2(0.65, 1.));
             p.icon(
                 a.center(),
@@ -1239,7 +1517,9 @@ impl Desk {
                 WHITE.fade(alpha),
             );
         }
-        p.stroke(a, corner, 1., Color::white(0.12 * alpha));
+        if !css::spotify() {
+            p.stroke(a, corner, 1., Color::white(0.12 * alpha));
+        }
     }
 }
 
@@ -1248,58 +1528,191 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chips_that_do_not_fit_go_to_the_next_line() {
+        assert_eq!(flow(&[60., 60., 60.], 4., 188.), [(0., 0), (64., 0), (128., 0)]);
+        assert_eq!(flow(&[60., 60., 60.], 4., 187.), [(0., 0), (64., 0), (0., 1)]);
+        // One that never fits still gets a line and does not leave an empty one above it.
+        assert_eq!(flow(&[300., 60.], 4., 188.), [(0., 0), (0., 1)]);
+        assert_eq!(flow(&[], 4., 188.), []);
+    }
+    #[test]
     fn profile_photo_has_one_extra_slot_and_is_deduplicated() {
         let mut art = Art::default();
         for i in 0..MAX_PENDING_ART {
-            assert!(art.reserve(&i.to_string(), 0., Lane::Cover));
+            assert!(art.reserve(&i.to_string(), 0., false));
         }
-        assert!(!art.reserve("cover", 0., Lane::Cover));
-        assert!(art.reserve("avatar", 0., Lane::Avatar));
-        assert!(!art.reserve("other", 0., Lane::Avatar));
+        assert!(!art.reserve("cover", 0., false));
+        assert!(art.reserve("avatar", 0., true));
+        assert!(!art.reserve("other", 0., true));
         art.pending.clear();
-        assert!(art.reserve("avatar", 0., Lane::Avatar));
-        assert!(!art.reserve("avatar", 0., Lane::Cover));
-        assert!(!art.reserve("avatar", 0., Lane::Avatar));
+        assert!(art.reserve("avatar", 0., true));
+        assert!(!art.reserve("avatar", 0., false));
+        assert!(!art.reserve("avatar", 0., true));
         let mut ctx = Context::new();
-        art.insert(&mut ctx, "avatar".into(), Some((1, 1, vec![0; 4], 0, vec![0; 80 * 80 * 4])));
-        assert!(!art.reserve("avatar", 1., Lane::Avatar));
+        art.insert(&mut ctx, "avatar".into(), Ok((1, 1, vec![0; 4], 0, vec![0; 80 * 80 * 4])));
+        assert!(!art.reserve("avatar", 1., true));
     }
 
-    fn sized(url: &str, width: u32) -> ImageSource {
-        ImageSource {
-            url: url.into(),
-            width: Some(width),
-            height: Some(width),
-        }
+    const ALBUM: &str = "https://i.scdn.co/image/ab67616d0000";
+    const HASH: &str = "2c5b24ecfa39523a75c993c4";
+    fn listed(sizes: &[(&str, Option<u32>)]) -> ImageSet {
+        ImageSet { sources: sizes.iter().map(|(size, width)| ImageSource { url: format!("{ALBUM}{size}{HASH}"), width: *width, height: *width }).collect() }
+    }
+    fn album() -> ImageSet {
+        listed(&[("1e02", Some(300)), ("4851", Some(64)), ("b273", Some(640))])
+    }
+    fn pixels() -> (u32, u32, Vec<u8>, u32, Vec<u8>) {
+        (1, 1, vec![0; 4], 7, vec![0; 80 * 80 * 4])
     }
 
     #[test]
-    fn small_covers_have_their_own_queue() {
-        let mut art = Art::default();
-        for i in 0..MAX_PENDING_ART {
-            assert!(art.reserve(&i.to_string(), 0., Lane::Cover));
+    fn artwork_source_follows_quality_and_scale() {
+        use ArtworkQuality::*;
+        let art = Art::default();
+        let pick = |set: &ImageSet, side, ppp, q| art.source(set, side, ppp, q, 0.).unwrap()[ALBUM.len()..][..4].to_owned();
+        for (side, ppp, low, default, highest) in [
+            (38., 1., "4851", "1e02", "1e02"),
+            (38., 2., "4851", "1e02", "1e02"),
+            (64., 2.5, "4851", "1e02", "1e02"),
+            (132., 1., "4851", "1e02", "b273"),
+            (168., 1., "1e02", "1e02", "b273"),
+            (168., 1.5, "1e02", "b273", "b273"),
+            (168., 2., "1e02", "b273", "b273"),
+            (230., 1., "1e02", "1e02", "b273"),
+            (272., 1., "1e02", "b273", "82c1"),
+            (460., 1.5, "1e02", "b273", "82c1"),
+            (460., 2., "b273", "b273", "82c1"),
+        ] {
+            for (q, want) in [(Low, low), (Default, default), (Highest, highest)] {
+                assert_eq!(pick(&album(), side, ppp, q), want, "{side} pt at {ppp}, {q:?}");
+            }
         }
-        assert!(!art.reserve("large", 0., Lane::Cover));
-        assert!(art.reserve("small", 0., Lane::Small));
-        // Asked for once, whatever the queue.
-        assert!(!art.reserve("small", 0., Lane::Cover));
-        let mut ctx = Context::new();
-        art.insert(&mut ctx, "small".into(), None);
-        assert!(!art.reserve("small", ART_RETRY - 1., Lane::Small));
-        assert!(art.reserve("small", ART_RETRY + 1., Lane::Small));
+        // Without a width a source is only taken when there is no other.
+        let some = listed(&[("4851", None), ("1e02", Some(300)), ("b273", Some(0))]);
+        let none = listed(&[("4851", None), ("b273", None)]);
+        for q in ArtworkQuality::ALL {
+            assert_eq!(pick(&some, 38., 1., q), "1e02");
+            assert_eq!(pick(&some, 200., 1., q), "1e02");
+            assert_eq!(pick(&none, 38., 1., q), "b273");
+        }
+        assert!(art.source(&ImageSet::default(), 38., 1., Highest, 0.).is_none());
     }
 
     #[test]
-    fn preview_is_the_smallest_other_version() {
-        let mut art = ImageSet {
-            sources: vec![sized("m", 300), sized("s", 64), sized("l", 640)],
+    fn cached_or_reloaded_artwork_does_not_fade_from_placeholder() {
+        let (mut ctx, mut art) = (Context::new(), Art::default());
+        art.insert_with(&mut ctx, "disk".into(), Ok(pixels()), true);
+        assert_eq!(art.images["disk"].born, f64::NEG_INFINITY);
+        art.insert(&mut ctx, "net".into(), Ok(pixels()));
+        assert!(art.images["net"].born.is_finite());
+        art.images.remove("net");
+        art.insert(&mut ctx, "net".into(), Ok(pixels()));
+        assert_eq!(art.images["net"].born, f64::NEG_INFINITY);
+        art.clear(&mut ctx);
+        assert!(art.known.is_empty());
+    }
+
+    #[test]
+    fn missing_best_artwork_is_not_asked_for_again() {
+        let (mut ctx, mut art, set) = (Context::new(), Art::default(), album());
+        let (best, listed) = (set.best_url().unwrap(), set.pick(640).unwrap());
+        let source = |art: &Art, now| art.source(&set, 460., 1., ArtworkQuality::Highest, now).unwrap();
+        art.insert(&mut ctx, best.clone(), Err(false));
+        assert_eq!((source(&art, 1.), source(&art, 61.)), (listed.clone(), best.clone()));
+        art.insert(&mut ctx, best.clone(), Err(true));
+        ctx.time = 1000.;
+        art.insert(&mut ctx, "other".into(), Err(false));
+        assert_eq!(source(&art, 1e6), listed);
+        // Colour and backdrop find a picture that is only there under its best address.
+        assert_eq!(art.color(&set), None);
+        art.insert(&mut ctx, best, Ok(pixels()));
+        assert_eq!(art.color(&set), Some(7));
+    }
+
+    #[tokio::test]
+    async fn listed_artwork_covers_the_wait_for_the_best() {
+        // No permits, so nothing reaches the network.
+        let jobs = Jobs {
+            api: ApiClient::new(""),
+            user: String::new(),
+            tx: mpsc::channel().0,
+            limit: Arc::new(tokio::sync::Semaphore::new(0)),
+            tracks: Default::default(),
         };
-        let target = art.pick(80);
-        assert_eq!(target.as_deref(), Some("m"));
-        assert_eq!(Art::preview(&art, target.as_ref()).as_deref(), Some("s"));
-        art.sources.truncate(1);
-        assert_eq!(Art::preview(&art, art.pick(80).as_ref()), None);
-        assert_eq!(Art::preview(&ImageSet::default(), None), None);
+        let (mut ctx, mut art, set) = (Context::new(), Art::default(), album());
+        let (small, large, best) = (set.pick(300).unwrap(), set.pick(640).unwrap(), set.best_url().unwrap());
+        let highest = ArtworkQuality::Highest;
+        assert!(art.picture(&ctx, &jobs, &set, 38., highest).is_none());
+        assert_eq!(art.pending, HashSet::from([small.clone()]));
+        assert!(art.picture(&ctx, &jobs, &set, 460., highest).is_none());
+        assert_eq!(art.pending, HashSet::from([small.clone(), large.clone(), best.clone()]));
+        // The first one there fades in, the next takes its place without fading.
+        art.insert(&mut ctx, large.clone(), Ok(pixels()));
+        assert_eq!(art.picture(&ctx, &jobs, &set, 460., highest).unwrap().0, art.images[&large].id);
+        art.insert(&mut ctx, best.clone(), Ok(pixels()));
+        let (id, born, _) = art.picture(&ctx, &jobs, &set, 460., highest).unwrap();
+        assert_eq!((id, born), (art.images[&best].id, f64::NEG_INFINITY));
+        // After a change to Low the old picture stays until the small one is there.
+        art.images.values_mut().for_each(|e| e.old = true);
+        for _ in 0..3 {
+            ctx.frame += 1;
+            art.trim(&mut ctx);
+            assert!(art.picture(&ctx, &jobs, &set, 38., ArtworkQuality::Low).is_some());
+        }
+        let low = set.pick(1).unwrap();
+        art.insert(&mut ctx, low.clone(), Ok(pixels()));
+        for _ in 0..3 {
+            ctx.frame += 1;
+            art.trim(&mut ctx);
+            assert_eq!(art.picture(&ctx, &jobs, &set, 38., ArtworkQuality::Low).unwrap().0, art.images[&low].id);
+        }
+        assert_eq!(art.images.len(), 1);
+    }
+
+    #[test]
+    fn artwork_of_another_quality_goes_once_it_is_out_of_sight() {
+        let (mut ctx, mut art) = (Context::new(), Art::default());
+        ctx.frame = 5;
+        for key in ["visible", "scrolled away"] {
+            art.insert(&mut ctx, key.into(), Ok(pixels()));
+        }
+        art.images.values_mut().for_each(|e| e.old = true);
+        art.images.get_mut("scrolled away").unwrap().seen = 2;
+        art.trim(&mut ctx);
+        assert_eq!(art.images.keys().collect::<Vec<_>>(), ["visible"]);
+        ctx.frame += 2;
+        art.trim(&mut ctx);
+        assert!(art.images.is_empty() && art.bytes == 0);
+    }
+
+    #[tokio::test]
+    async fn a_cover_is_loaded_in_full_once_it_is_shown_large() {
+        let jobs = Jobs { api: ApiClient::new(""), user: String::new(), tx: mpsc::channel().0, limit: Arc::new(tokio::sync::Semaphore::new(0)), tracks: Default::default() };
+        let (mut ctx, mut art, set) = (Context::new(), Art::default(), listed(&[("b273", Some(640))]));
+        let url = set.pick(640).unwrap();
+        let (quality, side) = (ArtworkQuality::Default, COVER_PX as f32);
+        let picture = |px: usize| (px as u32, px as u32, vec![0; px * px * 4], 7, vec![0; 80 * 80 * 4]);
+        assert!(art.picture(&ctx, &jobs, &set, 200., quality).is_none());
+        art.insert(&mut ctx, url.clone(), Ok(picture(8)));
+        assert!(art.picture(&ctx, &jobs, &set, 200., quality).is_some() && art.pending.is_empty());
+        let small = art.picture(&ctx, &jobs, &set, side, quality).unwrap().0;
+        assert_eq!(art.pending, HashSet::from([url.clone()]), "the small one is shown while the large one loads");
+        art.insert(&mut ctx, url.clone(), Ok(picture(16)));
+        let (large, born, _) = art.picture(&ctx, &jobs, &set, side, quality).unwrap();
+        assert!(large != small && born == f64::NEG_INFINITY && art.pending.is_empty(), "it takes over without fading, and only once");
+        assert_eq!((art.images.len(), art.bytes), (1, 16 * 16 * 4 + 80 * 80 * 4));
+        // Shown large while the small one was still on its way: asked for again once that is there.
+        let mut art = Art::default();
+        assert!(art.picture(&ctx, &jobs, &set, 200., quality).is_none() && art.picture(&ctx, &jobs, &set, side, quality).is_none());
+        art.insert(&mut ctx, url.clone(), Ok(picture(8)));
+        art.picture(&ctx, &jobs, &set, side, quality);
+        assert_eq!(art.pending, HashSet::from([url.clone()]));
+        // A failure leaves the small one, and another try for later.
+        art.insert(&mut ctx, url.clone(), Err(false));
+        assert!(art.picture(&ctx, &jobs, &set, side, quality).is_some() && art.pending.is_empty());
+        ctx.time += 61.;
+        art.picture(&ctx, &jobs, &set, side, quality);
+        assert_eq!(art.pending, HashSet::from([url]));
     }
 
     #[test]
@@ -1308,7 +1721,7 @@ mod tests {
         let mut art = Art::default();
         for key in ["wall", "old", "visible"] {
             let image = (1, 1, vec![0; 4], 0, vec![0; 80 * 80 * 4]);
-            art.insert(&mut ctx, key.into(), Some(image));
+            art.insert(&mut ctx, key.into(), Ok(image));
         }
         art.wall = Some(art.images["wall"].blur);
         ctx.frame += 3;
@@ -1322,6 +1735,16 @@ mod tests {
         art.clear(&mut ctx);
         assert_eq!(art.bytes, 0);
         assert!(art.images.is_empty() && art.wall.is_none());
+    }
+
+    #[test]
+    fn brightness_ignores_a_few_bright_pixels() {
+        let mut rgba = vec![40u8; 100 * 4];
+        rgba[..4 * 4].fill(255);
+        assert!((brightest(&rgba) - 40.).abs() < 0.5);
+        rgba[..10 * 4].fill(255);
+        assert!(brightest(&rgba) > 250.);
+        assert_eq!(brightest(&[]), 0.);
     }
 
     #[test]

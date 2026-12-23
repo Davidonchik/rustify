@@ -441,7 +441,7 @@ impl Widget for TextEdit<'_> {
             }
         }
         if shown.is_empty() && composing.is_none() {
-            p.text(origin, &hint, s.tertiary_color());
+            p.text(origin, &hint, s.secondary_color());
         }
         p.text(origin, &l, text_color);
         if caret_on {
@@ -477,7 +477,7 @@ impl Widget for TextEdit<'_> {
             p.fill(cr.shrink(1.5), Corner::Capsule, bg);
             p.icon(c, 12.0, Icon::Close, fg);
         }
-        if f > 0.01 {
+        if ui.ctx.theme.focus_ring && f > 0.01 {
             ui.painter().stroke(r.rect.expand(2.0), corner, 2.0, accent.alpha(0.55 * f.clamp(0.0, 1.0)));
         }
         let role = if self.password {

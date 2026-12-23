@@ -39,39 +39,17 @@ mod linux {
     const OBJECT_PATH: &str = "/org/mpris/MediaPlayer2";
     const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 
-    /// Asks an open player to show its window. Unlike window tools this works on
-    /// Wayland and while the window is hidden in the tray.
-    pub fn raise_running() -> bool {
-        let raise = || -> zbus::Result<()> {
-            let conn = zbus::blocking::connection::Builder::session()?
-                .method_timeout(std::time::Duration::from_secs(2))
-                .build()?;
-            conn.call_method(
-                Some(BUS_NAME),
-                OBJECT_PATH,
-                Some("org.mpris.MediaPlayer2"),
-                "Raise",
-                &(),
-            )?;
-            Ok(())
-        };
-        raise().is_ok()
-    }
-
     struct MprisRoot;
 
     #[interface(name = "org.mpris.MediaPlayer2")]
     impl MprisRoot {
-        fn raise(&self) {
-            crate::tray::show();
-        }
         #[zbus(property)]
         fn can_quit(&self) -> bool {
             false
         }
         #[zbus(property)]
         fn can_raise(&self) -> bool {
-            true
+            false
         }
         #[zbus(property)]
         fn has_track_list(&self) -> bool {
@@ -105,6 +83,7 @@ mod linux {
         duration_ms: u64,
         shuffle: bool,
         loop_status: &'static str,
+        volume: f64,
         pending_seek: Option<i64>,
     }
 
@@ -120,6 +99,7 @@ mod linux {
                 duration_ms: 0,
                 shuffle: false,
                 loop_status: "None",
+                volume: 0.0,
                 pending_seek: None,
             }
         }
@@ -226,7 +206,16 @@ mod linux {
         }
         #[zbus(property)]
         fn volume(&self) -> f64 {
-            f64::from(self.player.snapshot().volume.clamp(0.0, 1.0))
+            self.with_state(|s| s.volume)
+        }
+        #[zbus(property)]
+        fn set_volume(&self, value: f64) {
+            if !value.is_finite() {
+                return;
+            }
+            let volume = value.clamp(0.0, 1.0);
+            self.lock_state().volume = volume;
+            self.player.set_volume(volume as f32);
         }
         #[zbus(property)]
         fn position(&self) -> i64 {
@@ -273,7 +262,7 @@ mod linux {
         }
         fn play(&self) {
             let a = self.player.snapshot();
-            if a.paused && a.now_playing.is_some() {
+            if !a.is_playing() && !a.audio_loading && a.now_playing.is_some() {
                 self.player.toggle_pause();
             }
         }
@@ -327,7 +316,9 @@ mod linux {
 
         fn attach(player: &Player) -> Option<Self> {
             let direction = Arc::new(AtomicI8::new(0));
-            let state = Arc::new(Mutex::new(MprisState::default()));
+            let mut initial = MprisState::default();
+            initial.volume = f64::from(player.snapshot().volume.clamp(0.0, 1.0));
+            let state = Arc::new(Mutex::new(initial));
             let iface = MprisPlayer {
                 state: state.clone(),
                 player: player.clone(),
@@ -372,6 +363,7 @@ mod linux {
                         zbus::block_on(iface.loop_status_changed(iface_ref.signal_emitter()))
                     }
                     "Shuffle" => zbus::block_on(iface.shuffle_changed(iface_ref.signal_emitter())),
+                    "Volume" => zbus::block_on(iface.volume_changed(iface_ref.signal_emitter())),
                     _ => Ok(()),
                 };
                 result.map_err(|_| ())?;
@@ -413,6 +405,11 @@ mod linux {
                 if state.shuffle != a.shuffle {
                     state.shuffle = a.shuffle;
                     changed.push("Shuffle");
+                }
+                let volume = f64::from(a.volume.clamp(0.0, 1.0));
+                if (state.volume - volume).abs() > 1e-6 {
+                    state.volume = volume;
+                    changed.push("Volume");
                 }
                 if track_changed {
                     state.track_id = uri.as_deref().map(track_id).unwrap_or_default();
@@ -629,13 +626,36 @@ mod linux {
                 .unwrap();
             let status: OwnedValue = reply.body().deserialize().unwrap();
             assert_eq!(String::try_from(status).unwrap(), "Paused");
+
+            conn.call_method(
+                Some(BUS_NAME),
+                OBJECT_PATH,
+                Some("org.freedesktop.DBus.Properties"),
+                "Set",
+                &(PLAYER_IFACE, "Volume", Value::from(0.25_f64)),
+            )
+            .unwrap();
+            let reply = conn
+                .call_method(
+                    Some(BUS_NAME),
+                    OBJECT_PATH,
+                    Some("org.freedesktop.DBus.Properties"),
+                    "Get",
+                    &(PLAYER_IFACE, "Volume"),
+                )
+                .unwrap();
+            let volume: OwnedValue = reply.body().deserialize().unwrap();
+            let volume = f64::try_from(volume).unwrap();
+            assert!((volume - 0.25).abs() < 1e-6);
+            assert!((player.snapshot().volume - 0.25).abs() < 1e-4);
+
             let _ = std::fs::remove_dir_all(&data);
         }
     }
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{raise_running, Media};
+pub use linux::Media;
 
 #[cfg(target_os = "macos")]
 mod macos {
@@ -719,7 +739,7 @@ mod macos {
             let p = player.clone();
             media.attach(unsafe { center.playCommand() }, move |_| {
                 let a = p.snapshot();
-                if a.paused && a.now_playing.is_some() {
+                if !a.is_playing() && !a.audio_loading && a.now_playing.is_some() {
                     p.toggle_pause();
                 }
                 Status::Success

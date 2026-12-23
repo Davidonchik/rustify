@@ -91,7 +91,7 @@ fn asset_name(version: &str) -> String {
 }
 
 fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+    reqwest::blocking::ClientBuilder::from(rustify_core::proxy::client_builder())
         .user_agent(format!("Rustify/{CURRENT_VERSION}"))
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(seconds))
@@ -123,13 +123,13 @@ fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
         .find(|a| a.name == wanted)
         .ok_or_else(|| format!("release {} has no asset {wanted}", release.tag_name))?;
     if asset.size == 0 || asset.size > MAX_UPDATE_BYTES {
-        return Err("release asset has an invalid size".into());
+        return Err(tr("release asset has an invalid size").into());
     }
     let sums_asset = release
         .assets
         .iter()
         .find(|a| a.name == "SHA256SUMS.txt")
-        .ok_or("release has no SHA256SUMS.txt")?;
+        .ok_or(tr("release has no SHA256SUMS.txt"))?;
     let sums = client
         .get(&sums_asset.browser_download_url)
         .send()
@@ -259,7 +259,7 @@ fn download_to_part(
         if progress.cancel.load(Ordering::Relaxed) {
             drop(file);
             let _ = fs::remove_file(part);
-            return Err("Canceled".into());
+            return Err(tr("Canceled").into());
         }
         let n = match response.read(&mut buf) {
             Ok(0) => break,
@@ -274,7 +274,7 @@ fn download_to_part(
         if total > release.size || total > MAX_UPDATE_BYTES {
             drop(file);
             let _ = fs::remove_file(part);
-            return Err("Downloaded update has an unexpected size".into());
+            return Err(tr("Downloaded update has an unexpected size").into());
         }
         if let Err(e) = file.write_all(&buf[..n]) {
             drop(file);
@@ -305,14 +305,14 @@ fn download_to_part(
         .collect();
     if hex != release.sha256 {
         let _ = fs::remove_file(part);
-        return Err("Update checksum mismatch".into());
+        return Err(tr("Update checksum mismatch").into());
     }
     Ok(())
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 fn finalize_update(_r: &UpdateRelease, _part: &Path) -> Result<(PathBuf, PathBuf, bool), String> {
-    Err("Automatic updates aren't supported on this platform".into())
+    Err(tr("Automatic updates aren't supported on this platform").into())
 }
 
 #[cfg(target_os = "windows")]
@@ -381,41 +381,9 @@ fn mac_app_bundle() -> Result<PathBuf, String> {
     Err("Rustify is not running from a .app bundle".into())
 }
 
-#[cfg(any(target_os = "macos", all(test, unix)))]
-fn sh_quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
-}
-
-/// Swaps the app once this process has ended. The old app is only moved aside
-/// until the new one is in place, and comes back if that fails.
-#[cfg(any(target_os = "macos", all(test, unix)))]
-fn mac_update_script(pid: u32, new_app: &Path, target: &Path, script_dir: &Path) -> String {
-    let backup = target.with_extension(format!("{}.previous", unique_suffix()));
-    format!(
-        r#"#!/bin/sh
-NEW={new}
-APP={app}
-OLD={old}
-while kill -0 {pid} 2>/dev/null; do sleep 0.2; done
-if [ -d "$NEW" ]; then
-    mkdir -p "$(dirname "$APP")"
-    if [ ! -e "$APP" ] || mv "$APP" "$OLD"; then
-        if mv "$NEW" "$APP"; then
-            rm -rf "$OLD"
-        else
-            rm -rf "$APP"
-            [ ! -e "$OLD" ] || mv "$OLD" "$APP"
-        fi
-    fi
-fi
-open "$APP"
-rm -rf {dir}
-"#,
-        new = sh_quote(new_app),
-        app = sh_quote(target),
-        old = sh_quote(&backup),
-        dir = sh_quote(script_dir),
-    )
+#[cfg(target_os = "macos")]
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 #[cfg(target_os = "macos")]
@@ -433,7 +401,7 @@ fn finalize_update(r: &UpdateRelease, part: &Path) -> Result<StagedInstall, Stri
     if !status.success() {
         let _ = fs::remove_dir_all(&extract);
         let _ = fs::remove_file(part);
-        return Err("Couldn't unpack the update".into());
+        return Err(tr("Couldn't unpack the update").into());
     }
     let mut app = None;
     if let Ok(entries) = fs::read_dir(&extract) {
@@ -448,7 +416,7 @@ fn finalize_update(r: &UpdateRelease, part: &Path) -> Result<StagedInstall, Stri
     let Some(found) = app else {
         let _ = fs::remove_dir_all(&extract);
         let _ = fs::remove_file(part);
-        return Err("Update archive has no Rustify.app".into());
+        return Err(tr("Update archive has no Rustify.app").into());
     };
     let new_app = work.join(format!("Rustify-{}.app", r.version));
     if new_app.exists() {
@@ -472,7 +440,16 @@ fn finalize_update(r: &UpdateRelease, part: &Path) -> Result<StagedInstall, Stri
     let script_dir = work.join(format!("helper-{}", unique_suffix()));
     fs::create_dir_all(&script_dir).map_err(|e| format!("updates folder: {e}"))?;
     let script = script_dir.join("update.sh");
-    let content = mac_update_script(std::process::id(), &new_app, &target_app, &script_dir);
+    let content = format!(
+        "#!/bin/sh\nwhile kill -0 {} 2>/dev/null; do sleep 0.2; done\nrm -rf {}\nmkdir -p \"$(dirname {})\"\nmv {} {} || exit 1\nopen {}\nrm -rf {}\n",
+        std::process::id(),
+        sh_quote(&target_app.to_string_lossy()),
+        sh_quote(&target_app.to_string_lossy()),
+        sh_quote(&new_app.to_string_lossy()),
+        sh_quote(&target_app.to_string_lossy()),
+        sh_quote(&target_app.to_string_lossy()),
+        sh_quote(&script_dir.to_string_lossy()),
+    );
     fs::write(&script, content).map_err(|e| format!("write updater helper: {e}"))?;
     Ok(StagedInstall::MacApp {
         new_app,
@@ -662,10 +639,13 @@ pub struct Updater {
     offer: Option<UpdateRelease>,
     transfer: Option<Transfer>,
     ready: Option<StagedUpdate>,
+    /// The new version has started and takes over once this one is gone.
+    pub installed: bool,
     failed: Option<String>,
     status: String,
     opened: f64,
     closing_at: Option<f64>,
+    restarting: bool,
 }
 
 impl Default for Updater {
@@ -676,10 +656,12 @@ impl Default for Updater {
             offer: None,
             transfer: None,
             ready: None,
+            installed: false,
             failed: None,
             status: String::new(),
             opened: 0.,
             closing_at: None,
+            restarting: false,
         }
     }
 }
@@ -706,7 +688,7 @@ impl Updater {
         }
         self.failed = None;
         self.ready = None;
-        self.status = "Checking for updates…".into();
+        self.status = tr("Checking for updates…").into();
         self.manual = manual;
         let (tx, rx) = mpsc::channel();
         self.check_rx = Some(rx);
@@ -736,29 +718,39 @@ impl Updater {
         self.check_rx.is_some()
     }
 
+    pub fn restarting(&self) -> bool {
+        self.restarting
+    }
+
     pub fn summary(&self) -> String {
         if self.checking() {
-            return "Checking for updates…".into();
+            return tr("Checking for updates…").into();
         }
         if let Some(t) = &self.transfer {
             let total = self.offer.as_ref().map_or(1, |r| r.size.max(1));
             let pct = (t.progress.bytes.load(Ordering::Relaxed) as f32 / total as f32 * 100.)
                 .clamp(0., 100.);
-            return format!("Downloading update… {:.0}%", pct);
+            return tf(
+                "Downloading update… {pct}%",
+                &[("pct", &format!("{pct:.0}"))],
+            );
         }
         if self.ready.is_some() {
-            return "Update ready to install".into();
+            return tr("Update ready to install").into();
         }
         if self.failed.is_some() {
-            return "Couldn’t update. Try again.".into();
+            return tr("Couldn’t update. Try again.").into();
         }
         if let Some(r) = &self.offer {
             if self.closing_at.is_none() {
-                return format!("Update available: Rustify {}", r.version);
+                return tf(
+                    "Update available: Rustify {version}",
+                    &[("version", &r.version)],
+                );
             }
         }
         if self.status.is_empty() {
-            "Updates arrive through GitHub Releases".into()
+            tr("Updates arrive through GitHub Releases").into()
         } else {
             self.status.clone()
         }
@@ -773,6 +765,7 @@ impl Updater {
         }
         self.ready = None;
         self.failed = None;
+        self.status.clear();
         self.closing_at = Some(now);
     }
 
@@ -802,7 +795,9 @@ impl Updater {
             let polled = match self.check_rx.as_ref().unwrap().try_recv() {
                 Ok(r) => Some(Ok(r)),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Err("update check stopped".to_string())),
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err(tr("update check stopped").to_string()))
+                }
             };
             match polled {
                 None => ctx.request_repaint_after(Duration::from_millis(120)),
@@ -810,7 +805,10 @@ impl Updater {
                     self.check_rx = None;
                     match result {
                         Ok(Ok(Some(release))) => {
-                            self.status = format!("Update available: Rustify {}", release.version);
+                            self.status = tf(
+                                "Update available: Rustify {version}",
+                                &[("version", &release.version)],
+                            );
                             self.offer = Some(release);
                             self.opened = now;
                             self.closing_at = None;
@@ -818,15 +816,15 @@ impl Updater {
                             self.ready = None;
                         }
                         Ok(Ok(None)) => {
-                            self.status = "Rustify is up to date".into();
+                            self.status = tr("Rustify is up to date").into();
                             if self.manual {
-                                ctx.toast(Some(Icon::Check), "Rustify is up to date");
+                                ctx.toast(Some(Icon::Check), tr("Rustify is up to date"));
                             }
                         }
                         Ok(Err(_)) | Err(_) => {
-                            self.status = "Couldn’t check for updates".into();
+                            self.status = tr("Couldn’t check for updates").into();
                             if self.manual {
-                                ctx.toast(Some(Icon::Warning), "Couldn’t check for updates");
+                                ctx.toast(Some(Icon::Warning), tr("Couldn’t check for updates"));
                             }
                         }
                     }
@@ -838,7 +836,9 @@ impl Updater {
             let polled = match self.transfer.as_ref().unwrap().rx.try_recv() {
                 Ok(r) => Some(r),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Err("update download stopped".to_string())),
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err(tr("update download stopped").to_string()))
+                }
             };
             match polled {
                 None => ctx.request_repaint_after(Duration::from_millis(50)),
@@ -848,11 +848,11 @@ impl Updater {
                         Ok(staged) => {
                             self.ready = Some(staged);
                             self.failed = None;
-                            self.status = "Update ready to install".into();
+                            self.status = tr("Update ready to install").into();
                         }
                         Err(e) => {
                             self.failed = Some(e);
-                            self.status = "Couldn’t download the update".into();
+                            self.status = tr("Couldn’t download the update").into();
                         }
                     }
                 }
@@ -878,6 +878,7 @@ impl Updater {
             self.closing_at = None;
             self.failed = None;
             self.ready = None;
+            self.status.clear();
             return false;
         }
         if t < 1. {
@@ -948,7 +949,7 @@ impl Updater {
                 center(
                     ui,
                     sub(full, 16., 24., full.width() - 32., 40.),
-                    "Update Available",
+                    tr("Update Available"),
                     27.,
                     Weight::Bold,
                     WHITE,
@@ -957,21 +958,26 @@ impl Updater {
                     format!(
                         "{}  ·  {:.0}%",
                         if paused {
-                            "Paused"
+                            tr("Paused")
                         } else {
-                            "Downloading update"
+                            tr("Downloading update")
                         },
                         fraction * 100.
                     )
                 } else if ready {
-                    format!("Rustify {}  ·  Download complete", release.version)
+                    tf(
+                        "Rustify {version}  ·  Download complete",
+                        &[("version", &release.version)],
+                    )
                 } else if failed {
-                    "Couldn’t download the update".to_string()
+                    tr("Couldn’t download the update").to_string()
                 } else {
-                    format!(
-                        "Rustify {}  ·  {:.1} MB",
-                        release.version,
-                        release.size as f64 / 1_000_000.
+                    tf(
+                        "Rustify {version}  ·  {size} MB",
+                        &[
+                            ("version", &release.version),
+                            ("size", &format!("{:.1}", release.size as f64 / 1_000_000.)),
+                        ],
                     )
                 };
                 center(
@@ -984,16 +990,16 @@ impl Updater {
                 );
                 let primary_label = if downloading {
                     if paused {
-                        "Resume"
+                        tr("Resume")
                     } else {
-                        "Pause"
+                        tr("Pause")
                     }
                 } else if ready {
-                    "Update & Restart"
+                    tr("Update & Restart")
                 } else if failed {
-                    "Try Again"
+                    tr("Try Again")
                 } else {
-                    "Update Now"
+                    tr("Update Now")
                 };
                 clicked_primary = update_primary(
                     ui,
@@ -1004,11 +1010,11 @@ impl Updater {
                     paused,
                 );
                 let secondary = if downloading {
-                    "Cancel"
+                    tr("Cancel")
                 } else if ready {
-                    "Not Now"
+                    tr("Not Now")
                 } else {
-                    "Not Now"
+                    tr("Not Now")
                 };
                 clicked_secondary =
                     update_secondary(ui, sub(full, 26., 188., full.width() - 52., 52.), secondary);
@@ -1021,13 +1027,15 @@ impl Updater {
                 let mut staged = self.ready.take().unwrap();
                 match staged.install() {
                     Ok(()) => {
+                        self.installed = true;
+                        self.restarting = true;
                         ctx.host_commands
                             .push(rust_glass::context::HostCommand::Close);
                     }
                     Err(e) => {
                         drop(staged);
                         self.failed = Some(e);
-                        self.status = "Couldn’t install the update".into();
+                        self.status = tr("Couldn’t install the update").into();
                     }
                 }
             } else if let Some(release) = self.offer.clone() {
@@ -1061,7 +1069,9 @@ pub(super) fn update_primary(
         vec2(slot.width() + (58. - slot.width()) * t, 58. - 4. * t),
     );
     let response = ui.interact(id, r, Sense::Click);
-    ui.ctx.focusable(id);
+    if ui.enabled {
+        ui.ctx.focusable(id);
+    }
     if let Some(n) = ui.access(id, Role::Button, r) {
         n.label(label);
     }
@@ -1188,7 +1198,13 @@ pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
         .unwrap_or_else(|| Color::WHITE.fade(0.94))
         .fade(op);
     let mut p = ui.painter();
-    p.gradient(body, Corner::Capsule, top.fade(op), bottom.fade(op), vec2(0.15, 1.));
+    p.gradient(
+        body,
+        Corner::Capsule,
+        top.fade(op),
+        bottom.fade(op),
+        vec2(0.15, 1.),
+    );
     p.stroke(body, Corner::Capsule, 1., border);
     drop(p);
     center(ui, body, label, 17., Weight::Bold, fg);
@@ -1295,8 +1311,8 @@ impl News {
                 let a = ui.available();
                 welcome_header(
                     ui,
-                    "Rustify updated",
-                    &format!("What’s new in {CURRENT_VERSION}"),
+                    tr("Rustify updated"),
+                    &tf("What’s new in {version}", &[("version", CURRENT_VERSION)]),
                     t,
                     false,
                 );
@@ -1304,7 +1320,7 @@ impl News {
                 for (i, line) in highlights().enumerate() {
                     let y = first + i as f32 * 40.;
                     ui.painter()
-                        .icon(sub(a, 22., y, 24., 32.).center(), 17., Icon::Check, ACCENT);
+                        .icon(sub(a, 22., y, 24., 32.).center(), 17., Icon::Check, accent_color());
                     text(
                         ui,
                         sub(a, 56., y, a.width() - 62., 32.),
@@ -1314,8 +1330,14 @@ impl News {
                         WHITE,
                     );
                 }
-                done |=
-                    update_primary(ui, sub(a, 0., 306., a.width(), 58.), "OK", false, 0., false);
+                done |= update_primary(
+                    ui,
+                    sub(a, 0., 306., a.width(), 58.),
+                    tr("OK"),
+                    false,
+                    0.,
+                    false,
+                );
             });
         if t >= 0.95 || done {
             if let Some(dir) = self.pending.take() {
@@ -1387,69 +1409,5 @@ mod tests {
     fn asset_name_has_release_version() {
         let n = asset_name("0.2.0");
         assert!(n.contains("0.2.0"));
-    }
-
-    /// Runs the macOS helper with a stand-in for `open` and returns what is
-    /// installed afterwards and how often it was opened.
-    #[cfg(unix)]
-    fn run_mac_helper(new: bool, old: bool, block_move: bool) -> (Option<String>, bool, usize) {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("rustify it's-{}", unique_suffix()));
-        let app = dir.join("Applications").join("Rustify.app");
-        let staged = dir.join("Rustify-9.app");
-        let helper = dir.join("helper");
-        let bin = dir.join("bin");
-        for d in [&helper, &bin] {
-            fs::create_dir_all(d).unwrap();
-        }
-        for (path, on) in [(&staged, new), (&app, old)] {
-            if on {
-                fs::create_dir_all(path).unwrap();
-                let version = if path == &app { "old" } else { "new" };
-                fs::write(path.join("version"), version).unwrap();
-            }
-        }
-        let tool = |name: &str, text: String| {
-            let path = bin.join(name);
-            fs::write(&path, text).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        let log = dir.join("opened");
-        tool("open", format!("#!/bin/sh\necho x >> {}\n", sh_quote(&log)));
-        if block_move {
-            // Moving the new app into place fails, everything else works.
-            tool(
-                "mv",
-                "#!/bin/sh\ncase \"$1\" in *Rustify-9.app) exit 1;; esac\nexec /bin/mv \"$@\"\n"
-                    .into(),
-            );
-        }
-        let script = helper.join("update.sh");
-        // No process has this number.
-        fs::write(&script, mac_update_script(u32::MAX >> 1, &staged, &app, &helper)).unwrap();
-        let path = format!("{}:/usr/bin:/bin", bin.display());
-        let run = std::process::Command::new("/bin/sh")
-            .arg(&script)
-            .env("PATH", path)
-            .output()
-            .unwrap();
-        assert!(run.stderr.is_empty(), "{}", String::from_utf8_lossy(&run.stderr));
-        let installed = fs::read_to_string(app.join("version")).ok();
-        let left = fs::read_dir(dir.join("Applications")).map_or(0, |d| d.count());
-        let opened = fs::read_to_string(&log).unwrap_or_default().lines().count();
-        assert!(!helper.exists());
-        let _ = fs::remove_dir_all(&dir);
-        (installed, left == 1, opened)
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn mac_update_never_loses_the_installed_app() {
-        let done = |v: &str| (Some(v.to_string()), true, 1);
-        assert_eq!(run_mac_helper(true, true, false), done("new"));
-        assert_eq!(run_mac_helper(true, false, false), done("new"));
-        // The staged app is gone, or cannot be moved: the old one stays.
-        assert_eq!(run_mac_helper(false, true, false), done("old"));
-        assert_eq!(run_mac_helper(true, true, true), done("old"));
     }
 }

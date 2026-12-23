@@ -1,7 +1,8 @@
+use crate::model::Skin;
 use rust_glass::{prelude::*, winit::window::Window};
 use rustify_core::user_data;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
@@ -55,10 +56,50 @@ impl CustomTheme {
     pub fn has_custom_bg(&self) -> bool {
         self.bg_top.is_some() || self.bg_bottom.is_some()
     }
+    /// Colors of the Spotify desktop app.
+    fn spotify() -> Self {
+        let gray = |hex| Some(Color::hex(hex));
+        let (green, clear) = (Some(Color::hex(0x1ed760)), Some(Color::TRANSPARENT));
+        Self {
+            bg_top: gray(0),
+            bg_bottom: gray(0),
+            bg_glow: clear,
+            accent: green,
+            text: gray(0xffffff),
+            muted: gray(0xb3b3b3),
+            faint: gray(0x7c7c7c),
+            ink: gray(0),
+            button_bg: gray(0x2a2a2a),
+            button_hover_bg: gray(0x3a3a3a),
+            button_border: clear,
+            button_active_bg: gray(0xffffff),
+            button_active_color: gray(0),
+            play_bg: green,
+            play_color: gray(0),
+            icon_hover_bg: clear,
+            surface_bg: gray(0x1f1f1f),
+            surface_border: clear,
+            ..Default::default()
+        }
+    }
+    /// These colors, and those of `base` where there are none.
+    fn over(self, base: Self) -> Self {
+        macro_rules! merge {
+            ($($field:ident)*) => { Self { $($field: self.$field.or(base.$field)),* } };
+        }
+        merge!(bg_top bg_bottom bg_glow wallpaper_opacity bg_overlay_opacity accent text muted faint ink
+            button_bg button_bg_bottom button_hover_bg button_color button_border button_opacity
+            button_active_bg button_active_bg_bottom button_active_color play_bg play_bg_bottom play_color
+            icon_color icon_hover_bg surface_bg surface_bg_bottom surface_border surface_opacity
+            glass_tint glass_opacity blur)
+    }
 }
 
 thread_local! {
     static ACTIVE_THEME: RefCell<CustomTheme> = RefCell::new(CustomTheme::default());
+    /// What the listener's own file says, without the colors of the version below it.
+    static OWN: Cell<CustomTheme> = Cell::new(CustomTheme::default());
+    static SKIN: Cell<Skin> = const { Cell::new(Skin::Glass) };
 }
 
 pub fn active() -> CustomTheme {
@@ -66,21 +107,33 @@ pub fn active() -> CustomTheme {
 }
 
 pub fn set_active(theme: CustomTheme) {
+    OWN.set(theme);
+    let theme = if spotify() { theme.over(CustomTheme::spotify()) } else { theme };
     ACTIVE_THEME.with(|cell| *cell.borrow_mut() = theme);
+}
+
+/// Whether the Spotify version of the interface is drawn.
+pub fn spotify() -> bool {
+    SKIN.get() == Skin::Spotify
+}
+
+pub fn set_skin(skin: Skin) {
+    if SKIN.replace(skin) != skin {
+        set_active(OWN.get())
+    }
 }
 
 pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
     let t = active();
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
-    ctx.theme.glass_tint = t
-        .glass_tint
-        .or(t.glass_opacity)
-        .unwrap_or(0.22)
-        .clamp(0.0, 1.0);
-    let thick_blur = t.blur.unwrap_or(32.0).max(0.0);
-    let regular_blur = t.blur.map(|b| (b * 0.75).max(0.0)).unwrap_or(24.0);
-    ctx.theme.thick.blur = thick_blur;
-    ctx.theme.regular.blur = regular_blur;
+    if let Some(tint) = t.glass_tint.or(t.glass_opacity) {
+        ctx.theme.glass_tint = tint.clamp(0.0, 1.0);
+    }
+    if let Some(blur) = t.blur {
+        let thick = blur.max(0.0);
+        ctx.theme.thick.blur = thick;
+        ctx.theme.regular.blur = (thick * 0.75).max(0.0);
+    }
 }
 
 pub fn default_css_path() -> PathBuf {
@@ -263,6 +316,12 @@ impl CssWatcher {
         }
     }
 
+    pub fn clear_window(&self) {
+        if let Ok(mut guard) = self.window.lock() {
+            *guard = None;
+        }
+    }
+
     fn read_theme(path: &Path) -> CustomTheme {
         std::fs::read_to_string(path)
             .ok()
@@ -283,13 +342,27 @@ impl CssWatcher {
         let _ = std::thread::Builder::new()
             .name("rustify-css-watch".into())
             .spawn(move || {
+                let mut pending: Option<(SystemTime, u64)> = None;
                 while !stop.load(Ordering::Relaxed) {
                     if enabled.load(Ordering::Relaxed) {
                         let sig = file_signature(&path);
                         if sig != last_sig && enabled.load(Ordering::Relaxed) {
+                            if sig.is_some() && pending != sig {
+                                pending = sig;
+                                std::thread::sleep(Duration::from_millis(180));
+                                continue;
+                            }
+                            pending = None;
                             last_sig = sig;
                             let theme = if sig.is_some() {
-                                Self::read_theme(&path)
+                                // A save can truncate the file before writing it.
+                                // Ignore a snapshot that changes while it is read.
+                                let before = file_signature(&path);
+                                let theme = Self::read_theme(&path);
+                                if before != file_signature(&path) {
+                                    continue;
+                                }
+                                theme
                             } else {
                                 CustomTheme::default()
                             };
@@ -301,6 +374,8 @@ impl CssWatcher {
                                     w.request_redraw();
                                 }
                             }
+                        } else if sig == last_sig {
+                            pending = None;
                         }
                     }
                     std::thread::sleep(Duration::from_millis(180));
@@ -362,31 +437,7 @@ pub fn parse_css_with_stats(input: &str) -> (CustomTheme, usize) {
     let mut rules: Vec<(Vec<String>, Vec<(String, String)>)> = Vec::new();
 
     for (selectors_raw, body_raw) in split_blocks(&cleaned) {
-        let selectors: Vec<String> = selectors_raw
-            .split(',')
-            .map(|s| normalize_selector(s))
-            .filter(|s| !s.is_empty())
-            .collect();
-        if selectors.is_empty() {
-            continue;
-        }
-        let mut decls = Vec::new();
-        for decl in split_declarations(body_raw) {
-            if let Some((prop, val)) = decl.split_once(':') {
-                let prop = prop.trim().to_ascii_lowercase();
-                let val = val.trim().to_string();
-                if prop.is_empty() || val.is_empty() {
-                    continue;
-                }
-                if prop.starts_with("--") {
-                    vars.insert(prop.clone(), val.clone());
-                }
-                decls.push((prop, val));
-            }
-        }
-        if !decls.is_empty() {
-            rules.push((selectors, decls));
-        }
+        parse_css_block(selectors_raw, body_raw, &mut vars, &mut rules);
     }
 
     let mut theme = CustomTheme::default();
@@ -410,6 +461,48 @@ pub fn parse_css_with_stats(input: &str) -> (CustomTheme, usize) {
     }
 
     (theme, count)
+}
+
+fn parse_css_block(
+    selectors_raw: &str,
+    body_raw: &str,
+    vars: &mut HashMap<String, String>,
+    rules: &mut Vec<(Vec<String>, Vec<(String, String)>)>,
+) {
+    let raw = selectors_raw.trim();
+    if raw.starts_with('@') {
+        if body_raw.contains('{') {
+            for (sel, body) in split_blocks(body_raw) {
+                parse_css_block(sel, body, vars, rules);
+            }
+        }
+        return;
+    }
+    let selectors: Vec<String> = selectors_raw
+        .split(',')
+        .map(|s| normalize_selector(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if selectors.is_empty() {
+        return;
+    }
+    let mut decls = Vec::new();
+    for decl in split_declarations(body_raw) {
+        if let Some((prop, val)) = decl.split_once(':') {
+            let prop = prop.trim().to_ascii_lowercase();
+            let val = val.trim().to_string();
+            if prop.is_empty() || val.is_empty() {
+                continue;
+            }
+            if prop.starts_with("--") {
+                vars.insert(prop.clone(), val.clone());
+            }
+            decls.push((prop, val));
+        }
+    }
+    if !decls.is_empty() {
+        rules.push((selectors, decls));
+    }
 }
 
 fn strip_comments(input: &str) -> String {
@@ -954,9 +1047,62 @@ fn apply_selector_prop(t: &mut CustomTheme, sel: &str, prop: &str, val: &str) ->
     false
 }
 
+fn color_at_start(s: &str) -> Option<Color> {
+    let s = s.trim();
+    let lower = s.to_ascii_lowercase();
+    let is_fn = ["rgba(", "rgb(", "hsla(", "hsl("]
+        .iter()
+        .any(|p| lower.starts_with(p));
+    let token = if is_fn {
+        let open = s.find('(')?;
+        let mut depth = 0usize;
+        let mut end = None;
+        for (i, ch) in s[open..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        end = Some(open + i + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        &s[..end?]
+    } else {
+        s.split(|c: char| c.is_whitespace() || c == ',')
+            .next()
+            .unwrap_or(s)
+    };
+    parse_color(token)
+}
+
 fn extract_border_color(val: &str) -> Option<Color> {
     if let Some(c) = parse_color(val) {
         return Some(c);
+    }
+    let lower = val.to_ascii_lowercase();
+    for prefix in ["rgba(", "rgb(", "hsla(", "hsl("] {
+        if let Some(start) = lower.find(prefix) {
+            let mut depth = 0usize;
+            for (i, ch) in val[start..].char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            if let Some(c) = parse_color(&val[start..start + i + 1]) {
+                                return Some(c);
+                            }
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
     for token in val.split_whitespace().rev() {
         if let Some(c) = parse_color(token) {
@@ -1013,13 +1159,7 @@ pub fn parse_gradient(val: &str) -> Option<(Color, Color)> {
     }
     parts.push(inner[start..].trim());
 
-    let colors: Vec<Color> = parts
-        .into_iter()
-        .filter_map(|p| {
-            // Strip optional color stop percentage/px at the end, e.g. "#111 0%"
-            parse_color(p).or_else(|| p.split_whitespace().next().and_then(parse_color))
-        })
-        .collect();
+    let colors: Vec<Color> = parts.into_iter().filter_map(color_at_start).collect();
 
     if colors.len() >= 2 {
         Some((colors[0], *colors.last().unwrap()))
@@ -1226,6 +1366,9 @@ fn named_color(name: &str) -> Option<Color> {
 mod tests {
     use super::*;
 
+    /// Serializes tests that read or write the process-wide active theme.
+    static ACTIVE_THEME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.02
     }
@@ -1307,6 +1450,9 @@ mod tests {
 
     #[test]
     fn missing_file_is_lazy_until_opened() {
+        let _active = ACTIVE_THEME_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "rustify-css-lazy-{}",
             std::time::SystemTime::now()
@@ -1332,6 +1478,9 @@ mod tests {
 
     #[test]
     fn hot_reloads_on_file_change() {
+        let _active = ACTIVE_THEME_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "rustify-css-test-{}",
             std::time::SystemTime::now()
@@ -1350,15 +1499,15 @@ mod tests {
         watcher.poll();
         assert_eq!(active().bg_top, Some(Color::hex(0x101010)));
 
-        std::fs::write(
-            &path,
-            "body { background-color: #203040; } button { opacity: 0.6; }",
-        )
-        .unwrap();
+        let tmp = dir.join("custom.css.tmp");
+        std::fs::write(&tmp, "body { background-color: #203040; } button { opacity: 0.6; }")
+            .unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
 
         let mut reloaded = false;
         for _ in 0..40 {
-            if watcher.poll() {
+            watcher.poll();
+            if active().bg_top == Some(Color::hex(0x203040)) {
                 reloaded = true;
                 break;
             }

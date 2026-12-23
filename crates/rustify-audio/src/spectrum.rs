@@ -1,4 +1,4 @@
-//! Short-lived tap on final output. No FFT, locks or allocation in the callback.
+//! Short-lived tap after equalizer and effect, before the volume. No FFT, locks or allocation in the callback.
 use crate::eq::EqShared;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use symphonia::core::dsp::{complex::Complex, fft::Fft};
@@ -116,5 +116,23 @@ mod tests {
             eq.tap.requested();
         }
         assert!(!eq.tap.requested());
+    }
+    #[test]
+    fn level_does_not_depend_on_the_volume() {
+        let level = |volume| {
+            let eq = std::sync::Arc::new(EqShared::new());
+            let (mut fft, mut levels) = (Spectrum::default(), [0.]);
+            fft.read(&eq, &[800., 1200.], &mut levels);
+            let mut fx = crate::eq::EqRuntime::new(eq.clone(), 48000., 2);
+            fx.begin_buffer();
+            for i in 0..N {
+                let x = (i as f32 * std::f32::consts::TAU * 1000. / 48000.).sin() * 0.5;
+                fx.frame(&mut [x, x], volume);
+            }
+            fft.read(&eq, &[800., 1200.], &mut levels);
+            levels[0]
+        };
+        assert!(level(1.) > 0.6);
+        assert_eq!(level(1.), level(0.));
     }
 }

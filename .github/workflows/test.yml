@@ -3,25 +3,34 @@ name: Test
 on:
   push:
     branches:
-      - "**"
+      - main
   pull_request:
-  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-24.04
+            name: Linux
+          - os: windows-latest
+            name: Windows
+          - os: macos-15-intel
+            name: macOS
     runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install build dependencies
+      - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
@@ -30,3 +39,10 @@ jobs:
             libzstd-dev zlib1g-dev
       - name: Test
         run: cargo test --locked --workspace
+      - name: Build release
+        run: cargo build --locked --release --workspace
+      - name: Check Apple Silicon target
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo check --locked --workspace --target aarch64-apple-darwin

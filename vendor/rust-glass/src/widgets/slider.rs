@@ -73,9 +73,10 @@ impl<'a> Slider<'a> {
 impl Widget for Slider<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let k = self.scale;
-        let rest = vec2(37.0, 24.0) * k;
+        let flat = ui.ctx.theme.flat.is_some();
+        let rest = if flat { vec2(12.0, 12.0) } else { vec2(37.0, 24.0) * k };
         let lifted = vec2(50.4, 34.6) * k;
-        let track_h = 7.2 * k;
+        let track_h = if flat { 4.0 } else { 7.2 * k };
         let w = self.width.unwrap_or_else(|| ui.available_width().clamp(80.0, 420.0));
         let h = (rest.y + 8.0 * k).max(ui.ctx.theme.control_height.min(32.0));
         let mut r = ui.allocate_response(vec2(w, h), Sense::Drag);
@@ -136,7 +137,9 @@ impl Widget for Slider<'_> {
         let px = ox + d.pos.value;
 
         let cy = r.rect.center().y;
-        let accent = self.tint.unwrap_or(ui.ctx.theme.accent);
+        // A flat slider shows its thumb and the accent only while it is in use.
+        let used = r.hovered || r.held || r.focused;
+        let accent = self.tint.filter(|_| !flat || !used).unwrap_or(ui.ctx.theme.accent);
         let track_c = self.track.unwrap_or(ui.surface.strong_fill_color());
         let knob = self.knob.unwrap_or(ui.surface.thumb_color());
         let track = Rect::from_center_size(r.rect.center(), vec2(w, track_h));
@@ -145,7 +148,8 @@ impl Widget for Slider<'_> {
         let step = self.step;
         let mut p = ui.painter();
         p.fill(track, Corner::Circular(track_h), track_c);
-        let fill = Rect { min: track.min, max: vec2(px.max(track.min.x + track_h), track.max.y) };
+        let end = if flat { track.min.x + w * ((*self.value - lo) / span).clamp(0.0, 1.0) } else { px.max(track.min.x + track_h) };
+        let fill = Rect { min: track.min, max: vec2(end, track.max.y) };
         p.fill(fill, Corner::Circular(track_h), accent);
         if let Some(s) = step {
             let n = (span / s).round() as i32;
@@ -161,7 +165,9 @@ impl Widget for Slider<'_> {
                 }
             }
         }
-        p.glass(&glass);
+        if !flat || used {
+            p.glass(&glass);
+        }
         ui.focus_ring(r.id, thumb, Corner::Capsule);
         r
     }

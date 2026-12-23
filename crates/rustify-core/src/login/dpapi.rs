@@ -1,6 +1,6 @@
-use super::{SpotifyError, StoredSession};
+use super::SpotifyError;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::LocalFree;
@@ -11,33 +11,33 @@ use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
-enum SessionFile {
+enum PrivateFile<T> {
     Protected {
         dpapi_v1: String,
     },
     #[serde(skip_serializing)]
-    Legacy(StoredSession),
+    Legacy(T),
 }
 
-pub(super) fn encode(session: &StoredSession) -> Result<Vec<u8>, SpotifyError> {
-    let plaintext = Zeroizing::new(serde_json::to_vec(session)?);
+pub(super) fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, SpotifyError> {
+    let plaintext = Zeroizing::new(serde_json::to_vec(value)?);
     let encrypted = transform(&plaintext, Operation::Protect)?;
-    Ok(serde_json::to_vec(&SessionFile::Protected {
+    Ok(serde_json::to_vec(&PrivateFile::<T>::Protected {
         dpapi_v1: STANDARD.encode(&encrypted),
     })?)
 }
 
-pub(super) fn decode(bytes: Vec<u8>) -> Result<(StoredSession, bool), SpotifyError> {
+pub(super) fn decode<T: DeserializeOwned>(bytes: Vec<u8>) -> Result<(T, bool), SpotifyError> {
     let bytes = Zeroizing::new(bytes);
     match serde_json::from_slice(&bytes)? {
-        SessionFile::Protected { dpapi_v1 } => {
+        PrivateFile::Protected { dpapi_v1 } => {
             let encrypted = STANDARD
                 .decode(dpapi_v1)
                 .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
             let plaintext = transform(&encrypted, Operation::Unprotect)?;
             Ok((serde_json::from_slice(&plaintext)?, false))
         }
-        SessionFile::Legacy(session) => Ok((session, true)),
+        PrivateFile::Legacy(value) => Ok((value, true)),
     }
 }
 
@@ -95,7 +95,7 @@ fn transform(data: &[u8], operation: Operation) -> io::Result<Zeroizing<Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::login::{read_session, rotate_session, write_session};
+    use crate::login::{read_session, rotate_session, write_private, StoredSession};
     use std::{fs, path::Path};
 
     fn example() -> StoredSession {
@@ -129,7 +129,7 @@ mod tests {
     fn saves_and_reopens_a_protected_session() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rustify/session.json");
-        write_session(&path, &example()).unwrap();
+        write_private(&path, &example()).unwrap();
         assert_protected(&path, &example());
         assert!(!path.with_extension("json.tmp").exists());
     }
@@ -182,7 +182,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.json");
         let old = example();
-        write_session(&path, &old).unwrap();
+        write_private(&path, &old).unwrap();
         let new = StoredSession {
             refresh_token: "rotated-refresh".into(),
             access_token: "rotated-access".into(),

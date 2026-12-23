@@ -11,6 +11,24 @@ use windows::{
     Win32::{Media::MediaFoundation::*, System::Com::*, UI::Shell::*},
 };
 
+/// Every track needs a few short-lived buffers of many megabytes. After the
+/// first ones glibc raises its mmap threshold and serves the rest from
+/// per-thread arenas, which rarely shrink. A fixed threshold keeps large
+/// buffers in their own mappings, returned to the system when freed.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn tune_allocator() {
+    extern "C" {
+        fn mallopt(param: i32, value: i32) -> i32;
+    }
+    const M_MMAP_THRESHOLD: i32 = -3;
+    unsafe {
+        mallopt(M_MMAP_THRESHOLD, 1 << 20);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn tune_allocator() {}
+
 #[cfg(all(not(windows), not(target_os = "macos")))]
 pub fn pick_folder() -> Option<String> {
     use std::process::Command;
@@ -35,9 +53,12 @@ pub fn pick_folder() -> Option<String> {
 #[cfg(target_os = "macos")]
 pub fn pick_folder() -> Option<String> {
     use std::process::Command;
-    let script = r#"POSIX path of (choose folder with prompt "Choose a music folder")"#;
+    let script = format!(
+        r#"POSIX path of (choose folder with prompt "{}")"#,
+        crate::i18n::tr("Choose a music folder")
+    );
     let out = Command::new("osascript")
-        .args(["-e", script])
+        .args(["-e", script.as_str()])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -56,6 +77,11 @@ pub fn decode_canvas(bytes: Vec<u8>) -> Option<Vec<Arc<Vec<u8>>>> {
 /// IANA name of the time zone set in Windows.
 #[cfg(windows)]
 pub fn time_zone() -> Option<String> {
+    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+    // `load_home` runs on a worker thread, which WinRT needs initialized.
+    unsafe {
+        let _ = RoInitialize(RO_INIT_MULTITHREADED);
+    }
     let calendar = windows::Globalization::Calendar::new().ok()?;
     Some(calendar.GetTimeZone().ok()?.to_string())
 }
@@ -103,6 +129,67 @@ pub fn pick_folder() -> Option<String> {
     .join()
     .ok()
     .flatten()
+}
+
+#[cfg(windows)]
+pub fn pick_image() -> Option<String> {
+    std::thread::spawn(|| unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+        let _apt = Apartment;
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog
+            .SetOptions(FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST)
+            .ok()?;
+        dialog.Show(None).ok()?;
+        let path = dialog
+            .GetResult()
+            .ok()?
+            .GetDisplayName(SIGDN_FILESYSPATH)
+            .ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0.cast()));
+        text
+    })
+    .join()
+    .ok()
+    .flatten()
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+pub fn pick_image() -> Option<String> {
+    use std::process::Command;
+    for (bin, args) in [
+        ("zenity", vec!["--file-selection", "--file-filter=Images | *.png *.jpg *.jpeg"]),
+        ("kdialog", vec!["--getopenfilename", ".", "*.png *.jpg *.jpeg"]),
+    ] {
+        let Ok(out) = Command::new(bin).args(args).output() else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !path.is_empty() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+pub fn pick_image() -> Option<String> {
+    use std::process::Command;
+    let script = r#"POSIX path of (choose file with prompt "Choose cover image")"#;
+    let out = Command::new("osascript")
+        .args(["-e", script])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!path.is_empty()).then_some(path)
 }
 
 #[cfg(windows)]

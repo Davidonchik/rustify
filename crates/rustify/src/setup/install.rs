@@ -1,3 +1,4 @@
+use crate::i18n::{tf, tr};
 use crate::updater::{version_newer, CURRENT_VERSION};
 use std::{
     fs::{self, File},
@@ -32,7 +33,7 @@ fn copy_payload(source: &Path, dest: &Path) -> Result<()> {
     input.rewind()?;
     let mut output = File::create_new(dest)?;
     if io::copy(&mut input.take(size), &mut output)? != size {
-        return Err("Incomplete installer. Download Rustify again.".into());
+        return Err(tr("Incomplete installer. Download Rustify again.").into());
     }
     output.sync_all()?;
     Ok(())
@@ -54,7 +55,7 @@ pub fn registered() -> Option<PathBuf> {
 
 // Shell links expand DOS short names. The target itself may already have
 // been moved aside during uninstall, so resolve only the directory.
-fn same_target(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_target(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
     }
@@ -117,7 +118,9 @@ fn shortcut(path: &Path, exe: &Path, create: bool) -> Result<bool> {
             let path_text = String::from_utf16(&buf[..len])?;
             let ours = same_target(Path::new(&path_text), exe);
             if create && !ours {
-                return Err("A different Rustify shortcut already exists. Rename it first.".into());
+                return Err(
+                    tr("A different Rustify shortcut already exists. Rename it first.").into(),
+                );
             }
             if !create && ours {
                 fs::remove_file(path)?;
@@ -167,18 +170,18 @@ impl Locations {
         let previous = key.get_string("InstallLocation").ok();
         if let Some(old) = &previous {
             if Path::new(old) != dir {
-                return Err("Uninstall the existing copy before changing folders.".into());
+                return Err(tr("Uninstall the existing copy before changing folders.").into());
             }
             if key
                 .get_string("DisplayVersion")
                 .is_ok_and(|v| version_newer(&v, CURRENT_VERSION))
             {
-                return Err("A newer version is installed. Download the latest Setup.".into());
+                return Err(tr("A newer version is installed. Download the latest Setup.").into());
             }
         }
         let fresh = !dir.try_exists()?;
         if !fresh && previous.is_none() && fs::read_dir(dir)?.next().is_some() {
-            return Err("Choose an empty folder or create a new one.".into());
+            return Err(tr("Choose an empty folder or create a new one.").into());
         }
         super::drives::check_space(dir, source.metadata()?.len())?;
         fs::create_dir_all(dir)?;
@@ -250,7 +253,7 @@ pub fn desktop_selected() -> bool {
 
 pub fn install(dir: &Path, desktop: bool) -> std::result::Result<(), String> {
     if !dir.is_absolute() || dir.file_name().is_none() || dir.to_string_lossy().contains('"') {
-        return Err("Enter a full folder path, including the drive.".into());
+        return Err(tr("Enter a full folder path, including the drive.").into());
     }
     let result = (|| -> Result<()> {
         let source = std::env::current_exe()?;
@@ -258,7 +261,10 @@ pub fn install(dir: &Path, desktop: bool) -> std::result::Result<(), String> {
         let old_link = !desktop && desktop_selected() && registered().is_some();
         Locations::user(desktop)?.install(&source, &dir)?;
         crate::instance::close_running(None).map_err(|error| {
-            format!("Rustify is installed. Close the open app and start Rustify again. {error}")
+            tf(
+                "Rustify is installed. Close the open app and start Rustify again. {error}",
+                &[("error", &error.to_string())],
+            )
         })?;
         if old_link {
             if let (Ok(_apt), Ok(folder)) = (apartment(), folder(&FOLDERID_Desktop)) {
@@ -271,7 +277,7 @@ pub fn install(dir: &Path, desktop: bool) -> std::result::Result<(), String> {
         if e.downcast_ref::<io::Error>()
             .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
         {
-            "Access denied. Choose a writable folder in your profile.".into()
+            tr("Access denied. Choose a writable folder in your profile.").into()
         } else {
             e.to_string()
         }
@@ -286,12 +292,16 @@ fn remove_installed() -> Result<()> {
     let _apt = apartment()?;
     let exe = std::env::current_exe()?;
     if !installed(&exe) {
-        return Err("This copy is not the installed version.".into());
+        return Err(tr("This copy is not the installed version.").into());
     }
     let locations = Locations::user(desktop_selected())?;
     let helper = folder(&FOLDERID_System)?.join(r"WindowsPowerShell\v1.0\powershell.exe");
     let retired = exe.with_file_name(format!("{}.uninstall", uuid::Uuid::new_v4()));
     fs::rename(&exe, &retired)?;
+    if let Err(e) = crate::autostart::clear_for(&exe) {
+        fs::rename(&retired, &exe)?;
+        return Err(e.into());
+    }
     // The running image stays locked until this window exits. Pass paths as
     // data, and remove only our renamed image and its now-empty directory.
     let cleanup = Command::new(helper)

@@ -188,7 +188,7 @@ impl EqShared {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Biquad {
+pub(crate) struct Biquad {
     b0: f64,
     b1: f64,
     b2: f64,
@@ -209,7 +209,7 @@ impl Biquad {
             a2: (1. - alpha / a) * norm,
         }
     }
-    fn lowpass(fs: f32, freq: f32, q: f32) -> Self {
+    pub(crate) fn lowpass(fs: f32, freq: f32, q: f32) -> Self {
         let fs = fs.max(1000.) as f64;
         let w = std::f64::consts::TAU * (freq as f64 / fs).clamp(0.0001, 0.45);
         let (sin, cos) = w.sin_cos();
@@ -223,7 +223,7 @@ impl Biquad {
             a2: (1. - alpha) * norm,
         }
     }
-    fn highpass(fs: f32, freq: f32, q: f32) -> Self {
+    pub(crate) fn highpass(fs: f32, freq: f32, q: f32) -> Self {
         let fs = fs.max(1000.) as f64;
         let w = std::f64::consts::TAU * (freq as f64 / fs).clamp(0.0001, 0.45);
         let (sin, cos) = w.sin_cos();
@@ -239,7 +239,7 @@ impl Biquad {
     }
 }
 #[derive(Default, Clone, Copy)]
-struct State {
+pub(crate) struct State {
     x1: f64,
     x2: f64,
     y1: f64,
@@ -247,8 +247,10 @@ struct State {
 }
 impl State {
     #[inline]
-    fn run(&mut self, c: Biquad, x: f64) -> f64 {
+    pub(crate) fn run(&mut self, c: Biquad, x: f64) -> f64 {
         let y = c.b0 * x + c.b1 * self.x1 + c.b2 * self.x2 - c.a1 * self.y1 - c.a2 * self.y2;
+        // Silence leaves numbers so small that the CPU takes 25 times as long for them.
+        let y = if y.abs() < 1e-30 { 0. } else { y };
         self.x2 = self.x1;
         self.x1 = x;
         self.y2 = self.y1;
@@ -558,7 +560,8 @@ impl EqRuntime {
                 }
             }
         }
-        let mut y = finite(x) as f64;
+        // A broken file can hold anything, and an effect would repeat it for good.
+        let mut y = finite(x).clamp(-16., 16.) as f64;
         let states = &mut self.states[channel];
         for &i in &self.active[..self.count] {
             y = states[i].run(self.coeffs[i], y);
@@ -626,7 +629,13 @@ impl EqRuntime {
     pub(crate) fn frame(&mut self, frame: &mut [f32], volume: f32) {
         let mut peak = 0f32;
         for (c, x) in frame.iter_mut().enumerate() {
-            *x = self.process(c, *x) * volume;
+            *x = self.process(c, *x);
+        }
+        if self.capture {
+            self.shared.tap.push(frame);
+        }
+        for x in frame.iter_mut() {
+            *x *= volume;
             peak = peak.max(x.abs());
         }
         if self.enabled
@@ -636,6 +645,7 @@ impl EqRuntime {
             || self.active_effect != EqEffect::None
             || self.wanted_effect != self.active_effect
             || self.limit < 1.
+            || peak > 1.
         {
             self.limit += (1. - self.limit) * self.release;
             if self.limit > 0.9998 {
@@ -649,9 +659,6 @@ impl EqRuntime {
                     *s = (*s * self.limit).clamp(-1., 1.);
                 }
             }
-        }
-        if self.capture {
-            self.shared.tap.push(frame);
         }
     }
 }

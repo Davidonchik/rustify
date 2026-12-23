@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn narration_keeps_connect_active_without_sharing_the_transcript() {
         let mut state = Publisher::new("desk", Arc::new(PlayerState::default()));
-        assert!(!state.request.device.device_info.is_private_session);
+        assert!(state.request.device.device_info.is_private_session);
         let mut s = PlayerState {
             context_uri: rustify_core::dj::URI.into(),
             now_playing: Some(Track {

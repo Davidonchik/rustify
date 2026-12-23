@@ -29,6 +29,12 @@ pub fn popup_progress(ctx: &mut Context, id: Id) -> f32 {
 /// Glass bubble that grows out of `anchor` while [`Context::popup_open`] is set
 /// for `id`, and flows back when it closes.
 pub fn popup(ctx: &mut Context, id: Id, anchor: Rect, width: f32, f: impl FnOnce(&mut Ui)) {
+    popup_at(ctx, id, anchor, None, width, f)
+}
+
+/// Like [`popup`], but its top left corner goes to `at`. Use it where the bubble would cover what
+/// its choices change.
+pub fn popup_at(ctx: &mut Context, id: Id, anchor: Rect, at: Option<Vec2>, width: f32, f: impl FnOnce(&mut Ui)) {
     let open = ctx.popup_open(id);
     let key = id.with("popup");
     let mut s: PopupState = ctx.get(key);
@@ -52,7 +58,10 @@ pub fn popup(ctx: &mut Context, id: Id, anchor: Rect, width: f32, f: impl FnOnce
     s.shape.center.y.value += carried.y;
     let dt = ctx.dt;
     let size = if s.size == Vec2::ZERO { vec2(width, 60.0) } else { s.size };
-    let full = place(anchor, size, ctx.screen);
+    let full = match at {
+        Some(at) => Rect::from_min_size(at, size).clamp_inside(ctx.screen.shrink(8.0)),
+        None => place(anchor, size, ctx.screen),
+    };
     let target = if open { full } else { anchor };
     let (pt, st) = if open {
         (ctx.tuning(Tuning::new(0.36, 0.80)), ctx.tuning(Tuning::new(0.40, 0.72)))
@@ -168,11 +177,14 @@ pub fn tooltip(ctx: &mut Context, id: Id, anchor: Rect, text: &str) {
         s.t = ctx.time;
     }
     s.frame = ctx.frame;
-    ctx.set(key, s);
-    let wait = 0.45;
     if ctx.input.down {
+        // A press dismisses the hint and restarts its delay once released.
+        s.t = ctx.time;
+        ctx.set(key, s);
         return;
     }
+    ctx.set(key, s);
+    let wait = 0.45;
     let t = ((ctx.time - s.t - wait) / 0.16).clamp(0.0, 1.0) as f32;
     if t < 1.0 {
         ctx.request_repaint();

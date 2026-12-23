@@ -55,6 +55,11 @@ impl Gpu {
     pub fn instance_for(backends: wgpu::Backends) -> wgpu::Instance {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = backends;
+        // Direct-to-HWND swapchains can be scanned out on a hardware overlay
+        // plane; some monitors flash dark horizontal bands across the window
+        // while it is focused and updating. Compose through DirectComposition
+        // instead. WGPU_DX12_PRESENTATION_SYSTEM can still override it.
+        desc.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
         if cfg!(not(debug_assertions)) {
             desc.flags = wgpu::InstanceFlags::empty();
         }
@@ -101,7 +106,8 @@ impl Gpu {
             label: Some("rust-glass"),
             required_features: features,
             required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            // The preset for low usage grows its blocks to 64 MB, of which a third stayed empty.
+            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(16 << 20) },
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics device: {e}"))?;
@@ -721,9 +727,9 @@ struct Targets {
     /// The inside of large blurred glass, at half resolution. Glass of one
     /// pass never overlaps, and each pass draws its own before it is read, so
     /// every pass shares it.
-    half_view: wgpu::TextureView,
-    /// `half_view` bound as an image of the shape pipeline.
-    half_group: wgpu::BindGroup,
+    /// Its second value is the first one bound as an image of the shape pipeline. `None` while no
+    /// glass needs it.
+    half: Option<(wgpu::TextureView, wgpu::BindGroup)>,
     /// The backdrop of each pass with glass, by pass.
     levels: Vec<Option<Level>>,
 }
@@ -801,6 +807,8 @@ pub struct Renderer {
     images: HashMap<u32, (wgpu::Texture, wgpu::BindGroup)>,
     next_image: u32,
     targets: Option<Targets>,
+    /// Since when there are backdrops without glass.
+    spare_since: Option<std::time::Instant>,
     probes: wgpu::Buffer,
     stats: wgpu::Buffer,
     infos: wgpu::Buffer,
@@ -1107,6 +1115,7 @@ impl Renderer {
             images: HashMap::new(),
             next_image: 0,
             targets: None,
+            spare_since: None,
             probes,
             stats,
             infos,
@@ -1346,9 +1355,27 @@ impl Renderer {
         });
         let scene_view = scene.create_view(&Default::default());
         let present_group = self.blur_group(&scene_view);
+        // New textures hold nothing yet.
+        self.damage.valid = false;
+        self.targets = Some(Targets {
+            size: (w, h),
+            tex,
+            scene,
+            scene_view,
+            present_group,
+            half: None,
+            levels: Vec::new(),
+        });
+    }
+
+    fn ensure_half(&mut self) {
+        let t = self.targets.as_mut().expect("targets exist");
+        if t.half.is_some() {
+            return;
+        }
         let half = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("half"),
-            size: wgpu::Extent3d { width: tex.0 / 2, height: tex.1 / 2, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width: t.tex.0 / 2, height: t.tex.1 / 2, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -1365,18 +1392,7 @@ impl Renderer {
                 resource: wgpu::BindingResource::TextureView(&half_view),
             }],
         });
-        // New textures hold nothing yet.
-        self.damage.valid = false;
-        self.targets = Some(Targets {
-            size: (w, h),
-            tex,
-            scene,
-            scene_view,
-            present_group,
-            half_view,
-            half_group,
-            levels: Vec::new(),
-        });
+        t.half = Some((half_view, half_group));
     }
 
     fn blur_group(&self, view: &wgpu::TextureView) -> wgpu::BindGroup {
@@ -1455,6 +1471,25 @@ impl Renderer {
         t.levels[pass] = Some(level);
         // The new backdrop holds nothing: its glass must capture.
         self.damage.valid = false;
+    }
+
+    /// Frees the backdrops of passes that have had no glass for a while. Each is as large as the
+    /// window, and a menu over a dialog needs several that the window alone does not.
+    fn release_levels(&mut self, plan: &Plan) {
+        const KEEP: std::time::Duration = std::time::Duration::from_secs(10);
+        let levels = &mut self.targets.as_mut().expect("targets exist").levels;
+        let spare = |i: usize| plan.passes.get(i).is_none_or(|p| p.glass.is_empty());
+        if !levels.iter().enumerate().any(|(i, l)| l.is_some() && spare(i)) {
+            self.spare_since = None;
+        } else if self.spare_since.get_or_insert_with(std::time::Instant::now).elapsed() > KEEP {
+            self.spare_since = None;
+            for (_, l) in levels.iter_mut().enumerate().filter(|(i, _)| spare(*i)) {
+                *l = None;
+            }
+            if levels.iter().all(Option::is_none) {
+                self.targets.as_mut().expect("targets exist").half = None;
+            }
+        }
     }
 
     /// Split the command list into passes, see the module docs.
@@ -1648,6 +1683,7 @@ impl Renderer {
                 self.ensure_level(pi);
             }
         }
+        self.release_levels(&plan);
         if self.full_redraw {
             self.damage.valid = false;
         }
@@ -1725,6 +1761,9 @@ impl Renderer {
             }
         }
 
+        if half_shapes.iter().any(|i| *i != u32::MAX) {
+            self.ensure_half();
+        }
         // What each pass captures: the reads of its glass that reads again,
         // with the measurements of that glass.
         sc.captures.clear();
@@ -1925,7 +1964,7 @@ impl Renderer {
                     let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("half"),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &t.half_view,
+                            view: &t.half.as_ref().expect("made for this frame").0,
                             depth_slice: None,
                             resolve_target: None,
                             ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
@@ -2010,7 +2049,7 @@ impl Renderer {
                                 rp.set_bind_group(0, &self.shape_group, &[]);
                                 rp.set_bind_group(1, &self.atlas_group, &[]);
                             }
-                            rp.set_bind_group(2, &t.half_group, &[]);
+                            rp.set_bind_group(2, &t.half.as_ref().expect("made for this frame").1, &[]);
                             rp.draw(0..4, half..half + 1);
                             mode = 1;
                         }
