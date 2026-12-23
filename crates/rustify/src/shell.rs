@@ -139,7 +139,18 @@ impl Desk {
             self.history_forward();
             return;
         }
-        if command(ctx, Key::Char('f')) || command(ctx, Key::Char('k')) {
+        let mut find = command(ctx, Key::Char('f'));
+        if command(ctx, Key::Char('k')) {
+            // A playlist has its own search. Ctrl+F is for everything, there too.
+            match self.pages.get(&self.route).map(AsRef::as_ref) {
+                Some(Page::List(l)) if !self.v.expanded => {
+                    ctx.set_popup(Self::list_search_id(&l.uri), true);
+                    self.v.list_focus = true
+                }
+                _ => find = true,
+            }
+        }
+        if find {
             self.v.focus_search = true;
             self.v.expanded = false;
             // Full screen hides the field, and the rail has none: it is on the search page.

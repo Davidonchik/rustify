@@ -473,12 +473,15 @@ impl Desk {
         }
         next
     }
+    pub fn list_search_id(uri: &str) -> Id {
+        Id::new(("list-search", uri))
+    }
     /// The search within a playlist, next to its order: a bubble that grows out of its button, like
     /// the menus. Returns what to look for.
     fn list_search(&mut self, ui: &mut Ui, uri: &str, directed: bool) -> String {
         let line = self.v.head_actions;
         let button = if css::spotify() { sub(line, line.width() - 254., 12., 32., 32.) } else { sub(line, if directed { 88. } else { 44. }, 0., 40., 40.) };
-        let id = Id::new(("list-search", uri));
+        let id = Self::list_search_id(uri);
         let opacity = ui.opacity;
         ui.opacity *= 1. - rust_glass::widgets::popup::popup_progress(ui.ctx, id);
         if icon(ui, "list-search", button, Icon::Search, tr("Search in playlist"), false) {
