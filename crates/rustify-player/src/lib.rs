@@ -1834,8 +1834,9 @@ impl Engine {
         false
     }
 
-    fn play_audio(&mut self, track: Track, format: u32, audio: DecodedAudio) {
-        // DJ narration is already mastered speech; keep it out of music EQ/effects.
+    fn play_audio(&mut self, track: Track, format: u32, mut audio: DecodedAudio) {
+        // Level DJ narration before master volume, outside music EQ/effects.
+        level_narration(&mut audio.samples);
         let output = AudioOutput::play_owned(audio.samples, audio.sample_rate, audio.channels,
             self.output.as_deref(), Arc::new(EqShared::new()), self.state.volume);
         self.start_output(output, track.duration_ms, format, audio.sample_rate);
@@ -2109,10 +2110,58 @@ impl Engine {
     }
 }
 
+fn level_narration(samples: &mut [f32]) {
+    // One gain per clip avoids pumping between words. Target -16 dBFS RMS,
+    // with at most +12 dB of boost for very quiet recordings.
+    const TARGET: f32 = 0.1585;
+    let energy = samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>();
+    if energy == 0.0 {
+        return;
+    }
+    let rms = (energy / samples.len() as f64).sqrt() as f32;
+    if rms >= TARGET {
+        return;
+    }
+    let gain = (TARGET / rms).min(4.0);
+    for sample in samples {
+        let x = *sample * gain;
+        // Soft-limit only the peaks above 80% of full scale.
+        *sample = if x.abs() > 0.8 {
+            x.signum() * (0.8 + 0.2 * ((x.abs() - 0.8) / 0.2).tanh())
+        } else {
+            x
+        };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rustify_core::catalog::Track;
+
+    #[test]
+    fn narration_levels_quiet_clips_and_limits_peaks() {
+        let mut speech = [0.08, -0.08];
+        level_narration(&mut speech);
+        assert!((speech[0] - 0.1585).abs() < 1e-5);
+        assert_eq!(speech[0], -speech[1]);
+
+        let mut quiet = [0.01; 1024];
+        quiet[0] = -0.75;
+        level_narration(&mut quiet);
+        assert_eq!(quiet[1], 0.04);
+        assert!((-1.0..-0.8).contains(&quiet[0]));
+    }
+
+    #[test]
+    fn narration_preserves_silence_and_loud_clips() {
+        level_narration(&mut []);
+        for mut clip in [[0.0; 2], [0.95, -0.3]] {
+            let original = clip;
+            level_narration(&mut clip);
+            assert_eq!(clip, original);
+        }
+    }
 
     fn track(id: &str) -> Track {
         Track {
