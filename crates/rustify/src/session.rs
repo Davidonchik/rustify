@@ -218,6 +218,8 @@ impl Desk {
         }
         let mut d = Self {
             #[cfg(windows)]
+            startup: None,
+            #[cfg(windows)]
             setup_child: None,
             dj: Default::default(),
             dj_access: if cfg!(test) {

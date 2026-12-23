@@ -11,12 +11,15 @@ pub enum Start {
     Existing,
 }
 
-pub fn acquire(handoff: bool) -> Start {
+pub fn acquire(handoff: bool, background: bool) -> Start {
     let deadline = Instant::now() + Duration::from_secs(if handoff { 15 } else { 4 });
     let mut last_focus = None;
     loop {
         if let Some(guard) = imp::try_acquire() {
             return Start::First(guard);
+        }
+        if background {
+            return Start::Existing;
         }
         if !handoff
             && last_focus.is_none_or(|at: Instant| at.elapsed() >= Duration::from_millis(250))

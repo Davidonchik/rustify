@@ -55,7 +55,7 @@ pub fn registered() -> Option<PathBuf> {
 
 // Shell links expand DOS short names. The target itself may already have
 // been moved aside during uninstall, so resolve only the directory.
-fn same_target(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_target(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
     }
@@ -314,6 +314,10 @@ fn remove_installed() -> Result<()> {
         .creation_flags(0x08000000) // CREATE_NO_WINDOW
         .spawn();
     if let Err(e) = cleanup {
+        fs::rename(retired, exe)?;
+        return Err(e.into());
+    }
+    if let Err(e) = crate::autostart::Mode::Off.apply() {
         fs::rename(retired, exe)?;
         return Err(e.into());
     }

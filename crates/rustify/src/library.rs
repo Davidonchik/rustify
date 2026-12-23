@@ -844,22 +844,6 @@ impl Desk {
         if self.setting_switch(ui, tr("Energy saver · 30 fps"), self.extra.eco) {
             self.extra.eco ^= true
         }
-        // Closing always quits where the window cannot be hidden (Wayland).
-        if tray::can_hide() {
-            let close_to_tray = self.extra.close_behavior == CloseBehavior::MinimizeToTray;
-            if self.setting_switch(ui, tr("Close to tray"), close_to_tray) {
-                self.extra.close_behavior = if close_to_tray {
-                    CloseBehavior::Quit
-                } else {
-                    CloseBehavior::MinimizeToTray
-                };
-                self.save();
-            }
-            para(
-                ui,
-                tr("Keep Rustify in the tray when the window is closed. Turn off to quit immediately."),
-            );
-        }
         if self.setting_switch(ui, tr("Reduce motion"), self.extra.reduce) {
             self.extra.reduce ^= true
         }
@@ -887,6 +871,27 @@ impl Desk {
                     css::open_file(&css_path);
                 }
             });
+        }
+        #[cfg(windows)]
+        {
+            heading(ui, tr("Startup and window behavior"));
+            self.startup_setting(ui);
+        }
+        // Closing always quits where the window cannot be hidden (Wayland).
+        if tray::can_hide() {
+            let close_to_tray = self.extra.close_behavior == CloseBehavior::MinimizeToTray;
+            if self.setting_switch(ui, tr("Close to tray"), close_to_tray) {
+                self.extra.close_behavior = if close_to_tray {
+                    CloseBehavior::Quit
+                } else {
+                    CloseBehavior::MinimizeToTray
+                };
+                self.save();
+            }
+            para(
+                ui,
+                tr("Keep Rustify in the tray when the window is closed. Turn off to quit immediately."),
+            );
         }
         heading(ui, tr("Lyrics"));
         let b = self.setting(ui, tr("Text size"));
@@ -1046,10 +1051,44 @@ impl Desk {
         heading(ui, tr("Keyboard shortcuts"));
         shortcuts(ui);
     }
+    #[cfg(windows)]
+    fn startup_setting(&mut self, ui: &mut Ui) {
+        use crate::autostart::Mode;
+        let modes = [Mode::Off, Mode::Normal, Mode::Minimized];
+        let labels = [tr("No"), tr("Yes"), tr("Minimized")];
+        let b = self.setting_row(ui, tr("Launch Rustify on Windows startup"), 158.);
+        // Refresh external changes without querying the registry every frame.
+        let current = match self.startup {
+            Some((at, mode)) if at.elapsed() < Duration::from_secs(1) => mode,
+            _ => {
+                let mode = Mode::current().unwrap_or_default();
+                self.startup = Some((Instant::now(), mode));
+                mode
+            }
+        };
+        let mut selected = current as usize;
+        if ui.in_rect("windows-startup", b, |ui| {
+            ComboBox::new(&mut selected, &labels)
+                .width(b.width())
+                .show(ui)
+        }) && modes[selected] != current
+        {
+            if modes[selected].apply().is_err() {
+                ui.ctx.toast(
+                    Some(Icon::Warning),
+                    tr("Couldn’t change Windows startup settings."),
+                );
+            }
+            self.startup = None;
+        }
+    }
     fn setting(&self, ui: &mut Ui, label: &str) -> Rect {
+        self.setting_row(ui, label, 266.)
+    }
+    fn setting_row(&self, ui: &mut Ui, label: &str, max_width: f32) -> Rect {
         let a = row(ui, 48.);
         let w = a.width();
-        let size = (w * 0.47).min(266.);
+        let size = (w * 0.47).min(max_width);
         let theme = css::active();
         let op = theme.surface_opacity.unwrap_or(1.0);
         let fill = theme
