@@ -134,10 +134,10 @@ impl Desk {
                 match kind {
                     0 | 3 => verified_badge(ui, ic.center(), 20.),
                     1 => {
-                        ui.painter().icon(ic.center(), 18., Icon::Music, ACCENT);
+                        ui.painter().icon(ic.center(), 18., Icon::Music, accent_color());
                     }
                     _ => {
-                        ui.painter().icon(ic.center(), 18., Icon::Library, ACCENT);
+                        ui.painter().icon(ic.center(), 18., Icon::Library, accent_color());
                     }
                 }
                 ui.in_rect(
@@ -269,7 +269,7 @@ impl Desk {
                 };
                 let b = row(ui, 36.);
                 let (r, h) = hit(ui, ("artist-social", &link.url), b, &label);
-                let c = WHITE.lerp(ACCENT, h);
+                let c = WHITE.lerp(accent_color(), h);
                 self.modal_social_glyph(ui, sub(b, 0., 5., 24., 24.), &link.name, c);
                 text(
                     ui,
@@ -286,7 +286,7 @@ impl Desk {
                         vec2(x, b.center().y + 12.),
                         vec2(x + w, b.center().y + 12.),
                         1.2,
-                        ACCENT.fade(h.min(1.)),
+                        accent_color().fade(h.min(1.)),
                     );
                 }
                 if r.clicked() {

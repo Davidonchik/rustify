@@ -200,11 +200,10 @@ impl Desk {
         let b = sub(a, pad, 0., a.width() - 2. * pad, 32.);
         let r = ui.in_rect("seek", b, |ui| {
             ui.add(
-                Slider::new(&mut pos, 0.0..=1.0)
+                tint_slider(Slider::new(&mut pos, 0.0..=1.0))
                     .tracking()
                     .scale(0.52)
                     .width(b.width())
-                    .tint(WHITE)
                     .track_color(Color::white(0.18)),
             )
         });
@@ -285,10 +284,9 @@ impl Desk {
             let mut changed = ui
                 .add_enabled(!locked, |ui| {
                     ui.add(
-                        Slider::new(&mut v, 0.0..=1.0)
+                        tint_slider(Slider::new(&mut v, 0.0..=1.0))
                             .scale(0.59)
                             .width(b.width())
-                            .tint(WHITE)
                             .track_color(Color::white(0.18)),
                     )
                 })
@@ -471,7 +469,7 @@ impl Desk {
                     &t.title,
                     16.,
                     Weight::Semibold,
-                    WHITE.lerp(ACCENT, h),
+                    WHITE.lerp(accent_color(), h),
                 );
                 if r.clicked() {
                     self.expand_player(ui.ctx.time)
@@ -675,12 +673,20 @@ impl Desk {
         let details_on = self.v.pane == Pane::Details;
         let connect_on = self.v.pane == Pane::Connect;
         let expanded_on = self.v.expanded;
+        let track = self
+            .audio
+            .now_playing
+            .clone()
+            .filter(|t| t.narration.is_none() && !local_files::is_local_uri(&t.uri));
         let mut action = None;
         popup(ctx, id, home, 236., |ui| {
             let row_h = 42.;
             ui.spacing = 0.;
-            for (i, icon_kind, label, on) in [
-                (0u8, Icon::TrackDetails, tr("Track details"), details_on),
+            let add = track
+                .is_some()
+                .then_some((3u8, Icon::Plus, tr("Add to playlist"), false));
+            for (i, icon_kind, label, on) in add.into_iter().chain([
+                (0, Icon::TrackDetails, tr("Track details"), details_on),
                 (1, Icon::Connect, tr("Connect"), connect_on),
                 (
                     2,
@@ -692,12 +698,12 @@ impl Desk {
                     tr("Now Playing"),
                     expanded_on,
                 ),
-            ] {
+            ]) {
                 let b = row(ui, row_h);
                 let (r, hover) = hit(ui, ("player-more-item", i), b, label);
                 ui.painter()
                     .fill(b, 13., Color::white(if on { 0.13 } else { 0.08 * hover }));
-                let color = if on { ACCENT } else { text_color() };
+                let color = if on { accent_color() } else { text_color() };
                 ui.painter().icon(
                     rect(b.left() + 14., b.center().y - 10., 20., 20.).center(),
                     20.,
@@ -735,6 +741,11 @@ impl Desk {
                         self.v.pane = Pane::Connect;
                     }
                 }
+                3 => {
+                    if let Some(track) = track {
+                        self.add_to_playlist(ctx, track, home);
+                    }
+                }
                 _ => self.expand_player(ctx.time),
             }
             ctx.request_repaint();
@@ -756,7 +767,7 @@ impl Desk {
                 label,
                 13.5,
                 Weight::Semibold,
-                ACCENT,
+                accent_color(),
             );
             if clear
                 && self.remote_target().is_none()
@@ -950,7 +961,7 @@ impl Desk {
                             tr("NOW PLAYING"),
                             10.5,
                             Weight::Bold,
-                            ACCENT,
+                            accent_color(),
                         );
                         text(
                             ui,

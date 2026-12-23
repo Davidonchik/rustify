@@ -229,7 +229,7 @@ impl Desk {
                             let tint = song
                                 .color
                                 .map(Color::hex)
-                                .unwrap_or(ACCENT)
+                                .unwrap_or(accent_color())
                                 .lerp(WHITE, 0.80);
                             tint.fade(dim).lerp(WHITE, h * 0.24)
                         };

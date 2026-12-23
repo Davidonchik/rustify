@@ -138,6 +138,73 @@ fn shortcut(path: &Path, exe: &Path, create: bool) -> Result<bool> {
     }
 }
 
+/// Gives a shortcut to `exe` another icon. Shortcuts to other programs and
+/// ones that already use the icon are left alone.
+fn restyle(path: &Path, exe: &Path, icon: &Path) -> Result<bool> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let file: IPersistFile = link.cast()?;
+        let name = HSTRING::from(path.as_os_str());
+        file.Load(&name, STGM_READWRITE)?;
+        let text = |buf: &[u16]| {
+            let len = buf.iter().position(|&n| n == 0).unwrap_or(buf.len());
+            PathBuf::from(String::from_utf16_lossy(&buf[..len]))
+        };
+        let mut buf = [0; 32768];
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0)?;
+        if !same_target(&text(&buf), exe) {
+            return Ok(false);
+        }
+        let mut index = 0;
+        buf.fill(0);
+        link.GetIconLocation(&mut buf, &mut index)?;
+        if index == 0 && text(&buf) == icon {
+            return Ok(false);
+        }
+        link.SetIconLocation(&HSTRING::from(icon.as_os_str()), 0)?;
+        file.Save(&name, true)?;
+        SHChangeNotify(
+            SHCNE_UPDATEITEM,
+            SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+            Some(name.as_ptr().cast()),
+            None,
+        );
+        Ok(true)
+    }
+}
+
+/// Shows the selected app icon on this copy's taskbar pin and shortcuts. A
+/// pinned button uses the icon of its shortcut, not the one of the window.
+pub fn restyle_shortcuts(choice: &crate::icons::AppIcon) -> Result<()> {
+    let exe = std::env::current_exe()?;
+    // Each color has its own file, since Windows caches icons by path.
+    let dir = rustify_core::user_data::data_dir().join("icons");
+    let icon = dir.join(format!("{}.ico", choice.id));
+    let bytes = choice.ico().ok_or("icon")?;
+    if fs::read(&icon).ok().as_deref() != Some(bytes.as_slice()) {
+        fs::create_dir_all(&dir)?;
+        fs::write(&icon, bytes)?;
+    }
+    let _apt = apartment()?;
+    let pins = folder(&FOLDERID_RoamingAppData)?
+        .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+    let mut links = vec![
+        folder(&FOLDERID_Programs)?.join("Rustify.lnk"),
+        folder(&FOLDERID_Desktop)?.join("Rustify.lnk"),
+    ];
+    links.extend(fs::read_dir(pins).into_iter().flatten().flatten().map(|e| e.path()));
+    let mut changed = false;
+    for link in links {
+        if link.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) && link.is_file() {
+            changed |= restyle(&link, &exe, &icon).unwrap_or(false);
+        }
+    }
+    if changed {
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) }
+    }
+    Ok(())
+}
+
 struct Locations {
     key: String,
     menu: PathBuf,
@@ -330,6 +397,29 @@ fn remove_installed() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_shortcuts_to_this_copy_get_the_icon() -> Result<()> {
+        let tmp = std::env::temp_dir().join(format!("Rustify icon {}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp)?;
+        let result = (|| -> Result<()> {
+            let _apt = apartment()?;
+            let (exe, other) = (tmp.join("Rustify.exe"), tmp.join("Other.exe"));
+            let (icon, link) = (tmp.join("ruby.ico"), tmp.join("Pin.lnk"));
+            fs::write(&exe, "exe")?;
+            fs::write(&other, "exe")?;
+            shortcut(&link, &exe, true)?;
+            assert!(!restyle(&link, &other, &icon)?);
+            assert!(restyle(&link, &exe, &icon)?);
+            assert!(!restyle(&link, &exe, &icon)?, "already set");
+            // Still the same shortcut, so uninstall recognizes it.
+            shortcut(&link, &exe, false)?;
+            assert!(!link.exists());
+            Ok(())
+        })();
+        fs::remove_dir_all(tmp)?;
+        result
+    }
 
     #[test]
     fn setup_repairs_and_rolls_back_without_overwriting_other_files() -> Result<()> {

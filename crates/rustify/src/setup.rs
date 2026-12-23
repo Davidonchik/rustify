@@ -14,6 +14,21 @@ mod install;
 
 static INSTALLED: OnceLock<bool> = OnceLock::new();
 
+/// Updates shortcuts in the background. They keep their icon if it fails.
+pub fn restyle_shortcuts() {
+    let icon = icons::selected();
+    let _ = std::thread::Builder::new()
+        .name("rustify-shortcuts".into())
+        .spawn(move || {
+            // Two quick choices must not finish in the wrong order.
+            static ORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _guard = ORDER.lock();
+            if icons::selected().id == icon.id {
+                let _ = install::restyle_shortcuts(icon);
+            }
+        });
+}
+
 pub fn portable_action(ui: &mut Ui, child: &mut Option<Child>) {
     if !INSTALLED.get().copied().unwrap_or(false)
         && child.is_none()

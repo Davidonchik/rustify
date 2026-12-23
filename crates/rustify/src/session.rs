@@ -3,6 +3,14 @@ fn extras_path() -> PathBuf {
     user_data::data_dir().join("interface.json")
 }
 
+/// Reads the chosen app icon before sign-in, so the window opens with it.
+pub fn load_app_icon() {
+    let extra: Option<Extras> = std::fs::read(extras_path())
+        .ok()
+        .and_then(|x| serde_json::from_slice(&x).ok());
+    icons::select(extra.and_then(|x| x.app_icon).as_deref());
+}
+
 fn restore_for_account(saved: &str, current: &str) -> bool {
     saved.is_empty() || current.is_empty() || saved.eq_ignore_ascii_case(current)
 }

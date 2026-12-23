@@ -64,6 +64,12 @@ pub fn refresh_language() {
     imp::refresh_language();
 }
 
+/// Shows the selected app icon in the tray.
+pub fn refresh_icon() {
+    #[cfg(any(windows, target_os = "linux"))]
+    imp::refresh_icon();
+}
+
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod imp {
     use super::Command;
@@ -108,7 +114,6 @@ mod imp {
     static VISIBLE: AtomicBool = AtomicBool::new(true);
     static TIP: Mutex<String> = Mutex::new(String::new());
     static QUEUE: Mutex<VecDeque<Command>> = Mutex::new(VecDeque::new());
-    static ICON: OnceLock<Vec<Pixmap>> = OnceLock::new();
     static CONN: OnceLock<zbus::blocking::Connection> = OnceLock::new();
     static REV: AtomicU32 = AtomicU32::new(1);
 
@@ -127,15 +132,12 @@ mod imp {
     }
 
     fn icon_pixmap() -> Vec<Pixmap> {
-        ICON.get_or_init(|| {
-            let icon = crate::chrome::app_icon();
-            let mut data = Vec::with_capacity(icon.rgba.len());
-            for px in icon.rgba.chunks_exact(4) {
-                data.extend_from_slice(&[px[3], px[0], px[1], px[2]]);
-            }
-            vec![(icon.width as i32, icon.height as i32, data)]
-        })
-        .clone()
+        let icon = crate::chrome::app_icon();
+        let mut data = Vec::with_capacity(icon.rgba.len());
+        for px in icon.rgba.chunks_exact(4) {
+            data.extend_from_slice(&[px[3], px[0], px[1], px[2]]);
+        }
+        vec![(icon.width as i32, icon.height as i32, data)]
     }
 
     fn sval(s: &str) -> OwnedValue {
@@ -379,6 +381,17 @@ mod imp {
     }
     pub fn next() -> Option<Command> {
         QUEUE.lock().ok()?.pop_front()
+    }
+    pub fn refresh_icon() {
+        if let Some(conn) = CONN.get() {
+            let _ = conn.emit_signal(
+                None::<&str>,
+                ITEM_PATH,
+                "org.kde.StatusNotifierItem",
+                "NewIcon",
+                &(),
+            );
+        }
     }
     fn refresh_menu() {
         let Some(conn) = CONN.get() else { return };
@@ -922,18 +935,8 @@ mod imp {
         DefSubclassProc(window, msg, wp, lp)
     }
 
-    pub fn init(window: Arc<Window>) {
-        if ACTIVE.load(Ordering::Relaxed) {
-            return;
-        }
-        let Ok(handle) = window.window_handle() else {
-            return;
-        };
-        let RawWindowHandle::Win32(raw) = handle.as_raw() else {
-            return;
-        };
-        let hwnd = HWND(raw.hwnd.get() as _);
-        let mut icon = HICON(
+    fn window_icon(hwnd: HWND) -> HICON {
+        let icon = HICON(
             unsafe {
                 SendMessageW(
                     hwnd,
@@ -945,10 +948,36 @@ mod imp {
             .0 as *mut _,
         );
         if icon.0.is_null() {
-            icon = unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or(HICON::default()) };
+            unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or(HICON::default()) }
+        } else {
+            icon
         }
+    }
+
+    pub fn refresh_icon() {
+        if ACTIVE.load(Ordering::Relaxed) {
+            let icon = window_icon(hwnd(HWND_RAW.load(Ordering::Relaxed)));
+            HICON_RAW.store(icon.0 as isize, Ordering::Relaxed);
+            let data = icon_data();
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+            }
+        }
+    }
+
+    pub fn init(window: Arc<Window>) {
+        if ACTIVE.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Win32(raw) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = HWND(raw.hwnd.get() as _);
         HWND_RAW.store(hwnd.0 as isize, Ordering::Relaxed);
-        HICON_RAW.store(icon.0 as isize, Ordering::Relaxed);
+        HICON_RAW.store(window_icon(hwnd).0 as isize, Ordering::Relaxed);
         let created = wide("TaskbarCreated");
         let message = unsafe { RegisterWindowMessageW(PCWSTR(created.as_ptr())) };
         TASKBAR_CREATED.store(message, Ordering::Relaxed);
