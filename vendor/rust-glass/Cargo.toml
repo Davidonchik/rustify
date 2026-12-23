@@ -24,5 +24,8 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 unicode-segmentation = "1"
 log = "0.4"
 
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["gles"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-clipboard = "0.7.2"

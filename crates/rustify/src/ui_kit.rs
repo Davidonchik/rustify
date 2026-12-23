@@ -773,7 +773,7 @@ pub fn bars(ui: &mut Ui, mid: Vec2, size: f32, playing: bool) {
     // Low quality is the energy saver.
     let moving = playing && !ui.ctx.theme.reduce_motion && ui.ctx.quality != Quality::Low;
     if moving {
-        ui.ctx.request_repaint_after(Duration::from_millis(66));
+        ui.ctx.request_repaint_after(Duration::from_millis(100));
     }
     let time = (ui.ctx.time % 3600.) as f32;
     let mut p = ui.painter();
