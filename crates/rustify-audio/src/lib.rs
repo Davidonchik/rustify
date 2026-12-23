@@ -2,6 +2,7 @@
 
 pub mod eq;
 pub mod flac;
+pub mod growing;
 pub mod local;
 mod mix;
 pub mod ogg;
@@ -13,6 +14,7 @@ pub use spectrum::Spectrum;
 
 pub use eq::{EqShared, EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 pub use flac::decode_flac;
+pub use growing::GrowingAudio;
 pub use local::{decode_file, decode_file_bytes, probe_duration_ms, StreamDecoder};
 pub use mix::{Blend, EqBlend, FilterBlend, VolumeBlend};
 pub use ogg::{decode_ogg_vorbis, vorbis_info, DecodedAudio};

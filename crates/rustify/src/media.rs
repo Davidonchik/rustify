@@ -43,13 +43,16 @@ mod linux {
 
     #[interface(name = "org.mpris.MediaPlayer2")]
     impl MprisRoot {
+        fn raise(&self) {
+            crate::tray::show();
+        }
         #[zbus(property)]
         fn can_quit(&self) -> bool {
             false
         }
         #[zbus(property)]
         fn can_raise(&self) -> bool {
-            false
+            true
         }
         #[zbus(property)]
         fn has_track_list(&self) -> bool {

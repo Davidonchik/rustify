@@ -8,7 +8,8 @@ use crate::proto::{
 use serde_json::Value;
 use rustify_proto::endpoints::*;
 use rustify_proto::{DESKTOP_VERSION, USER_AGENT as DESKTOP_USER_AGENT};
-use std::collections::VecDeque;
+use rustify_audio::GrowingAudio;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -104,9 +105,6 @@ pub fn audio_quality() -> AudioQuality {
 pub fn set_audio_quality(quality: AudioQuality) {
     let previous = AUDIO_QUALITY.swap(quality as u8, Ordering::Relaxed);
     if previous != quality as u8 {
-        if let Ok(mut hint) = shared_format_hint().lock() {
-            *hint = None;
-        }
         if let Ok(mut cache) = shared_memory_cache().lock() {
             cache.clear();
         }
@@ -133,7 +131,7 @@ struct MemoryAudio {
     uri: String,
     format: u32,
     bytes: u64,
-    data: Arc<Vec<u8>>,
+    audio: Arc<GrowingAudio>,
 }
 
 #[derive(Clone)]
@@ -153,9 +151,144 @@ fn shared_client_token() -> &'static Mutex<Option<(String, Instant)>> {
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
-fn shared_format_hint() -> &'static Mutex<Option<(u32, Instant)>> {
-    static CACHE: OnceLock<Mutex<Option<(u32, Instant)>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(None))
+fn shared_format_access() -> &'static Mutex<FormatAccess> {
+    static CACHE: OnceLock<Mutex<FormatAccess>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(FormatAccess::default()))
+}
+
+/// Forgets which formats the account may play. Needed when the account changes.
+pub fn reset_format_access() {
+    if let Ok(mut access) = shared_format_access().lock() {
+        *access = FormatAccess::default();
+    }
+}
+
+/// How long a format the account was refused is tried last. Short enough to
+/// notice a new subscription without a restart.
+const REFUSAL_TTL: Duration = Duration::from_secs(60 * 60);
+
+/// Which audio formats Spotify licenses to the signed-in account.
+///
+/// Free accounts get 403 for the better ones. Asking for those first on every
+/// track wastes round trips, but the format of the last track says nothing
+/// about the next one, so only refusals are remembered.
+#[derive(Default)]
+struct FormatAccess {
+    granted: HashSet<u32>,
+    refused: HashMap<u32, Instant>,
+}
+
+impl FormatAccess {
+    /// Best format first, refused formats at the end.
+    fn order(&self, quality: AudioQuality, files: Vec<AudioFileEntry>) -> Vec<AudioFileEntry> {
+        let mut files: Vec<_> = files
+            .into_iter()
+            .filter(|f| quality.rank(f.format).is_some())
+            .collect();
+        files.sort_by_key(|f| (self.is_refused(f.format), quality.rank(f.format)));
+        files
+    }
+
+    fn is_refused(&self, format: u32) -> bool {
+        self.refused
+            .get(&format)
+            .is_some_and(|at| at.elapsed() < REFUSAL_TTL)
+    }
+
+    /// Records one track's outcome. A track that is refused in every format is
+    /// itself restricted and must not count against the formats, so this is
+    /// only called once one of them was granted.
+    fn learn(&mut self, granted: u32, refused: &[u32]) {
+        for &format in refused {
+            self.granted.remove(&format);
+            self.refused.insert(format, Instant::now());
+        }
+        self.granted.insert(granted);
+        self.refused.remove(&granted);
+    }
+}
+
+/// Encrypted bytes on their way from the download to the decryption thread.
+enum Chunk {
+    Data(Vec<u8>),
+    End,
+}
+
+type Chunks = tokio::sync::mpsc::UnboundedReceiver<Chunk>;
+
+/// Ends the readers of a download that is dropped halfway.
+struct FailOnDrop(Arc<GrowingAudio>);
+
+impl Drop for FailOnDrop {
+    fn drop(&mut self) {
+        self.0.fail("download cancelled");
+    }
+}
+
+fn engine_error(e: impl std::fmt::Display) -> SpotifyError {
+    SpotifyError::Io(std::io::Error::other(e.to_string()))
+}
+
+/// Decrypts a download as it arrives.
+fn decrypt_into(
+    mut engine: PlayPlayEngine,
+    license: &[u8],
+    mut chunks: Chunks,
+    audio: &GrowingAudio,
+) -> Result<(), SpotifyError> {
+    let key = engine.derive(license).map_err(engine_error)?;
+    engine.init_cipher(&key).map_err(engine_error)?;
+    let mut waiting: Vec<u8> = Vec::new();
+    let mut offset = 0u64;
+    let mut ended = false;
+    while !ended {
+        // Take everything that has arrived in one go.
+        let mut next = chunks.blocking_recv();
+        loop {
+            match next {
+                Some(Chunk::Data(data)) => waiting.extend_from_slice(&data),
+                Some(Chunk::End) => {
+                    ended = true;
+                    break;
+                }
+                None => return Err(engine_error("download stopped early")),
+            }
+            next = match chunks.try_recv() {
+                Ok(chunk) => Some(chunk),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                Err(_) => None,
+            };
+        }
+        // The container magic decides whether these bytes are audio, so wait
+        // until all four bytes are here before checking it.
+        if offset == 0 && !ended && waiting.len() < 4 {
+            continue;
+        }
+        // The cipher is slow to resume exactly on a 16-byte block, so stop in
+        // the middle of one until the last bytes are here.
+        let ready = if ended {
+            waiting.len()
+        } else {
+            let end = offset + waiting.len() as u64;
+            let stop = end.saturating_sub(8) / 16 * 16 + 8;
+            stop.saturating_sub(offset).min(waiting.len() as u64) as usize
+        };
+        if ready == 0 {
+            continue;
+        }
+        let rest = waiting.split_off(ready);
+        engine.decrypt(offset, &mut waiting).map_err(engine_error)?;
+        if offset == 0 && !(waiting.starts_with(b"OggS") || waiting.starts_with(b"fLaC")) {
+            return Err(engine_error("decrypted data is not audio"));
+        }
+        audio.push(&waiting)?;
+        offset += ready as u64;
+        waiting = rest;
+    }
+    if offset == 0 {
+        return Err(engine_error("empty audio file"));
+    }
+    Ok(())
 }
 
 fn shared_license_cooldown() -> &'static Mutex<Option<Instant>> {
@@ -201,17 +334,18 @@ impl SpClient {
         }
     }
 
-    fn memory_get(&self, uri: &str) -> Option<(u32, Arc<Vec<u8>>)> {
+    fn memory_get(&self, uri: &str) -> Option<(u32, Arc<GrowingAudio>)> {
         let mut guard = shared_memory_cache().lock().ok()?;
         let pos = guard.iter().position(|m| m.uri == uri)?;
         let item = guard.remove(pos)?;
-        let out = (item.format, item.data.clone());
+        let out = (item.format, item.audio.clone());
         guard.push_back(item);
         Some(out)
     }
 
-    fn memory_put(&self, uri: &str, format: u32, data: &Arc<Vec<u8>>) {
-        if data.len() < 64 || data.capacity() as u64 > MEMORY_CACHE_MAX_BYTES {
+    fn memory_put(&self, uri: &str, format: u32, audio: &Arc<GrowingAudio>) {
+        let bytes = audio.len();
+        if !(64..=MEMORY_CACHE_MAX_BYTES).contains(&bytes) {
             return;
         }
         let Ok(mut guard) = shared_memory_cache().lock() else {
@@ -221,19 +355,13 @@ impl SpClient {
         guard.push_back(MemoryAudio {
             uri: uri.to_string(),
             format,
-            bytes: data.capacity() as u64,
-            data: data.clone(),
+            bytes,
+            audio: audio.clone(),
         });
         while guard.len() > MEMORY_CACHE_ENTRIES
             || guard.iter().map(|m| m.bytes).sum::<u64>() > MEMORY_CACHE_MAX_BYTES
         {
             guard.pop_front();
-        }
-    }
-
-    fn clear_format_hint(&self) {
-        if let Ok(mut guard) = shared_format_hint().lock() {
-            *guard = None;
         }
     }
 
@@ -416,6 +544,75 @@ impl SpClient {
             {
                 Ok(data) => return Ok(data),
                 Err(e) => last = Some(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| SpotifyError::Status {
+            status: 404,
+            body: "no CDN URL worked".into(),
+        }))
+    }
+
+    /// Resolves an encrypted audio object and passes it on as it arrives.
+    async fn download_audio(
+        &self,
+        file: &AudioFileEntry,
+        out: tokio::sync::mpsc::UnboundedSender<Chunk>,
+    ) -> Result<(), SpotifyError> {
+        let js = self
+            .storage_resolve_audio_format(file.format, &file.file_id)
+            .await?;
+        let urls: Vec<&str> = js
+            .get("cdnurl")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| SpotifyError::Status {
+                status: 200,
+                body: "storage-resolve response has no cdnurl array".into(),
+            })?
+            .iter()
+            .filter_map(|u| u.as_str())
+            .collect();
+        self.download_from(&urls, out).await
+    }
+
+    /// Tries every address, then a few of them again, always continuing where
+    /// the last attempt broke off.
+    async fn download_from(
+        &self,
+        urls: &[&str],
+        out: tokio::sync::mpsc::UnboundedSender<Chunk>,
+    ) -> Result<(), SpotifyError> {
+        const RETRIES: usize = 3;
+        let mut offset = 0u64;
+        let mut last = None;
+        for (i, url) in urls.iter().cycle().take(urls.len() + RETRIES).enumerate() {
+            if i >= urls.len() {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            let mut resp = match self.api.open_public(url, offset).await {
+                Ok(resp) => resp,
+                Err(e) => {
+                    last = Some(e);
+                    continue;
+                }
+            };
+            loop {
+                match resp.chunk().await {
+                    Ok(Some(data)) => {
+                        offset += data.len() as u64;
+                        if out.send(Chunk::Data(data.to_vec())).is_err() {
+                            // The reason is reported by the decryption side.
+                            return Ok(());
+                        }
+                    }
+                    Ok(None) => {
+                        let _ = out.send(Chunk::End);
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        last = Some(e.into());
+                        break;
+                    }
+                }
             }
         }
         Err(last.unwrap_or_else(|| SpotifyError::Status {
@@ -657,72 +854,34 @@ impl SpClient {
         }
         crate::playplay::preload();
         let files = self.audio_files_for_track(track_uri).await?;
-        let quality = audio_quality();
-        let mut candidates: Vec<&AudioFileEntry> = files
-            .iter()
-            .filter(|f| quality.rank(f.format).is_some())
-            .collect();
-        candidates.sort_by_key(|f| quality.rank(f.format).unwrap_or(99));
+        let candidates = shared_format_access()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .order(audio_quality(), files);
         if candidates.is_empty() {
             return Err(SpotifyError::Status {
                 status: 200,
                 body: "no supported audio format for the selected streaming quality".into(),
             });
         }
-        // Remember the last playable format (free accounts only license 160/96).
-        // Move it to the front and overlap its license request with the CDN
-        // download; on a fresh session the first track still probes 320 -> 160.
-        let preferred = shared_format_hint()
-            .lock()
-            .ok()
-            .and_then(|g| *g)
-            .filter(|(_, at)| at.elapsed() < Duration::from_secs(6 * 3600))
-            .map(|(f, _)| f);
-        if let Some(pref) = preferred {
-            if let Some(pos) = candidates.iter().position(|c| c.format == pref) {
-                let c = candidates.remove(pos);
-                candidates.insert(0, c);
-            }
-        }
         let mut retried_client_token = false;
         let mut retried_auth = false;
-        let (chosen, license, predownloaded) = loop {
-            let mut order: Vec<&AudioFileEntry> = candidates.clone();
+        let mut refused = Vec::new();
+        let (chosen, license) = loop {
+            let mut order: Vec<&AudioFileEntry> = candidates.iter().collect();
             let mut picked = None;
             let mut last_err = None;
             let mut all_forbidden = true;
             let mut retry_token = false;
             while !order.is_empty() {
                 let candidate = order[0];
-                let fast = preferred == Some(candidate.format);
                 let client_token = self.client_token_cached().await?;
-                let (license_res, predownload) = if fast {
-                    let (license_res, download_res) = tokio::join!(
-                        self.playplay_license(&candidate.file_id, &client_token),
-                        self.download_audio_interactive(candidate.format, &candidate.file_id)
-                    );
-                    (license_res, Some(download_res))
-                } else {
-                    (
-                        self.playplay_license(&candidate.file_id, &client_token)
-                            .await,
-                        None,
-                    )
-                };
-                match license_res {
+                match self
+                    .playplay_license(&candidate.file_id, &client_token)
+                    .await
+                {
                     Ok(license) => {
-                        let predownloaded = match predownload {
-                            Some(Ok(bytes)) => Some(bytes),
-                            Some(Err(e)) => {
-                                self.clear_format_hint();
-                                all_forbidden = false;
-                                last_err = Some(e);
-                                order.remove(0);
-                                continue;
-                            }
-                            None => None,
-                        };
-                        picked = Some((candidate, license, predownloaded));
+                        picked = Some((candidate, license));
                         break;
                     }
                     Err(e) => {
@@ -734,7 +893,7 @@ impl SpClient {
                             return Err(self.license_rate_limited());
                         }
                         if status == 403 {
-                            self.clear_format_hint();
+                            refused.push(candidate.format);
                             last_err = Some(e);
                             order.remove(0);
                             continue;
@@ -766,6 +925,7 @@ impl SpClient {
             // reporting the track as restricted.
             if all_forbidden && !retried_auth && self.api.force_refresh().await {
                 retried_auth = true;
+                refused.clear();
                 continue;
             }
             let err = last_err.unwrap_or_else(|| SpotifyError::Status {
@@ -774,13 +934,12 @@ impl SpClient {
             });
             return Err(err);
         };
-        let mut enc = match predownloaded {
-            Some(bytes) => bytes,
-            None => {
-                self.download_audio_interactive(chosen.format, &chosen.file_id)
-                    .await?
-            }
-        };
+        if let Ok(mut access) = shared_format_access().lock() {
+            access.learn(chosen.format, &refused);
+        }
+        let mut enc = self
+            .download_audio_interactive(chosen.format, &chosen.file_id)
+            .await?;
         {
             let _playplay = shared_playplay()
                 .lock()
@@ -797,12 +956,200 @@ impl SpClient {
                 .decrypt(0, &mut enc)
                 .map_err(|e| SpotifyError::Io(std::io::Error::other(e.to_string())))?;
         }
-        if let Ok(mut guard) = shared_format_hint().lock() {
-            *guard = Some((chosen.format, Instant::now()));
-        }
         // Some Spotify Ogg objects carry trailing container padding; decode
         // handles trimming, but keep decryption output byte-exact here.
         Ok((chosen.format, enc))
+    }
+
+    /// Fetches what the first track of a session would otherwise wait for.
+    pub async fn warm_up(&self) {
+        let _ = self.client_token_cached().await;
+    }
+
+    /// Full audio pipeline for one track: extended metadata and client token ->
+    /// PlayPlay license (best format first, lower ones as fallback) -> CDN ->
+    /// decrypt.
+    ///
+    /// `ready` gets the audio as soon as its format is settled, so it can be
+    /// played while the rest arrives. The call returns once everything has been
+    /// downloaded and stored in `cache`.
+    pub async fn stream_audio<R: FnOnce(u32, Arc<GrowingAudio>)>(
+        &self,
+        track_uri: &str,
+        cache: Option<&AudioCache>,
+        ready: R,
+    ) -> Result<(u32, Arc<GrowingAudio>), SpotifyError> {
+        self.stream_audio_under(track_uri, track_uri, cache, ready)
+            .await
+    }
+
+    /// Like [`Self::stream_audio`], but stores the result under `cache_uri`.
+    /// The player resolves relinked tracks before fetching and wants the file
+    /// under the track that was asked for.
+    pub async fn stream_audio_under<R: FnOnce(u32, Arc<GrowingAudio>)>(
+        &self,
+        track_uri: &str,
+        cache_uri: &str,
+        cache: Option<&AudioCache>,
+        ready: R,
+    ) -> Result<(u32, Arc<GrowingAudio>), SpotifyError> {
+        if let Some((format, audio)) = self.memory_get(cache_uri) {
+            ready(format, audio.clone());
+            return Ok((format, audio));
+        }
+        let mut ready = Some(ready);
+        let refused = match self
+            .stream_release(track_uri, cache_uri, cache, &mut ready)
+            .await
+        {
+            Err(e) if is_forbidden(&e) && ready.is_some() => e,
+            result => return result,
+        };
+        for uri in self.alternative_tracks(track_uri).await.unwrap_or_default() {
+            match self
+                .stream_release(&uri, cache_uri, cache, &mut ready)
+                .await
+            {
+                Ok(audio) => return Ok(audio),
+                Err(e @ SpotifyError::Status { status: 429, .. }) => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Err(refused)
+    }
+
+    async fn stream_release<R: FnOnce(u32, Arc<GrowingAudio>)>(
+        &self,
+        track_uri: &str,
+        cache_uri: &str,
+        cache: Option<&AudioCache>,
+        ready: &mut Option<R>,
+    ) -> Result<(u32, Arc<GrowingAudio>), SpotifyError> {
+        if let Some(remaining) = self.license_cooldown_remaining() {
+            return Err(SpotifyError::Status {
+                status: 429,
+                body: format!(
+                    "PlayPlay license rate-limited; retry in {}s",
+                    remaining.as_secs().max(1)
+                ),
+            });
+        }
+        // Unpacking the decryption engine takes about as long as a request, so
+        // it runs next to them.
+        let engine = tokio::task::spawn_blocking(PlayPlayEngine::new);
+        let (files, token) = tokio::join!(
+            self.audio_files_for_track(track_uri),
+            self.client_token_cached()
+        );
+        let files = files?;
+        let mut token = token?;
+        let candidates = shared_format_access()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .order(audio_quality(), files);
+        if candidates.is_empty() {
+            return Err(SpotifyError::Status {
+                status: 200,
+                body: "no supported audio format for the selected streaming quality".into(),
+            });
+        }
+        let mut refused = Vec::new();
+        let mut renewed = false;
+        let mut retried_auth = false;
+        loop {
+            let mut next = 0;
+            let mut last_err = None;
+            while next < candidates.len() {
+                let file = &candidates[next];
+                let known = shared_format_access()
+                    .lock()
+                    .is_ok_and(|a| a.granted.contains(&file.format));
+                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                let mut download = Box::pin(self.download_audio(file, tx));
+                let mut early = None;
+                let license = {
+                    let request = self.playplay_license(&file.file_id, &token);
+                    tokio::pin!(request);
+                    loop {
+                        tokio::select! {
+                            res = &mut request => break res,
+                            // Only a format the account can play is worth
+                            // downloading before the license is here.
+                            res = &mut download, if known && early.is_none() => early = Some(res),
+                        }
+                    }
+                };
+                match license {
+                    Ok(license) => {
+                        let format = file.format;
+                        if let Ok(mut access) = shared_format_access().lock() {
+                            access.learn(format, &refused);
+                        }
+                        let engine = engine.await.map_err(engine_error)?.map_err(engine_error)?;
+                        let entry = cache.and_then(|c| c.begin(cache_uri, format).ok());
+                        let audio = match entry.as_ref().and_then(|e| e.file().ok()) {
+                            Some(file) => GrowingAudio::in_file(file),
+                            None => GrowingAudio::in_memory(),
+                        };
+                        let guard = FailOnDrop(audio.clone());
+                        if let Some(r) = ready.take() {
+                            r(format, audio.clone());
+                        }
+                        let sink = audio.clone();
+                        let decrypt = tokio::task::spawn_blocking(move || {
+                            decrypt_into(engine, &license, rx, &sink)
+                        });
+                        let downloaded = match early.take() {
+                            Some(res) => res,
+                            None => download.as_mut().await,
+                        };
+                        // Closes the channel, which ends a decryption that waits for more.
+                        drop(download);
+                        let decrypted = decrypt.await.map_err(engine_error)?;
+                        if let Err(e) = downloaded.and(decrypted) {
+                            audio.fail(e.to_string());
+                            return Err(e);
+                        }
+                        audio.finish();
+                        drop(guard);
+                        if !entry.is_some_and(|e| e.commit().is_ok()) {
+                            self.memory_put(cache_uri, format, &audio);
+                        }
+                        return Ok((format, audio));
+                    }
+                    Err(SpotifyError::Status { status: 429, .. }) => {
+                        return Err(self.license_rate_limited())
+                    }
+                    // An expired Client-Token is refused for every format. Get a
+                    // fresh one and ask again once.
+                    Err(SpotifyError::Status { status: 401, .. }) if !renewed => {
+                        renewed = true;
+                        self.invalidate_client_token();
+                        token = self.client_token_cached().await?;
+                    }
+                    // Not licensed for this account or track: try the next format.
+                    Err(e @ SpotifyError::Status { status: 403, .. }) => {
+                        refused.push(file.format);
+                        last_err = Some(e);
+                        next += 1;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            // A token invalidated by another Spotify process can come back as
+            // 403 on every format. Refresh once and retry all formats before
+            // reporting the track as restricted. Every other error has already
+            // returned from the loop, so reaching this point means all 403.
+            if !retried_auth && self.api.force_refresh().await {
+                retried_auth = true;
+                refused.clear();
+                continue;
+            }
+            return Err(last_err.unwrap_or_else(|| SpotifyError::Status {
+                status: 200,
+                body: "no playable Ogg format".into(),
+            }));
+        }
     }
 
     /// Keep a small shared fallback for callers without a writable disk cache.
@@ -811,8 +1158,8 @@ impl SpClient {
         track_uri: &str,
         cache: Option<&AudioCache>,
     ) -> Result<(u32, Arc<Vec<u8>>), SpotifyError> {
-        if let Some(hit) = self.memory_get(track_uri) {
-            return Ok(hit);
+        if let Some((format, audio)) = self.memory_get(track_uri) {
+            return Ok((format, Arc::new(audio.to_vec().map_err(SpotifyError::Io)?)));
         }
         if let Some(cache) = cache {
             if let Some((format, data)) = cache.get(track_uri) {
@@ -821,8 +1168,11 @@ impl SpClient {
         }
         let (format, data) = self.fetch_decrypted_ogg(track_uri).await?;
         let data = Arc::new(data);
-        if !cache.is_some_and(|c| c.put(track_uri, format, &data).is_ok()) {
-            self.memory_put(track_uri, format, &data);
+        if !cache.is_some_and(|c| c.put(track_uri, format, data.as_slice()).is_ok()) {
+            let audio = GrowingAudio::in_memory();
+            let _ = audio.push(data.as_slice());
+            audio.finish();
+            self.memory_put(track_uri, format, &audio);
         }
         Ok((format, data))
     }
@@ -1141,5 +1491,182 @@ mod tests {
         assert_eq!(format, 2);
         assert_eq!(&*out, &data);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn files(formats: &[u32]) -> Vec<AudioFileEntry> {
+        formats
+            .iter()
+            .map(|&format| AudioFileEntry {
+                file_id: format.to_string(),
+                format,
+                size_hint: 0,
+            })
+            .collect()
+    }
+
+    fn order(access: &FormatAccess, quality: AudioQuality, formats: &[u32]) -> Vec<u32> {
+        access
+            .order(quality, files(formats))
+            .iter()
+            .map(|f| f.format)
+            .collect()
+    }
+
+    #[test]
+    fn a_low_quality_track_does_not_lower_the_next_one() {
+        let mut access = FormatAccess::default();
+        // Only offered as 320 kbps, so nothing better was refused.
+        access.learn(2, &[]);
+        assert_eq!(
+            order(&access, AudioQuality::Auto, &[0, 1, 2, 16, 22]),
+            [22, 16, 2, 1, 0]
+        );
+    }
+
+    #[test]
+    fn refused_formats_go_last_until_they_expire() {
+        let mut access = FormatAccess::default();
+        access.learn(1, &[22, 16, 2]);
+        let offered = [0, 1, 2, 16, 22];
+        assert_eq!(order(&access, AudioQuality::Auto, &offered), [1, 0, 22, 16, 2]);
+        assert_eq!(order(&access, AudioQuality::High, &offered), [1, 0, 2]);
+        assert!(access.granted.contains(&1) && !access.granted.contains(&2));
+
+        if let Some(old) = Instant::now().checked_sub(REFUSAL_TTL) {
+            access.refused.insert(2, old);
+            assert_eq!(order(&access, AudioQuality::High, &offered), [2, 1, 0]);
+        }
+        // Granted after all, for example after an upgrade.
+        access.learn(22, &[]);
+        assert_eq!(order(&access, AudioQuality::Auto, &offered)[0], 22);
+    }
+
+    const LICENSE: [u8; 24] = [
+        0x0a, 0x10, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x12, 4, 1, 0, 0, 0,
+    ];
+
+    /// The cipher is its own inverse.
+    fn encrypt(plain: &[u8]) -> Vec<u8> {
+        let mut engine = PlayPlayEngine::new().unwrap();
+        let key = engine.derive(&LICENSE).unwrap();
+        engine.init_cipher(&key).unwrap();
+        let mut data = plain.to_vec();
+        engine.decrypt(0, &mut data).unwrap();
+        data
+    }
+
+    fn run_decrypt(enc: &[u8], sizes: &[usize], end: bool) -> (Result<(), SpotifyError>, Vec<u8>) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let enc = enc.to_vec();
+        let sizes = sizes.to_vec();
+        std::thread::spawn(move || {
+            let mut rest = &enc[..];
+            for n in sizes.iter().cycle() {
+                if rest.is_empty() {
+                    break;
+                }
+                let (part, tail) = rest.split_at((*n).min(rest.len()));
+                rest = tail;
+                let _ = tx.send(Chunk::Data(part.to_vec()));
+                std::thread::yield_now();
+            }
+            if end {
+                let _ = tx.send(Chunk::End);
+            }
+        });
+        let audio = GrowingAudio::in_memory();
+        let res = decrypt_into(PlayPlayEngine::new().unwrap(), &LICENSE, rx, &audio);
+        (res, audio.to_vec().unwrap())
+    }
+
+    #[test]
+    fn decrypts_a_download_in_any_chunk_size() {
+        let mut plain = b"OggS".to_vec();
+        plain.extend((0..700_003u32).map(|i| (i * 13 + i / 251) as u8));
+        let enc = encrypt(&plain);
+        assert!(enc != plain);
+        for sizes in [&[16384][..], &[1, 7, 16, 5000], &[1_000_000]] {
+            let (res, got) = run_decrypt(&enc, sizes, true);
+            res.unwrap();
+            assert!(got == plain, "chunks {sizes:?}");
+        }
+        // A cut-off download must not pass as a complete one.
+        let (res, got) = run_decrypt(&enc[..300_000], &[16384], false);
+        assert!(res.is_err() && plain.starts_with(&got));
+        // Neither must bytes that were decrypted with the wrong key.
+        assert!(run_decrypt(&plain, &[16384], true).0.is_err());
+    }
+
+    #[test]
+    fn a_tiny_first_chunk_waits_for_the_container_magic() {
+        let mut plain = b"OggS".to_vec();
+        plain.extend((0..2000u32).map(|i| i as u8));
+        let enc = encrypt(&plain);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (head, tail) = (enc[..3].to_vec(), enc[3..].to_vec());
+        std::thread::spawn(move || {
+            tx.send(Chunk::Data(head)).unwrap();
+            std::thread::sleep(Duration::from_millis(30));
+            tx.send(Chunk::Data(tail)).unwrap();
+            tx.send(Chunk::End).unwrap();
+        });
+        let audio = GrowingAudio::in_memory();
+        decrypt_into(PlayPlayEngine::new().unwrap(), &LICENSE, rx, &audio).unwrap();
+        assert_eq!(audio.to_vec().unwrap(), plain);
+    }
+
+    /// Serves `body` over HTTP, closing the connection after `cut` bytes on the
+    /// first request. Returns the address and the `Range` headers it saw.
+    fn flaky_server(body: Vec<u8>, cut: usize) -> (String, Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/audio", server.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let ranges = seen.clone();
+        std::thread::spawn(move || {
+            for (i, stream) in server.incoming().flatten().enumerate() {
+                let mut from = 0;
+                for line in BufReader::new(&stream).lines().map_while(Result::ok) {
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(range) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        from = range.trim_end_matches('-').parse().unwrap();
+                        ranges.lock().unwrap().push(range.to_string());
+                    }
+                }
+                let data = &body[from..];
+                let send = if i == 0 { &data[..cut] } else { data };
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    data.len()
+                );
+                let _ = (&stream).write_all(head.as_bytes());
+                let _ = (&stream).write_all(send);
+            }
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn an_interrupted_download_continues_where_it_stopped() {
+        let body: Vec<u8> = (0..300_000u32).map(|i| (i * 3) as u8).collect();
+        let (url, seen) = flaky_server(body.clone(), 120_000);
+        let sp = SpClient::new(ApiClient::new("test"));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(sp.download_from(&[&url], tx)).unwrap();
+        let mut got = Vec::new();
+        loop {
+            match rx.try_recv().unwrap() {
+                Chunk::Data(data) => got.extend(data),
+                Chunk::End => break,
+            }
+        }
+        assert!(got == body);
+        assert_eq!(*seen.lock().unwrap(), ["0-", "120000-"]);
     }
 }

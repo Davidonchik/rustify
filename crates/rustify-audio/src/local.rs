@@ -1,6 +1,7 @@
 //! Local audio file decoding/probing (MP3, AAC/M4A, FLAC, Ogg Vorbis, WAV)
 //! using Symphonia. Used for local-files playback and scanning.
 
+use crate::growing::{GrowingAudio, GrowingReader};
 use crate::ogg::DecodedAudio;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -8,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
-use symphonia::core::errors::Error as SymError;
+use symphonia::core::errors::{Error as SymError, SeekErrorKind};
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::{Limit, MetadataOptions, MetadataRevision, StandardVisualKey};
@@ -53,6 +54,8 @@ pub struct StreamDecoder {
     pub(crate) rate: u32,
     pub(crate) channels: usize,
     pub(crate) duration_ms: u64,
+    /// The download being played, and whether the open reader can seek in it.
+    growing: Option<(Arc<GrowingAudio>, bool)>,
 }
 
 impl StreamDecoder {
@@ -62,7 +65,21 @@ impl StreamDecoder {
     }
 
     pub fn cached(file: File) -> Result<Self, String> {
-        let mut source = MediaSourceStream::new(Box::new(file), Default::default());
+        Self::container(Box::new(file))
+    }
+
+    /// Plays a download from its start while the rest is still arriving.
+    /// Blocks until the first packet can be decoded.
+    pub fn growing(audio: Arc<GrowingAudio>) -> Result<Self, String> {
+        let source = GrowingReader::new(&audio);
+        let seekable = source.is_seekable();
+        let mut stream = Self::container(Box::new(source))?;
+        stream.growing = Some((audio, seekable));
+        Ok(stream)
+    }
+
+    fn container(source: Box<dyn MediaSource>) -> Result<Self, String> {
+        let mut source = MediaSourceStream::new(source, Default::default());
         let mut header = [0; 27];
         source.read_exact(&mut header).map_err(|e| e.to_string())?;
         if header.starts_with(b"fLaC") {
@@ -146,6 +163,7 @@ impl StreamDecoder {
             rate: 0,
             channels: 0,
             duration_ms: 0,
+            growing: None,
         };
         if !stream.advance()? {
             return Err("decoded zero audio samples".into());
@@ -169,31 +187,67 @@ impl StreamDecoder {
             (tb.numer as u64 * self.rate as u64, tb.denom as u64)
         });
         let ts = self.start_ts + start.saturating_mul(den) / num;
-        self.format
-            .seek(
-                SeekMode::Accurate,
-                SeekTo::TimeStamp {
-                    ts,
-                    track_id: self.track,
-                },
-            )
-            .map_err(|e| format!("seek: {e}"))?;
+        // A reader opened during the download only moves forward. Start over:
+        // with a seekable one if everything has arrived by now, otherwise skip
+        // ahead from the start as the bytes come in.
+        if let Some((audio, false)) = &self.growing {
+            let (rate, channels, duration_ms) = (self.rate, self.channels, self.duration_ms);
+            let next = Self::growing(audio.clone())?;
+            if (next.rate, next.channels) != (rate, channels) {
+                return Err("invalid or changing audio format".into());
+            }
+            *self = next;
+            self.duration_ms = self.duration_ms.max(duration_ms);
+            // The first packet is already decoded and out of the reader's
+            // reach, so positions close to it are found by decoding on.
+            if start < self.rate as u64 {
+                while !self.skip_to(frame, num, den) {
+                    if !self.advance()? {
+                        return Ok(false);
+                    }
+                }
+                return Ok(true);
+            }
+        }
+        match self.format.seek(
+            SeekMode::Accurate,
+            SeekTo::TimeStamp {
+                ts,
+                track_id: self.track,
+            },
+        ) {
+            Ok(_) => {}
+            // Past the last sample: the track is over, not broken.
+            Err(SymError::SeekError(SeekErrorKind::OutOfRange)) => return Ok(false),
+            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                return Ok(false)
+            }
+            Err(e) => return Err(format!("seek: {e}")),
+        }
         self.decoder.reset();
         while self.advance()? {
-            // A preroll packet can decode to zero frames (notably Vorbis).
-            let packet_frame = self
-                .packet_ts
-                .saturating_sub(self.start_ts)
-                .saturating_mul(num)
-                / den;
-            let skip = frame.saturating_sub(packet_frame);
-            let count = (self.samples().len() / self.channels) as u64;
-            if skip < count {
-                self.skip = skip as usize * self.channels;
+            if self.skip_to(frame, num, den) {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// Drops the samples before `frame` from the current packet. False if the
+    /// packet ends before it.
+    fn skip_to(&mut self, frame: u64, num: u64, den: u64) -> bool {
+        // A preroll packet can decode to zero frames (notably Vorbis).
+        let packet_frame = self
+            .packet_ts
+            .saturating_sub(self.start_ts)
+            .saturating_mul(num)
+            / den;
+        let skip = frame.saturating_sub(packet_frame);
+        let count = (self.samples().len() / self.channels) as u64;
+        if skip < count {
+            self.skip = skip as usize * self.channels;
+        }
+        skip < count
     }
 
     pub(crate) fn advance(&mut self) -> Result<bool, String> {
@@ -538,6 +592,107 @@ mod tests {
             }
         }
         assert!(peaks > 100, "{peaks} samples above full scale: the rest was cut off, which crackles at any volume");
+    }
+
+    const SWEEP_OGG: &[u8] = include_bytes!("../testdata/sweep.ogg");
+    const SWEEP_FLAC: &[u8] = include_bytes!("../testdata/sweep.flac");
+
+    fn rest(stream: &mut StreamDecoder) -> Vec<f32> {
+        let mut out = stream.samples().to_vec();
+        while stream.advance().unwrap() {
+            out.extend_from_slice(stream.samples());
+        }
+        out
+    }
+
+    fn close(a: &[f32], b: &[f32]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4)
+    }
+
+    /// A download that delivers half of the file and then waits for a signal.
+    fn half_arrived(data: &'static [u8]) -> (Arc<GrowingAudio>, std::sync::mpsc::Sender<()>) {
+        let audio = GrowingAudio::in_memory();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (first, second) = data.split_at(data.len() / 2);
+        audio.push(first).unwrap();
+        let writer = audio.clone();
+        std::thread::spawn(move || {
+            let _ = wait.recv();
+            for part in second.chunks(4096) {
+                writer.push(part).unwrap();
+            }
+            writer.finish();
+        });
+        (audio, go)
+    }
+
+    #[test]
+    fn growing_audio_starts_early_and_matches_the_full_file() {
+        for data in [SWEEP_OGG, SWEEP_FLAC] {
+            let whole = rest(&mut StreamDecoder::audio(Arc::new(data.to_vec())).unwrap());
+            let (audio, go) = half_arrived(data);
+            // Opens and decodes although half of the file is still missing.
+            let mut stream = StreamDecoder::growing(audio.clone()).unwrap();
+            assert!(audio.is_running());
+            go.send(()).unwrap();
+            let mut got = rest(&mut stream);
+            // The end trim is only known once the last page is there, so a
+            // streamed Vorbis track can keep a little of its padding.
+            assert!(got.len() >= whole.len() && got.len() - whole.len() < 4096 * 2);
+            got.truncate(whole.len());
+            assert!(close(&got, &whole));
+        }
+    }
+
+    #[test]
+    fn growing_audio_seeks_during_and_after_the_download() {
+        for data in [SWEEP_OGG, SWEEP_FLAC] {
+            let mut full = StreamDecoder::audio(Arc::new(data.to_vec())).unwrap();
+            let whole = rest(&mut StreamDecoder::audio(Arc::new(data.to_vec())).unwrap());
+            let rate = full.rate as u64;
+            let (audio, go) = half_arrived(data);
+            let mut stream = StreamDecoder::growing(audio.clone()).unwrap();
+            let mut check = |stream: &mut StreamDecoder, frame: u64| {
+                for s in [&mut full, stream] {
+                    assert!(s.seek(frame).unwrap());
+                    let at = frame as usize * s.channels;
+                    let n = s.samples().len();
+                    assert!(n > 0 && close(s.samples(), &whole[at..at + n]), "{frame}");
+                }
+            };
+            // Forward, back and to the start within the half that arrived.
+            for frame in [rate * 2, rate / 2, 0, rate * 3 / 2, 0, 1] {
+                check(&mut stream, frame);
+                assert!(audio.is_running());
+            }
+            // Into the missing half: waits for it instead of failing.
+            go.send(()).unwrap();
+            check(&mut stream, rate * 5);
+            while audio.is_running() {
+                std::thread::yield_now();
+            }
+            for frame in [rate * 4, rate] {
+                check(&mut stream, frame);
+            }
+            assert!(!stream.seek(rate * 600).unwrap());
+            assert!(stream.seek(0).unwrap());
+        }
+    }
+
+    #[test]
+    fn interrupted_download_is_an_error_not_the_end_of_the_track() {
+        let audio = GrowingAudio::in_memory();
+        audio.push(&SWEEP_OGG[..SWEEP_OGG.len() / 2]).unwrap();
+        let mut stream = StreamDecoder::growing(audio.clone()).unwrap();
+        audio.fail("connection lost");
+        let err = loop {
+            match stream.advance() {
+                Ok(true) => {}
+                Ok(false) => panic!("reported a normal end"),
+                Err(e) => break e,
+            }
+        };
+        assert!(err.contains("connection lost"), "{err}");
     }
 
     #[test]

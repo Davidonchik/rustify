@@ -1,6 +1,6 @@
 use crate::auth::AuthSession;
 use crate::error::SpotifyError;
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, RANGE, USER_AGENT};
 use reqwest::Method;
 use serde_json::Value;
 use rustify_proto::USER_AGENT as SPOTIFY_UA;
@@ -177,6 +177,33 @@ impl ApiClient {
         }
         let resp = req.send().await?;
         decode_bytes(resp).await
+    }
+
+    /// Unauthenticated GET that hands over the body as it arrives. `offset`
+    /// asks for the rest of a file after an interrupted download.
+    pub async fn open_public(
+        &self,
+        url: &str,
+        offset: u64,
+    ) -> Result<reqwest::Response, SpotifyError> {
+        let resp = self
+            .http
+            .request(Method::GET, url)
+            .header(RANGE, format!("bytes={offset}-"))
+            .send()
+            .await?;
+        let status = resp.status().as_u16();
+        if !resp.status().is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(SpotifyError::Status { status, body });
+        }
+        if offset > 0 && status != 206 {
+            return Err(SpotifyError::Status {
+                status,
+                body: "server ignored the range request".into(),
+            });
+        }
+        Ok(resp)
     }
 }
 

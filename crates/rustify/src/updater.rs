@@ -381,9 +381,41 @@ fn mac_app_bundle() -> Result<PathBuf, String> {
     Err("Rustify is not running from a .app bundle".into())
 }
 
-#[cfg(target_os = "macos")]
-fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn sh_quote(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
+/// Swaps the app once this process has ended. The old app is only moved aside
+/// until the new one is in place, and comes back if that fails.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn mac_update_script(pid: u32, new_app: &Path, target: &Path, script_dir: &Path) -> String {
+    let backup = target.with_extension(format!("{}.previous", unique_suffix()));
+    format!(
+        r#"#!/bin/sh
+NEW={new}
+APP={app}
+OLD={old}
+while kill -0 {pid} 2>/dev/null; do sleep 0.2; done
+if [ -d "$NEW" ]; then
+    mkdir -p "$(dirname "$APP")"
+    if [ ! -e "$APP" ] || mv "$APP" "$OLD"; then
+        if mv "$NEW" "$APP"; then
+            rm -rf "$OLD"
+        else
+            rm -rf "$APP"
+            [ ! -e "$OLD" ] || mv "$OLD" "$APP"
+        fi
+    fi
+fi
+open "$APP"
+rm -rf {dir}
+"#,
+        new = sh_quote(new_app),
+        app = sh_quote(target),
+        old = sh_quote(&backup),
+        dir = sh_quote(script_dir),
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -440,16 +472,7 @@ fn finalize_update(r: &UpdateRelease, part: &Path) -> Result<StagedInstall, Stri
     let script_dir = work.join(format!("helper-{}", unique_suffix()));
     fs::create_dir_all(&script_dir).map_err(|e| format!("updates folder: {e}"))?;
     let script = script_dir.join("update.sh");
-    let content = format!(
-        "#!/bin/sh\nwhile kill -0 {} 2>/dev/null; do sleep 0.2; done\nrm -rf {}\nmkdir -p \"$(dirname {})\"\nmv {} {} || exit 1\nopen {}\nrm -rf {}\n",
-        std::process::id(),
-        sh_quote(&target_app.to_string_lossy()),
-        sh_quote(&target_app.to_string_lossy()),
-        sh_quote(&new_app.to_string_lossy()),
-        sh_quote(&target_app.to_string_lossy()),
-        sh_quote(&target_app.to_string_lossy()),
-        sh_quote(&script_dir.to_string_lossy()),
-    );
+    let content = mac_update_script(std::process::id(), &new_app, &target_app, &script_dir);
     fs::write(&script, content).map_err(|e| format!("write updater helper: {e}"))?;
     Ok(StagedInstall::MacApp {
         new_app,
@@ -1409,5 +1432,69 @@ mod tests {
     fn asset_name_has_release_version() {
         let n = asset_name("0.2.0");
         assert!(n.contains("0.2.0"));
+    }
+
+    /// Runs the macOS helper with a stand-in for `open` and returns what is
+    /// installed afterwards and how often it was opened.
+    #[cfg(unix)]
+    fn run_mac_helper(new: bool, old: bool, block_move: bool) -> (Option<String>, bool, usize) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rustify it's-{}", unique_suffix()));
+        let app = dir.join("Applications").join("Rustify.app");
+        let staged = dir.join("Rustify-9.app");
+        let helper = dir.join("helper");
+        let bin = dir.join("bin");
+        for d in [&helper, &bin] {
+            fs::create_dir_all(d).unwrap();
+        }
+        for (path, on) in [(&staged, new), (&app, old)] {
+            if on {
+                fs::create_dir_all(path).unwrap();
+                let version = if path == &app { "old" } else { "new" };
+                fs::write(path.join("version"), version).unwrap();
+            }
+        }
+        let tool = |name: &str, text: String| {
+            let path = bin.join(name);
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let log = dir.join("opened");
+        tool("open", format!("#!/bin/sh\necho x >> {}\n", sh_quote(&log)));
+        if block_move {
+            // Moving the new app into place fails, everything else works.
+            tool(
+                "mv",
+                "#!/bin/sh\ncase \"$1\" in *Rustify-9.app) exit 1;; esac\nexec /bin/mv \"$@\"\n"
+                    .into(),
+            );
+        }
+        let script = helper.join("update.sh");
+        // No process has this number.
+        fs::write(&script, mac_update_script(u32::MAX >> 1, &staged, &app, &helper)).unwrap();
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let run = std::process::Command::new("/bin/sh")
+            .arg(&script)
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert!(run.stderr.is_empty(), "{}", String::from_utf8_lossy(&run.stderr));
+        let installed = fs::read_to_string(app.join("version")).ok();
+        let left = fs::read_dir(dir.join("Applications")).map_or(0, |d| d.count());
+        let opened = fs::read_to_string(&log).unwrap_or_default().lines().count();
+        assert!(!helper.exists());
+        let _ = fs::remove_dir_all(&dir);
+        (installed, left == 1, opened)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mac_update_never_loses_the_installed_app() {
+        let done = |v: &str| (Some(v.to_string()), true, 1);
+        assert_eq!(run_mac_helper(true, true, false), done("new"));
+        assert_eq!(run_mac_helper(true, false, false), done("new"));
+        // The staged app is gone, or cannot be moved: the old one stays.
+        assert_eq!(run_mac_helper(false, true, false), done("old"));
+        assert_eq!(run_mac_helper(true, true, true), done("old"));
     }
 }
