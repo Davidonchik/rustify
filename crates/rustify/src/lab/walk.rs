@@ -264,6 +264,45 @@ async fn every_page() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_playlist_is_searched() {
+    use crate::i18n::tr;
+    for (size, tag) in [(NORMAL, "normal"), (SMALL, "small")] {
+        let mut w = Walk::new(size).await;
+        w.go(list("m_road")).await;
+        let page = w.desk().pages[&list("m_road")].clone();
+        let Page::List(l) = &*page else { panic!("not a playlist") };
+        let all = l.tracks.len();
+        let wanted = l.tracks[all / 2].clone();
+        w.click(tr("Search in playlist"));
+        w.wait().await;
+        // Letters that are shortcuts elsewhere end up in the field.
+        w.text(&wanted.title.to_uppercase());
+        w.wait().await;
+        w.save(&format!("97-{tag}-found"));
+        let row = w.node(&wanted.title).expect("the song").rect;
+        // Its number: the middle can be a link to the album.
+        w.press(vec2(row.left() + 20., row.center().y));
+        w.wait().await;
+        let audio = &w.desk().audio;
+        assert_eq!(audio.now_playing.as_ref().map(|t| &t.title), Some(&wanted.title));
+        assert_eq!(audio.context_uri, l.uri);
+        assert!(!audio.upcoming.is_empty(), "the rest of the playlist comes next");
+        w.click(tr("Title, artist or album"));
+        w.text("zzzz");
+        w.wait().await;
+        assert!(w.desk().v.list_search.as_ref().is_some_and(|(_, q)| q.contains("zzzz")));
+        let rows = w.host.ctx.access_nodes().iter().filter(|n| n.label == wanted.title && n.rect.width() > 400.).count();
+        assert_eq!(rows, 0, "a song that does not match is still there");
+        w.save(&format!("98-{tag}-none"));
+        w.tap(Key::Escape);
+        w.wait().await;
+        assert!(w.desk().v.list_search.is_none(), "Escape closes the search");
+        assert_eq!(w.desk().route, list("m_road"));
+        w.save(&format!("99-{tag}-closed"));
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn every_size() {
     let titles: HashSet<String> = fixture::all_tracks().into_iter().map(|t| t.title).collect();
     for (size, tag, rows) in [(SMALL, "small", 5), ((1000, 640), "medium", 6), (NORMAL, "normal", 11), (WIDE, "wide", 15), ((2560, 1400), "huge", 22)] {

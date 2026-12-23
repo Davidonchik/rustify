@@ -28,6 +28,7 @@ pub struct ScrollArea {
     inset_top: f32,
     inset_bottom: f32,
     bar_inset: f32,
+    rail: Option<f32>,
     follow: Option<(f32, bool)>,
     id: &'static str,
 }
@@ -69,6 +70,7 @@ impl ScrollArea {
             inset_top: 0.0,
             inset_bottom: 0.0,
             bar_inset: 4.0,
+            rail: None,
             follow: None,
             id: "scroll",
         }
@@ -119,6 +121,12 @@ impl ScrollArea {
     /// The default is 4.
     pub fn bar_inset(mut self, inset: f32) -> Self {
         self.bar_inset = inset.max(0.0);
+        self
+    }
+    /// Puts the vertical bar in a margin of this width to the right of the area, whatever the
+    /// theme says. It shows when the pointer enters the margin, and a press anywhere in it goes there.
+    pub fn rail(mut self, margin: f32) -> Self {
+        self.rail = Some(margin);
         self
     }
     /// Dissolve content over this distance at the top and bottom.
@@ -211,7 +219,9 @@ impl ScrollArea {
             let max = (s.axes[a].content - size[a]).max(0.0);
             if restored { max.max(s.axes[a].target) } else { max }
         });
-        let wheel = ui.ctx.scroll_area_axes(id, view.intersect(ui.clip), ui.layer, self.x, self.y);
+        let mut reach = view;
+        reach.max.x += self.rail.unwrap_or(0.0);
+        let wheel = ui.ctx.scroll_area_axes(id, reach.intersect(ui.clip), ui.layer, self.x, self.y);
         let wheel = [wheel.x, wheel.y];
         let limit = if ui.ctx.theme.reduce_motion { 0.5 } else { 46.0 };
         let mut shown = [0.0; 2];
@@ -312,7 +322,7 @@ impl ScrollArea {
         }
 
         // Scroll bars.
-        let shown = ui.ctx.theme.scroll_bars;
+        let shown = ui.ctx.theme.scroll_bars || self.rail.is_some();
         let recent = shown && ui.ctx.time - s.last_move < 0.9;
         let mut engaged = false;
         let mut bars = Vec::new();
@@ -336,7 +346,9 @@ impl ScrollArea {
             let len = (len - over * 0.6).max(12.0);
             let start = t0 + (track - len) * (off[a] / max[a]).clamp(0.0, 1.0);
             let reach = 10.0 + self.bar_inset;
-            let hit = if a == 1 {
+            let hit = if let Some(margin) = self.rail.filter(|_| a == 1) {
+                Rect { min: vec2(view.max.x, t0), max: vec2(view.max.x + margin, t1) }
+            } else if a == 1 {
                 Rect { min: vec2(view.max.x - reach, start), max: vec2(view.max.x, start + len) }
             } else {
                 Rect { min: vec2(start, view.max.y - reach), max: vec2(start + len, view.max.y) }
@@ -344,7 +356,9 @@ impl ScrollArea {
             let r = ui.interact(id.with(("bar", a)), hit, Sense::Drag);
             let p0 = if a == 1 { ui.ctx.input.press_origin.y } else { ui.ctx.input.press_origin.x };
             if r.pressed {
-                ax.grab = p0 - start;
+                // Beside the bar, its middle comes to the pointer.
+                let on_bar = (start..=start + len).contains(&p0);
+                ax.grab = if on_bar { p0 - start } else { len * 0.5 };
             }
             if r.held
                 && let Some(p) = r.pointer
@@ -370,7 +384,8 @@ impl ScrollArea {
             let bw = 4.0 + 3.0 * wide;
             let i = self.bar_inset;
             let r = if a == 1 {
-                Rect { min: vec2(view.max.x - i - bw, start), max: vec2(view.max.x - i, start + len) }
+                let x = view.max.x + self.rail.map_or(0.0, |m| m * 0.5 + 6.0) - i;
+                Rect { min: vec2(x - bw, start), max: vec2(x, start + len) }
             } else {
                 Rect { min: vec2(start, view.max.y - i - bw), max: vec2(start + len, view.max.y - i) }
             };
@@ -491,6 +506,30 @@ mod tests {
             ctx.end_frame();
         }
         assert_eq!(at.min.x, 300.0);
+    }
+
+    #[test]
+    fn a_press_in_the_rail_scrolls_there() {
+        use crate::input::Event as E;
+        let mut ctx = Context::new();
+        ctx.theme.scroll_bars = false;
+        let mut offset = 0.0;
+        let mut step = |t: usize, events: &[E]| {
+            ctx.begin_frame(vec2(424.0, 312.0), 1.0, t as f64 / 60.0, events);
+            region(&mut ctx, "page", rect(0.0, 0.0, 424.0, 312.0), |ui| {
+                ScrollArea::new().width(400.0).rail(24.0).show(ui, |ui| ui.space(3120.0));
+                offset = scroll_offset(ui, "scroll").y;
+            });
+            ctx.end_frame();
+            offset
+        };
+        for t in 0..3 {
+            step(t, &[E::PointerMoved(vec2(412.0, 156.0))]);
+        }
+        step(3, &[E::PointerDown]);
+        assert!((step(4, &[]) - 1404.0).abs() < 1.0, "the middle of the rail is the middle of the page");
+        step(5, &[E::PointerMoved(vec2(300.0, 400.0))]);
+        assert_eq!(step(6, &[]), 2808.0, "a drag may leave the rail");
     }
 
     #[test]

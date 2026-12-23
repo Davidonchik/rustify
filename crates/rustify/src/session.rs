@@ -247,6 +247,7 @@ impl Desk {
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.equalizer().configure(extra.eq_config());
+        rustify_player::set_normalization(!extra.uneven);
         player.send(PlayerCommand::SetOutput(extra.output.clone()));
         player.set_auto_advance(prefs.auto_advance);
         player.set_blocked_artists(extra.blocked_artists.clone());
@@ -562,6 +563,7 @@ impl Desk {
         self.v.menu = None;
         self.v.search_history_open = false;
         self.v.editing = false;
+        self.v.list_typing = false;
         self.v.expanded = false;
         self.uncover();
         // The field may be gone from the next page, and only it could clear this.

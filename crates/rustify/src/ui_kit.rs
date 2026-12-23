@@ -49,7 +49,7 @@ pub struct Look {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { blur: 28., tint: 0.22, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 168., space: 18. }
+        Self { blur: 10., tint: 0.22, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 168., space: 18. }
     }
 }
 impl Look {
@@ -60,8 +60,30 @@ impl Look {
         }
     }
     pub fn apply(&self, ctx: &mut Context) {
-        ctx.theme.thick.blur = self.blur;
-        ctx.theme.regular.blur = self.blur * 0.75;
+        // Liquid Glass: a clear body, and a wide edge that bends and splits the light.
+        ctx.theme.thick = Material {
+            refraction: 62.,
+            depth: 30.,
+            dispersion: 0.22,
+            blur: self.blur,
+            dark_range: (0.08, 0.38),
+            saturation: 1.8,
+            rim: 1.,
+            rim_width: 1.1,
+            rim_base: 0.3,
+            inner_glow: 0.24,
+            ..Material::THICK
+        };
+        ctx.theme.regular = Material {
+            refraction: 28.,
+            depth: 16.,
+            dispersion: 0.2,
+            blur: self.blur * 0.75,
+            rim: 1.,
+            rim_width: 1.,
+            inner_glow: 0.24,
+            ..Material::REGULAR
+        };
         ctx.theme.glass_tint = self.tint;
         ctx.theme.flat = css::spotify().then_some(Color::hex(0x282828));
     }

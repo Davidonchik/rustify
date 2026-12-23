@@ -5,6 +5,7 @@ use crate::ogg::DecodedAudio;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions};
@@ -31,6 +32,31 @@ pub fn decode_file_bytes(data: Vec<u8>, ext: &str) -> Result<DecodedAudio, Strin
     StreamDecoder::open(Box::new(Cursor::new(data)), ext)?.decode_all()
 }
 
+static LEVELED: AtomicBool = AtomicBool::new(true);
+
+/// Whether songs play equally loud. Takes effect within the two seconds that are decoded ahead.
+pub fn set_normalization(on: bool) {
+    LEVELED.store(on, Ordering::Relaxed);
+}
+
+/// Spotify starts its Ogg files with a page of its own, which holds how far the song is from the
+/// common loudness, and its peak. Everything else plays as it is.
+/// shortcut: FLAC has no such page, read its loudness from the track metadata when lossless works.
+fn spotify_gain(head: &[u8]) -> f32 {
+    const PAGE: usize = 167;
+    if head.len() < PAGE + 4 || !head.starts_with(b"OggS") || !head[PAGE..].starts_with(b"OggS") {
+        return 1.;
+    }
+    let number = |at: usize| f32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+    let (db, peak) = (number(144), number(148));
+    if !(-40.0..=20.).contains(&db) || !(0.0..=16.).contains(&peak) {
+        return 1.;
+    }
+    let gain = 10f32.powf(db / 20.);
+    // A quiet song is not raised so far that it distorts.
+    if gain > 1. { gain.min(1. / peak.max(0.01)).max(1.) } else { gain }
+}
+
 struct AudioBytes(Arc<Vec<u8>>, std::ops::Range<usize>);
 
 impl AsRef<[u8]> for AudioBytes {
@@ -50,6 +76,7 @@ pub struct StreamDecoder {
     time_base: Option<symphonia::core::units::TimeBase>,
     packet: Option<SampleBuffer<f32>>,
     skip: usize,
+    gain: f32,
     pub(crate) rate: u32,
     pub(crate) channels: usize,
     pub(crate) duration_ms: u64,
@@ -61,7 +88,21 @@ impl StreamDecoder {
         Self::open(Box::new(file), &extension_of(path))
     }
 
-    pub fn cached(file: File) -> Result<Self, String> {
+    /// What its samples are to be multiplied with.
+    pub(crate) fn gain(&self) -> f32 {
+        if LEVELED.load(Ordering::Relaxed) { self.gain } else { 1. }
+    }
+
+    pub fn cached(mut file: File) -> Result<Self, String> {
+        let mut head = Vec::new();
+        (&mut file).take(171).read_to_end(&mut head).map_err(|e| e.to_string())?;
+        file.rewind().map_err(|e| e.to_string())?;
+        let mut stream = Self::cached_audio(file)?;
+        stream.gain = spotify_gain(&head);
+        Ok(stream)
+    }
+
+    fn cached_audio(file: File) -> Result<Self, String> {
         let mut source = MediaSourceStream::new(Box::new(file), Default::default());
         let mut header = [0; 27];
         source.read_exact(&mut header).map_err(|e| e.to_string())?;
@@ -102,7 +143,10 @@ impl StreamDecoder {
             let (start, end) = crate::ogg::ogg_stream_bounds(&data)?;
             (start..end, "ogg")
         };
-        Self::open(Box::new(Cursor::new(AudioBytes(data, range))), ext)
+        let gain = spotify_gain(&data);
+        let mut stream = Self::open(Box::new(Cursor::new(AudioBytes(data, range))), ext)?;
+        stream.gain = gain;
+        Ok(stream)
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -143,6 +187,7 @@ impl StreamDecoder {
             time_base: codec_params.time_base,
             packet: None,
             skip: 0,
+            gain: 1.,
             rate: 0,
             channels: 0,
             duration_ms: 0,
@@ -538,6 +583,36 @@ mod tests {
             }
         }
         assert!(peaks > 100, "{peaks} samples above full scale: the rest was cut off, which crackles at any volume");
+    }
+
+    #[test]
+    fn spotify_files_play_at_the_common_loudness() {
+        let song = |db: f32, peak: f32| {
+            let mut data = vec![0; 167];
+            data[..4].copy_from_slice(b"OggS");
+            // One packet of 139 bytes.
+            data[26] = 1;
+            data[27] = 139;
+            data[144..148].copy_from_slice(&db.to_le_bytes());
+            data[148..152].copy_from_slice(&peak.to_le_bytes());
+            data.extend(include_bytes!("loud.ogg"));
+            data
+        };
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} instead of {b}");
+        near(spotify_gain(&song(-6.0206, 1.)), 0.5);
+        near(spotify_gain(&song(6.0206, 0.2)), 2.);
+        near(spotify_gain(&song(6.0206, 0.8)), 1.25);
+        near(spotify_gain(&song(6.0206, 1.3)), 1.);
+        for broken in [song(f32::NAN, 1.), song(-900., 1.), include_bytes!("loud.ogg").to_vec(), b"OggS".to_vec(), wav()] {
+            near(spotify_gain(&broken), 1.);
+        }
+        let data = song(-6.0206, 1.);
+        near(StreamDecoder::audio(Arc::new(data.clone())).unwrap().gain, 0.5);
+        let path = std::env::temp_dir().join(format!("rustify-gain-{}.ogg", std::process::id()));
+        std::fs::write(&path, &data).unwrap();
+        let stream = StreamDecoder::cached(File::open(&path).unwrap());
+        let _ = std::fs::remove_file(&path);
+        near(stream.unwrap().gain, 0.5);
     }
 
     #[test]

@@ -15,6 +15,8 @@ const GUTTER: f32 = 12.;
 const NARROW: f32 = 940.;
 const NARROW_WITH_PANE: f32 = 1100.;
 const PLAYER: f32 = 980.;
+/// Added on the left of the player, so its round end stays clear of the corners of the cover.
+const PLAYER_LEAD: f32 = 12.;
 pub const SLIDE: Tuning = Tuning::new(0.28, 1.);
 const ZOOM_NEEDS_ROOM: &str = "Make the window larger to zoom in further.";
 
@@ -54,6 +56,10 @@ impl Desk {
             self.search_library(ctx, false)
         } else if self.v.searching || !self.v.query.is_empty() && !self.v.expanded {
             self.leave_search(ctx)
+        } else if self.v.editing && self.v.list_typing {
+            self.v.list_search = None;
+            self.v.list_typing = false;
+            ctx.set_focus(None)
         } else if self.v.editing {
             ctx.set_focus(None)
         } else if self.ab_available() && self.audio.ab_repeat != rustify_player::AbRepeat::Off {
@@ -339,8 +345,10 @@ impl Desk {
         let area = Rect { min: vec2(shelf.right() + gap, s.top()), max: vec2(inspector.left() - gap, s.bottom()) };
         let page = area.shrink2(vec2(GUTTER, 0.));
 
+        // Only the dimmed wallpaper lies below the side panels, so they may be lighter than it.
+        let side = Material { dark_range: (0.1, 0.8), ..ctx.theme.thick };
         if away < 0.999 {
-            Panel::new("library", shelf).padding(0.).corner(t.radius).show(ctx, |ui| {
+            Panel::new("library", shelf).padding(0.).corner(t.radius).material(side).show(ctx, |ui| {
                 ui.clip = ui.clip.intersect(shelf);
                 let opacity = ui.opacity;
                 ui.opacity = opacity * lang_alpha;
@@ -362,21 +370,23 @@ impl Desk {
                 ui.opacity = opacity;
             });
         }
-        let small = page.width() < 560.;
+        let small = page.width() < 560. + PLAYER_LEAD;
+        let lead = if small { 0. } else { PLAYER_LEAD };
         let bar_h = if small { 104. } else { 76. };
-        let bar_w = page.width().min(PLAYER);
+        let bar_w = page.width().min(PLAYER + lead);
         let bar = rect(page.center().x - bar_w * 0.5, s.bottom() - gap - bar_h, bar_w, bar_h);
         self.v.floating = [if expand < 0.5 { bar } else { Rect::default() }, if finder { field } else { Rect::default() }];
         self.content(ctx, page, (1. - expand * 2.).max(0.), (inset, bar_h + gap + 20.), (28., 72.), lang_alpha, lang_slide);
         self.v.page_targets = self.v.right_targets.len();
         if expand < 0.999 {
-            // Denser than other glass: bright covers scroll right below the times.
-            let dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
+            // Denser than other glass: bright covers scroll right below the times. The colors are
+            // stronger instead, which keeps grey text at 4.5:1 on a white cover.
+            let dense = Material { dark_range: (0.05, 0.22), saturation: 2.6, ..ctx.theme.thick };
             let corner = if small { t.radius } else { bar_h * 0.5 };
             Panel::new("player", bar).padding(0.).corner(corner).material(dense).presence(1. - expand).show(ctx, |ui| {
                 let opacity = ui.opacity;
                 ui.opacity = opacity * lang_alpha;
-                self.player_bar(ui, bar, small);
+                self.player_bar(ui, sub(bar, lead, 0., bar_w - lead, bar_h), small);
                 ui.opacity = opacity;
             });
         }
@@ -384,7 +394,7 @@ impl Desk {
             self.stage(ctx, Rect { min: vec2(page.left(), top), max: vec2(page.right(), s.bottom() - gap) }, expand)
         }
         if pane > 0.001 {
-            Panel::new("inspector", inspector).padding(16.).corner(t.radius).show(ctx, |ui| {
+            Panel::new("inspector", inspector).padding(16.).corner(t.radius).material(side).show(ctx, |ui| {
                 let opacity = ui.opacity;
                 ui.opacity = opacity * lang_alpha;
                 self.inspector(ui);
@@ -393,7 +403,7 @@ impl Desk {
         }
         self.recent_searches(ctx);
         self.library_menu(ctx);
-        self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar_w })
+        self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar_w - lead })
     }
     /// Folds the library where the window has no room for it. `most` is what it may take while no
     /// side panel is open. Returns its edge, unless that is stuck, and the room there is for it.

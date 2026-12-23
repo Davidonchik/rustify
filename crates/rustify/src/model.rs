@@ -445,6 +445,30 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
     });
     order
 }
+/// Lower case without the accents of Latin letters, so "beyonce" finds Beyoncé.
+pub fn plain_text(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            '’' => '\'',
+            c => c,
+        })
+        .collect()
+}
+/// Whether every word of `q`, a [`plain_text`], is in the title, the artists or the album.
+pub fn track_matches(t: &Track, q: &str) -> bool {
+    let album = t.album.as_ref().map_or("", |a| a.name.as_str());
+    let text = plain_text(&format!("{}\n{}\n{album}", t.title, t.artist_names));
+    q.split_whitespace().all(|word| text.contains(word))
+}
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Extras {
@@ -475,6 +499,8 @@ pub struct Extras {
     #[serde(default)]
     pub language: Option<Language>,
     pub no_keys: bool,
+    /// Songs keep their own loudness.
+    pub uneven: bool,
     pub no_connect: bool,
     pub custom_css: bool,
     pub skip_dj_speech: bool,
@@ -653,6 +679,10 @@ pub struct View {
     pub more: Rect,
     pub more_has_volume: bool,
     pub local_filter: String,
+    /// The playlist that is being searched, and for what.
+    pub list_search: Option<(String, String)>,
+    pub list_focus: bool,
+    pub list_typing: bool,
     pub pane: Pane,
     pub last_pane: Pane,
     pub expanded: bool,
@@ -1018,6 +1048,14 @@ pub fn recent_item_from_track(t: &Track) -> RecentItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_playlist_search_ignores_accents_and_word_order() {
+        let t = Track { title: "Déjà Vu".into(), artist_names: "Beyoncé, JAY-Z".into(), ..Default::default() };
+        for q in ["deja", "beyonce deja", "vu jay-z", "DÉJÀ", ""] {
+            assert!(track_matches(&t, &plain_text(q)), "{q}");
+        }
+        assert!(!track_matches(&t, "deja adele"));
+    }
     #[test]
     fn a_place_stays_at_its_item_through_widths() {
         let list = Some((ListKind::Cards, 57.));

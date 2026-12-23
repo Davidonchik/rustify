@@ -7,7 +7,7 @@ pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 
 use rustify_audio::{DecodedAudio, Player as AudioOutput, StreamDecoder};
 pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
-pub use rustify_audio::{Blend, EqBlend, FilterBlend, VolumeBlend};
+pub use rustify_audio::{set_normalization, Blend, EqBlend, FilterBlend, VolumeBlend};
 pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, Spectrum};
 use rustify_core::catalog::{self, Track};
 use rustify_core::{ApiClient, AudioCache, AuthSession, SpClient, SpotifyError};
@@ -1377,45 +1377,19 @@ impl Engine {
         }
     }
 
-    /// Warm the shared in-memory/disk cache for the next queue item in the
-    /// background so auto-advance can start without a network round trip.
+    /// Warm the cache for the next songs in the background, so that auto-advance
+    /// and a few skips in a row start without a network round trip.
     fn prefetch_next(&mut self) {
         if !self.queue.auto_advance || self.queue.repeat == RepeatMode::Track {
             return;
         }
-        let Some(next) = self.queue.upcoming(4).into_iter().map(|u| u.track).find(|t| t.narration.is_none()) else {
-            return;
-        };
-        if next.uri.is_empty()
-            || rustify_core::local_files::is_local_uri(&next.uri)
-            || next.duration_ms > 10 * 60 * 1000
-            || self
-                .state
-                .now_playing
-                .as_ref()
-                .map(|t| t.uri == next.uri)
-                .unwrap_or(false)
-        {
-            return;
-        }
-        {
-            let Ok(mut guard) = self.prefetching.lock() else {
-                return;
-            };
-            if !guard.insert(next.uri.clone()) {
-                return;
-            }
-        }
-        let uri = next.uri;
-        let job = PrefetchJob {
-            uri: uri.clone(),
-            cache: self.cache.clone(),
-            prefetching: self.prefetching.clone(),
-        };
-        if self.prefetch_tx.send(job).is_err() {
-            if let Ok(mut guard) = self.prefetching.lock() {
-                guard.remove(&uri);
-            }
+        // Few on purpose: Spotify limits how many keys a session may ask for.
+        let next: Vec<_> = self.queue.upcoming(6).into_iter().map(|u| u.track)
+            .filter(|t| t.narration.is_none() && t.duration_ms <= 10 * 60 * 1000)
+            .take(3)
+            .collect();
+        for track in next {
+            self.prefetch_uri(&track.uri)
         }
     }
 
