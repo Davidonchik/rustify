@@ -10,6 +10,8 @@ use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(windows)]
 use std::sync::atomic::{AtomicI8, Ordering};
 #[cfg(windows)]
+use std::sync::mpsc;
+#[cfg(windows)]
 use windows::{
     core::{factory, Result, HSTRING},
     Foundation::{TimeSpan, TypedEventHandler},
@@ -20,6 +22,7 @@ use windows::{
         SystemMediaTransportControlsButtonPressedEventArgs as Press,
         SystemMediaTransportControlsTimelineProperties as Timeline,
     },
+    Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference},
     Win32::{Foundation::HWND, System::WinRT::ISystemMediaTransportControlsInterop},
 };
 
@@ -907,12 +910,71 @@ impl Media {
 }
 
 #[cfg(windows)]
+fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
+    use std::path::Component;
+    let raw = url.strip_prefix("rustify-cover:")?;
+    let path = std::path::PathBuf::from(raw);
+    let covers = rustify_core::user_data::data_dir().join("covers");
+    if !path.is_absolute()
+        || !path.starts_with(&covers)
+        || path.components().any(|c| c == Component::ParentDir)
+    {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    std::fs::read(&path).ok()
+}
+
+#[cfg(windows)]
+fn fetch_art_bytes(client: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {
+    if let Some(bytes) = local_cover_bytes(url) {
+        return Some(bytes);
+    }
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return None;
+    }
+    let resp = client
+        .get(url)
+        .header("User-Agent", "Spotify/1.3.14.3042")
+        .send()
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().ok()?;
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    Some(bytes.to_vec())
+}
+
+#[cfg(windows)]
+fn thumbnail_from_bytes(bytes: &[u8]) -> Result<RandomAccessStreamReference> {
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(bytes)?;
+    writer.StoreAsync()?.join()?;
+    writer.FlushAsync()?.join()?;
+    writer.DetachStream()?;
+    stream.Seek(0)?;
+    RandomAccessStreamReference::CreateFromStream(&stream)
+}
+
+#[cfg(windows)]
 pub struct Media {
     controls: Controls,
     keys: i64,
     seek: Option<i64>,
     last: Option<(String, Status)>,
     at: u64,
+    art_req: mpsc::Sender<(String, String)>,
+    art_res: mpsc::Receiver<(String, String, Option<Vec<u8>>)>,
+    art_requested: Option<String>,
+    art_applied: Option<String>,
+    art_cache: Option<(String, Vec<u8>)>,
     pub direction: Arc<AtomicI8>,
 }
 #[cfg(windows)]
@@ -978,18 +1040,48 @@ impl Media {
                 },
             ))
             .ok();
+        let (art_req, req_rx) = mpsc::channel::<(String, String)>();
+        let (res_tx, art_res) = mpsc::channel::<(String, String, Option<Vec<u8>>)>();
+        std::thread::Builder::new()
+            .name("smtc-art".into())
+            .spawn(move || {
+                let client = reqwest::blocking::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build()
+                    .unwrap_or_else(|_| reqwest::blocking::Client::new());
+                while let Ok(mut job) = req_rx.recv() {
+                    // Coalesce rapid skips so we only fetch the latest track's cover.
+                    while let Ok(newer) = req_rx.try_recv() {
+                        job = newer;
+                    }
+                    let (uri, url) = job;
+                    let bytes = fetch_art_bytes(&client, &url);
+                    if res_tx.send((uri, url, bytes)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok();
         Ok(Self {
             controls,
             keys,
             seek,
             last: None,
             at: 0,
+            art_req,
+            art_res,
+            art_requested: None,
+            art_applied: None,
+            art_cache: None,
             direction,
         })
     }
     pub fn sync(&mut self, a: &PlayerState) -> Result<()> {
         let Some(song) = &a.now_playing else {
             if self.last.take().is_some() {
+                self.art_requested = None;
+                self.art_applied = None;
+                while self.art_res.try_recv().is_ok() {}
                 self.controls.SetPlaybackStatus(Status::Stopped)?;
                 self.controls.SetIsEnabled(false)?
             }
@@ -1000,6 +1092,7 @@ impl Media {
         } else {
             Status::Paused
         };
+        let art_url = song.art.pick(640).filter(|u| !u.is_empty());
         let changed = self.last.as_ref().is_none_or(|(u, _)| u != &song.uri);
         if changed {
             let d = self.controls.DisplayUpdater()?;
@@ -1011,8 +1104,57 @@ impl Media {
             if let Some(album) = &song.album {
                 m.SetAlbumTitle(&HSTRING::from(&album.name))?
             }
+            self.art_requested = None;
+            self.art_applied = None;
+            if let Some(url) = &art_url {
+                if let Some((cached_url, cached_bytes)) = &self.art_cache {
+                    if cached_url == url {
+                        if let Ok(thumb) = thumbnail_from_bytes(cached_bytes) {
+                            let _ = d.SetThumbnail(&thumb);
+                            self.art_applied = Some(url.clone());
+                            self.art_requested = Some(url.clone());
+                        }
+                    }
+                }
+                if self.art_requested.is_none() {
+                    let _ = self.art_req.send((song.uri.clone(), url.clone()));
+                    self.art_requested = Some(url.clone());
+                }
+            }
             d.Update()?;
             self.controls.SetIsEnabled(true)?;
+        } else if let Some(url) = &art_url {
+            if self.art_requested.as_deref() != Some(url.as_str()) {
+                let mut applied_from_cache = false;
+                if let Some((cached_url, cached_bytes)) = &self.art_cache {
+                    if cached_url == url {
+                        if let Ok(thumb) = thumbnail_from_bytes(cached_bytes) {
+                            let d = self.controls.DisplayUpdater()?;
+                            let _ = d.SetThumbnail(&thumb);
+                            d.Update()?;
+                            self.art_applied = Some(url.clone());
+                            applied_from_cache = true;
+                        }
+                    }
+                }
+                if !applied_from_cache {
+                    let _ = self.art_req.send((song.uri.clone(), url.clone()));
+                }
+                self.art_requested = Some(url.clone());
+            }
+        }
+        while let Ok((uri, url, bytes)) = self.art_res.try_recv() {
+            if let Some(bytes) = bytes {
+                self.art_cache = Some((url.clone(), bytes.clone()));
+                if uri == song.uri && self.art_applied.as_deref() != Some(url.as_str()) {
+                    if let Ok(thumb) = thumbnail_from_bytes(&bytes) {
+                        let d = self.controls.DisplayUpdater()?;
+                        d.SetThumbnail(&thumb)?;
+                        d.Update()?;
+                        self.art_applied = Some(url);
+                    }
+                }
+            }
         }
         if changed || self.last.as_ref().is_none_or(|(_, s)| *s != status) {
             self.controls.SetPlaybackStatus(status)?;
@@ -1055,4 +1197,22 @@ fn transport_commands_are_idempotent() {
     assert!(matches!(command(Button::Next, true), Some(Next)));
     assert!(matches!(command(Button::Previous, true), Some(Previous)));
     assert!(matches!(command(Button::Stop, true), Some(Stop)));
+}
+
+#[cfg(windows)]
+#[test]
+fn smtc_thumbnail_stream_is_readable_multiple_times() {
+    use windows::Storage::Streams::DataReader;
+    let payload = b"\x89PNG\r\n\x1a\nfake-cover-bytes";
+    let thumb = thumbnail_from_bytes(payload).expect("create thumbnail");
+    for _ in 0..2 {
+        let stream = thumb.OpenReadAsync().unwrap().join().unwrap();
+        let size = stream.Size().unwrap() as u32;
+        assert_eq!(size as usize, payload.len());
+        let reader = DataReader::CreateDataReader(&stream).unwrap();
+        reader.LoadAsync(size).unwrap().join().unwrap();
+        let mut buf = vec![0u8; size as usize];
+        reader.ReadBytes(&mut buf).unwrap();
+        assert_eq!(buf.as_slice(), payload);
+    }
 }
