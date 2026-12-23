@@ -189,6 +189,42 @@ impl Default for Options {
     }
 }
 
+/// Whether an NVIDIA GPU drives the main display. Asks the window system, which
+/// loads no graphics driver.
+#[cfg(windows)]
+fn nvidia_display() -> bool {
+    #[repr(C)]
+    struct DisplayDevice {
+        size: u32,
+        name: [u16; 32],
+        description: [u16; 128],
+        flags: u32,
+        id: [u16; 128],
+        key: [u16; 128],
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumDisplayDevicesW(device: *const u16, index: u32, out: *mut DisplayDevice, flags: u32) -> i32;
+    }
+    const PRIMARY: u32 = 4;
+    (0..64)
+        .map_while(|i| {
+            let mut d = DisplayDevice {
+                size: size_of::<DisplayDevice>() as u32,
+                name: [0; 32],
+                description: [0; 128],
+                flags: 0,
+                id: [0; 128],
+                key: [0; 128],
+            };
+            // SAFETY: `d` has the layout of DISPLAY_DEVICEW and states its size.
+            (unsafe { EnumDisplayDevicesW(std::ptr::null(), i, &mut d, 0) } != 0).then_some(d)
+        })
+        .find(|d| d.flags & PRIMARY != 0)
+        // The PCI vendor id, as in `PCI\VEN_10DE&DEV_1F06`.
+        .is_some_and(|d| String::from_utf16_lossy(&d.id).to_ascii_uppercase().contains("VEN_10DE"))
+}
+
 /// Events sent to the event loop from other threads.
 #[derive(Debug)]
 pub(crate) enum HostEvent {
@@ -348,6 +384,9 @@ struct Host<A: App> {
     was_animating: bool,
     /// The last frame reached the GPU surface, whose present mode paces the next.
     paced: bool,
+    /// The window may have lost what it showed, so the next frame is presented
+    /// even when it equals the last one.
+    stale: bool,
     error: Option<String>,
     /// When the app asked for a frame with `request_repaint_after`.
     wake_at: Option<Instant>,
@@ -379,6 +418,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         redraw: true,
         was_animating: false,
         paced: false,
+        stale: true,
         error: None,
         wake_at: None,
         peaks: Peaks::default(),
@@ -452,10 +492,21 @@ impl<A: App> Host<A> {
             };
             Ok::<_, String>((gpu, surface))
         };
+        // The DX12 driver of NVIDIA keeps about 50 MB more in memory than its
+        // OpenGL driver for the same picture. Other vendors stay on DX12.
+        #[cfg(windows)]
+        let light = (std::env::var_os("WGPU_BACKEND").is_none() && nvidia_display())
+            .then(|| open(Gpu::instance_for(wgpu::Backends::GL), false).ok())
+            .flatten()
+            .filter(|(gpu, _)| gpu.adapter.get_info().device_type != wgpu::DeviceType::Cpu);
+        #[cfg(not(windows))]
+        let light = None;
         // Prefer the native DX12 stack on Windows, then Vulkan, then WARP.
         // Some third-party Vulkan drivers crash while creating the device even
         // though DX12 works, so DX12 is the safer default.
-        let (gpu, surface) = if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
+        let (gpu, surface) = if let Some(light) = light {
+            light
+        } else if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
             let dx = open(Gpu::instance_for(wgpu::Backends::DX12), false);
             match dx {
                 Ok((gpu, surface)) if gpu.adapter.get_info().device_type != wgpu::DeviceType::Cpu => {
@@ -568,6 +619,7 @@ impl<A: App> Host<A> {
         if (width, height) != (live.config.width, live.config.height) {
             live.config.width = width;
             live.config.height = height;
+            self.stale = true;
             if live.raster.is_none() { live.surface.configure(&live.gpu.device, &live.config); }
         }
         let now = Instant::now();
@@ -633,7 +685,12 @@ impl<A: App> Host<A> {
         } else if let Some(raster)=&mut live.raster {raster.upload(&mut self.ctx); }
 
         let enc;
-        if let Some(renderer) = &mut live.renderer {
+        let changed = live.renderer.as_mut().is_none_or(|r| r.prepare(&self.ctx.paint.data, width, height));
+        if !changed && !self.stale {
+            // The window already shows this frame. Presenting it again costs
+            // more than everything before.
+            enc = Instant::now();
+        } else if let Some(renderer) = &mut live.renderer {
             use wgpu::CurrentSurfaceTexture as C;
             let frame = match live.surface.get_current_texture() {
                 C::Success(t) => t,
@@ -643,11 +700,13 @@ impl<A: App> Host<A> {
                     t
                 }
                 C::Outdated | C::Lost => {
+                    renderer.discard();
                     live.surface.configure(&live.gpu.device, &live.config);
                     self.redraw = true;
                     return;
                 }
                 _ => {
+                    renderer.discard();
                     self.redraw = !live.window.is_minimized().unwrap_or(false);
                     return;
                 }
@@ -659,6 +718,7 @@ impl<A: App> Host<A> {
             live.window.pre_present_notify();
             live.gpu.queue.present(frame);
             self.paced = true;
+            self.stale = false;
         } else {
             enc = Instant::now();
             #[cfg(windows)]
@@ -755,6 +815,7 @@ impl<A: App> Host<A> {
                         l.window.set_visible(true);
                         l.window.set_minimized(false);
                         l.window.focus_window();
+                        self.stale = true;
                         self.redraw = true;
                     }
                 }
@@ -903,6 +964,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             let (size, scale) = (l.window.inner_size(), l.window.scale_factor());
             pixels_per_point(size, scale, self.app.zoom(), self.options.min_size).into()
         });
+        self.stale |= !matches!(
+            ev,
+            WindowEvent::RedrawRequested | WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. }
+        );
         let mut dirty = true;
         let label = match &ev {
             WindowEvent::MouseInput { state: ElementState::Pressed, .. } => "press",

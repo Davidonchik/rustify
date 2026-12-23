@@ -37,6 +37,17 @@ const HALF_MIN: f32 = 64.0;
 /// Shape kind of the inside of glass drawn at half resolution.
 const HALF_SHAPE: u32 = 6;
 
+/// DX12 reserves its descriptor heap up front, and the default of a million
+/// descriptors costs about 30 MB. A picture takes one, a blur level one.
+const MAX_BINDINGS: u32 = 16 * 1024;
+/// Blocks that small resources share. They double as they fill up, so without a
+/// low limit one burst of pictures leaves blocks of 32 and 64 MB behind. Larger
+/// resources get memory of their own size.
+const MEMORY_BLOCKS: std::ops::Range<u64> = (4 << 20)..(16 << 20);
+/// Pictures are copied to the GPU in batches of this many bytes, so that the
+/// staging memory of one batch is free again for the next.
+const UPLOAD_BATCH: usize = 8 << 20;
+
 /// Device and queue, shared by all windows.
 pub struct Gpu {
     // Kept for as long as the device and its surfaces live.
@@ -105,8 +116,13 @@ impl Gpu {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
             required_features: features,
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            required_limits: wgpu::Limits {
+                max_non_sampler_bindings: MAX_BINDINGS,
+                ..wgpu::Limits::default().using_resolution(adapter.limits())
+            },
+            memory_hints: wgpu::MemoryHints::Manual {
+                suballocated_device_memory_block_size: MEMORY_BLOCKS,
+            },
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics device: {e}"))?;
@@ -746,11 +762,13 @@ struct Level {
 struct Growable {
     buffer: wgpu::Buffer,
     label: &'static str,
+    /// What the buffer holds, to write only what changed.
+    held: Vec<u8>,
 }
 
 impl Growable {
     fn new(device: &wgpu::Device, label: &'static str, size: u64) -> Self {
-        Self { buffer: Self::make(device, label, size), label }
+        Self { buffer: Self::make(device, label, size), label, held: Vec::new() }
     }
     fn make(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
@@ -769,10 +787,39 @@ impl Growable {
         let grown = bytes.len() as u64 > self.buffer.size();
         if grown {
             self.buffer = Self::make(device, self.label, (bytes.len() as u64).next_power_of_two());
+            self.held.clear();
         }
-        queue.write_buffer(&self.buffer, 0, bytes);
+        write_changed(queue, &self.buffer, &mut self.held, bytes);
         grown
     }
+}
+
+/// Writes what differs from `held`, what the buffer holds. Each write costs a
+/// staging buffer, which OpenGL drivers are slow to make, and most frames
+/// change a few shapes of hundreds.
+fn write_changed(queue: &wgpu::Queue, buffer: &wgpu::Buffer, held: &mut Vec<u8>, bytes: &[u8]) {
+    if let Some((start, end)) = changed(held, bytes) {
+        queue.write_buffer(buffer, start as u64, &bytes[start..end]);
+        held.truncate(start);
+        held.extend_from_slice(&bytes[start..]);
+    }
+}
+
+/// The bytes of `new` to write over `old`, in whole words, or `None` when `old`
+/// already starts with them.
+fn changed(old: &[u8], new: &[u8]) -> Option<(usize, usize)> {
+    let words = |b| <[u8]>::as_chunks::<4>(b).0;
+    let (a, b) = (words(old), words(new));
+    let start = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+    if start == b.len() {
+        return None;
+    }
+    let end = if a.len() < b.len() {
+        b.len()
+    } else {
+        a[..b.len()].iter().zip(b).rposition(|(x, y)| x != y).map_or(b.len(), |i| i + 1)
+    };
+    Some((start * 4, end * 4))
 }
 
 pub struct Renderer {
@@ -805,15 +852,21 @@ pub struct Renderer {
     atlas_group: wgpu::BindGroup,
     images: HashMap<u32, (wgpu::Texture, wgpu::BindGroup)>,
     next_image: u32,
+    /// Bytes of pictures written since the last batch was finished.
+    staged: usize,
     targets: Option<Targets>,
     probes: wgpu::Buffer,
     stats: wgpu::Buffer,
     infos: wgpu::Buffer,
+    /// What `globals`, `probes` and `infos` hold.
+    held: [Vec<u8>; 3],
     readbacks: Vec<Readback>,
     timing: Option<Timing>,
     grid: Grid,
     damage: Damage,
     full_redraw: bool,
+    /// What [`Self::prepare`] found to draw again, until the frame is rendered.
+    prepared: Option<Px>,
     /// Draws the inside of large blurred glass at half resolution.
     half: bool,
     /// The quality asked for, and the automatic step.
@@ -1111,14 +1164,17 @@ impl Renderer {
             atlas_group,
             images: HashMap::new(),
             next_image: 0,
+            staged: 0,
             targets: None,
             probes,
             stats,
             infos,
+            held: Default::default(),
             readbacks,
             timing,
             grid: Grid::default(),
             damage: Damage::default(),
+            prepared: None,
             full_redraw: std::env::var_os("RUST_GLASS_FULL_REDRAW").is_some_and(|v| v != "0"),
             half: !std::env::var_os("RUST_GLASS_NO_HALF").is_some_and(|v| v != "0"),
             glass_scratch: Vec::new(),
@@ -1177,6 +1233,13 @@ impl Renderer {
     }
 
     pub(crate) fn upload_image(&mut self, u: crate::context::ImageUpload) {
+        let bytes = u.nv12.as_ref().map_or(u.rgba.len(), |d| d.len());
+        if self.staged > 0 && self.staged + bytes > UPLOAD_BATCH {
+            self.queue.submit([]);
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+            self.staged = 0;
+        }
+        self.staged += bytes;
         let Some(data) = u.nv12 else {
             let id = self.add_image(u.w, u.h, &u.rgba);
             debug_assert_eq!(id, u.id);
@@ -1637,10 +1700,11 @@ impl Renderer {
         self.readbacks.iter().any(|r| r.state.load(Ordering::Acquire) != 0)
     }
 
-    pub fn render(&mut self, data: &DrawData, target: &wgpu::TextureView, w: u32, h: u32) {
+    /// Plans the frame. Returns whether it differs from the one before. One
+    /// that does not may be left out: call [`Self::render`] only for others.
+    pub fn prepare(&mut self, data: &DrawData, w: u32, h: u32) -> bool {
         self.set_quality(data.quality);
         self.ensure_targets(w, h);
-        let (dev, q) = (self.device.clone(), self.queue.clone());
         let tex = self.targets.as_ref().unwrap().tex;
         let screen = Px { x0: 0.0, y0: 0.0, x1: tex.0 as f32, y1: tex.1 as f32 };
         let mut grid = std::mem::take(&mut self.grid);
@@ -1660,6 +1724,29 @@ impl Renderer {
             Some(f) => f.area,
             None => Px { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 },
         };
+        self.plan = plan;
+        self.prepared = Some(area);
+        !area.empty()
+    }
+
+    /// Drops a prepared frame that cannot be shown. The next one is drawn in full.
+    pub fn discard(&mut self) {
+        self.prepared = None;
+        self.damage.valid = false;
+    }
+
+    /// Renders the prepared frame, or prepares it first.
+    pub fn render(&mut self, data: &DrawData, target: &wgpu::TextureView, w: u32, h: u32) {
+        if self.prepared.is_none() {
+            self.prepare(data, w, h);
+        }
+        let area = self.prepared.take().expect("the frame is prepared");
+        // The frame submits the rest of the pictures.
+        self.staged = 0;
+        let (dev, q) = (self.device.clone(), self.queue.clone());
+        let tex = self.targets.as_ref().unwrap().tex;
+        let screen = Px { x0: 0.0, y0: 0.0, x1: tex.0 as f32, y1: tex.1 as f32 };
+        let mut plan = std::mem::take(&mut self.plan);
         let dirty = std::mem::take(&mut self.damage.dirty);
         let mut sc = std::mem::take(&mut self.scratch);
         let nothing = area.empty();
@@ -1787,16 +1874,19 @@ impl Renderer {
         let t = self.targets.as_ref().unwrap();
         let size = [w as f32, h as f32];
         let tex_size = [t.tex.0 as f32, t.tex.1 as f32];
-        q.write_buffer(
+        let quality = self.quality_step() as f32;
+        write_changed(
+            &q,
             &self.globals,
-            0,
+            &mut self.held[0],
             bytemuck::bytes_of(&Globals {
                 size,
                 tex_size,
                 light: data.light,
-                time: data.time,
+                // No shader reads it, and it would differ in every frame.
+                time: 0.0,
                 ppp: data.ppp,
-                quality: self.quality_step() as f32,
+                quality,
                 pad: [0.0; 3],
             }),
         );
@@ -1804,7 +1894,7 @@ impl Renderer {
         if n_probes > 0 {
             rects.clear();
             rects.extend(probe_list.iter().map(|p| data.probes[*p as usize].1));
-            q.write_buffer(&self.probes, 0, bytemuck::cast_slice(rects));
+            write_changed(&q, &self.probes, &mut self.held[1], bytemuck::cast_slice(rects));
         }
 
         let passes = if nothing { &[][..] } else { &plan.passes[..] };
@@ -1816,7 +1906,7 @@ impl Renderer {
             infos[at..at + std::mem::size_of::<StatInfo>()].copy_from_slice(bytemuck::bytes_of(&info));
         }
         if !infos.is_empty() {
-            q.write_buffer(&self.infos, 0, infos);
+            write_changed(&q, &self.infos, &mut self.held[2], infos);
         }
 
         let mut enc = dev.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
@@ -2115,6 +2205,17 @@ fn halve(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffers_are_written_where_they_changed() {
+        let old = [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
+        assert_eq!(changed(&old, &old), None);
+        assert_eq!(changed(&old, &old[..8]), None);
+        assert_eq!(changed(&[], &old), Some((0, 12)));
+        assert_eq!(changed(&old[..8], &old), Some((8, 12)));
+        assert_eq!(changed(&old, &[1, 1, 1, 1, 2, 9, 2, 2, 3, 3, 3, 3]), Some((4, 8)));
+        assert_eq!(changed(&old, &[9, 1, 1, 1, 2, 2, 2, 2]), Some((0, 4)));
+    }
 
     fn glass_at(data: &mut DrawData, x: f32, probe: bool) {
         let mut g: GlassInst = Zeroable::zeroed();
