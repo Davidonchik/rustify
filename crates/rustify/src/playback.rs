@@ -557,7 +557,15 @@ impl Desk {
                 self.go(Route::item(LIKED))
             }
         }
-        let y = a.top() + 11.;
+        let speaking = audio
+            .now_playing
+            .as_ref()
+            .is_some_and(|t| t.narration.is_some());
+        let y = if speaking {
+            a.center().y - 22.
+        } else {
+            a.top() + 11.
+        };
         if play(
             ui,
             "play",
@@ -586,10 +594,7 @@ impl Desk {
                 && matches!(i, Icon::Shuffle | Icon::Repeat | Icon::RepeatOne)
             {
                 if dx > 0.
-                    && audio
-                        .now_playing
-                        .as_ref()
-                        .is_some_and(|t| t.narration.is_some())
+                    && speaking
                     && icon(
                         ui,
                         "skip-dj",
@@ -612,7 +617,11 @@ impl Desk {
                 }
             }
         }
-        self.progress(ui, rect(edge, a.top() + 55., width, 32.));
+        if speaking {
+            self.v.seek = None;
+        } else {
+            self.progress(ui, rect(edge, a.top() + 55., width, 32.));
+        }
         let right = a.right() - 14.;
         let start = x + width * 0.5 + 5.;
         let step = if small { 32. } else { 37. };
