@@ -45,7 +45,7 @@ fn draw_connect_active(ui: &mut Ui, card: Rect, dev: &connect::DeviceView, alpha
         vec2(card.left() + 34., card.center().y + dy),
         34.,
         device_icon(dev.kind),
-        ACCENT,
+        accent_color(),
     );
     let tx = card.left() + 68.;
     let tw = (card.right() - tx - 16.).max(60.);
@@ -55,7 +55,7 @@ fn draw_connect_active(ui: &mut Ui, card: Rect, dev: &connect::DeviceView, alpha
         &ellipsize(&dev.name, 30),
         18.,
         Weight::Bold,
-        ACCENT,
+        accent_color(),
     );
     text(
         ui,
@@ -63,7 +63,7 @@ fn draw_connect_active(ui: &mut Ui, card: Rect, dev: &connect::DeviceView, alpha
         &ellipsize(&dev.subtitle(), 42),
         13.,
         Weight::Medium,
-        ACCENT.lerp(MUTED, 0.45),
+        accent_color().lerp(MUTED, 0.45),
     );
     ui.opacity = old;
 }
@@ -651,7 +651,7 @@ impl Desk {
                 if !preview.is_empty() {
                     ui.styled_text(&preview, TextStyle::new(14.).wrap(w), MUTED);
                     let rb = row(ui, 20.);
-                    text(ui, rb, tr("Read more"), 13.5, Weight::Semibold, ACCENT);
+                    text(ui, rb, tr("Read more"), 13.5, Weight::Semibold, accent_color());
                 }
             } else {
                 open_uri = artist
@@ -943,7 +943,7 @@ impl Desk {
             vec2(a.left() + 25., a.center().y),
             23.,
             Icon::Devices,
-            ACCENT,
+            accent_color(),
         );
         text(
             ui,
@@ -995,14 +995,14 @@ impl Desk {
                         name,
                         14.,
                         Weight::Semibold,
-                        if on { ACCENT } else { WHITE },
+                        if on { accent_color() } else { WHITE },
                     );
                     if on {
                         ui.painter().icon(
                             vec2(b.right() - 21., b.center().y),
                             20.,
                             Icon::Check,
-                            ACCENT,
+                            accent_color(),
                         )
                     }
                     if r.hovered {
@@ -1030,7 +1030,7 @@ impl Desk {
                 vec2(a.center().x, a.top() + 38.),
                 34.,
                 Icon::Devices,
-                ACCENT,
+                accent_color(),
             );
             center(
                 ui,
@@ -1163,8 +1163,8 @@ impl Desk {
                     if let Some(dev) = &active {
                         let card = row(ui, 78.);
                         surface(ui, card, 20., 0.18);
-                        ui.painter().fill(card, 20., ACCENT.fade(0.10));
-                        ui.painter().stroke(card, 20., 1., ACCENT.fade(0.36));
+                        ui.painter().fill(card, 20., accent_color().fade(0.10));
+                        ui.painter().stroke(card, 20., 1., accent_color().fade(0.36));
                         if let Some(prev) = &prev_active {
                             if swap < 1. {
                                 draw_connect_active(ui, card, prev, 1. - swap, -4. * swap);
@@ -1212,14 +1212,14 @@ impl Desk {
                             ui.painter().fill(
                                 b,
                                 15.,
-                                Color::white(0.075 * hv).lerp(ACCENT.fade(0.19), sel),
+                                Color::white(0.075 * hv).lerp(accent_color().fade(0.19), sel),
                             );
                             if hv > 0.1 || sel > 0.01 {
                                 ui.painter().stroke(
                                     b,
                                     15.,
                                     1.,
-                                    Color::white(0.08 * hv).lerp(ACCENT.fade(0.42), sel),
+                                    Color::white(0.08 * hv).lerp(accent_color().fade(0.42), sel),
                                 );
                             }
                             let base_icon = if dev.is_offline {
@@ -1231,7 +1231,7 @@ impl Desk {
                                 vec2(b.left() + 33., b.center().y),
                                 28.,
                                 device_icon(dev.kind),
-                                base_icon.lerp(ACCENT, sel),
+                                base_icon.lerp(accent_color(), sel),
                             );
                             text(
                                 ui,
@@ -1239,7 +1239,7 @@ impl Desk {
                                 &dev.name,
                                 15.5,
                                 Weight::Semibold,
-                                (if dev.is_offline { MUTED } else { WHITE }).lerp(ACCENT, sel),
+                                (if dev.is_offline { MUTED } else { WHITE }).lerp(accent_color(), sel),
                             );
                             text(
                                 ui,
@@ -1247,7 +1247,7 @@ impl Desk {
                                 &dev.subtitle(),
                                 12.5,
                                 Weight::Regular,
-                                MUTED.lerp(ACCENT, sel * 0.75),
+                                MUTED.lerp(accent_color(), sel * 0.75),
                             );
                             if spin > 0.01 {
                                 spinner(ui, vec2(b.right() - 28., b.center().y), 0.9 * spin);

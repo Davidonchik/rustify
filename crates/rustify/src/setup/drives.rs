@@ -558,7 +558,7 @@ fn meter(ui: &mut Ui, a: Rect, fraction: f32, used: f32) {
         p.gradient(
             sub(a, 0., 0., a.width() * fraction.min(1.), a.height()),
             Corner::Capsule,
-            color.lerp(ACCENT, 0.42),
+            color.lerp(accent_color(), 0.42),
             color,
             vec2(1., 0.),
         );

@@ -10,6 +10,13 @@ pub const UV: Rect = rect(0., 0., 1., 1.);
 pub fn accent_color() -> Color {
     css::active().accent.unwrap_or(ACCENT)
 }
+/// Colors a player slider with the active theme's gradient.
+pub fn tint_slider(slider: Slider<'_>) -> Slider<'_> {
+    match css::active().gradient {
+        Some((from, to)) => slider.tint_gradient(from, to),
+        None => slider.tint(WHITE),
+    }
+}
 pub fn text_color() -> Color {
     css::active().text.unwrap_or(WHITE)
 }
@@ -52,8 +59,42 @@ pub fn background(ctx: &mut Context, g: ImageId, color: u32) {
             glow_col,
         );
     }
+    if let (Some(motif), Some((from, to))) = (theme.motif, theme.gradient) {
+        motif_pattern(&mut p, s, motif, from, to);
+    }
+}
+/// Scatters shapes over the page. They keep their places between frames, so
+/// the page stays still and costs no extra redraws.
+fn motif_pattern(p: &mut rust_glass::Painter, s: Rect, motif: &[Icon], from: Color, to: Color) {
+    const CELL: f32 = 132.;
+    let (columns, rows) = ((s.width() / CELL) as u32 + 1, (s.height() / CELL) as u32 + 1);
+    for y in 0..rows {
+        for x in 0..columns {
+            let mut n = (x * 0x9e37 + y * 0x79b9 + 0x5bd1).wrapping_mul(0x85eb_ca6b);
+            n ^= n >> 15;
+            n = n.wrapping_mul(0xc2b2_ae35);
+            n ^= n >> 13;
+            let part = |shift: u32| ((n >> shift) & 255) as f32 / 255.;
+            let at = vec2(
+                s.left() + (x as f32 + 0.2 + 0.6 * part(0)) * CELL,
+                s.top() + (y as f32 + 0.2 + 0.6 * part(8)) * CELL,
+            );
+            // A few fixed sizes share their rasterized shapes.
+            let size = [22., 30., 40., 54.][(n >> 16) as usize & 3];
+            let color = from.lerp(to, part(24)).lerp(Color::WHITE, 0.4);
+            p.icon(
+                at,
+                size,
+                motif[(x + y * 2) as usize % motif.len()],
+                color.fade(themes::MOTIF_ALPHA),
+            );
+        }
+    }
 }
 pub fn logo(ui: &mut Ui, a: Rect) {
+    let (top, bottom) = css::active()
+        .gradient
+        .unwrap_or((Color::hex(0xffdbff), Color::hex(0x9670ff)));
     let mut p = ui.painter();
     let z = a.width();
     for (i, h) in [0.35, 0.73, 1., 0.62, 0.34].iter().enumerate() {
@@ -61,13 +102,7 @@ pub fn logo(ui: &mut Ui, a: Rect) {
             a.center() + vec2((i as f32 - 2.) * z * 0.185, 0.),
             vec2(z * 0.13, z * h),
         );
-        p.gradient(
-            b,
-            Corner::Capsule,
-            Color::hex(0xffdbff),
-            Color::hex(0x9670ff),
-            vec2(0.2, 1.),
-        )
+        p.gradient(b, Corner::Capsule, top, bottom, vec2(0.2, 1.))
     }
 }
 pub fn welcome_panel(id: impl Hash, screen: Rect, t: f32, offset: f32) -> Panel {
@@ -222,7 +257,7 @@ pub fn link_text_ex(
     }
     let b = rect(a.left(), a.top(), w, a.height());
     let (r, h) = hit(ui, key, b, label);
-    let c = base.lerp(ACCENT, h);
+    let c = base.lerp(accent_color(), h);
     draw_text(ui, b, label, size, weight, c, false);
     if h > 0.01 {
         let y = a.center().y + size * 0.52 + 1.;
@@ -230,7 +265,7 @@ pub fn link_text_ex(
             vec2(b.left(), y),
             vec2(b.right(), y),
             1.25,
-            ACCENT.fade(h.min(1.)),
+            accent_color().fade(h.min(1.)),
         );
     }
     (r.clicked(), r.secondary_clicked)
@@ -507,7 +542,7 @@ pub fn draw_bio(
                 layout.line_h,
             );
             let (r, h) = hit(ui, id.with(("bio-link", i)), a, &w.text);
-            let c = WHITE.lerp(ACCENT, h);
+            let c = WHITE.lerp(accent_color(), h);
             ui.painter().text(pos, &l, c);
             if h > 0.01 {
                 let y = origin.y + w.y + size * 1.16;
@@ -515,7 +550,7 @@ pub fn draw_bio(
                     vec2(a.left(), y),
                     vec2(a.left() + a.width(), y),
                     1.2,
-                    ACCENT.fade(h.min(1.)),
+                    accent_color().fade(h.min(1.)),
                 );
             }
             if r.clicked() {

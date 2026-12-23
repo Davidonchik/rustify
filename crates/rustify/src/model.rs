@@ -325,6 +325,10 @@ pub struct Extras {
     pub no_keys: bool,
     pub no_connect: bool,
     pub custom_css: bool,
+    /// Id of a built-in color theme, see `themes::THEMES`.
+    pub theme: Option<String>,
+    /// Id of an app icon color, see `icons::ICONS`.
+    pub app_icon: Option<String>,
     pub skip_dj_speech: bool,
     #[serde(default)]
     pub dj_access: Option<bool>,
@@ -906,6 +910,17 @@ mod tests {
         assert_eq!(extras.audio_quality, AudioQuality::Auto);
         assert_eq!(extras.language, None);
         assert!(!extras.custom_css);
+        assert_eq!(extras.theme, None);
+        assert_eq!(extras.app_icon, None);
+        let chosen = Extras {
+            theme: Some("lagoon".into()),
+            app_icon: Some("ruby".into()),
+            ..Default::default()
+        };
+        let saved: Extras =
+            serde_json::from_slice(&serde_json::to_vec(&chosen).unwrap()).unwrap();
+        assert_eq!(saved.theme.as_deref(), Some("lagoon"));
+        assert_eq!(saved.app_icon.as_deref(), Some("ruby"));
         assert_eq!(
             FpsLimit::Fps60.interval(),
             Some(std::time::Duration::from_micros(16_666))

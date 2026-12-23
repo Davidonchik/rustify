@@ -157,7 +157,7 @@ impl Desk {
             );
             if item.pinned {
                 ui.painter()
-                    .icon(vec2(b.right() - 134., b.center().y), 18., Icon::Pin, ACCENT)
+                    .icon(vec2(b.right() - 134., b.center().y), 18., Icon::Pin, accent_color())
             }
             let u = match item.kind {
                 LikedSongs => LIKED,
@@ -365,7 +365,7 @@ impl Desk {
             ui.painter().fill(
                 b,
                 13.,
-                Color::white(0.075 * hover).lerp(ACCENT.fade(0.115), active),
+                Color::white(0.075 * hover).lerp(accent_color().fade(0.115), active),
             );
             let index = sub(b, 0., 0., 39., 58.);
             let vis = hover.max(active).clamp(0., 1.);
@@ -378,7 +378,7 @@ impl Desk {
                     } else {
                         Icon::Play
                     },
-                    ACCENT.fade(vis),
+                    accent_color().fade(vis),
                 );
             }
             if vis < 0.99 {
@@ -398,7 +398,7 @@ impl Desk {
                 item_title(&t.uri, &t.title),
                 15.5,
                 Weight::Semibold,
-                WHITE.lerp(ACCENT, active),
+                WHITE.lerp(accent_color(), active),
             );
             let artist_x = if t.explicit {
                 102. + explicit_badge(ui, sub(b, 102., 29., 17., 22.))
@@ -815,6 +815,49 @@ impl Desk {
             );
         }
         heading(ui, tr("Appearance"));
+        let b = self.setting(ui, tr("Color theme"));
+        let theme = themes::find(self.extra.theme.as_deref());
+        let mut selected = theme.map_or(0, |t| {
+            1 + themes::THEMES.iter().position(|x| x.id == t.id).unwrap_or(0)
+        });
+        let names: Vec<&str> = std::iter::once(tr("Default"))
+            .chain(themes::THEMES.iter().map(|t| tr(t.name)))
+            .collect();
+        let (from, to) = theme.map_or((ACCENT, Color::hex(0x211c38)), |t| (t.from, t.to));
+        let swatch = sub(b, 0., 3., 28., 28.);
+        let mut p = ui.painter();
+        p.gradient(swatch, Corner::Capsule, from, to, vec2(0.6, 1.));
+        p.stroke(swatch, Corner::Capsule, 1., Color::white(0.3));
+        drop(p);
+        let b = sub(b, 38., 0., b.width() - 38., b.height());
+        let picked = ui.in_rect("color-theme", b, |ui| {
+            ComboBox::new(&mut selected, &names)
+                .width(b.width())
+                .max_height(220.)
+                .show(ui)
+        });
+        if picked {
+            self.extra.theme = selected
+                .checked_sub(1)
+                .and_then(|i| themes::THEMES.get(i))
+                .map(|t| t.id.to_owned());
+            self.save();
+            ui.ctx.request_repaint();
+        }
+        if self.extra.theme.is_some() {
+            para(
+                ui,
+                tr("Color themes replace the blurred artwork background."),
+            );
+        }
+        self.icon_setting(ui);
+        // Windows shortcuts follow the choice, see `setup::restyle_shortcuts`.
+        if !cfg!(windows) {
+            para(
+                ui,
+                tr("Taskbar pins and shortcuts keep the built-in icon."),
+            );
+        }
         if self.setting_switch(ui, tr("Blurred artwork"), !self.extra.plain) {
             self.extra.plain ^= true
         }
@@ -1045,6 +1088,45 @@ impl Desk {
         );
         heading(ui, tr("Keyboard shortcuts"));
         shortcuts(ui);
+    }
+    fn icon_setting(&mut self, ui: &mut Ui) {
+        let a = row(ui, 104.);
+        let theme = css::active();
+        let fill = theme
+            .surface_bg
+            .map_or(Color::white(0.044), |c| c.fade(0.45))
+            .fade(theme.surface_opacity.unwrap_or(1.));
+        ui.painter().fill(a, 13., fill);
+        text(
+            ui,
+            sub(a, 15., 4., a.width() - 30., 36.),
+            tr("App icon"),
+            15.,
+            Weight::Medium,
+            text_color(),
+        );
+        let step = ((a.width() - 30.) / icons::ICONS.len() as f32).min(60.);
+        let size = (step - 14.).min(44.);
+        for (i, choice) in icons::ICONS.iter().enumerate() {
+            let b = sub(a, 18. + i as f32 * step, 47., size, size);
+            let name = tr(choice.name);
+            let (r, h) = hit(ui, ("app-icon", choice.id), b, name);
+            let d = press(ui, &r);
+            choice.paint(ui, b.expand(1.5 * h - 2. * d));
+            if choice.id == icons::selected().id {
+                ui.painter()
+                    .stroke(b.expand(4.5), size * 0.28 + 4.5, 2., accent_color());
+            }
+            if r.hovered {
+                tooltip(ui.ctx, r.id, b, name)
+            }
+            if r.clicked() {
+                self.extra.app_icon = Some(choice.id.to_owned());
+                icons::select(Some(choice.id));
+                self.save();
+                ui.ctx.request_repaint();
+            }
+        }
     }
     fn setting(&self, ui: &mut Ui, label: &str) -> Rect {
         let a = row(ui, 48.);

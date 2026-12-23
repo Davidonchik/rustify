@@ -173,7 +173,7 @@ impl Desk {
                         for (gi, group) in data.groups.iter().enumerate() {
                             ui.space(if gi == 0 { 4. } else { 10. });
                             let gh = row(ui, 24.);
-                            text(ui, gh, &group.name, 12.5, Weight::Bold, ACCENT);
+                            text(ui, gh, &group.name, 12.5, Weight::Bold, accent_color());
                             for (pi, person) in group.people.iter().enumerate() {
                                 let b = row(ui, 38.);
                                 let key = ("credit-row", gi, pi);
@@ -184,7 +184,7 @@ impl Desk {
                                 let (r, h) = hit(ui, key, b, &person.name);
                                 ui.painter().fill(b, 11., Color::white(0.075 * h));
                                 let name_color = if clickable {
-                                    MUTED.lerp(WHITE, h).lerp(ACCENT, h * 0.45)
+                                    MUTED.lerp(WHITE, h).lerp(accent_color(), h * 0.45)
                                 } else {
                                     WHITE
                                 };

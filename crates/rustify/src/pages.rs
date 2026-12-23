@@ -734,7 +734,7 @@ impl Desk {
                 tr("PROFILE"),
                 12.,
                 Weight::Bold,
-                ACCENT,
+                accent_color(),
             );
             let name = if p.display_name.is_empty() {
                 p.username.as_str()
@@ -951,7 +951,7 @@ impl Desk {
             &kind.to_uppercase(),
             12.,
             Weight::Bold,
-            ACCENT,
+            accent_color(),
         );
         let fs = (b.width() / 13.)
             .clamp(26., 50.)

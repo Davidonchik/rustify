@@ -7,10 +7,12 @@ mod css;
 mod dj;
 mod equalizer;
 mod i18n;
+mod icons;
 mod instance;
 mod media;
 mod model;
 mod stage;
+mod themes;
 mod verse;
 use rust_glass::winit::window::{Fullscreen, Window};
 #[cfg(any(not(windows), test))]
@@ -243,7 +245,7 @@ impl Rustify {
                     );
                     let code_box = sub(a, 80., 147., w - 160., 68.);
                     surface(ui, code_box, 21., 0.25);
-                    center(ui, code_box.shrink(8.), code, 36., Weight::Bold, ACCENT);
+                    center(ui, code_box.shrink(8.), code, 36., Weight::Bold, accent_color());
                     center(
                         ui,
                         sub(a, 0., 222., w, 26.),
@@ -407,6 +409,13 @@ impl App for Rustify {
         self.css
             .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
         self.css.poll();
+        if let Some(theme) = self
+            .desk
+            .as_ref()
+            .and_then(|d| themes::find(d.extra.theme.as_deref()))
+        {
+            css::set_active(css::active().or(theme.colors()));
+        }
         css::apply_to_context(ctx, ACCENT);
         if let Some(d) = self.desk.as_mut() {
             d.tick(ctx);
@@ -428,6 +437,12 @@ impl App for Rustify {
             self.login_screen(ctx)
         }
         if let Some(w) = &self.window {
+            if icons::take_changed() {
+                chrome::refresh_icon(w);
+                tray::refresh_icon();
+                #[cfg(windows)]
+                setup::restyle_shortcuts();
+            }
             chrome::controls(ctx, w)
         }
     }
@@ -491,6 +506,7 @@ fn run_app() -> Result<(), String> {
         login_since: None,
         css: css::CssWatcher::new(css::default_css_path()),
     };
+    session::load_app_icon();
     let result = run(
         Options {
             title: tr("Rustify").into(),

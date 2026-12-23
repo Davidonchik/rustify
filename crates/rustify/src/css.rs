@@ -13,6 +13,10 @@ use std::{
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CustomTheme {
+    /// Start and end color of a built-in theme, for sliders.
+    pub gradient: Option<(Color, Color)>,
+    /// Shapes on the page of a seasonal theme.
+    pub motif: Option<&'static [Icon]>,
     pub bg_top: Option<Color>,
     pub bg_bottom: Option<Color>,
     pub bg_glow: Option<Color>,
@@ -54,6 +58,50 @@ pub struct CustomTheme {
 impl CustomTheme {
     pub fn has_custom_bg(&self) -> bool {
         self.bg_top.is_some() || self.bg_bottom.is_some()
+    }
+
+    /// Fills unset values from `base`. An own accent also replaces the
+    /// gradient of the base theme.
+    pub fn or(self, base: Self) -> Self {
+        Self {
+            gradient: self
+                .gradient
+                .or(base.gradient.filter(|_| self.accent.is_none())),
+            motif: self
+                .motif
+                .or(base.motif.filter(|_| !self.has_custom_bg())),
+            bg_top: self.bg_top.or(base.bg_top),
+            bg_bottom: self.bg_bottom.or(base.bg_bottom),
+            bg_glow: self.bg_glow.or(base.bg_glow),
+            wallpaper_opacity: self.wallpaper_opacity.or(base.wallpaper_opacity),
+            bg_overlay_opacity: self.bg_overlay_opacity.or(base.bg_overlay_opacity),
+            accent: self.accent.or(base.accent),
+            text: self.text.or(base.text),
+            muted: self.muted.or(base.muted),
+            faint: self.faint.or(base.faint),
+            ink: self.ink.or(base.ink),
+            button_bg: self.button_bg.or(base.button_bg),
+            button_bg_bottom: self.button_bg_bottom.or(base.button_bg_bottom),
+            button_hover_bg: self.button_hover_bg.or(base.button_hover_bg),
+            button_color: self.button_color.or(base.button_color),
+            button_border: self.button_border.or(base.button_border),
+            button_opacity: self.button_opacity.or(base.button_opacity),
+            button_active_bg: self.button_active_bg.or(base.button_active_bg),
+            button_active_bg_bottom: self.button_active_bg_bottom.or(base.button_active_bg_bottom),
+            button_active_color: self.button_active_color.or(base.button_active_color),
+            play_bg: self.play_bg.or(base.play_bg),
+            play_bg_bottom: self.play_bg_bottom.or(base.play_bg_bottom),
+            play_color: self.play_color.or(base.play_color),
+            icon_color: self.icon_color.or(base.icon_color),
+            icon_hover_bg: self.icon_hover_bg.or(base.icon_hover_bg),
+            surface_bg: self.surface_bg.or(base.surface_bg),
+            surface_bg_bottom: self.surface_bg_bottom.or(base.surface_bg_bottom),
+            surface_border: self.surface_border.or(base.surface_border),
+            surface_opacity: self.surface_opacity.or(base.surface_opacity),
+            glass_tint: self.glass_tint.or(base.glass_tint),
+            glass_opacity: self.glass_opacity.or(base.glass_opacity),
+            blur: self.blur.or(base.blur),
+        }
     }
 }
 

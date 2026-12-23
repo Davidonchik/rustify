@@ -574,7 +574,7 @@ impl Desk {
             &db(value),
             14.,
             Weight::Semibold,
-            ACCENT,
+            accent_color(),
         );
         if !auto {
             let r = if narrow {
@@ -589,7 +589,7 @@ impl Desk {
                         .width(r.width())
                         .scale(0.76)
                         .step(0.5)
-                        .tint(ACCENT),
+                        .tint(accent_color()),
                 )
             });
             held |= response.held;
@@ -634,7 +634,7 @@ impl Desk {
                 EqEffect::Reverb => tr("Cavernous reverb tail"),
             };
             let hint_color = if selected_fx != EqEffect::None && self.extra.eq_enabled {
-                ACCENT
+                accent_color()
             } else {
                 MUTED
             };
@@ -689,7 +689,7 @@ impl Desk {
             } else {
                 tr("To see the live spectrum, select Rustify in Connect")
             };
-            if link_text_ex(ui, "eq-connect", footer, hint, 12.5, Weight::Medium, ACCENT).0 {
+            if link_text_ex(ui, "eq-connect", footer, hint, 12.5, Weight::Medium, accent_color()).0 {
                 self.connect.refresh();
                 self.v.pane = Pane::Connect;
             }
@@ -888,7 +888,7 @@ impl Desk {
                     b,
                     Corner::Capsule,
                     tint(i as f32 / bars as f32).fade(0.23 * dim),
-                    ACCENT.fade(0.025),
+                    accent_color().fade(0.025),
                     vec2(0., 1.),
                 );
             }

@@ -146,33 +146,27 @@ pub fn controls(ctx: &mut Context, w: &Window) {
 #[cfg(not(windows))]
 pub fn controls(_ctx: &mut Context, _w: &Window) {}
 
-/// Rounded five-bar mark matching the native title strip.
+/// The selected app icon, for the window, taskbar and Linux tray.
 pub fn app_icon() -> rust_glass::WindowIcon {
-    let mut rgba = Vec::with_capacity(64 * 64 * 4);
-    for y in 0..64 {
-        for x in 0..64 {
-            let dx = (x as f32 - 31.5).abs();
-            let dy = (y as f32 - 31.5).abs();
-            let dist = ((dx - 14.).max(0.)).hypot((dy - 14.).max(0.));
-            let alpha = ((17.5 - dist).clamp(0., 1.) * 255.) as u8;
-            let bar = [6., 12., 18., 10., 5.]
-                .into_iter()
-                .enumerate()
-                .any(|(i, h)| {
-                    let col = 11.5 + i as f32 * 10.;
-                    (x as f32 - col).hypot((dy - h).max(0.)) < 3.2
-                });
-            let pixel = if bar {
-                [248, 240, 255, 255]
-            } else {
-                [75 + y / 2, 36 + y / 2, 156 + y, alpha]
-            };
-            rgba.extend_from_slice(&pixel);
-        }
-    }
+    const SIZE: u32 = 64;
     rust_glass::WindowIcon {
-        width: 64,
-        height: 64,
-        rgba,
+        width: SIZE,
+        height: SIZE,
+        rgba: crate::icons::selected().render(SIZE),
     }
+}
+
+/// Shows the selected icon on a window that is already open.
+pub fn refresh_icon(w: &Window) {
+    let icon = app_icon();
+    let Ok(icon) = rust_glass::winit::window::Icon::from_rgba(icon.rgba, icon.width, icon.height)
+    else {
+        return;
+    };
+    #[cfg(windows)]
+    {
+        use rust_glass::winit::platform::windows::WindowExtWindows;
+        w.set_taskbar_icon(Some(icon.clone()));
+    }
+    w.set_window_icon(Some(icon));
 }
