@@ -108,6 +108,7 @@ impl PickState {
 
 pub enum Submenu {
     Sleep,
+    Speed,
     Artists(Vec<ArtistRef>),
     Pick(PickState),
 }
@@ -115,6 +116,7 @@ pub enum Submenu {
 #[derive(Clone)]
 enum SubKind {
     Sleep,
+    Speed,
     Artists(Vec<ArtistRef>),
     Pick(Box<Track>),
 }
@@ -178,6 +180,7 @@ enum Do {
     Edit(String),
     Pin(String, bool),
     Sleep(SleepChoice),
+    Speed(f32),
     Radio {
         label: String,
         context: String,
@@ -210,6 +213,11 @@ const ROW_H: f32 = 38.;
 const DIVIDER_H: f32 = 9.;
 const MENU_PAD: f32 = 10.;
 const PICK_W: f32 = 300.;
+const SPEEDS: [f32; 9] = [0.5, 0.8, 1., 1.2, 1.5, 1.8, 2., 2.5, 3.];
+
+fn speed_label(speed: f32) -> String {
+    format!("{speed}×")
+}
 
 enum PickAction {
     Back,
@@ -301,6 +309,13 @@ impl Desk {
                 } else {
                     sleep
                 });
+                // Another device keeps its own speed.
+                if track.uri.starts_with("spotify:episode:") && self.remote_target().is_none() {
+                    list.push(
+                        Entry::submenu(Icon::Forward, tr("Playback speed"), SubKind::Speed)
+                            .hint(speed_label(self.audio.episode_speed)),
+                    );
+                }
                 if !local {
                     list.push(
                         Entry::new(
@@ -719,6 +734,7 @@ impl Desk {
                 };
                 vec2(226., ROW_H * rows as f32 + extra + MENU_PAD * 2. + 2.)
             }
+            Submenu::Speed => vec2(150., ROW_H * SPEEDS.len() as f32 + MENU_PAD * 2. + 2.),
             Submenu::Artists(artists) => {
                 let rows = artists.len().max(1);
                 vec2(236., ROW_H * rows as f32 + MENU_PAD * 2. + 2.)
@@ -751,7 +767,7 @@ impl Desk {
 
     fn same_submenu(sub: &Submenu, kind: &SubKind) -> bool {
         match (sub, kind) {
-            (Submenu::Sleep, SubKind::Sleep) => true,
+            (Submenu::Sleep, SubKind::Sleep) | (Submenu::Speed, SubKind::Speed) => true,
             (Submenu::Artists(a), SubKind::Artists(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.uri == y.uri)
             }
@@ -1110,6 +1126,7 @@ impl Desk {
             {
                 let (sub, size) = match kind {
                     SubKind::Sleep => (Submenu::Sleep, Vec2::ZERO),
+                    SubKind::Speed => (Submenu::Speed, Vec2::ZERO),
                     SubKind::Artists(a) => (Submenu::Artists(a), Vec2::ZERO),
                     SubKind::Pick(t) => (Submenu::Pick(PickState::new(*t)), Vec2::ZERO),
                 };
@@ -1291,6 +1308,11 @@ impl Desk {
                     SleepChoice::EndOfTrack => self.set_sleep_end_of_track(ctx),
                     SleepChoice::Cancel => self.clear_sleep(Some(ctx)),
                 },
+                Do::Speed(speed) => {
+                    self.extra.episode_speed = (speed != 1.).then_some(speed);
+                    self.player.send(PlayerCommand::SetEpisodeSpeed(speed));
+                    self.save()
+                }
                 Do::Radio {
                     label,
                     context,
@@ -1386,6 +1408,15 @@ impl Desk {
                 }
                 if self.v.sleep.is_some() && submenu_divider(ui, tr("Turn off timer"), false) {
                     return Some(SubAction::Do(Do::Sleep(SleepChoice::Cancel)));
+                }
+                None
+            }
+            Submenu::Speed => {
+                for speed in SPEEDS {
+                    let check = (speed == self.audio.episode_speed).then_some(Icon::Check);
+                    if submenu_row(ui, &speed_label(speed), check, false).clicked {
+                        return Some(SubAction::Do(Do::Speed(speed)));
+                    }
                 }
                 None
             }

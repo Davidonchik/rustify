@@ -2,6 +2,7 @@ use crate::eq::{EqRuntime, EqShared, EQ_BANDS};
 use crate::mix::{Blend, Blender, Phrase, Tempo};
 #[cfg(target_os = "linux")]
 use crate::pulse;
+use crate::stretch::Stretch;
 use crate::StreamDecoder;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(target_os = "linux")]
@@ -207,6 +208,8 @@ struct StreamQueue {
     error: Option<String>,
     generation: u64,
     tempo: Tempo,
+    /// What the listener chose for speech. A seek keeps it.
+    speed: f32,
     /// Frames since `tempo` began.
     played: u64,
     /// While a seek for a live timing edit is decoding, keep the old audio audible.
@@ -259,6 +262,7 @@ impl Song {
                 error: None,
                 generation: 0,
                 tempo: Tempo::normal(0),
+                speed: 1.,
                 played: 0,
                 retiming: false,
                 joined: false,
@@ -418,7 +422,8 @@ impl Mix {
             std::mem::replace(&mut self.song, next.song).stop();
         }
         let mut q = self.song.queue.lock().map_err(|_| "audio queue unavailable")?;
-        q.cue(Tempo::normal(target), false);
+        let tempo = Tempo::speech(target, q.speed);
+        q.cue(tempo, false);
         self.song.wake.notify_one();
         Ok(())
     }
@@ -477,6 +482,7 @@ fn run_stream_producer(
     let mut made = 0;
     let mut phase = 0;
     let mut buf = Vec::new();
+    let mut stretch = None;
     let mut chunk = Vec::with_capacity(max_chunk);
     let mut packet = Ok(true);
     let mut staged = None;
@@ -501,6 +507,7 @@ fn run_stream_producer(
             tempo = wanted;
             made = 0;
             buf.clear();
+            stretch = tempo.stretch().map(|speed| Stretch::new(src_rate as u32, src_ch, speed));
             phase = 0;
             if retiming {
                 staged.get_or_insert_with(|| SampleRing::with_capacity(limit)).clear();
@@ -513,10 +520,20 @@ fn run_stream_producer(
         // Carry the last source frame and fractional phase across packet boundaries.
         // Decode and resample outside the callback's queue lock.
         if matches!(packet, Ok(true)) && phase / one + 1 >= (buf.len() / src_ch) as u64 {
-            buf.extend_from_slice(reader.samples());
+            match &mut stretch {
+                Some(stretch) => stretch.push(reader.samples(), &mut buf),
+                None => buf.extend_from_slice(reader.samples()),
+            }
             packet = reader.advance();
         }
         let ready = matches!(packet, Ok(true));
+        if !ready {
+            if let Some(stretch) = stretch.take() {
+                stretch.finish(&mut buf)
+            }
+        }
+        // The stretcher has changed the speed already.
+        let stretched = tempo.stretch().is_some();
         chunk.clear();
         let frames = buf.len() / src_ch;
         while chunk.len() < space {
@@ -531,7 +548,8 @@ fn run_stream_producer(
                 let b = buf[(i + 1).min(frames - 1) * src_ch + sc];
                 chunk.push(a + (b - a) * frac);
             }
-            phase += ((src_rate << 16) as f64 * tempo.speed(made)) as u64;
+            let speed = if stretched { 1. } else { tempo.speed(made) };
+            phase += ((src_rate << 16) as f64 * speed) as u64;
             made += 1;
         }
         let used = (phase / one).min(frames as u64);
@@ -1258,6 +1276,26 @@ impl Player {
         true
     }
 
+    /// Plays speech faster or slower at the same pitch, from here on and after every seek.
+    /// `false` when it cannot, as during a transition between songs.
+    pub fn set_speed(&self, speed: f32) -> bool {
+        let PlayerInner::Stream(s) = &self.inner else { return false };
+        let Ok(mix) = s.shared.mix.lock() else { return false };
+        if mix.is_mixing() || !speed.is_finite() {
+            return false;
+        }
+        let Ok(mut q) = mix.song.queue.lock() else { return false };
+        let speed = speed.clamp(0.25, 4.);
+        if q.speed != speed {
+            q.speed = speed;
+            let tempo = Tempo::speech(q.tempo.position(q.played) as u64, speed);
+            // The old speed sounds on until the new one is there.
+            q.cue(tempo, true);
+            mix.song.wake.notify_one();
+        }
+        true
+    }
+
     /// Drop the outgoing tail after handover. The queue is already on song B.
     pub fn finish_blend(&self) {
         let PlayerInner::Stream(s) = &self.inner else { return };
@@ -1835,6 +1873,24 @@ mod blends {
             assert!(mix.position().abs_diff(22_050 + played + RATE as u64 * 225 / 1000) <= 1);
             wait("the old song to be freed", || old.strong_count() == 0);
         }
+    }
+
+    #[test]
+    fn speech_keeps_its_speed_and_position_over_a_seek() {
+        // A tone from the fourth second on.
+        let tone = |n: u32| if n < 48_000 * 4 { 0. } else { (n as f32 / 30.).sin() * 0.8 };
+        let song = start(wav(48_000, 1, (0..48_000 * 6).map(tone)), None);
+        let mut mix = Mix::new(song.clone(), 1);
+        let mut blender = Blender::new(RATE, 1);
+        song.queue.lock().unwrap().speed = 2.;
+        for (from, silence) in [(0, 2.), (3, 0.5)] {
+            mix.seek(from * RATE as u64).unwrap();
+            let heard = play(&mut mix, &mut blender, (silence * RATE as f64) as usize + 4410);
+            let at = heard.iter().position(|x| *x > 0.3).expect("the tone") as f64 / RATE as f64;
+            assert!((at - silence).abs() < 0.03, "{at} s after {from} s");
+            assert!(mix.position().abs_diff((4. * RATE as f64) as u64 + 8820) <= 1);
+        }
+        song.stop();
     }
 
     #[test]

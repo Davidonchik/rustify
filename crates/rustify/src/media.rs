@@ -84,6 +84,7 @@ mod linux {
         shuffle: bool,
         loop_status: &'static str,
         volume: f64,
+        rate: f64,
         pending_seek: Option<i64>,
     }
 
@@ -100,6 +101,7 @@ mod linux {
                 shuffle: false,
                 loop_status: "None",
                 volume: 0.0,
+                rate: 1.0,
                 pending_seek: None,
             }
         }
@@ -188,10 +190,6 @@ mod linux {
             self.player.set_repeat(mode);
         }
         #[zbus(property)]
-        fn rate(&self) -> f64 {
-            1.0
-        }
-        #[zbus(property)]
         fn shuffle(&self) -> bool {
             self.with_state(|s| s.shuffle)
         }
@@ -216,6 +214,10 @@ mod linux {
             let volume = value.clamp(0.0, 1.0);
             self.lock_state().volume = volume;
             self.player.set_volume(volume as f32);
+        }
+        #[zbus(property)]
+        fn rate(&self) -> f64 {
+            self.with_state(|s| s.rate)
         }
         #[zbus(property)]
         fn position(&self) -> i64 {
@@ -364,6 +366,7 @@ mod linux {
                     }
                     "Shuffle" => zbus::block_on(iface.shuffle_changed(iface_ref.signal_emitter())),
                     "Volume" => zbus::block_on(iface.volume_changed(iface_ref.signal_emitter())),
+                    "Rate" => zbus::block_on(iface.rate_changed(iface_ref.signal_emitter())),
                     _ => Ok(()),
                 };
                 result.map_err(|_| ())?;
@@ -411,6 +414,11 @@ mod linux {
                     state.volume = volume;
                     changed.push("Volume");
                 }
+                let rate = f64::from(a.speed());
+                if state.rate != rate {
+                    state.rate = rate;
+                    changed.push("Rate");
+                }
                 if track_changed {
                     state.track_id = uri.as_deref().map(track_id).unwrap_or_default();
                     if let Some(song) = &a.now_playing {
@@ -447,7 +455,7 @@ mod linux {
             }
             if seek_signal.is_none() && !track_changed {
                 let actual = a.position_ms as i64 - self.last_pos_ms as i64;
-                let expected = if a.is_playing() { elapsed_ms } else { 0 };
+                let expected = if a.is_playing() { (elapsed_ms as f64 * f64::from(a.speed())) as i64 } else { 0 };
                 if (actual - expected).abs() > 1500 {
                     seek_signal = Some(a.position_ms.saturating_mul(1000) as i64);
                 }
@@ -845,7 +853,7 @@ mod macos {
                 let duration = NSNumber::numberWithDouble(a.duration_ms as f64 / 1000.0);
                 let elapsed =
                     NSNumber::numberWithDouble(a.position_ms.min(a.duration_ms) as f64 / 1000.0);
-                let rate = NSNumber::numberWithDouble(if playing { 1.0 } else { 0.0 });
+                let rate = NSNumber::numberWithDouble(if playing { a.speed() as f64 } else { 0.0 });
                 let mut keys: Vec<&NSString> = unsafe {
                     vec![
                         &*MPMediaItemPropertyTitle,
