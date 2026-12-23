@@ -149,6 +149,15 @@ pub fn current() -> Language {
 
 pub fn set(language: Language) {
     CURRENT.store(language.index() as u8, Ordering::Relaxed);
+    let tag = match language {
+        Language::English => "en-US,en;q=0.9",
+        Language::Russian => "ru-RU,ru;q=0.9,en;q=0.8",
+        Language::Polish => "pl-PL,pl;q=0.9,en;q=0.8",
+        Language::German => "de-DE,de;q=0.9,en;q=0.8",
+        Language::Spanish => "es-ES,es;q=0.9,en;q=0.8",
+        Language::Indonesian => "id-ID,id;q=0.9,en;q=0.8",
+    };
+    rustify_core::client::set_accept_language(Some(tag.to_string()));
 }
 
 pub fn lookup(language: Language, key: &str) -> Option<&'static str> {
