@@ -473,43 +473,47 @@ impl Desk {
         }
         next
     }
-    /// The search within a playlist, next to its order. Returns what to look for.
+    /// The search within a playlist, next to its order: a bubble that grows out of its button, like
+    /// the menus. Returns what to look for.
     fn list_search(&mut self, ui: &mut Ui, uri: &str, directed: bool) -> String {
-        let flat = css::spotify();
         let line = self.v.head_actions;
-        let button = if flat { sub(line, line.width() - 254., 12., 32., 32.) } else { sub(line, if directed { 88. } else { 44. }, 0., 40., 40.) };
-        let mut open = self.v.list_search.as_ref().is_some_and(|(at, _)| at == uri);
-        if icon(ui, "list-search", button, Icon::Search, tr("Search in playlist"), open) {
-            open = !open;
-            self.v.list_search = open.then(|| (uri.to_owned(), String::new()));
-            self.v.list_focus = open;
-            if !open && std::mem::take(&mut self.v.list_typing) {
+        let button = if css::spotify() { sub(line, line.width() - 254., 12., 32., 32.) } else { sub(line, if directed { 88. } else { 44. }, 0., 40., 40.) };
+        let id = Id::new(("list-search", uri));
+        let opacity = ui.opacity;
+        ui.opacity *= 1. - rust_glass::widgets::popup::popup_progress(ui.ctx, id);
+        if icon(ui, "list-search", button, Icon::Search, tr("Search in playlist"), false) {
+            ui.ctx.toggle_popup(id);
+            self.v.list_focus = true
+        }
+        ui.opacity = opacity;
+        let was_open = ui.ctx.popup_open(id);
+        let mut q = self.v.list_search.take().filter(|(at, _)| was_open && at == uri).map_or(String::new(), |(_, q)| q);
+        let w = line.width().min(316.);
+        let at = vec2((button.left() - 8.).min(line.right() - w), button.center().y - 26.);
+        let typed = std::mem::take(&mut self.v.list_typing);
+        rust_glass::widgets::popup::popup_at(ui.ctx, id, button, Some(at), w, |ui| {
+            let r = ui.add(TextEdit::new(&mut q).search().bare().hint(tr("Title, artist or album")));
+            ui.ctx.access_label(r.id, tr("Title, artist or album"));
+            if std::mem::take(&mut self.v.list_focus) {
+                ui.ctx.set_focus(Some(r.id))
+            }
+            self.v.list_typing = r.focused
+        });
+        // A press on a song it found leaves it open.
+        if was_open && ui.ctx.input.pressed && !q.trim().is_empty() {
+            ui.ctx.set_popup(id, true)
+        }
+        if !ui.ctx.popup_open(id) {
+            if typed || std::mem::take(&mut self.v.list_typing) {
+                self.v.list_typing = false;
                 ui.ctx.set_focus(None)
             }
-        }
-        if !open {
             return String::new();
         }
-        // Between the button and Mix, or below them where that is too narrow.
-        let mix = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
-        let left = button.right() - line.left() + 6.;
-        let w = (line.width() - left - mix - 12.).min(300.);
-        let a = if flat || w < 150. {
-            let a = row(ui, 44.);
-            sub(a, 0., 4., a.width().min(300.), 36.)
-        } else {
-            sub(line, left, 2., w, 36.)
-        };
-        let Some((_, q)) = self.v.list_search.as_mut() else { return String::new() };
-        let r = ui.in_rect("list-find", a, |ui| ui.add(TextEdit::new(q).search().hint(tr("Title, artist or album")).width(a.width())));
-        let q = plain_text(q);
-        ui.ctx.access_label(r.id, tr("Title, artist or album"));
-        if std::mem::take(&mut self.v.list_focus) {
-            ui.ctx.set_focus(Some(r.id))
-        }
-        self.v.list_typing = r.focused;
-        self.v.editing |= r.focused;
-        q.trim().to_owned()
+        self.v.editing |= self.v.list_typing;
+        let found = plain_text(&q).trim().to_owned();
+        self.v.list_search = Some((uri.to_owned(), q));
+        found
     }
     /// One song makes a short page, so it is shown among the rest of its album.
     fn song(&mut self, ui: &mut Ui, t: &Track, alone: Rows) {
