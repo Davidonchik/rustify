@@ -704,7 +704,7 @@ impl Desk {
             let natural: f32 = tab_labels.iter().map(|l| ui.ctx.measure(l, 12.8, Weight::Semibold).x + 36.).sum();
             let scale = (w / natural.max(1.)).min(1.);
             ui.in_rect("tabs", sub(a, 0., 1., w, 34.), |ui| {
-                ui.add(Segmented::new(&mut n, &tab_labels).width(w).scale(scale))
+                ui.add(Segmented::new(&mut n, &tab_labels).width(w).scale(scale).fit())
             });
             if n != at && self.v.pane != Pane::None {
                 self.v.pane = tabs[n]

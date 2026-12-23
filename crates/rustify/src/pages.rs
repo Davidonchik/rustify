@@ -79,7 +79,7 @@ impl<'a> Head<'a> {
             saves: None,
             own: false,
             download: None,
-            rows: Rows { name, uri, tracks, order: None, own: None, limit: usize::MAX, art: true },
+            rows: Rows { name, uri, tracks, order: None, all: None, own: None, limit: usize::MAX, art: true },
         };
         match p {
             Page::List(l) => {
@@ -288,6 +288,7 @@ impl Desk {
                 .height(ui.available_height())
                 .fade(fade.0, fade.1)
                 .insets(top_inset, insets.1)
+                .rail(24.)
                 .show(ui, |ui| {
                     ui.spacing = 10.;
                     self.page(ui, route, p)
@@ -383,11 +384,22 @@ impl Desk {
                     order = Some(playlist_sort_order(&l.tracks, picked));
                 }
                 self.mix_tools(ui, l, own);
+                let q = self.list_search(ui, &l.uri, picked.key != PlaylistSort::Custom);
                 if !css::spotify() {
                     ui.space(8.)
                 }
                 let art = h.rows.art && ui.available_width() >= TIGHT;
-                self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows });
+                if q.is_empty() {
+                    self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows });
+                    return;
+                }
+                let all = order.unwrap_or_default();
+                let found: Vec<usize> = all.iter().copied().filter(|&i| l.tracks.get(i).is_some_and(|t| track_matches(t, &q))).collect();
+                if found.is_empty() {
+                    state(ui, Icon::Search, tr("No songs match the filter"), tr("Try part of a title or an artist"), None);
+                } else {
+                    self.rows(ui, Rows { art, order: Some(&found), all: Some(&all), ..h.rows })
+                }
             }
             _ => {
                 let art = h.rows.art && ui.available_width() >= TIGHT;
@@ -406,16 +418,35 @@ impl Desk {
         let mut idx = choices.iter().position(|k| *k == current.key).unwrap_or(0);
         let flat = css::spotify();
         // There it stands at the end of the line of buttons above.
-        let a = if flat { self.v.head_actions } else { row(ui, 38.) };
+        let left = self.v.head_actions;
+        let a = if flat || left.width() >= 200. { left } else { row(ui, 40.) };
         self.v.head_actions = a;
-        let combo_w = if flat { 176. } else { (a.width() * 0.4).clamp(150., 240.) };
-        let combo = if flat { sub(a, a.width() - combo_w - 38., 11., combo_w, 34.) } else { sub(a, 0., 2., combo_w, 34.) };
-        let picked = ui.in_rect(("playlist-sort", uri), combo, |ui| {
-            ComboBox::new(&mut idx, &labels)
-                .width(combo.width())
-                .max_height(230.)
-                .show(ui)
-        });
+        let combo_w = if flat { 176. } else { 40. };
+        let combo = if flat { sub(a, a.width() - combo_w - 38., 11., combo_w, 34.) } else { sub(a, 0., 0., 40., 40.) };
+        let picked = if flat {
+            ui.in_rect(("playlist-sort", uri), combo, |ui| {
+                ComboBox::new(&mut idx, &labels)
+                    .width(combo.width())
+                    .max_height(230.)
+                    .show(ui)
+            })
+        } else {
+            let id = Id::new(("playlist-sort", uri));
+            let open = ui.ctx.popup_open(id);
+            if icon(ui, "playlist-sort", combo, Icon::Sort, labels[idx], open) {
+                ui.ctx.toggle_popup(id)
+            }
+            let before = idx;
+            rust_glass::widgets::popup::popup(ui.ctx, id, combo, 208., |ui| {
+                for (i, label) in labels.iter().enumerate() {
+                    if ui.add(MenuItem::new(label).checked(i == before)).clicked() {
+                        idx = i;
+                        ui.ctx.set_popup(id, false)
+                    }
+                }
+            });
+            idx != before
+        };
         let mut next = current;
         if picked {
             if let Some(key) = choices.get(idx).copied() {
@@ -423,7 +454,7 @@ impl Desk {
             }
         }
         if next.key != PlaylistSort::Custom {
-            let dir = sub(combo, combo_w + 6., 1., 32., 32.);
+            let dir = if flat { sub(combo, combo_w + 6., 1., 32., 32.) } else { sub(combo, 44., 0., 40., 40.) };
             let label = if next.desc { tr("Descending") } else { tr("Ascending") };
             if icon(
                 ui,
@@ -442,6 +473,44 @@ impl Desk {
         }
         next
     }
+    /// The search within a playlist, next to its order. Returns what to look for.
+    fn list_search(&mut self, ui: &mut Ui, uri: &str, directed: bool) -> String {
+        let flat = css::spotify();
+        let line = self.v.head_actions;
+        let button = if flat { sub(line, line.width() - 254., 12., 32., 32.) } else { sub(line, if directed { 88. } else { 44. }, 0., 40., 40.) };
+        let mut open = self.v.list_search.as_ref().is_some_and(|(at, _)| at == uri);
+        if icon(ui, "list-search", button, Icon::Search, tr("Search in playlist"), open) {
+            open = !open;
+            self.v.list_search = open.then(|| (uri.to_owned(), String::new()));
+            self.v.list_focus = open;
+            if !open && std::mem::take(&mut self.v.list_typing) {
+                ui.ctx.set_focus(None)
+            }
+        }
+        if !open {
+            return String::new();
+        }
+        // Between the button and Mix, or below them where that is too narrow.
+        let mix = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
+        let left = button.right() - line.left() + 6.;
+        let w = (line.width() - left - mix - 12.).min(300.);
+        let a = if flat || w < 150. {
+            let a = row(ui, 44.);
+            sub(a, 0., 4., a.width().min(300.), 36.)
+        } else {
+            sub(line, left, 2., w, 36.)
+        };
+        let Some((_, q)) = self.v.list_search.as_mut() else { return String::new() };
+        let r = ui.in_rect("list-find", a, |ui| ui.add(TextEdit::new(q).search().hint(tr("Title, artist or album")).width(a.width())));
+        let q = plain_text(q);
+        ui.ctx.access_label(r.id, tr("Title, artist or album"));
+        if std::mem::take(&mut self.v.list_focus) {
+            ui.ctx.set_focus(Some(r.id))
+        }
+        self.v.list_typing = r.focused;
+        self.v.editing |= r.focused;
+        q.trim().to_owned()
+    }
     /// One song makes a short page, so it is shown among the rest of its album.
     fn song(&mut self, ui: &mut Ui, t: &Track, alone: Rows) {
         let album = t.album.as_ref().filter(|a| a.uri.starts_with("spotify:album:")).map(|a| Route::item(&a.uri));
@@ -451,7 +520,7 @@ impl Desk {
         match album.as_ref().and_then(|r| self.pages.get(r).cloned()).as_deref() {
             Some(Page::Album(a)) if a.tracks.len() > 1 => {
                 section_title(ui, &tf("From {title}", &[("title", &a.title)]));
-                self.rows(ui, Rows { name: &a.title, uri: &a.uri, tracks: &a.tracks, order: None, own: None, limit: usize::MAX, art: false })
+                self.rows(ui, Rows { name: &a.title, uri: &a.uri, tracks: &a.tracks, order: None, all: None, own: None, limit: usize::MAX, art: false })
             }
             _ => {
                 // Wait for the album page instead of briefly flashing the
@@ -623,7 +692,8 @@ impl Desk {
                 (tr("Download").to_string(), if flat { Icon::DownloadCircle } else { Icon::Download }, false, 0)
             };
             let pill_w = ui.ctx.measure(&label, 14., Weight::Semibold).x + 51.;
-            let words = !flat && a.width() >= x + pill_w + 48.;
+            // Only a running download needs words, for its progress.
+            let words = !flat && kind == 1 && a.width() >= x + pill_w + 48.;
             let icon_only = !words && a.width() >= x + 44. + 40. + 4.;
             if words || icon_only {
                 let w = if words { pill_w.max(96.) } else { side };
@@ -644,6 +714,10 @@ impl Desk {
         }
         if icon(ui, "more", mid(x, side, side), Icon::Ellipsis, tr("More options"), false) {
             self.popup(ui.ctx, Menu::Details(uri.into(), name.into(), h.own))
+        }
+        if !flat {
+            // What is left of the line, for the order of a playlist and its mix.
+            self.v.head_actions = sub(a, x + step, (z - 40.) * 0.5, (a.width() - x - step).max(0.), 40.);
         }
     }
     /// Running text cut to a few lines, with a way to read the rest.
@@ -1073,6 +1147,7 @@ impl Desk {
                             uri: "",
                             tracks: &s.tracks,
                             order: None,
+                            all: None,
                             own: None,
                             limit: usize::MAX,
                             art,
@@ -1096,6 +1171,7 @@ impl Desk {
                         uri: "",
                         tracks: &s.tracks,
                         order: None,
+                        all: None,
                         own: None,
                         limit: usize::MAX,
                         art,
@@ -1199,7 +1275,7 @@ impl Desk {
             TopResult::Card(c) => c.clone(),
             TopResult::Track(t) => as_card(t),
         });
-        let songs = |limit| Rows { name: tr("Search"), uri: "", tracks: &s.tracks, order: None, own: None, limit, art: true };
+        let songs = |limit| Rows { name: tr("Search"), uri: "", tracks: &s.tracks, order: None, all: None, own: None, limit, art: true };
         let row_h = self.look.row;
         if let (true, Some(c), false) = (ui.available_width() >= 760., &best, s.tracks.is_empty()) {
             let n = s.tracks.len().min(4);

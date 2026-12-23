@@ -203,7 +203,7 @@ impl Desk {
         if !css::spotify() {
             let a = self.v.head_actions;
             let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
-            if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Sliders), on) {
+            if pill(ui, "mix", sub(a, a.width() - w, 2., w, 36.), tr("Mix"), Some(Icon::Sliders), on) {
                 self.toggle_mix(&l.uri)
             }
             return;
