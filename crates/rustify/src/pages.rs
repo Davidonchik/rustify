@@ -1151,9 +1151,10 @@ impl Desk {
     }
     fn home_header(&mut self, ui: &mut Ui, h: &HomeData) {
         let a = row(ui, 52.);
-        let titlew = ui.ctx.measure(&h.greeting, 35., Weight::Bold).x;
+        let greeting = crate::i18n::tr(&h.greeting);
+        let titlew = ui.ctx.measure(greeting, 35., Weight::Bold).x;
         let compact = titlew + 390. > a.width();
-        text(ui, a, &h.greeting, 35., Weight::Bold, WHITE);
+        text(ui, a, greeting, 35., Weight::Bold, WHITE);
         let b = if compact { row(ui, 36.) } else { a };
         let mut right = b.right();
         let active = match &self.route {

@@ -429,5 +429,9 @@
  "Episode / Chapter": "Эпизод / глава",
  "Version {version}  ·  {status}": "Версия {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Очистить кэш  ·  {size} МБ",
- "Source: {sources}": "Источник: {sources}"
+ "Source: {sources}": "Источник: {sources}",
+ "Good morning": "Доброе утро",
+ "Good afternoon": "Добрый день",
+ "Good evening": "Добрый вечер",
+ "Good night": "Доброй ночи"
 }

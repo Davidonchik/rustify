@@ -429,5 +429,9 @@
  "Episode / Chapter": "Episode / Kapitel",
  "Version {version}  ·  {status}": "Version {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Cache leeren  ·  {size} MB",
- "Source: {sources}": "Quelle: {sources}"
+ "Source: {sources}": "Quelle: {sources}",
+ "Good morning": "Guten Morgen",
+ "Good afternoon": "Guten Tag",
+ "Good evening": "Guten Abend",
+ "Good night": "Gute Nacht"
 }
