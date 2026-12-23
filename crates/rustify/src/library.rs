@@ -13,7 +13,7 @@ const RAIL_ITEM: f32 = 54.;
 /// Widths that covers in the column come close to, with a name below them and without.
 const COVER: f32 = 124.;
 const SMALL_COVER: f32 = 80.;
-const SHORTCUTS: [(&str, &str); 15] = [
+const SHORTCUTS: [(&str, &str); 16] = [
     ("Space", "Play or pause"),
     ("Ctrl ← →", "Previous or next"),
     ("Shift ← →", "5 seconds back or ahead"),
@@ -21,7 +21,8 @@ const SHORTCUTS: [(&str, &str); 15] = [
     ("Ctrl R", "Repeat"),
     ("Ctrl ↑ ↓", "Volume"),
     ("M", "Mute"),
-    ("Ctrl K", "Search"),
+    ("Ctrl F", "Search"),
+    ("Ctrl K", "Search in playlist"),
     ("Alt ← →", "Back or forward"),
     ("L", "Lyrics"),
     ("Q", "Queue"),
@@ -55,6 +56,8 @@ pub struct Rows<'a> {
     pub tracks: &'a [Track],
     /// Row order into `tracks`, when the listener sorted the list.
     pub order: Option<&'a [usize]>,
+    /// The order of the whole list, when `order` has only what a search found. Playback goes on in it.
+    pub all: Option<&'a [usize]>,
     /// Set for the listener's own playlist: its rows can be moved and removed from the menu.
     pub own: Option<&'a PlaylistPage>,
     pub limit: usize,
@@ -697,7 +700,8 @@ impl Desk {
         let album = w > 640.
             && !list.uri.starts_with("spotify:album:")
             && ts.iter().take(30).any(|t| t.album.as_ref().is_some_and(|a| !a.name.is_empty()));
-        let mix = self.mixes(list.uri);
+        // What a search found does not follow each other.
+        let mix = list.all.is_none() && self.mixes(list.uri);
         if mix {
             self.want_tempos(list.uri, ts.len(), ts.iter().map(|t| t.uri.as_str()))
         }
@@ -852,13 +856,14 @@ impl Desk {
                         self.remember_history(recent_item_from_track(t));
                     }
                     let ordered: Vec<Track>;
-                    let play_ts: &[Track] = if let Some(o) = list.order {
+                    let at = list.all.and_then(|o| o.iter().position(|&j| j == src)).unwrap_or(i);
+                    let play_ts: &[Track] = if let Some(o) = list.all.or(list.order) {
                         ordered = o.iter().filter_map(|&j| ts.get(j).cloned()).collect();
                         &ordered
                     } else {
                         ts
                     };
-                    self.play_index(list.name, list.uri, play_ts, i, ui.ctx.time)
+                    self.play_index(list.name, list.uri, play_ts, at, ui.ctx.time)
                 }
             }
         }
@@ -910,7 +915,7 @@ impl Desk {
             };
             state(ui, Icon::Music, title, hint, None);
         } else {
-            self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
+            self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, all: None, own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
         }
     }
     fn forget_folder(&mut self, path: &str) {
@@ -1083,6 +1088,11 @@ impl Desk {
         ui.enabled = enabled;
         if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
             self.extra.canvas ^= true;
+            self.save()
+        }
+        if self.setting_switch(ui, tr("Same volume for all songs"), !self.extra.uneven) {
+            self.extra.uneven ^= true;
+            rustify_player::set_normalization(!self.extra.uneven);
             self.save()
         }
         if self.setting_switch(ui, tr("Media keys"), !self.extra.no_keys) {

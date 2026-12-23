@@ -264,6 +264,78 @@ async fn every_page() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_playlist_is_searched() {
+    use crate::i18n::tr;
+    for (size, tag) in [(NORMAL, "normal"), (SMALL, "small")] {
+        let mut w = Walk::new(size).await;
+        w.go(list("m_road")).await;
+        let page = w.desk().pages[&list("m_road")].clone();
+        let Page::List(l) = &*page else { panic!("not a playlist") };
+        let all = l.tracks.len();
+        let wanted = l.tracks[all / 2].clone();
+        w.click(tr("Search in playlist"));
+        for n in 1..=6 {
+            w.frames(3);
+            w.save(&format!("96-{tag}-opens-{n}"));
+        }
+        w.wait().await;
+        // Letters that are shortcuts elsewhere end up in the field.
+        w.text(&wanted.title.to_uppercase());
+        w.wait().await;
+        w.save(&format!("97-{tag}-found"));
+        let row = w.node(&wanted.title).expect("the song").rect;
+        // Its number: the middle can be a link to the album.
+        w.press(vec2(row.left() + 20., row.center().y));
+        w.wait().await;
+        let audio = &w.desk().audio;
+        assert_eq!(audio.now_playing.as_ref().map(|t| &t.title), Some(&wanted.title));
+        assert_eq!(audio.context_uri, l.uri);
+        assert!(!audio.upcoming.is_empty(), "the rest of the playlist comes next");
+        assert!(w.desk().v.list_search.is_some(), "a press on a song leaves the search open");
+        w.click(tr("Title, artist or album"));
+        w.text("zzzz");
+        w.wait().await;
+        assert!(w.desk().v.list_search.as_ref().is_some_and(|(_, q)| q.contains("zzzz")));
+        let rows = w.host.ctx.access_nodes().iter().filter(|n| n.label == wanted.title && n.rect.width() > 400.).count();
+        assert_eq!(rows, 0, "a song that does not match is still there");
+        w.save(&format!("98-{tag}-none"));
+        w.tap(Key::Escape);
+        w.wait().await;
+        assert!(w.desk().v.list_search.is_none(), "Escape closes the search");
+        assert_eq!(w.desk().route, list("m_road"));
+        w.save(&format!("99-{tag}-closed"));
+        w.click(tr("Search in playlist"));
+        w.wait().await;
+        w.press(vec2(w.size.0 as f32 * 0.6, 20.));
+        w.wait().await;
+        assert!(w.desk().v.list_search.is_none(), "a press elsewhere closes an empty search");
+        // Ctrl+K searches the playlist, also from further down, and Ctrl+F everything.
+        w.at(vec2(w.size.0 as f32 * 0.6, w.size.1 as f32 * 0.5));
+        w.events(&[E::Scroll(vec2(0., -600.))]);
+        w.wait().await;
+        w.key(Key::Char('k'), true, false);
+        w.wait().await;
+        w.text("zzzz");
+        w.wait().await;
+        assert!(w.desk().v.list_search.as_ref().is_some_and(|(_, q)| q == "zzzz"));
+        w.save(&format!("94-{tag}-ctrl-k"));
+        w.tap(Key::Escape);
+        w.wait().await;
+        assert!(w.desk().v.list_search.is_none());
+        w.key(Key::Char('f'), true, false);
+        w.wait().await;
+        w.text("ode");
+        assert!(w.desk().v.list_search.is_none() && w.desk().v.query == "ode", "Ctrl+F is the search for everything");
+        w.go(Route::home()).await;
+        w.desk().v.query.clear();
+        w.key(Key::Char('k'), true, false);
+        w.wait().await;
+        w.text("ode");
+        assert_eq!(w.desk().v.query, "ode", "elsewhere Ctrl+K searches everything too");
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn every_size() {
     let titles: HashSet<String> = fixture::all_tracks().into_iter().map(|t| t.title).collect();
     for (size, tag, rows) in [(SMALL, "small", 5), ((1000, 640), "medium", 6), (NORMAL, "normal", 11), (WIDE, "wide", 15), ((2560, 1400), "huge", 22)] {
