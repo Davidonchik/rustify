@@ -563,6 +563,7 @@ impl Desk {
     }
     pub fn switch(&mut self, r: Route) {
         self.v.menu = None;
+        self.v.picked.clear();
         self.v.search_history_open = false;
         self.v.editing = false;
         self.v.expanded = false;

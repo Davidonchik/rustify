@@ -839,6 +839,55 @@ async fn pointer_and_menus() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn many_songs_are_picked() {
+    let mut w = Walk::new(NORMAL).await;
+    w.go(list("m_road")).await;
+    let songs = w.desk().pages[&list("m_road")].playback().expect("songs").2.to_vec();
+    // At the number, where no link to an artist or album takes the press.
+    let rows: Vec<Vec2> = songs.iter().take(4).map(|t| vec2(362., w.top(&item_title(&t.uri, &t.title)).y)).collect();
+    let hold = |w: &mut Walk, m: Modifiers, p: Vec2| {
+        w.events(&[E::Modifiers(m)]);
+        w.press(p);
+        w.events(&[E::Modifiers(Modifiers::default())]);
+        w.frames(2);
+    };
+    let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
+    let shift = Modifiers { shift: true, ..Default::default() };
+    hold(&mut w, ctrl, rows[0]);
+    hold(&mut w, shift, rows[3]);
+    hold(&mut w, ctrl, rows[1]);
+    assert!(w.desk().audio.now_playing.is_none(), "picking does not play");
+    w.right_press(rows[2]);
+    w.wait().await;
+    let Some(menus::Menu::Songs(picked)) = w.desk().v.menu.clone() else { panic!("the menu of one song") };
+    assert_eq!(picked.tracks.iter().map(|t| &t.uri).collect::<Vec<_>>(), [&songs[0].uri, &songs[2].uri, &songs[3].uri]);
+    w.save("60-picked-songs");
+    w.click("Add to queue");
+    w.wait().await;
+    let queue: Vec<String> = w.desk().audio.upcoming.iter().map(|i| i.track.uri.clone()).collect();
+    assert_eq!(queue, [0, 2, 3].map(|i| songs[i].uri.clone()));
+    // A row outside of them has its own menu.
+    w.right_press(rows[1]);
+    w.wait().await;
+    assert!(matches!(w.desk().v.menu, Some(menus::Menu::Song(..))));
+    w.tap(Key::Escape);
+    w.wait().await;
+    w.key(Key::Char('a'), true, false);
+    w.frames(2);
+    w.right_press(rows[1]);
+    w.wait().await;
+    let Some(menus::Menu::Songs(picked)) = w.desk().v.menu.clone() else { panic!("not all are picked") };
+    assert_eq!(picked.tracks.len(), songs.len());
+    w.tap(Key::Escape);
+    w.wait().await;
+    w.tap(Key::Escape);
+    w.wait().await;
+    w.right_press(rows[2]);
+    w.wait().await;
+    assert!(matches!(w.desk().v.menu, Some(menus::Menu::Song(..))), "Escape drops them");
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn the_library_resizes() {
     let mut w = Walk::playing(NORMAL).await;
     w.go(list("m_rain")).await;
