@@ -21,6 +21,8 @@ pub enum Menu {
     Logout,
     Clear,
     Song(Box<Track>, Option<(String, String)>),
+    /// Several rows of a list.
+    Songs(Arc<library::Songs>),
     Artist {
         uri: String,
         name: String,
@@ -58,6 +60,8 @@ impl Menu {
                     .map(|(u, id)| format!("{u}:{id}"))
                     .unwrap_or_default()
             ),
+            // Only the rows of one list can be picked at a time.
+            Songs(_) => "songs".into(),
             Artist { uri, .. } => format!("artist:{uri}"),
             Library(i) => format!("library:{}", i.uri),
             Details(u, ..) => format!("details:{u}"),
@@ -82,7 +86,7 @@ pub enum SleepChoice {
 }
 
 pub struct PickState {
-    pub track: Track,
+    pub tracks: Arc<[Track]>,
     pub query: String,
     pub folder: Option<LibraryItem>,
     pub items: Option<Vec<LibraryItem>>,
@@ -92,9 +96,9 @@ pub struct PickState {
     pub error: Option<&'static str>,
 }
 impl PickState {
-    fn new(track: Track) -> Self {
+    fn new(tracks: Arc<[Track]>) -> Self {
         Self {
-            track,
+            tracks,
             query: String::new(),
             folder: None,
             items: None,
@@ -116,7 +120,7 @@ pub enum Submenu {
 enum SubKind {
     Sleep,
     Artists(Vec<ArtistRef>),
-    Pick(Box<Track>),
+    Pick(Arc<[Track]>),
 }
 
 struct Entry {
@@ -169,11 +173,14 @@ enum Do {
     Open(Route),
     Play(Route),
     Change(Change),
+    /// Likes the picked songs, or no longer.
+    Hearts(bool),
     Copy(String),
     Share(String),
     OpenUrl(String),
     Next(Menu),
     PlayTrack,
+    PlaySongs,
     Queue(bool),
     Edit(String),
     Pin(String, bool),
@@ -214,8 +221,8 @@ const PICK_W: f32 = 300.;
 enum PickAction {
     Back,
     OpenFolder(LibraryItem),
-    Add(LibraryItem, Track),
-    Create(Track),
+    Add(LibraryItem, Arc<[Track]>),
+    Create(Arc<[Track]>),
 }
 
 impl Desk {
@@ -266,7 +273,7 @@ impl Desk {
                         Entry::submenu(
                             Icon::Plus,
                             tr("Add to playlist"),
-                            SubKind::Pick(Box::new(track.clone())),
+                            SubKind::Pick([track.clone()].into()),
                         )
                         .divider(),
                     );
@@ -279,7 +286,7 @@ impl Desk {
                             } else {
                                 tr("Add to Liked Songs")
                             },
-                            Do::Change(Change::Like(track.clone(), !saved)),
+                            Do::Change(Change::Like(vec![track.clone()], !saved)),
                         ));
                     }
                     list.push(Entry::new(
@@ -394,7 +401,7 @@ impl Desk {
                                 add(Entry::new(
                                     Icon::Trash,
                                     tr("Remove from playlist"),
-                                    Do::Change(Change::Remove(u.clone(), id.clone())),
+                                    Do::Change(Change::Remove(u.clone(), vec![id.clone()])),
                                 )
                                 .danger())
                             }
@@ -409,6 +416,24 @@ impl Desk {
                         }
                         .divider(),
                     );
+                }
+            }
+            Songs(songs) => {
+                let count = songs.tracks.len().to_string();
+                list.push(Entry::new(Icon::Play, tr("Play"), Do::PlaySongs).hint(count));
+                list.push(Entry::new(Icon::Forward, tr("Play next"), Do::Queue(true)));
+                list.push(Entry::new(Icon::Queue, tr("Add to queue"), Do::Queue(false)));
+                if !songs.online.is_empty() {
+                    list.push(Entry::submenu(Icon::Plus, tr("Add to playlist"), SubKind::Pick(songs.online.clone())).divider());
+                }
+                let mut hearts = songs.online.iter().filter(|t| t.uri.starts_with("spotify:track:")).peekable();
+                if hearts.peek().is_some() {
+                    let saved = hearts.all(|t| self.saved(&t.uri));
+                    let label = if saved { tr("Remove from Liked Songs") } else { tr("Add to Liked Songs") };
+                    list.push(Entry::new(Icon::Heart, label, Do::Hearts(!saved)));
+                }
+                if let Some((u, ids)) = &songs.source {
+                    list.push(Entry::new(Icon::Trash, tr("Remove from playlist"), Do::Change(Change::Remove(u.clone(), ids.clone()))).divider().danger());
                 }
             }
             Artist { uri, name } => {
@@ -645,9 +670,24 @@ impl Desk {
         list
     }
 
+    /// Changes the songs that are not `on` yet. `false` when there are none.
+    fn set_hearts(&mut self, ctx: &mut Context, ts: &[Track], on: bool) -> bool {
+        let mut seen = HashSet::new();
+        let ts: Vec<Track> = ts
+            .iter()
+            .filter(|t| t.uri.starts_with("spotify:track:") && self.saved(&t.uri) != on && seen.insert(&t.uri))
+            .cloned()
+            .collect();
+        if ts.is_empty() {
+            return false;
+        }
+        self.like_all(ctx, ts, on);
+        true
+    }
+
     fn dismiss_menu(&mut self, ctx: &mut Context, menu: Menu, confirmed: bool) {
         if matches!(menu, Edit { .. }) {
-            self.v.create_add_track = None;
+            self.v.create_add_tracks = None;
         }
         ctx.set_focus(None);
         ctx.request_repaint();
@@ -755,7 +795,7 @@ impl Desk {
             (Submenu::Artists(a), SubKind::Artists(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.uri == y.uri)
             }
-            (Submenu::Pick(p), SubKind::Pick(t)) => p.track.uri == t.uri,
+            (Submenu::Pick(p), SubKind::Pick(ts)) => p.tracks.iter().map(|t| &t.uri).eq(ts.iter().map(|t| &t.uri)),
             _ => false,
         }
     }
@@ -1111,7 +1151,7 @@ impl Desk {
                 let (sub, size) = match kind {
                     SubKind::Sleep => (Submenu::Sleep, Vec2::ZERO),
                     SubKind::Artists(a) => (Submenu::Artists(a), Vec2::ZERO),
-                    SubKind::Pick(t) => (Submenu::Pick(PickState::new(*t)), Vec2::ZERO),
+                    SubKind::Pick(ts) => (Submenu::Pick(PickState::new(ts)), Vec2::ZERO),
                 };
                 let size = if size.x > 0. {
                     size
@@ -1205,21 +1245,25 @@ impl Desk {
                     self.open_pick_folder(folder, request);
                     self.v.menu = Some(m);
                 }
-                PickAction::Add(item, track) => {
+                PickAction::Add(item, tracks) => {
                     self.v.submenu = None;
                     ctx.set_focus(None);
                     if item.kind == LibraryKind::LikedSongs {
-                        if !self.saved(&track.uri) {
-                            self.like(ctx, &track);
-                        } else {
+                        if let [track] = &*tracks {
+                            if !self.saved(&track.uri) {
+                                self.like(ctx, track);
+                            } else {
+                                ctx.toast(Some(Icon::Info), tr("Already in Liked Songs"));
+                            }
+                        } else if !self.set_hearts(ctx, &tracks, true) {
                             ctx.toast(Some(Icon::Info), tr("Already in Liked Songs"));
                         }
                     } else {
-                        self.change(ctx, Change::Add(item.uri, track));
+                        self.change(ctx, Change::Add(item.uri, tracks.to_vec()));
                     }
                 }
-                PickAction::Create(track) => {
-                    self.v.create_add_track = Some(track);
+                PickAction::Create(tracks) => {
+                    self.v.create_add_tracks = Some(tracks);
                     self.v.submenu = None;
                     self.popup(
                         ctx,
@@ -1236,7 +1280,17 @@ impl Desk {
             self.v.submenu = None;
             ctx.set_focus(None);
             match d {
-                Do::Change(Change::Like(t, _)) => self.like(ctx, &t),
+                Do::Change(Change::Like(ts, _)) => ts.iter().for_each(|t| self.like(ctx, t)),
+                Do::Hearts(on) => {
+                    if let Songs(songs) = &m {
+                        self.set_hearts(ctx, &songs.online, on);
+                    }
+                }
+                Do::PlaySongs => {
+                    if let Songs(songs) = &m {
+                        self.start(&songs.name, &songs.list, &songs.tracks, 0)
+                    }
+                }
                 Do::Change(c) => self.change(ctx, c),
                 Do::Open(r) => self.go(r),
                 Do::Copy(u) => copy(ctx, &u),
@@ -1274,7 +1328,17 @@ impl Desk {
                     }
                 }
                 Do::Queue(next) => {
-                    if let Song(t, _) = m {
+                    if let Songs(songs) = &m {
+                        let songs: Vec<&Track> = songs.tracks.iter().filter(|t| !self.track_blocked(t)).collect();
+                        if next {
+                            // Each goes in front of the one before.
+                            songs.iter().rev().for_each(|t| self.queue_track_active(t, true));
+                            ctx.toast(Some(Icon::Queue), tr("Playing next"));
+                        } else {
+                            songs.iter().for_each(|t| self.queue_track_active(t, false));
+                            ctx.toast(Some(Icon::Queue), tr("Added to queue"));
+                        }
+                    } else if let Song(t, _) = m {
                         if self.track_blocked(&t) {
                             ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
                         } else if next {
@@ -1443,10 +1507,10 @@ impl Desk {
                         return Some(SubAction::Pick(PickAction::Back));
                     }
                 }
-                let track = pick.track.clone();
+                let tracks = pick.tracks.clone();
                 let create = submenu_row(ui, tr("Create playlist"), Some(Icon::Plus), false);
                 if create.clicked {
-                    return Some(SubAction::Pick(PickAction::Create(track)));
+                    return Some(SubAction::Pick(PickAction::Create(tracks)));
                 }
                 let line = row(ui, 10.);
                 ui.painter().fill(
@@ -1570,7 +1634,7 @@ impl Desk {
                                 if is_folder {
                                     action = Some(PickAction::OpenFolder(item.clone()));
                                 } else {
-                                    action = Some(PickAction::Add(item.clone(), track.clone()));
+                                    action = Some(PickAction::Add(item.clone(), tracks.clone()));
                                 }
                             }
                         }

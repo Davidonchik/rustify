@@ -48,6 +48,81 @@ enum Shape {
     Row,
     Cover(f32),
 }
+/// Songs the menu acts on together.
+#[derive(Default)]
+pub struct Songs {
+    pub name: String,
+    pub list: String,
+    /// As they are shown.
+    pub tracks: Vec<Track>,
+    /// Those that are not files on this computer.
+    pub online: Arc<[Track]>,
+    /// The listener's own playlist and the uids of the rows in it.
+    pub source: Option<(String, Vec<String>)>,
+}
+/// Rows picked with Ctrl and Shift, by their place in the shown order of one list.
+#[derive(Default)]
+pub struct Picked {
+    list: String,
+    /// The song each row had. When a list changes, its picked rows are no longer meant.
+    rows: BTreeMap<usize, String>,
+    /// Where a range begins.
+    anchor: usize,
+    songs: Arc<Songs>,
+}
+impl Picked {
+    /// `false` when there was nothing to clear.
+    pub fn clear(&mut self) -> bool {
+        let any = !self.rows.is_empty();
+        *self = Self::default();
+        any
+    }
+    /// A press with Ctrl on row `i`, or with Shift to pick everything from the last one to it.
+    fn press(&mut self, list: &str, i: usize, range: bool, uri: impl Fn(usize) -> Option<String>) {
+        if self.list != list {
+            self.clear();
+            self.list = list.into();
+            self.anchor = i
+        }
+        if range {
+            let rows = self.anchor.min(i)..=self.anchor.max(i);
+            self.rows = rows.filter_map(|i| Some((i, uri(i)?))).collect()
+        } else {
+            if self.rows.remove(&i).is_none() {
+                self.rows.extend(uri(i).map(|uri| (i, uri)))
+            }
+            self.anchor = i
+        }
+    }
+    /// Forgets the rows when the list has other songs there by now.
+    fn check<'a>(&mut self, list: &str, uri: impl Fn(usize) -> Option<&'a str>) {
+        if self.list == list && self.rows.iter().any(|(&i, u)| uri(i) != Some(u)) {
+            self.clear();
+        }
+    }
+    fn has(&self, list: &str, i: usize) -> bool {
+        self.list == list && self.rows.contains_key(&i)
+    }
+}
+fn take_select_all(ctx: &mut Context) -> bool {
+    let keys = &mut ctx.input.keys;
+    let count = keys.len();
+    keys.retain(|(key, m)| !(*key == Key::Char('a') && m.command && !m.shift && !m.alt));
+    keys.len() != count
+}
+fn picked_songs(picked: &Picked, list: &Rows, source_of: impl Fn(usize) -> usize) -> Songs {
+    let rows: Vec<usize> = picked.rows.keys().map(|&i| source_of(i)).filter(|&i| i < list.tracks.len()).collect();
+    let tracks: Vec<Track> = rows.iter().map(|&i| list.tracks[i].clone()).collect();
+    let uids: Vec<String> = list.own.map_or(Vec::new(), |l| rows.iter().filter_map(|&i| l.uids.get(i)).filter(|id| !id.is_empty()).cloned().collect());
+    Songs {
+        name: list.name.into(),
+        list: list.uri.into(),
+        online: tracks.iter().filter(|t| !local_files::is_local_uri(&t.uri)).cloned().collect(),
+        // A row that is still being added has no uid yet, so not all of them could go.
+        source: (!uids.is_empty() && uids.len() == rows.len()).then(|| (list.uri.into(), uids)),
+        tracks,
+    }
+}
 /// A track table.
 pub struct Rows<'a> {
     pub name: &'a str,
@@ -718,6 +793,9 @@ impl Desk {
         let tempo_x = text_x + title_w + 18.;
         let album_x = tempo_x + tempo_w;
         // Spotify leaves the popular songs of an artist without one.
+        let source_of = |i: usize| list.order.map_or(i, |o| o.get(i).copied().unwrap_or(i));
+        self.v.picked.check(list.uri, |i| ts.get(source_of(i)).map(|t| t.uri.as_str()));
+        let picked = if self.v.picked.list == list.uri { self.v.picked.rows.len() } else { 0 };
         let names = if flat { !list.uri.starts_with("spotify:artist:") } else { album || plays || added || mix };
         if names {
             let a = row(ui, if flat { 36. } else { 26. });
@@ -727,7 +805,9 @@ impl Desk {
                 center(ui, sub(a, 0., 0., 42., 26.), "#", size, Weight::Regular, MUTED);
                 ui.painter().fill(sub(a, 0., 31., w, 1.), 0., Color::white(0.1))
             }
-            text(ui, sub(a, if flat { 46. } else { text_x }, 0., 120., 26.), tr("Title"), size, Weight::Medium, MUTED);
+            let count = tf("{count} selected", &[("count", &picked.to_string())]);
+            let (title, color) = if picked > 0 { (count.as_str(), accent_color()) } else { (tr("Title"), MUTED) };
+            text(ui, sub(a, if flat { 46. } else { text_x }, 0., 120., 26.), title, size, Weight::Medium, color);
             if tempo_w > 0. {
                 text(ui, sub(a, tempo_x, 0., 60., 26.), tr("BPM"), size, Weight::Medium, MUTED);
                 text(ui, sub(a, tempo_x + 76., 0., 70., 26.), tr("Key"), size, Weight::Medium, MUTED)
@@ -751,17 +831,29 @@ impl Desk {
         // Between two songs there is their transition.
         let step = h + if mix { mixer::GAP } else { 0. };
         let area = row(ui, step * n as f32);
+        let keys = ui.ctx.input.modifiers;
+        // Once a row is picked, Ctrl+A picks the rest of its list.
+        if picked > 0 && !self.v.editing && take_select_all(ui.ctx) {
+            let uri = |i: usize| ts.get(source_of(i)).map(|t| t.uri.clone());
+            self.v.picked.anchor = 0;
+            self.v.picked.press(list.uri, n.saturating_sub(1), true, uri);
+            self.v.picked.songs = Arc::new(picked_songs(&self.v.picked, &list, source_of));
+            ui.ctx.request_repaint()
+        }
         // Only rows in view are laid out, so three thousand cost the same as twenty.
         let first = ((ui.clip.top() - area.top()) / step).floor().max(0.) as usize;
         let last = (((ui.clip.bottom() - area.top()) / step).ceil().max(0.) as usize).min(n);
         for i in first..last {
-            let src = list.order.map_or(i, |o| o.get(i).copied().unwrap_or(i));
+            let src = source_of(i);
             let Some(t) = ts.get(src) else { continue };
             let b = sub(area, 0., step * i as f32, w, if flat { h } else { h - 2. });
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
             let id = ui.make_id(("row", list.limit, i, &t.uri));
             let source = list.own.and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
-            self.v.right_targets.push((b, Menu::track(t.clone(), source.clone())));
+            let chosen = self.v.picked.has(list.uri, i);
+            // One picked row has the full menu of a song.
+            let menu = if chosen && picked > 1 { Menu::Songs(self.v.picked.songs.clone()) } else { Menu::track(t.clone(), source) };
+            self.v.right_targets.push((b, menu.clone()));
             let name = if t.title.is_empty() {
                 tr("Untitled")
             } else {
@@ -776,6 +868,9 @@ impl Desk {
                 ui.painter().fill(b, 4., Color::white(0.1 * hover))
             } else {
                 ui.painter().fill(b, h * 0.24, Color::white(0.075 * hover).lerp(accent_color().fade(0.13), if on { 1. } else { 0. }))
+            }
+            if chosen {
+                ui.painter().fill(b, if flat { 4. } else { h * 0.24 }, Color::white(0.16))
             }
             let index = mid(0., 42.);
             if hover > 0.01 {
@@ -847,8 +942,13 @@ impl Desk {
             let dots = icon(ui, id.with("dots"), sub(b, w - 38., y - 17., 34., 34.), Icon::Ellipsis, tr("Song options"), false);
             ui.opacity = old;
             if dots || r.secondary_clicked && !on_artist {
-                self.popup(ui.ctx, Menu::track(t.clone(), source))
+                self.popup(ui.ctx, menu)
+            } else if r.clicked() && (keys.command || keys.shift) {
+                self.v.picked.press(list.uri, i, keys.shift, |i| ts.get(source_of(i)).map(|t| t.uri.clone()));
+                self.v.picked.songs = Arc::new(picked_songs(&self.v.picked, &list, source_of));
+                ui.ctx.request_repaint()
             } else if r.clicked() {
+                self.v.picked.clear();
                 if self.track_blocked(t) {
                     ui.ctx.toast(Some(Icon::Warning), tr("This artist is blocked."))
                 } else {
@@ -1548,6 +1648,48 @@ fn group(ui: &mut Ui, s: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ctrl_and_shift_pick_rows() {
+        let uris = ["a", "b", "c", "d", "e"];
+        let uri = |i: usize| uris.get(i).map(|u| u.to_string());
+        let mut p = Picked::default();
+        let rows = |p: &Picked| p.rows.keys().copied().collect::<Vec<_>>();
+        p.press("x", 1, false, uri);
+        p.press("x", 3, false, uri);
+        assert_eq!(rows(&p), [1, 3]);
+        p.press("x", 1, false, uri);
+        assert_eq!(rows(&p), [3]);
+        p.press("x", 3, false, uri);
+        p.press("x", 3, false, uri);
+        p.press("x", 9, true, uri);
+        assert_eq!(rows(&p), [3, 4], "a range ends with the list");
+        p.press("x", 2, true, uri);
+        assert_eq!(rows(&p), [2, 3], "the range keeps its start");
+        p.check("y", |_| None);
+        assert!(p.has("x", 2) && !p.has("y", 2));
+        p.check("x", |i| ["a", "c", "b", "d"].get(i).copied());
+        assert!(rows(&p).is_empty(), "other songs are there now");
+        p.press("x", 1, false, uri);
+        p.press("y", 0, false, uri);
+        assert_eq!(rows(&p), [0], "one list at a time");
+        assert!(p.clear() && !p.clear());
+    }
+    #[test]
+    fn picked_songs_follow_the_sorted_order() {
+        let song = |uri: &str| Track { uri: uri.into(), ..Default::default() };
+        let page = PlaylistPage { tracks: vec![song("a"), song("b"), song("local:x")].into(), uids: ["1", "2", ""].map(String::from).into(), ..Default::default() };
+        let order = [2, 1, 0];
+        let list = Rows { name: "n", uri: "p", tracks: &page.tracks, order: Some(&order), own: Some(&page), limit: 9, art: true };
+        let mut p = Picked::default();
+        for i in [2, 1] {
+            p.press("p", i, false, |i| Some(page.tracks[order[i]].uri.clone()));
+        }
+        let songs = picked_songs(&p, &list, |i| order[i]);
+        assert_eq!(songs.tracks.iter().map(|t| t.uri.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        assert_eq!(songs.source, Some(("p".into(), vec!["2".into(), "1".into()])));
+        p.press("p", 0, false, |i| Some(page.tracks[order[i]].uri.clone()));
+        assert_eq!(picked_songs(&p, &list, |i| order[i]).source, None);
+    }
     #[test]
     fn library_lines_say_each_thing_once_and_hide_generated_names() {
         let line = |kind, subtitle: &str| item_line(&LibraryItem { kind, subtitle: subtitle.into(), ..Default::default() });

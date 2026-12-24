@@ -240,6 +240,7 @@
  "Music selected": "Музыка подобрана",
  "Starting your set": "Запускаю сет",
  "Set started": "Сет запущен",
+ "{count} selected": "Выбрано: {count}",
  "{s}s": "{s} с",
  "{m}m {s}s": "{m} мин {s} с",
  "This artist is blocked.": "Этот исполнитель заблокирован.",

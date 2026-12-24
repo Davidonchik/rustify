@@ -102,7 +102,9 @@ impl Desk {
             return;
         }
         if !self.editing_mix() && ctx.input.take_key(Key::Escape) {
-            self.escape(ctx);
+            if !self.v.picked.clear() {
+                self.escape(ctx)
+            }
             return;
         }
         if self.updater.visible()

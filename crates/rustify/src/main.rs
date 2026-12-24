@@ -60,7 +60,7 @@ use rustify_core::{
 };
 use rustify_player::{Player, PlayerCommand, PlayerState, RepeatMode, EQ_BANDS, EQ_MAX_DB};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::{mpsc, Arc},
     time::{Duration, Instant},

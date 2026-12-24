@@ -671,7 +671,8 @@ pub struct View {
     pub right_targets: Vec<(Rect, menus::Menu)>,
     /// How many of them belong to the page, and so lie under the player.
     pub page_targets: usize,
-    pub create_add_track: Option<Track>,
+    pub create_add_tracks: Option<Arc<[Track]>>,
+    pub picked: library::Picked,
     pub sleep: Option<SleepTimer>,
     pub credits: Option<credits::Modal>,
     pub logout: bool,

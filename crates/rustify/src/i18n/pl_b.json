@@ -240,6 +240,7 @@
  "Music selected": "Muzyka wybrana",
  "Starting your set": "Uruchamianie setu",
  "Set started": "Set rozpoczęty",
+ "{count} selected": "Wybrano: {count}",
  "{s}s": "{s} s",
  "{m}m {s}s": "{m} min {s} s",
  "This artist is blocked.": "Ten wykonawca jest zablokowany.",
