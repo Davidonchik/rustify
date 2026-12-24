@@ -549,6 +549,7 @@
  "Downloaded {name}": "Selesai mengunduh {name}",
  "Download canceled": "Unduhan dibatalkan",
  "Download removed": "Unduhan dihapus",
+ "Couldn't remove the download.": "Tidak dapat menghapus unduhan.",
  "A download is already in progress.": "Unduhan sedang berlangsung.",
  "No playable tracks in this playlist.": "Tidak ada trek yang bisa diputar di playlist ini.",
  "Couldn't download this playlist. Check your connection and try again.": "Tidak bisa mengunduh playlist ini. Periksa koneksi Anda dan coba lagi.",

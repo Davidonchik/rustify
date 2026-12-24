@@ -350,6 +350,7 @@ fn build(r: &Route) -> Option<Page> {
         Route::Cards(_) => None,
         Route::Recents(_) => Some(recents()),
         Route::Profile | Route::Settings => Some(Page::Profile(actions::UserProfile { uri: "spotify:user:mira".into(), username: "mira".into(), display_name: "Mira".into(), avatar: art("avatar"), ..Default::default() })),
+        Route::Downloads => None,
         Route::Lyrics(u) => Some(words(u)),
         Route::User(u) => Some(Page::User(UserProfileView {
             uri: u.clone(),

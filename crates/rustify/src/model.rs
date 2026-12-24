@@ -11,6 +11,7 @@ pub enum Route {
     Library(String),
     Item(String, u64),
     Recents(u64),
+    Downloads,
     Files,
     Settings,
     Profile,
@@ -32,6 +33,7 @@ impl Route {
     pub fn uri(&self) -> &str {
         match self {
             Self::Item(u, _) | Self::Library(u) => u,
+            Self::Downloads => "rustify:downloads",
             Self::Files => LOCAL,
             _ => "",
         }
@@ -571,6 +573,19 @@ pub struct Extras {
     /// Folder track downloads are saved to. `None` means the system Downloads folder.
     #[serde(default)]
     pub download_dir: Option<String>,
+    /// Track URIs successfully exported to the download folder.
+    #[serde(default)]
+    pub downloaded_tracks: HashSet<String>,
+    /// Metadata and exported files for track downloads.
+    #[serde(default)]
+    pub exported_tracks: HashMap<String, ExportedTrack>,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ExportedTrack {
+    pub track: Track,
+    pub files: Vec<String>,
 }
 fn normal_size() -> usize {
     1
@@ -790,6 +805,7 @@ pub struct View {
     /// Settings asked for it. `Rustify::update` has the window and the timings it needs.
     pub copy_debug_info: bool,
     pub cache_bytes: Option<u64>,
+    pub download_bytes: Option<u64>,
     pub scanning: bool,
     pub rescan: bool,
     pub error_serial: u64,
@@ -1089,8 +1105,9 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
         Route::Search(_) => Some(0),
         Route::Home(_) => Some(1),
         Route::Recents(_) => Some(2),
-        Route::Files => Some(3),
-        Route::Library(_) => Some(4),
+        Route::Downloads => Some(3),
+        Route::Files => Some(4),
+        Route::Library(_) => Some(5),
         _ => None,
     }
 }

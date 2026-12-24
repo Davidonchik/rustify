@@ -577,7 +577,7 @@ impl Desk {
         self.jobs.load(r, self.serial)
     }
     pub fn ensure(&mut self, r: &Route) {
-        if *r != Route::Settings
+        if !matches!(r, Route::Settings | Route::Downloads)
             && !self.pages.contains_key(r)
             && !self.loading.contains_key(r)
             && !self.errors.contains_key(r)
@@ -1905,8 +1905,9 @@ impl Desk {
                         )
                     }
                 }
-                Event::Cache(b) => {
+                Event::Cache(b, downloads) => {
                     self.v.cache_bytes = b;
+                    self.v.download_bytes = downloads;
                     if b.is_none() {
                         ctx.toast(Some(Icon::Warning), tr("Couldn’t access the audio cache"))
                     }

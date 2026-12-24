@@ -29,6 +29,7 @@ pub struct ExportPick {
 pub struct ActiveExport {
     pub id: u64,
     pub current: String,
+    pub track_uris: Vec<String>,
     pub done: usize,
     pub total: usize,
     pub source: String,
@@ -147,6 +148,7 @@ impl Desk {
         self.v.export = Some(ActiveExport {
             id,
             current: first,
+            track_uris: request.tracks.iter().map(|t| t.uri.clone()).collect(),
             done: 0,
             total,
             source: request.source,
@@ -202,6 +204,19 @@ impl Desk {
         }
         match outcome {
             worker::ExportOutcome::Done(summary) => {
+                for (track, path) in summary.saved_tracks {
+                    self.extra.downloaded_tracks.insert(track.uri.clone());
+                    let exported = self
+                        .extra
+                        .exported_tracks
+                        .entry(track.uri.clone())
+                        .or_default();
+                    exported.track = track;
+                    if !exported.files.contains(&path) {
+                        exported.files.push(path);
+                    }
+                }
+                self.save();
                 let msg = if summary.failed > 0 {
                     tf(
                         "Downloaded {saved} of {total} tracks",
@@ -254,6 +269,76 @@ impl Desk {
 
     pub fn is_downloaded(&self, uri: &str) -> bool {
         self.downloads.get(uri).is_some()
+            || self.extra.downloaded_tracks.contains(uri)
+            || self.extra.exported_tracks.contains_key(uri)
+            || self
+                .downloads
+                .playlists
+                .values()
+                .any(|playlist| playlist.tracks.iter().any(|track| track.uri == uri))
+    }
+
+    pub fn is_exported_track(&self, uri: &str) -> bool {
+        self.extra.downloaded_tracks.contains(uri) || self.extra.exported_tracks.contains_key(uri)
+    }
+
+    pub fn remove_exported_tracks(&mut self, ctx: &mut Context, tracks: &[Track]) {
+        if self.download.is_some() || self.v.export.is_some() || !self.v.export_queue.is_empty() {
+            ctx.toast(Some(Icon::Info), tr("A download is already in progress."));
+            return;
+        }
+        let cache = AudioCache::default_dir();
+        let mut removed = false;
+        let mut failed = false;
+        let mut seen = HashSet::new();
+        for track in tracks {
+            let uri = track.uri.as_str();
+            if uri.is_empty() || !seen.insert(uri) || !self.is_exported_track(uri) {
+                continue;
+            }
+            let mut exported = self.extra.exported_tracks.remove(uri).unwrap_or_default();
+            let mut remaining = Vec::new();
+            for path in exported.files.drain(..) {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => removed = true,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => removed = true,
+                    Err(_) => {
+                        failed = true;
+                        remaining.push(path);
+                    }
+                }
+            }
+            if remaining.is_empty() {
+                removed = true;
+                self.extra.downloaded_tracks.remove(uri);
+                let pinned_by_playlist = self.downloads.playlists.values().any(|playlist| {
+                    playlist.tracks.iter().any(|saved| canonical_uri(&saved.uri) == canonical_uri(uri))
+                });
+                if !pinned_by_playlist {
+                    cache.remove_pin(uri);
+                }
+            } else {
+                exported.files = remaining;
+                self.extra.exported_tracks.insert(uri.to_owned(), exported);
+            }
+        }
+        if removed || failed {
+            self.save();
+            ctx.toast(
+                Some(if failed { Icon::Warning } else { Icon::Trash }),
+                tr(if failed { "Couldn't remove the download." } else { "Download removed" }),
+            );
+            ctx.request_repaint();
+        }
+    }
+
+    pub fn is_track_downloading(&self, uri: &str) -> bool {
+        self.v.export.as_ref().is_some_and(|export| {
+            export
+                .track_uris
+                .get(export.done)
+                .is_some_and(|current| current == uri)
+        })
     }
 
     pub fn start_download(&mut self, ctx: &mut Context, uri: &str) {

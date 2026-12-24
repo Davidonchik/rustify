@@ -15,6 +15,7 @@ pub struct ExportSummary {
     pub saved: usize,
     pub failed: usize,
     pub last: String,
+    pub saved_tracks: Vec<(Track, String)>,
 }
 
 pub enum ExportOutcome {
@@ -38,7 +39,7 @@ pub enum Event {
     Changed(Result<Option<String>, &'static str>),
     Picked(Option<String>),
     Scanned(bool),
-    Cache(Option<u64>),
+    Cache(Option<u64>, Option<u64>),
     ArtistYear(String, Option<u32>),
     DjAccess(Option<bool>),
     Radio(String, String, u64, Result<Vec<Track>, &'static str>),
@@ -214,6 +215,12 @@ impl Jobs {
             }
             Route::Recents(n) => Page::Recent(load_recents(&pf, *n, 50).await?),
             Route::Profile | Route::Settings => Page::Profile(actions::load_profile(api).await?),
+            Route::Downloads => {
+                return Err(SpotifyError::Status {
+                    status: 200,
+                    body: "downloads are local".into(),
+                });
+            }
             Route::Files => Page::Files(
                 tokio::task::spawn_blocking(local_files::all_tracks)
                     .await
@@ -383,7 +390,7 @@ impl Jobs {
         let j = self.clone();
         tokio::task::spawn_blocking(move || {
             let cache = AudioCache::default_dir();
-            let res = (|| -> std::io::Result<u64> {
+            let res = (|| -> std::io::Result<(u64, u64)> {
                 let mut bytes = 0;
                 if cache.dir().is_dir() {
                     for entry in std::fs::read_dir(cache.dir())? {
@@ -408,9 +415,28 @@ impl Jobs {
                 } else if let Ok(cover_bytes) = cover_cache::bytes() {
                     bytes = bytes.saturating_add(cover_bytes);
                 }
-                Ok(bytes)
+                let downloads = if cache.pinned_dir().is_dir() {
+                    std::fs::read_dir(cache.pinned_dir())?
+                        .filter_map(Result::ok)
+                        .filter_map(|entry| {
+                            let path = entry.path();
+                            if path.extension().and_then(|x| x.to_str()) == Some("ogg") {
+                                entry.metadata().ok().map(|metadata| metadata.len())
+                            } else {
+                                None
+                            }
+                        })
+                        .sum()
+                } else {
+                    0
+                };
+                Ok((bytes, downloads))
             })();
-            j.send(Event::Cache(res.ok()))
+            let event = match res {
+                Ok((cache, downloads)) => Event::Cache(Some(cache), Some(downloads)),
+                Err(_) => Event::Cache(None, None),
+            };
+            j.send(event)
         });
     }
     pub fn history(&self) {
@@ -692,6 +718,7 @@ async fn export_tracks_job(
     let mut failed = 0usize;
     let mut last_error = None;
     let mut last_saved = String::new();
+    let mut saved_tracks = Vec::new();
     let first = tracks.first().map_or_else(String::new, |t| t.title.clone());
     j.send(Event::ExportProgress(id, first, 0, total));
     for (idx, track) in tracks.into_iter().enumerate() {
@@ -704,9 +731,10 @@ async fn export_tracks_job(
         }
         match wait_or_cancel(export_track(&sp, &cache, &track, &dir), cancel).await {
             None => return ExportOutcome::Cancelled,
-            Some(Ok(_)) => {
+            Some(Ok(path)) => {
                 saved += 1;
                 last_saved = title.clone();
+                saved_tracks.push((track, path.to_string_lossy().into_owned()));
             }
             Some(Err(e)) => {
                 failed += 1;
@@ -726,6 +754,7 @@ async fn export_tracks_job(
             saved,
             failed,
             last: last_saved,
+            saved_tracks,
         })
     }
 }
@@ -757,6 +786,7 @@ async fn export_track(
         Some(v) => v,
         None => sp.fetch_decrypted_ogg(&resolved).await?,
     };
+    cache.put_pinned(&track.uri, format, &data)?;
     let path = rustify_core::downloads::export_file_path(dir, track, format);
     let ext = rustify_core::downloads::audio_extension(format);
     let tmp = path.with_extension(format!("{ext}.part"));

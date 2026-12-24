@@ -2,6 +2,7 @@
 use super::*;
 use menus::Menu;
 use rust_glass::widgets::scroll::{scroll_offset, scroll_to, set_scroll_offset};
+use std::hash::Hash;
 use std::rc::Rc;
 
 /// Library filters. At most four choices; none selected means everything.
@@ -221,10 +222,11 @@ impl Desk {
         self.v.found[slot] = Some(Found { page, pages, kind, sort, q, items: items.clone() });
         Some(items)
     }
-    fn places(&self) -> [(Icon, &'static str, Route, bool); 3] {
+    fn places(&self) -> [(Icon, &'static str, Route, bool); 4] {
         [
             (Icon::Home, "Home", Route::home(), matches!(self.route, Route::Home(_))),
             (Icon::Clock, "Recents", Route::Recents(0), matches!(self.route, Route::Recents(_))),
+            (Icon::Download, "Downloads", Route::Downloads, self.route == Route::Downloads),
             (Icon::Folder, "Local files", Route::Files, self.route == Route::Files),
         ]
     }
@@ -892,6 +894,8 @@ impl Desk {
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP);
             let on = self.current(&t.uri);
             let pickable = offline::can_download(t);
+            let downloaded = self.is_downloaded(&t.uri);
+            let downloading = self.is_track_downloading(&t.uri);
             let picked = choosing && pickable && self.v.selected_tracks.contains(&t.uri);
             if flat {
                 let base = Color::white(0.1 * hover);
@@ -962,7 +966,15 @@ impl Desk {
                 }
             }
             if let Some(n) = t.playcount.filter(|_| plays) {
-                right(ui, mid(plays_x, 92.), &format_count(n), 12.2, Weight::Regular, MUTED);
+                right(ui, mid(plays_x + 22., 70.), &format_count(n), 12.2, Weight::Regular, MUTED);
+            }
+            if plays && !choosing && hover < 0.01 && (downloaded || downloading) {
+                ui.painter().icon(
+                    vec2(b.left() + plays_x + 12., b.center().y),
+                    16.,
+                    if downloaded { Icon::DownloadCircle } else { Icon::Download },
+                    if downloaded { accent_color() } else { muted_color() },
+                );
             }
             self.heart(ui, id.with("like"), sub(b, time_x - 34., y - 17., 34., 34.), t, hover);
             let time = if t.duration_ms == 0 {
@@ -1074,6 +1086,261 @@ impl Desk {
         } else {
             self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
         }
+    }
+    pub fn downloads_page(&mut self, ui: &mut Ui) {
+        ui.spacing = 0.;
+        page_title(ui, tr("Downloads"));
+        ui.space(12.);
+
+        let active_playlist = self
+            .download
+            .as_ref()
+            .map(|d| (d.uri.clone(), d.title.clone(), d.done, d.total, d.canceling));
+        let active_export = self
+            .v
+            .export
+            .as_ref()
+            .map(|e| (e.current.clone(), e.done, e.total, e.canceling));
+        let has_active_playlist = active_playlist.is_some();
+        let has_active_export = active_export.is_some();
+        let queued: Vec<(String, usize, String)> = self
+            .v
+            .export_queue
+            .iter()
+            .map(|e| {
+                (
+                    e.source.clone(),
+                    e.tracks.len(),
+                    e.tracks
+                        .first()
+                        .map_or_else(String::new, |t| t.title.clone()),
+                )
+            })
+            .collect();
+
+        if has_active_playlist || has_active_export {
+            section_title(ui, tr("Active"));
+            if let Some((uri, title, done, total, canceling)) = active_playlist {
+                let cancel = self.download_row(
+                    ui,
+                    "active-playlist",
+                    if title.is_empty() {
+                        tr("Playlist").to_string()
+                    } else {
+                        title
+                    },
+                    if total > 0 {
+                        tf(
+                            "{done} of {total} tracks",
+                            &[("done", &done.to_string()), ("total", &total.to_string())],
+                        )
+                    } else {
+                        tr("Preparing download").to_string()
+                    },
+                    Icon::Download,
+                    Some(if canceling {
+                        tr("Canceling…")
+                    } else {
+                        tr("Cancel")
+                    }),
+                );
+                if cancel {
+                    self.cancel_download(ui.ctx, &uri);
+                }
+            }
+            if let Some((current, done, total, canceling)) = active_export {
+                let cancel = self.download_row(
+                    ui,
+                    "active-export",
+                    if current.is_empty() {
+                        tr("Tracks").to_string()
+                    } else {
+                        current
+                    },
+                    if total > 0 {
+                        tf(
+                            "{done} of {total} tracks",
+                            &[("done", &done.to_string()), ("total", &total.to_string())],
+                        )
+                    } else {
+                        tr("Preparing download").to_string()
+                    },
+                    Icon::Music,
+                    Some(if canceling {
+                        tr("Canceling…")
+                    } else {
+                        tr("Cancel")
+                    }),
+                );
+                if cancel {
+                    self.cancel_export(ui.ctx);
+                }
+            }
+            ui.space(16.);
+        }
+
+        if !queued.is_empty() {
+            section_title(ui, tr("Queued"));
+            for (n, (_, count, first)) in queued.iter().enumerate() {
+                let title = if first.is_empty() {
+                    tf("{count} tracks", &[("count", &count.to_string())])
+                } else if *count == 1 {
+                    first.clone()
+                } else {
+                    tf(
+                        "{name} · {count} tracks",
+                        &[("name", first), ("count", &count.to_string())],
+                    )
+                };
+                self.download_row(
+                    ui,
+                    ("queued", n),
+                    title,
+                    tr("Waiting in queue").to_string(),
+                    Icon::Queue,
+                    None,
+                );
+            }
+            ui.space(16.);
+        }
+
+        let mut downloaded: Vec<(String, String, usize)> = self
+            .downloads
+            .playlists
+            .values()
+            .map(|p| (p.uri.clone(), p.title.clone(), p.tracks.len()))
+            .collect();
+        downloaded.sort_by_key(|(_, title, _)| title.to_lowercase());
+        let mut exported: Vec<Track> = self
+            .extra
+            .exported_tracks
+            .values()
+            .map(|item| item.track.clone())
+            .collect();
+        for uri in &self.extra.downloaded_tracks {
+            if !self.extra.exported_tracks.contains_key(uri) {
+                exported.push(Track {
+                    uri: uri.clone(),
+                    title: tr("Unknown track").to_owned(),
+                    playable: true,
+                    ..Track::default()
+                });
+            }
+        }
+        exported.sort_by_key(|track| track.title.to_lowercase());
+        if downloaded.is_empty()
+            && exported.is_empty()
+            && !has_active_playlist
+            && !has_active_export
+            && queued.is_empty()
+        {
+            state(
+                ui,
+                Icon::Download,
+                tr("No downloads yet"),
+                tr("Download a track, album, or playlist to listen offline"),
+                None,
+            );
+            return;
+        }
+        if !downloaded.is_empty() {
+            section_title(ui, tr("Downloaded"));
+            for (n, (uri, title, count)) in downloaded.iter().enumerate() {
+                let uri_open = uri.clone();
+                let uri_remove = uri.clone();
+                let title = if title.is_empty() {
+                    tr("Downloaded playlist").to_string()
+                } else {
+                    title.clone()
+                };
+                let detail = tf(
+                    "{count} tracks · Offline available",
+                    &[("count", &count.to_string())],
+                );
+                let can_remove = self.download.is_none();
+                let (open, remove) = self.download_row_with_click(
+                    ui,
+                    ("downloaded", n),
+                    title,
+                    detail,
+                    Icon::CheckCircle,
+                    can_remove.then_some(tr("Remove")),
+                );
+                if remove {
+                    self.remove_download(ui.ctx, &uri_remove);
+                } else if open {
+                    self.go(Route::item(&uri_open));
+                }
+            }
+        }
+        if !exported.is_empty() {
+            section_title(ui, tr("Tracks"));
+            self.rows(
+                ui,
+                Rows {
+                    name: tr("Downloads"),
+                    uri: "rustify:downloads",
+                    tracks: &exported,
+                    order: None,
+                    own: None,
+                    limit: usize::MAX,
+                    art: true,
+                },
+            );
+        }
+    }
+    fn download_row(
+        &mut self,
+        ui: &mut Ui,
+        key: impl Hash,
+        title: String,
+        detail: String,
+        icon_kind: Icon,
+        action: Option<&str>,
+    ) -> bool {
+        self.download_row_with_click(ui, key, title, detail, icon_kind, action)
+            .1
+    }
+    fn download_row_with_click(
+        &mut self,
+        ui: &mut Ui,
+        key: impl Hash,
+        title: String,
+        detail: String,
+        icon_kind: Icon,
+        action: Option<&str>,
+    ) -> (bool, bool) {
+        let a = row(ui, 58.);
+        let (r, h) = hit(ui, (&key, "open"), a, &title);
+        ui.painter().fill(a, 12., Color::white(0.05 * h));
+        ui.painter().icon(
+            vec2(a.left() + 18., a.center().y),
+            20.,
+            icon_kind,
+            muted_color().lerp(WHITE, h),
+        );
+        text(
+            ui,
+            sub(a, 42., 7., a.width() - 190., 22.),
+            &title,
+            14.5,
+            Weight::Semibold,
+            WHITE,
+        );
+        text(
+            ui,
+            sub(a, 42., 30., a.width() - 190., 18.),
+            &detail,
+            12.5,
+            Weight::Regular,
+            MUTED,
+        );
+        let button = rect(a.right() - 132., a.top() + 14., 116., 30.);
+        let pressed = action.is_some_and(|label| outline(ui, (&key, "action"), button, label));
+        if action.is_none() && h > 0.01 {
+            ui.painter().stroke(button, 15., 1., Color::white(0.12));
+        }
+        (r.clicked() && !pressed, pressed)
     }
     fn forget_folder(&mut self, path: &str) {
         self.prefs.local_folders.retain(|p| p != path);
@@ -1567,6 +1834,13 @@ impl Desk {
                 self.popup(ui.ctx, Menu::Clear)
             }
         });
+        para(
+            ui,
+            &tf(
+                "Offline downloads, {size} MB",
+                &[("size", &(self.v.download_bytes.unwrap_or(0) / 1048576).to_string())],
+            ),
+        );
         group(ui, tr("Proxy"));
         let a = self.setting(ui, tr("Proxy type"));
         self.v.proxy.mode(ui, a);

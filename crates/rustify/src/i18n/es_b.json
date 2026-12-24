@@ -555,6 +555,7 @@
  "Downloaded {name}": "{name} descargado",
  "Download canceled": "Descarga cancelada",
  "Download removed": "Descarga eliminada",
+ "Couldn't remove the download.": "No se pudo eliminar la descarga.",
  "A download is already in progress.": "Ya hay una descarga en curso.",
  "No playable tracks in this playlist.": "No hay pistas reproducibles en esta lista.",
  "Couldn't download this playlist. Check your connection and try again.": "No se pudo descargar esta lista. Comprueba la conexión e inténtalo de nuevo.",

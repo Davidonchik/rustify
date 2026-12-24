@@ -192,6 +192,7 @@ impl Desk {
         let covers = matches!((route, p), (Route::Home(_), _) | (_, Some(Page::Library(_) | Page::Search(..) | Page::Recent(_) | Page::Browse(_) | Page::User(_) | Page::Cards(_))));
         let draw = |ui: &mut Ui| match (route, p) {
             (Route::Settings, _) => self.settings(ui),
+            (Route::Downloads, _) => self.downloads_page(ui),
             (Route::Home(id), _) => self.home(ui, route, id, p),
             (_, None) => self.pending(ui, route),
             (Route::Recents(from), Some(Page::Recent(r))) => self.recents(ui, *from, r),
@@ -725,12 +726,15 @@ impl Desk {
                 .as_ref()
                 .filter(|e| e.source == src)
                 .map(|e| (e.done, e.total, e.canceling));
+            let complete = !h.rows.tracks.is_empty()
+                && h.rows.tracks.iter().all(|t| self.is_downloaded(&t.uri));
             let state = match active {
                 Some((done, total, canceling)) => DownloadButton::Active {
                     done,
                     total,
                     canceling,
                 },
+                None if complete => DownloadButton::Done,
                 None => DownloadButton::Idle,
             };
             let (label, symbol, on, kind) = match active {
@@ -747,6 +751,12 @@ impl Desk {
                     };
                     (label, if canceling { Icon::Check } else { Icon::Close }, canceling, 1u8)
                 }
+                None if complete => (
+                    tr("Downloaded").to_string(),
+                    if flat { Icon::DownloadCircle } else { Icon::Check },
+                    false,
+                    3u8,
+                ),
                 None => (
                     tr("Download").to_string(),
                     if flat { Icon::DownloadCircle } else { Icon::Download },
@@ -767,10 +777,10 @@ impl Desk {
                     icon(ui, "export-album", mid(x, side, side), symbol, &label, on)
                 };
                 if pressed {
-                    if kind == 1 {
-                        self.cancel_export(ui.ctx);
-                    } else {
-                        self.start_export(ui.ctx, h.rows.tracks.to_vec(), src.into(), None);
+                    match kind {
+                        1 => self.cancel_export(ui.ctx),
+                        0 => self.start_export(ui.ctx, h.rows.tracks.to_vec(), src.into(), None),
+                        _ => {}
                     }
                 }
                 x += if flat { step } else { w + 8. };
