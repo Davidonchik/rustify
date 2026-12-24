@@ -150,7 +150,10 @@ impl Jobs {
                 match r {
                     Route::Item(u, _) => offline
                         .get(u)
-                        .map(|p| Page::List(p.to_page()))
+                        .map(|p| match p.kind {
+                            OfflineKind::Album => Page::Album(p.to_album()),
+                            OfflineKind::Playlist => Page::List(p.to_page()),
+                        })
                         .ok_or(e),
                     Route::Library(f) if f.is_empty() && !offline.is_empty() => {
                         Ok(Page::Library(offline.library()))
@@ -635,10 +638,13 @@ async fn download_playlist_job(
             let viewer = (!j.user.is_empty()).then_some(j.user.as_str());
             let loaded = wait_or_cancel(
                 async {
-                    if uri == LIKED {
-                        load_liked_songs_for(&sp, &j.api, viewer).await
+                    if uri.starts_with("spotify:album:") {
+                        let pf = Pathfinder::new(j.api.clone());
+                        load_album(&pf, uri).await.map(|a| OfflinePlaylist::from_album(&a))
+                    } else if uri == LIKED {
+                        load_liked_songs_for(&sp, &j.api, viewer).await.map(|p| OfflinePlaylist::from(&p))
                     } else {
-                        load_playlist_for(&sp, &j.api, uri, viewer).await
+                        load_playlist_for(&sp, &j.api, uri, viewer).await.map(|p| OfflinePlaylist::from(&p))
                     }
                 },
                 cancel,
@@ -646,7 +652,7 @@ async fn download_playlist_job(
             .await;
             match loaded {
                 None => return DownloadOutcome::Cancelled,
-                Some(Ok(page)) => OfflinePlaylist::from(&page),
+                Some(Ok(page)) => page,
                 Some(Err(e)) => return DownloadOutcome::Failed(download_error(&e)),
             }
         }
@@ -656,7 +662,7 @@ async fn download_playlist_job(
     }
     let uris = playlist.download_uris();
     if uris.is_empty() {
-        return DownloadOutcome::Failed(tr("No playable tracks in this playlist.").into());
+        return DownloadOutcome::Failed(tr("No playable tracks to download.").into());
     }
     let total = uris.len();
     j.send(Event::DownloadProgress(

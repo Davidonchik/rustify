@@ -174,17 +174,25 @@ impl Desk {
         } else {
             TextAlign::Left
         });
+        let small_style = TextStyle { size: size * 0.72, weight: Weight::Semibold, ..style };
         let b = rect(a.center().x - width * 0.5, a.top(), width, a.height() - 34.);
         let done = ui.in_rect(("verse", &song.uri, big), b, |ui| {
             let now = clock(ui, pos, playing).saturating_add_signed(self.extra.offset as i64);
             let source = (Arc::as_ptr(page.as_ref().unwrap()) as usize, found.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize));
             let id = ui.make_id(("metric", wrap.to_bits(), size.to_bits(), source, show, song.duration_ms));
             let pad = size * 0.78;
+            let voice_gap = size * 0.24;
             let reading = |i: usize| found.as_ref().and_then(|r| r.get(i));
             // The rows and how high they are while they are shown.
             let laid: Rc<Vec<(Row, f32)>> = ui.ctx.try_get(id).unwrap_or_else(|| {
                 let height = |r: &Row| match r.line {
-                    Some(i) => Stack::new(ui, &l.lines[i].words, reading(i), show, &style).height,
+                    Some(i) => {
+                        let mut h = Stack::new(ui, &l.lines[i].words, reading(i), show, &style).height;
+                        for (j, _) in &r.also {
+                            h += voice_gap + Stack::new(ui, &l.lines[*j].words, reading(*j), show, &small_style).height;
+                        }
+                        h
+                    }
                     None => size * 1.28,
                 };
                 let heights: Vec<f32> = rows(l, song.duration_ms).iter().map(height).collect();
@@ -259,49 +267,73 @@ impl Desk {
                         }
                         continue;
                     };
-                    let words = &l.lines[i].words;
-                    let (response, h) = hit(ui, i, r, words);
-                    if response.clicked() && synced {
-                        self.seek_active(line.from.saturating_add_signed(-(self.extra.offset as i64)));
-                        ui.ctx.set(manual, 0.01f64)
-                    }
-                    let Stack { main, base, ruby, latin, height } = Stack::new(ui, words, reading(i), show, &style);
-                    let left = |x: &TextLayout| origin.x - x.size.x * if centered { 0.5 } else if l.is_rtl { 1. } else { 0. };
-                    let at = vec2(left(&main), r.center().y - height * 0.5);
-                    let scale = 1. + if self.extra.reduce { 0. } else { lit * if flat { 0.07 } else if big { 0.12 } else { 0.065 } };
-                    let dim = shade(active.is_some_and(|x| n < x), h);
-                    let bright = dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });
-                    // The last letters settle while the next line begins.
-                    if synced && mode != LyricMode::Line && (on || lit > 0.01) {
-                        let mut looks = looks(&line.words, words, &main, now, l.is_rtl, mode == LyricMode::Word);
-                        if !on {
-                            for l in &mut looks {
-                                (l.1.lift, l.1.grow) = (l.1.lift * lit, l.1.grow * lit)
+                    let voices = std::iter::once((i, &line.words, &style))
+                        .chain(line.also.iter().map(|(j, words)| (*j, words, &small_style)));
+                    let mut voice_y = r.top() + pad * 0.5;
+                    for (j, vwords, vstyle) in voices {
+                        let text = &l.lines[j].words;
+                        let stack = Stack::new(ui, text, reading(j), show, vstyle);
+                        let Stack { main, base, ruby, latin, height } = stack;
+                        let vr = rect(r.left(), voice_y, r.width(), height);
+                        voice_y += height + voice_gap;
+                        let (response, h) = hit(ui, j, vr, text);
+                        if response.clicked() && synced {
+                            self.seek_active(l.lines[j].start_ms.saturating_add_signed(-(self.extra.offset as i64)));
+                            ui.ctx.set(manual, 0.01f64)
+                        }
+                        let distance = ((vr.center().y - b.center().y) / b.height()).abs();
+                        let shade = |sung: bool, h: f32| {
+                            if !synced {
+                                WHITE
+                            } else if flat {
+                                match (sung, dark) {
+                                    (true, _) => Color::white(0.7),
+                                    (_, true) => Color::white(0.42),
+                                    _ => Color::black(0.62),
+                                }
+                                .lerp(WHITE, h)
+                            } else {
+                                tint.fade((0.43 - distance * 0.78).clamp(0.16, 0.43)).lerp(WHITE, h * 0.24)
+                            }
+                        };
+                        let origin = vec2(origin.x, vr.center().y);
+                        let left = |x: &TextLayout| origin.x - x.size.x * if centered { 0.5 } else if l.is_rtl { 1. } else { 0. };
+                        let at = vec2(left(&main), vr.center().y - height * 0.5);
+                        let scale = 1. + if self.extra.reduce { 0. } else { lit * if flat { 0.07 } else if big { 0.12 } else { 0.065 } };
+                        let dim = shade(active.is_some_and(|x| n < x), h);
+                        let bright = dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });
+                        // The last letters settle while the next line begins.
+                        if synced && mode != LyricMode::Line && (on || lit > 0.01) {
+                            let mut looks = looks(vwords, text, &main, now, l.is_rtl, mode == LyricMode::Word);
+                            if !on {
+                                for l in &mut looks {
+                                    (l.1.lift, l.1.grow) = (l.1.lift * lit, l.1.grow * lit)
+                                }
+                            }
+                            ui.painter().text_sung(at, &main, [dim, bright], scale, origin, |byte| look_of(&looks, byte));
+                            for (start, end, to, kana) in &ruby {
+                                // Kana go with the kanji they stand over.
+                                let word = &text[*start..*end];
+                                let count = word.chars().count();
+                                let below = |byte: usize| {
+                                    let x = kana.span(byte, byte + 1).map_or(0., |s| (s.0 + s.1) * 0.5 / kana.size.x.max(1.));
+                                    let n = ((x * count as f32) as usize).min(count - 1);
+                                    start + word.char_indices().nth(n).map_or(0, |c| c.0)
+                                };
+                                ui.painter().text_sung(at + *to, kana, [dim, bright], scale, origin, |byte| look_of(&looks, below(byte)).beside(to.x, RUBY))
+                            }
+                            if let Some(ms) = rest(vwords, now).filter(|_| on) {
+                                wake(ms)
+                            }
+                        } else {
+                            ui.painter().text_scaled(at, &main, bright, scale, origin);
+                            for (_, _, to, kana) in &ruby {
+                                ui.painter().text_scaled(at + *to, kana, bright, scale, origin)
                             }
                         }
-                        ui.painter().text_sung(at, &main, [dim, bright], scale, origin, |byte| look_of(&looks, byte));
-                        for (start, end, to, kana) in &ruby {
-                            // Kana go with the kanji they stand over.
-                            let word = &words[*start..*end];
-                            let count = word.chars().count();
-                            let below = |byte: usize| {
-                                let x = kana.span(byte, byte + 1).map_or(0., |s| (s.0 + s.1) * 0.5 / kana.size.x.max(1.));
-                                let n = ((x * count as f32) as usize).min(count - 1);
-                                start + word.char_indices().nth(n).map_or(0, |c| c.0)
-                            };
-                            ui.painter().text_sung(at + *to, kana, [dim, bright], scale, origin, |byte| look_of(&looks, below(byte)).beside(to.x, RUBY))
+                        if let Some(l) = &latin {
+                            ui.painter().text_scaled(vec2(left(l), at.y + base), l, dim.lerp(WHITE, lit).fade(0.72), scale, origin)
                         }
-                        if let Some(ms) = rest(&line.words, now).filter(|_| on) {
-                            wake(ms)
-                        }
-                    } else {
-                        ui.painter().text_scaled(at, &main, bright, scale, origin);
-                        for (_, _, to, kana) in &ruby {
-                            ui.painter().text_scaled(at + *to, kana, bright, scale, origin)
-                        }
-                    }
-                    if let Some(l) = &latin {
-                        ui.painter().text_scaled(vec2(left(l), at.y + base), l, dim.lerp(WHITE, lit).fade(0.72), scale, origin)
                     }
                 }
                 ui.space(tail);

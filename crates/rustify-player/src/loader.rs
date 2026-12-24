@@ -232,6 +232,15 @@ impl Loader {
             load.set(Progress::Failed(None));
         }
     }
+
+    /// Stops everything, including prefetches, so the next request is fetched
+    /// for the quality that is selected now.
+    pub(crate) fn cancel_all(&self) {
+        let loads: Vec<Arc<Load>> = lock(&self.loads).values().cloned().collect();
+        for load in loads {
+            self.cancel(&load);
+        }
+    }
 }
 
 #[cfg(test)]

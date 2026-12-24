@@ -857,8 +857,14 @@ pub struct View {
     pub artist_modal: Option<ArtistModal>,
     pub artist_years: HashMap<String, Option<u32>>,
     pub bar_old: Option<Track>,
+    /// The format label of the song sliding out in the player bar.
+    pub bar_old_format: String,
     pub bar_since: f64,
     pub bar_sign: f32,
+    /// Note under "Streaming quality": the current one, the one fading out, and when that swap began.
+    pub stream_note: Option<(String, Option<&'static str>)>,
+    pub stream_note_prev: Option<(String, Option<&'static str>)>,
+    pub stream_note_at: f64,
     pub player_more: Option<Rect>,
     pub connect: connect::ConnectState,
     pub remote_tracks: HashMap<String, Track>,

@@ -1420,6 +1420,54 @@ async fn tuner_changes_the_layout_while_it_runs() {
     w.go(Route::home()).await;
     w.save("82-tight");
 }
+/// The profile header darkens from the first scroll and shows no gaps around the sticky bar.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn profile_header_covers_the_page() {
+    let mut w = Walk::playing(NORMAL).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+    w.go(Route::User("spotify:user:mira".into())).await;
+    w.save("prof-0-top");
+    w.at(vec2(900., 500.));
+    for (n, y) in [18., 32., 31., 30., 30.].into_iter().enumerate() {
+        w.events(&[E::Scroll(vec2(0., -y))]);
+        w.wait().await;
+        w.save(&format!("prof-{}-scroll", n + 1));
+    }
+    assert!(w.desk().v.page_scroll > 100., "scrolled: {}", w.desk().v.page_scroll);
+}
+/// Two lines timed to overlap are drawn and animated together as two voices.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn two_voices_are_sung_together() {
+    let mut w = Walk::playing(NORMAL).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+    let uri = w.desk().audio.now_playing.as_ref().unwrap().uri.clone();
+    let line = |start_ms: u64, end_ms: u64, words: &str| lyrics::LyricLine {
+        start_ms,
+        end_ms: Some(end_ms),
+        words: words.into(),
+        ..Default::default()
+    };
+    let page = lyrics::Lyrics {
+        sync_type: "LINE_SYNCED".into(),
+        lines: vec![
+            line(6_000, 10_000, "I will follow the river"),
+            line(7_500, 11_500, "Follow the river home"),
+            line(12_000, 15_000, "And the lights are calling"),
+        ],
+        provider_display_name: Some("Rustify fixtures".into()),
+        ..Default::default()
+    };
+    w.desk().pages.insert(Route::Lyrics(uri.clone()), Arc::new(Page::Lyrics(page)));
+    w.desk().extra.lyric_mode = LyricMode::Fill;
+    w.desk().v.pane = Pane::Lyrics;
+    for (n, ms) in [6_500, 8_000, 9_500, 11_000, 12_500].into_iter().enumerate() {
+        w.desk().player.seek_ms(ms);
+        w.wait().await;
+        w.save(&format!("duet-{n}-{ms}"));
+    }
+}
 /// What people see on Full HD, QHD and 4K without scaling, in a full screen window.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

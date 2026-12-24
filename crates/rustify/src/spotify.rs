@@ -186,28 +186,34 @@ impl Desk {
         let header = SIDE + 6. + head_cover(main.width() - 2. * SIDE) + 22.;
         let start = header - 10.;
         let end = header + 70.;
-        let t = ((self.v.page_scroll - start) / (end - start)).clamp(0., 1.);
-        if t <= 0.001 {
+        let scroll = self.v.page_scroll;
+        let title_t = ((scroll - start) / (end - start)).clamp(0., 1.);
+        // The darkening comes in from the first scroll and is already solid by the
+        // halfway point to where the name starts to appear.
+        let shade_t = (scroll / (start * 0.5).max(1.)).clamp(0., 1.);
+        if title_t <= 0.001 && shade_t <= 0.001 {
             return;
         }
-        if t < 1. {
+        if title_t < 1. || shade_t < 1. {
             ctx.request_repaint();
         }
-        let t = t * t * (3. - 2. * t);
+        let ease = |x: f32| x * x * (3. - 2. * x);
+        let shade = ease(shade_t);
+        let title_t = ease(title_t);
         let height = 58.;
         let bar = Rect { min: vec2(main.left(), main.top()), max: vec2(main.right(), main.top() + height) };
         let layer = ctx.layer(Id::new("profile-sticky"), Order::Bar);
-        let screen = ctx.screen;
         {
-            let mut p = ctx.painter(layer, screen);
-            let mask = p.add_mask(main, 8., false, Feather::default());
-            p.with_mask(mask, |p| {
-                p.fill(bar, 0., Color::hex(0x202020).fade(shown * t));
-            });
+            // Square corners over the rounded page top, so no gaps show around it.
+            ctx.painter(layer, ctx.screen)
+                .fill(bar, 0., Color::hex(0x202020).fade(shown * shade));
+        }
+        if title_t <= 0.001 {
+            return;
         }
         let mut ui = Ui::new(ctx, layer, Id::new("profile-sticky-ui"), bar);
         ui.clip = bar;
-        ui.opacity = shown * t;
+        ui.opacity = shown * title_t;
         ui.spacing = 0.;
         let title = Rect {
             min: vec2(main.left() + SIDE + 24., main.top()),

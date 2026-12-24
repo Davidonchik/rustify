@@ -7,8 +7,8 @@
 
 use crate::cache::AudioCache;
 use crate::catalog::{
-    ImageSet, LibraryItem, LibraryKind, LibraryV3, PlaylistPage, Track, COLLECTION_TRACKS_URI,
-    LIKED_SONGS_PLAYLIST_ID, LIKED_SONGS_URI,
+    AlbumPage, ArtistRef, ImageSet, LibraryItem, LibraryKind, LibraryV3, PlaylistPage, Track,
+    COLLECTION_TRACKS_URI, LIKED_SONGS_PLAYLIST_ID, LIKED_SONGS_URI,
 };
 use crate::error::SpotifyError;
 use crate::user_data;
@@ -22,6 +22,13 @@ pub fn canonical_uri(uri: &str) -> String {
     } else {
         uri.to_string()
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OfflineKind {
+    #[default]
+    Playlist,
+    Album,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -38,6 +45,12 @@ pub struct OfflinePlaylist {
     pub uids: Vec<String>,
     pub total_tracks: u64,
     pub total_ms: u64,
+    pub kind: OfflineKind,
+    pub artists: Vec<ArtistRef>,
+    pub year: String,
+    pub album_type: String,
+    pub label: String,
+    pub copyright: String,
 }
 
 impl From<&PlaylistPage> for OfflinePlaylist {
@@ -54,11 +67,49 @@ impl From<&PlaylistPage> for OfflinePlaylist {
             uids: p.uids.clone(),
             total_tracks: p.total_tracks,
             total_ms: p.total_ms,
+            ..Default::default()
         }
     }
 }
 
 impl OfflinePlaylist {
+    pub fn from_album(a: &AlbumPage) -> Self {
+        Self {
+            uri: a.uri.clone(),
+            title: a.title.clone(),
+            owner: a.artist_names.clone(),
+            art: a.art.clone(),
+            color: a.color,
+            tracks: a.tracks.clone(),
+            total_tracks: a.tracks.len() as u64,
+            total_ms: a.total_ms,
+            kind: OfflineKind::Album,
+            artists: a.artists.clone(),
+            year: a.year.clone(),
+            album_type: a.album_type.clone(),
+            label: a.label.clone(),
+            copyright: a.copyright.clone(),
+            ..Default::default()
+        }
+    }
+
+    pub fn to_album(&self) -> AlbumPage {
+        AlbumPage {
+            uri: self.uri.clone(),
+            title: self.title.clone(),
+            artists: self.artists.clone(),
+            artist_names: self.owner.clone(),
+            art: self.art.clone(),
+            color: self.color,
+            tracks: self.tracks.clone(),
+            total_ms: self.total_ms,
+            year: self.year.clone(),
+            album_type: self.album_type.clone(),
+            label: self.label.clone(),
+            copyright: self.copyright.clone(),
+        }
+    }
+
     pub fn to_page(&self) -> PlaylistPage {
         PlaylistPage {
             uri: self.uri.clone(),
@@ -289,6 +340,8 @@ impl OfflineManifest {
                     uri: p.uri.clone(),
                     kind: if liked {
                         LibraryKind::LikedSongs
+                    } else if p.kind == OfflineKind::Album {
+                        LibraryKind::Album
                     } else {
                         LibraryKind::Playlist
                     },
@@ -385,6 +438,39 @@ mod tests {
         assert_eq!(library.items[0].name, "Road");
         assert_eq!(library.items[0].kind, LibraryKind::Playlist);
         assert!(library.items[0].pinned);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn album_download_roundtrips_as_an_album() {
+        let dir = temp("album");
+        let path = dir.join("downloads.json");
+        let mut manifest = OfflineManifest::default();
+        let album = AlbumPage {
+            uri: "spotify:album:strange".into(),
+            title: "Strange".into(),
+            artists: vec![ArtistRef { uri: "spotify:artist:f".into(), name: "F!xmexed".into() }],
+            artist_names: "F!xmexed, LeoTHM".into(),
+            tracks: vec![track("s1", "Strange"), track("s2", "Strange - Slowed")],
+            total_ms: 246_000,
+            year: "2026".into(),
+            album_type: "album".into(),
+            label: "2026 Tribal Trap".into(),
+            copyright: "2026 Tribal Trap".into(),
+            ..Default::default()
+        };
+        manifest.insert(OfflinePlaylist::from_album(&album));
+        manifest.save(&path).unwrap();
+        let loaded = OfflineManifest::load(&path);
+        let got = loaded.get("spotify:album:strange").expect("saved album");
+        assert_eq!(got.kind, OfflineKind::Album);
+        assert_eq!(got.download_uris().len(), 2);
+        let back = got.to_album();
+        assert_eq!((back.title.as_str(), back.artist_names.as_str(), back.year.as_str()), ("Strange", "F!xmexed, LeoTHM", "2026"));
+        assert_eq!(back.tracks.len(), 2);
+        let library = loaded.library();
+        assert_eq!(library.items[0].kind, LibraryKind::Album);
+        assert_eq!(library.items[0].subtitle, "F!xmexed, LeoTHM");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

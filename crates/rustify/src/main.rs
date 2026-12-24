@@ -55,7 +55,7 @@ use rustify_core::{
     actions, canvas,
     catalog::*,
     discord,
-    downloads::{canonical_uri, OfflineManifest, OfflinePlaylist},
+    downloads::{canonical_uri, OfflineKind, OfflineManifest, OfflinePlaylist},
     local_files, login, lyrics,
     podcast::{self, ShowPage},
     user_data::{self, Preferences},

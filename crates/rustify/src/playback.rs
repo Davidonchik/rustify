@@ -39,14 +39,29 @@ pub fn stream_badge(format_label: &str) -> Option<&'static str> {
     }
 }
 /// Short quality line for the player bar. The boolean marks lossless playback,
-/// which Spotify shows in green instead of naming the codec.
+/// which Spotify shows in green instead of naming the codec. Lossy streams
+/// carry no line, as in Spotify.
 pub fn quality_line(format_label: &str) -> Option<(String, bool)> {
     if format_label.starts_with("FLAC ") {
         Some((tr("Lossless").to_string(), true))
-    } else if format_label.starts_with("Ogg Vorbis") {
-        Some(("Ogg Vorbis".to_string(), false))
     } else if format_label.starts_with("Local file") {
-        Some(("Local file".to_string(), false))
+        Some((tr("Local file").to_string(), false))
+    } else {
+        None
+    }
+}
+/// What is playing, named under the streaming quality setting.
+pub fn stream_name(format_label: &str) -> Option<&'static str> {
+    if format_label.starts_with("FLAC 24-bit") {
+        Some(tr("FLAC 24-bit"))
+    } else if format_label.starts_with("FLAC 16-bit") {
+        Some(tr("FLAC 16-bit"))
+    } else if format_label.starts_with("FLAC ") {
+        Some(tr("Lossless"))
+    } else if format_label.starts_with("Ogg Vorbis") {
+        Some("Ogg Vorbis")
+    } else if format_label.starts_with("Local file") {
+        Some(tr("Local file"))
     } else {
         None
     }
@@ -493,12 +508,14 @@ impl Desk {
             text(ui, low, tr("Press play for Liked Songs"), size * 0.87, Weight::Regular, MUTED);
             return;
         };
+        let x = self.track_change(ui);
+        let old_format = (x < 1.).then(|| quality_line(&self.v.bar_old_format)).flatten();
         let format_line = (self.audio.stream_format.is_some()
             && t.narration.is_none()
             && self.audio.now_playing.as_ref().is_some_and(|n| n.uri == t.uri))
         .then(|| quality_line(&self.audio.format_label))
         .flatten();
-        let three = format_line.is_some() && a.height() >= size * 3.05;
+        let three = (format_line.is_some() || old_format.is_some()) && a.height() >= size * 3.05;
         fn name(t: &Track) -> &str {
             if t.title.is_empty() {
                 tr("Untitled")
@@ -545,7 +562,6 @@ impl Desk {
             |(_, right)| rect(right + GAP, a.center().y - HEART * 0.5, HEART, HEART),
         );
         let (top, low, format_rect) = rows(a, three);
-        let x = self.track_change(ui);
         if x < 1. {
             let (clip, base, old) = (ui.clip, ui.opacity, self.v.bar_old.clone());
             ui.clip = clip.intersect(a);
@@ -561,6 +577,17 @@ impl Desk {
                     low
                 };
                 text(ui, low.translate(by), i18n::label(&s.artist_names), size * 0.87, Weight::Regular, MUTED);
+            }
+            if let Some(fr) = format_rect {
+                let format_color = |lossless: bool| if lossless { crate::ui_kit::SPOTIFY_GREEN } else { MUTED };
+                if let Some((line, lossless)) = old_format.as_ref() {
+                    ui.opacity = base * (1. - x);
+                    text(ui, fr.translate(vec2(-26. * x * self.v.bar_sign, 0.)), line, size * 0.74, Weight::Regular, format_color(*lossless));
+                }
+                if let Some((line, lossless)) = format_line.as_ref() {
+                    ui.opacity = base * x;
+                    text(ui, fr.translate(vec2(26. * (1. - x) * self.v.bar_sign, 0.)), line, size * 0.74, Weight::Regular, format_color(*lossless));
+                }
             }
             if with_tempo {
                 // The tempo follows its song across while the next one comes in.
@@ -1236,5 +1263,15 @@ mod tests {
 
         let empty = TempoBlock { bpm: None, bpm_w: 0., key: None, chip_w: 0., width: 0. };
         assert_eq!(empty.rects(outer, right), (None, None));
+    }
+    #[test]
+    fn the_bar_names_only_lossless_or_local_streams() {
+        assert_eq!(quality_line("FLAC 16-bit · 44.1 kHz"), Some((tr("Lossless").to_string(), true)));
+        assert_eq!(quality_line("Ogg Vorbis 320 kbps · 44.1 kHz"), None);
+        assert_eq!(quality_line("Local file · 48.0 kHz"), Some((tr("Local file").to_string(), false)));
+        assert_eq!(stream_name("FLAC 16-bit · 44.1 kHz"), Some(tr("FLAC 16-bit")));
+        assert_eq!(stream_name("FLAC 24-bit · 96.0 kHz"), Some(tr("FLAC 24-bit")));
+        assert_eq!(stream_name("Ogg Vorbis 96 kbps · 44.1 kHz"), Some("Ogg Vorbis"));
+        assert_eq!(stream_name("Local file · 48.0 kHz"), Some(tr("Local file")));
     }
 }

@@ -216,6 +216,8 @@ pub enum PlayerCommand {
     Prefetch(String),
     TogglePause,
     SetPaused(bool),
+    /// Loads the current track again for the streaming quality selected now.
+    ReloadAudio,
     Transfer {
         label: String,
         uri: String,
@@ -362,6 +364,10 @@ impl Player {
 
     pub fn set_volume(&self, volume: f32) {
         self.send(PlayerCommand::SetVolume(volume));
+    }
+
+    pub fn reload_audio(&self) {
+        self.send(PlayerCommand::ReloadAudio);
     }
 
     pub fn set_equalizer(&self, enabled: bool, gains: [f32; EQ_BANDS]) {
@@ -1079,6 +1085,8 @@ struct Engine {
     player: Option<AudioOutput>,
     pending: Option<Track>,
     pending_seek: Option<u64>,
+    /// The pending track is being reloaded where it was paused.
+    pending_paused: bool,
     transfer_sync: Option<(Instant, u64, String)>,
     stop_requested: bool,
     autoplay: Option<AutoplayJob>,
@@ -1120,6 +1128,7 @@ impl Engine {
             player: None,
             pending: None,
             pending_seek: None,
+            pending_paused: false,
             transfer_sync: None,
             stop_requested: false,
             autoplay: None,
@@ -1632,6 +1641,7 @@ impl Engine {
     }
 
     fn fail(&mut self, message: String) {
+        self.pending_paused = false;
         self.state.ab_repeat_available = false;
         self.state.ab_repeat.clear();
         self.state.audio_loading = false;
@@ -1818,6 +1828,10 @@ impl Engine {
                 return;
             }
         };
+        let paused = std::mem::take(&mut self.pending_paused);
+        if paused {
+            player.pause();
+        }
         let duration_ms = if duration_ms == 0 { player.total_ms() } else { duration_ms };
         let shown_ms = self
             .state
@@ -1828,8 +1842,8 @@ impl Engine {
             .unwrap_or(duration_ms);
         self.auto_skips = 0;
         self.state.audio_loading = false;
-        self.state.playing = true;
-        self.state.paused = false;
+        self.state.playing = !paused;
+        self.state.paused = paused;
         self.state.position_ms = 0;
         self.state.duration_ms = shown_ms;
         // Actual playable outputs share the existing seek API, regardless of source.
@@ -1965,6 +1979,18 @@ impl Engine {
                 cmd @ PlayerCommand::Transfer { .. } => {
                     self.apply_meta_command(cmd);
                     interrupted = true;
+                }
+                PlayerCommand::ReloadAudio => {
+                    // Drop the old quality's download and start this track again.
+                    if let Some(t) = self.queue.current_track().or_else(|| self.state.now_playing.clone()) {
+                        self.pending_paused = self.state.paused;
+                        self.pending = Some(t);
+                        self.pending_auto = false;
+                        self.auto_skips = 0;
+                        self.release_load(None);
+                        self.loader.cancel_all();
+                        interrupted = true;
+                    }
                 }
                 PlayerCommand::TogglePause | PlayerCommand::SetPaused(true) => {
                     held = self.pending.take().or_else(|| self.state.now_playing.clone());
@@ -2195,6 +2221,7 @@ impl Engine {
             PlayerCommand::TogglePause | PlayerCommand::SetPaused(_) => {
                 // Handled by the active/idle loops.
             }
+            PlayerCommand::ReloadAudio => {}
             PlayerCommand::SeekMs(_) | PlayerCommand::SetAbRepeat { .. } => {}
             PlayerCommand::Transfer { label, uri, tracks, index, position_ms, paused } => {
                 if tracks.is_empty() {
@@ -2355,6 +2382,7 @@ impl Engine {
                     }
                     PlayerCommand::Stop => {
                         self.stop_requested = true;
+                        self.pending_paused = false;
                         self.autoplay = None;
                         self.state.playing = false;
                         self.state.paused = false;
@@ -2369,6 +2397,19 @@ impl Engine {
                         self.fade_player();
                         self.release_load(None);
                         return;
+                    }
+                    PlayerCommand::ReloadAudio => {
+                        if let Some(player) = self.player.as_ref() {
+                            self.pending_seek = Some(player.position_ms());
+                            self.pending_paused = self.state.paused;
+                            self.pending = self.queue.current_track().or_else(|| self.state.now_playing.clone());
+                            self.pending_auto = false;
+                            self.auto_skips = 0;
+                            self.release_load(None);
+                            self.loader.cancel_all();
+                            self.fade_player();
+                            return;
+                        }
                     }
                     PlayerCommand::Next => {
                         if let Some(t) = self.queue.next_track(false) {
@@ -2663,6 +2704,23 @@ impl Engine {
                         }
                         self.auto_skips = 0;
                         self.pending_auto = false;
+                        continue;
+                    }
+                    PlayerCommand::ReloadAudio => {
+                        // A paused track may still be loading. Start it again
+                        // for the new quality and stay paused where it was.
+                        if self.state.paused {
+                            if let Some(track) = self.queue.current_track().or_else(|| self.state.now_playing.clone()) {
+                                self.pending_seek = Some(self.pending_seek.unwrap_or(self.state.position_ms));
+                                self.pending_paused = true;
+                                self.pending = Some(track);
+                                self.pending_auto = false;
+                                self.auto_skips = 0;
+                                self.release_load(None);
+                                self.loader.cancel_all();
+                                continue;
+                            }
+                        }
                         continue;
                     }
                     PlayerCommand::Next => {
@@ -3455,5 +3513,17 @@ mod blends {
         engine.queue.set_context("list".into(), "spotify:album:x".into(), tracks, 0);
         assert!(engine.skip_broken(false).is_none());
         assert_eq!(engine.skip_broken(true).unwrap().title, "b");
+    }
+
+    #[test]
+    fn a_quality_reload_fetches_the_track_again_from_where_it_was() {
+        let (mut engine, tx, load) = loading();
+        engine.pending_seek = Some(1500);
+        tx.send(PlayerCommand::ReloadAudio).unwrap();
+        assert!(engine.drain_during_load());
+        assert!(load.is_done(), "the old quality's download is dropped");
+        assert_eq!(engine.pending.as_ref().unwrap().title, "a");
+        assert_eq!(engine.pending_seek, Some(1500));
+        assert!(!engine.pending_auto && !engine.pending_paused);
     }
 }

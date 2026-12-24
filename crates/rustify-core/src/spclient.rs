@@ -65,18 +65,18 @@ impl AudioQuality {
     /// fall back to a supported format below it.
     pub fn rank(self, format: u32) -> Option<u8> {
         match self {
-            Self::Auto | Self::Lossless => match format {
+            Self::Auto | Self::VeryHigh => match format {
+                2 => Some(0),
+                1 => Some(1),
+                0 => Some(2),
+                _ => None,
+            },
+            Self::Lossless => match format {
                 22 => Some(0),
                 16 => Some(1),
                 2 => Some(2),
                 1 => Some(3),
                 0 => Some(4),
-                _ => None,
-            },
-            Self::VeryHigh => match format {
-                2 => Some(0),
-                1 => Some(1),
-                0 => Some(2),
                 _ => None,
             },
             Self::High => match format {
@@ -124,15 +124,16 @@ impl AudioQuality {
     }
 }
 
-static AUDIO_QUALITY: AtomicU8 = AtomicU8::new(AudioQuality::Auto as u8);
+static AUDIO_QUALITY: AtomicU8 = AtomicU8::new(0);
 
 pub fn audio_quality() -> AudioQuality {
     AudioQuality::from_index(AUDIO_QUALITY.load(Ordering::Relaxed) as usize)
 }
 
 pub fn set_audio_quality(quality: AudioQuality) {
-    let previous = AUDIO_QUALITY.swap(quality as u8, Ordering::Relaxed);
-    if previous != quality as u8 {
+    let next = quality.index() as u8;
+    let previous = AUDIO_QUALITY.swap(next, Ordering::Relaxed);
+    if previous != next {
         if let Ok(mut cache) = shared_memory_cache().lock() {
             cache.clear();
         }
@@ -374,16 +375,16 @@ impl SpClient {
         }
     }
 
-    fn memory_get(&self, uri: &str) -> Option<(u32, Arc<GrowingAudio>)> {
+    fn memory_get(&self, key: &str) -> Option<(u32, Arc<GrowingAudio>)> {
         let mut guard = shared_memory_cache().lock().ok()?;
-        let pos = guard.iter().position(|m| m.uri == uri)?;
+        let pos = guard.iter().position(|m| m.uri == key)?;
         let item = guard.remove(pos)?;
         let out = (item.format, item.audio.clone());
         guard.push_back(item);
         Some(out)
     }
 
-    fn memory_put(&self, uri: &str, format: u32, audio: &Arc<GrowingAudio>) {
+    fn memory_put(&self, key: &str, format: u32, audio: &Arc<GrowingAudio>) {
         let bytes = audio.len();
         if !(64..=MEMORY_CACHE_MAX_BYTES).contains(&bytes) {
             return;
@@ -391,9 +392,9 @@ impl SpClient {
         let Ok(mut guard) = shared_memory_cache().lock() else {
             return;
         };
-        guard.retain(|m| m.uri != uri);
+        guard.retain(|m| m.uri != key);
         guard.push_back(MemoryAudio {
-            uri: uri.to_string(),
+            uri: key.to_string(),
             format,
             bytes,
             audio: audio.clone(),
@@ -1062,13 +1063,16 @@ impl SpClient {
         cache: Option<&AudioCache>,
         ready: R,
     ) -> Result<(u32, Arc<GrowingAudio>), SpotifyError> {
-        if let Some((format, audio)) = self.memory_get(cache_uri) {
+        // A track fetched for one quality is not the one asked for in another.
+        let quality = self.chosen_quality();
+        let memory_key = format!("{}|{cache_uri}", quality.cache_tag());
+        if let Some((format, audio)) = self.memory_get(&memory_key) {
             ready(format, audio.clone());
             return Ok((format, audio));
         }
         let mut ready = Some(ready);
         let refused = match self
-            .stream_release(track_uri, cache_uri, cache, &mut ready)
+            .stream_release(track_uri, cache_uri, cache, &mut ready, quality)
             .await
         {
             Err(e) if is_forbidden(&e) && ready.is_some() => e,
@@ -1076,7 +1080,7 @@ impl SpClient {
         };
         for uri in self.alternative_tracks(track_uri).await.unwrap_or_default() {
             match self
-                .stream_release(&uri, cache_uri, cache, &mut ready)
+                .stream_release(&uri, cache_uri, cache, &mut ready, quality)
                 .await
             {
                 Ok(audio) => return Ok(audio),
@@ -1093,6 +1097,7 @@ impl SpClient {
         cache_uri: &str,
         cache: Option<&AudioCache>,
         ready: &mut Option<R>,
+        quality: AudioQuality,
     ) -> Result<(u32, Arc<GrowingAudio>), SpotifyError> {
         if let Some(remaining) = self.license_cooldown_remaining() {
             return Err(SpotifyError::Status {
@@ -1103,6 +1108,7 @@ impl SpClient {
                 ),
             });
         }
+        let memory_key = format!("{}|{cache_uri}", quality.cache_tag());
         // Unpacking the decryption engine takes about as long as a request, so
         // it runs next to them.
         let engine = tokio::task::spawn_blocking(PlayPlayEngine::new);
@@ -1115,7 +1121,7 @@ impl SpClient {
         let candidates = shared_format_access()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .order(self.chosen_quality(), files);
+            .order(quality, files);
         if candidates.is_empty() {
             return Err(SpotifyError::Status {
                 status: 200,
@@ -1155,7 +1161,7 @@ impl SpClient {
                             access.learn(format, &refused);
                         }
                         let engine = engine.await.map_err(engine_error)?.map_err(engine_error)?;
-                        let entry = cache.and_then(|c| c.begin(cache_uri, format).ok());
+                        let entry = cache.and_then(|c| c.begin_tagged(cache_uri, format, quality.cache_tag()).ok());
                         let audio = match entry.as_ref().and_then(|e| e.file().ok()) {
                             Some(file) => GrowingAudio::in_file(file),
                             None => GrowingAudio::in_memory(),
@@ -1182,7 +1188,7 @@ impl SpClient {
                         audio.finish();
                         drop(guard);
                         if !entry.is_some_and(|e| e.commit().is_ok()) {
-                            self.memory_put(cache_uri, format, &audio);
+                            self.memory_put(&memory_key, format, &audio);
                         }
                         return Ok((format, audio));
                     }
@@ -1227,7 +1233,9 @@ impl SpClient {
         track_uri: &str,
         cache: Option<&AudioCache>,
     ) -> Result<(u32, Arc<Vec<u8>>), SpotifyError> {
-        if let Some((format, audio)) = self.memory_get(track_uri) {
+        let quality = self.chosen_quality();
+        let memory_key = format!("{}|{track_uri}", quality.cache_tag());
+        if let Some((format, audio)) = self.memory_get(&memory_key) {
             return Ok((format, Arc::new(audio.to_vec().map_err(SpotifyError::Io)?)));
         }
         if let Some(cache) = cache {
@@ -1241,7 +1249,7 @@ impl SpClient {
             let audio = GrowingAudio::in_memory();
             let _ = audio.push(data.as_slice());
             audio.finish();
-            self.memory_put(track_uri, format, &audio);
+            self.memory_put(&memory_key, format, &audio);
         }
         Ok((format, data))
     }
@@ -1527,8 +1535,9 @@ mod tests {
 
     #[test]
     fn quality_format_ranks() {
-        assert_eq!(AudioQuality::Auto.rank(22), Some(0));
-        assert_eq!(AudioQuality::Auto.rank(0), Some(4));
+        assert_eq!(AudioQuality::Auto.rank(22), None);
+        assert_eq!(AudioQuality::Auto.rank(2), Some(0));
+        assert_eq!(AudioQuality::Auto.rank(0), Some(2));
         assert_eq!(AudioQuality::Lossless.rank(16), Some(1));
         assert_eq!(AudioQuality::Lossless.rank(2), Some(2));
         assert_eq!(AudioQuality::Lossless.rank(0), Some(4));
@@ -1542,6 +1551,27 @@ mod tests {
         assert_eq!(AudioQuality::from_index(4), AudioQuality::VeryHigh);
         assert_eq!(AudioQuality::from_index(5), AudioQuality::Lossless);
         assert_eq!(AudioQuality::High.cache_tag(), "high");
+    }
+
+    #[test]
+    fn every_quality_survives_being_selected() {
+        for quality in AudioQuality::ALL {
+            set_audio_quality(quality);
+            assert_eq!(audio_quality(), quality);
+        }
+        set_audio_quality(AudioQuality::Auto);
+    }
+
+    #[test]
+    fn remembered_audio_is_kept_per_quality() {
+        let sp = SpClient::new(ApiClient::new(""));
+        let audio = GrowingAudio::in_memory();
+        audio.push(&vec![9u8; 256]).unwrap();
+        audio.finish();
+        let key = |q: AudioQuality| format!("{}|spotify:track:remembered", q.cache_tag());
+        sp.memory_put(&key(AudioQuality::Low), 0, &audio);
+        assert!(sp.memory_get(&key(AudioQuality::Lossless)).is_none());
+        assert!(sp.memory_get(&key(AudioQuality::Low)).is_some());
     }
 
     #[tokio::test]
@@ -1587,12 +1617,10 @@ mod tests {
     #[test]
     fn a_low_quality_track_does_not_lower_the_next_one() {
         let mut access = FormatAccess::default();
-        // Only offered as 320 kbps, so nothing better was refused.
+        // Automatic and Very High stay below lossless.
         access.learn(2, &[]);
-        assert_eq!(
-            order(&access, AudioQuality::Auto, &[0, 1, 2, 16, 22]),
-            [22, 16, 2, 1, 0]
-        );
+        assert_eq!(order(&access, AudioQuality::Auto, &[0, 1, 2, 16, 22]), [2, 1, 0]);
+        assert_eq!(order(&access, AudioQuality::VeryHigh, &[0, 1, 2, 16, 22]), [2, 1, 0]);
     }
 
     #[test]
@@ -1600,7 +1628,7 @@ mod tests {
         let mut access = FormatAccess::default();
         access.learn(1, &[22, 16, 2]);
         let offered = [0, 1, 2, 16, 22];
-        assert_eq!(order(&access, AudioQuality::Auto, &offered), [1, 0, 22, 16, 2]);
+        assert_eq!(order(&access, AudioQuality::Auto, &offered), [1, 0, 2]);
         assert_eq!(order(&access, AudioQuality::VeryHigh, &offered), [1, 0, 2]);
         assert!(access.granted.contains(&1) && !access.granted.contains(&2));
 
@@ -1610,7 +1638,9 @@ mod tests {
         }
         // Granted after all, for example after an upgrade.
         access.learn(22, &[]);
-        assert_eq!(order(&access, AudioQuality::Auto, &offered)[0], 22);
+        let lossless = order(&access, AudioQuality::Lossless, &offered);
+        assert_eq!(lossless[0], 22);
+        assert!(!order(&access, AudioQuality::Auto, &offered).contains(&22));
     }
 
     const LICENSE: [u8; 24] = [

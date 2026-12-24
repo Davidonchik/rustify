@@ -418,7 +418,7 @@ fn parse_lrclib(v: &Value) -> Option<Lyrics> {
     let text = |key: &str| v[key].as_str().filter(|s| !s.trim().is_empty());
     let mut l = if v["instrumental"] == true {
         Lyrics::default()
-    } else if let Some(lines) = text("lyricsfile").filter(|_| v["hasWordSync"] == true).and_then(parse_lyricsfile) {
+    } else if let Some(lines) = text("lyricsfile").and_then(parse_lyricsfile) {
         Lyrics { sync_type: "LINE_SYNCED".into(), lines, ..Default::default() }
     } else {
         let synced = text("syncedLyrics").and_then(|s| parse_lrc(true, s.as_bytes()));
@@ -429,6 +429,45 @@ fn parse_lrclib(v: &Value) -> Option<Lyrics> {
     Some(l)
 }
 
+fn lrclib_duration_ms(v: &Value) -> Option<u64> {
+    let seconds = v
+        .get("duration")?
+        .as_f64()
+        .or_else(|| v.get("duration")?.as_str()?.parse().ok())?;
+    (seconds > 0.).then(|| (seconds * 1000.).round() as u64)
+}
+
+/// The closest timed record among search results, if it fits the track's length.
+fn best_lrclib_search(found: &[Value], duration_ms: u64) -> Option<Lyrics> {
+    let mut best: Option<(u8, u64, Lyrics)> = None;
+    for v in found {
+        if v["instrumental"] == true {
+            continue;
+        }
+        let Some(ms) = lrclib_duration_ms(v) else {
+            continue;
+        };
+        let off = ms.abs_diff(duration_ms);
+        if off > 2000 {
+            continue;
+        }
+        let Some(l) = parse_lrclib(v) else {
+            continue;
+        };
+        let precision = precision(&l);
+        if precision < 2 {
+            continue;
+        }
+        let better = best
+            .as_ref()
+            .is_none_or(|(p, o, _)| precision > *p || (precision == *p && off < *o));
+        if better {
+            best = Some((precision, off, l));
+        }
+    }
+    best.map(|(_, _, l)| l)
+}
+
 async fn load_lrclib(api: &ApiClient, track_uri: &str) -> Option<Lyrics> {
     let t = load_track(&Pathfinder::new(api.clone()), track_uri).await.ok()?;
     let artist = t.artists.first().map_or(&t.artist_names, |a| &a.name);
@@ -436,8 +475,28 @@ async fn load_lrclib(api: &ApiClient, track_uri: &str) -> Option<Lyrics> {
     let album = t.album.as_ref().map_or("", |a| &a.name);
     let query = [("track_name", t.title.as_str()), ("artist_name", artist), ("album_name", album), ("duration", &seconds)];
     let url = reqwest::Url::parse_with_params("https://lrclib.net/api/get", query).ok()?;
-    let bytes = api.get_public_bytes(url.as_str(), &[("User-Agent", LRCLIB_AGENT)]).await.ok()?;
-    parse_lrclib(&serde_json::from_slice(&bytes).ok()?)
+    let first = match api.get_public_bytes(url.as_str(), &[("User-Agent", LRCLIB_AGENT)]).await {
+        Ok(bytes) => serde_json::from_slice(&bytes).ok().and_then(|v| parse_lrclib(&v)),
+        Err(_) => None,
+    };
+    if first.as_ref().is_some_and(|l| precision(l) >= 3) {
+        return first;
+    }
+    // The exact record can be an instrumental or plain entry even when another
+    // release of the same song, with the same length, has timed lyrics.
+    let search = [("track_name", t.title.as_str()), ("artist_name", artist)];
+    let improved = async {
+        let url = reqwest::Url::parse_with_params("https://lrclib.net/api/search", search).ok()?;
+        let bytes = api.get_public_bytes(url.as_str(), &[("User-Agent", LRCLIB_AGENT)]).await.ok()?;
+        let records = serde_json::from_slice::<Value>(&bytes).ok()?;
+        best_lrclib_search(records.as_array()?, t.duration_ms)
+    }
+    .await;
+    match (improved, first) {
+        (Some(best), Some(first)) if precision(&best) > precision(&first) => Some(best),
+        (Some(best), None) => Some(best),
+        (_, first) => first,
+    }
 }
 
 /// How closely lyrics follow the song: not at all, by line, or by word.
@@ -617,6 +676,41 @@ mod tests {
         for ignored in ["offset:soon", "offset:", "offset:99999999999", "ar:500"] {
             assert_eq!(at(ignored), (1000, (4, 1500, Some(2000)), 4000), "{ignored}");
         }
+    }
+
+    #[test]
+    fn a_timed_search_record_fills_in_for_a_plain_or_instrumental_one() {
+        let records = vec![
+            json!({"instrumental": true, "duration": 107.0}),
+            json!({"instrumental": false, "duration": 107.0, "syncedLyrics": "[00:01.00] One\n[00:03.00] Two", "plainLyrics": "One\nTwo"}),
+            json!({"instrumental": false, "duration": 126.0, "syncedLyrics": "[00:01.00] Other", "plainLyrics": "Other"}),
+            json!({"instrumental": false, "duration": 107.0, "plainLyrics": "Untimed"}),
+        ];
+        let l = best_lrclib_search(&records, 106_562).unwrap();
+        assert_eq!((l.sync_type.as_str(), l.lines.len(), l.lines[0].start_ms), ("LINE_SYNCED", 2, 1000));
+        assert_eq!(l.provider_display_name.as_deref(), Some("LRCLIB"));
+        assert!(best_lrclib_search(&records, 200_000).is_none());
+        assert!(best_lrclib_search(&records[3..], 106_562).is_none());
+    }
+
+    #[test]
+    fn overlapping_vocals_keep_their_own_ends() {
+        let file = "version: '1.0'\nlines:\n  - text: 'I will follow the river'\n    start_ms: 10000\n    end_ms: 15000\n  - text: 'Follow the river home'\n    start_ms: 12500\n    end_ms: 16500\nplain: |\n  I will follow the river\n  Follow the river home\n";
+        let v = json!({"hasWordSync": false, "syncedLyrics": "[00:10.00] I will follow the river\n[00:12.50] Follow the river home", "lyricsfile": file});
+        let l = parse_lrclib(&v).unwrap();
+        assert_eq!(l.sync_type, "LINE_SYNCED");
+        assert_eq!(l.lines.len(), 2);
+        assert_eq!((l.lines[0].start_ms, l.lines[0].end_ms), (10_000, Some(15_000)));
+        assert_eq!((l.lines[1].start_ms, l.lines[1].end_ms), (12_500, Some(16_500)));
+        assert_eq!(l.lines[1].words, "Follow the river home");
+    }
+
+    #[test]
+    fn lyricsfile_lines_without_words_are_still_read() {
+        let file = "version: '1.0'\nlines:\n  - text: 'First line'\n    start_ms: 1000\n    end_ms: 3000\n  - text: 'Second line'\n    start_ms: 4000\nplain: |\n  First line\n  Second line\n";
+        let l = parse_lrclib(&json!({"hasWordSync": false, "lyricsfile": file})).unwrap();
+        assert_eq!(l.lines.len(), 2);
+        assert_eq!((l.lines[0].start_ms, l.lines[0].end_ms, l.lines[1].start_ms, l.lines[1].end_ms), (1000, Some(3000), 4000, None));
     }
 
     #[test]

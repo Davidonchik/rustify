@@ -33,11 +33,19 @@ impl Word {
     }
 }
 
-/// How long line `n` lasts.
+/// How long line `n` lasts. A line's own end can pass the next line, when two are sung at once.
 pub fn interval(l: &lyrics::Lyrics, n: usize, duration: u64) -> u64 {
     let x = &l.lines[n];
-    let next = l.lines.get(n + 1).map(|p| p.start_ms).unwrap_or(duration);
-    x.end_ms.filter(|ms| *ms > x.start_ms).unwrap_or(next).min(next).saturating_sub(x.start_ms).max(1)
+    let next = l.lines[n + 1..]
+        .iter()
+        .map(|p| p.start_ms)
+        .find(|ms| *ms > x.start_ms)
+        .unwrap_or(duration);
+    x.end_ms
+        .filter(|ms| *ms > x.start_ms)
+        .unwrap_or(next)
+        .saturating_sub(x.start_ms)
+        .max(1)
 }
 /// Chinese and Japanese are written without spaces. There every letter stands on its own.
 fn dense(c: char) -> bool {
@@ -177,37 +185,84 @@ pub struct Row {
     pub from: u64,
     pub until: u64,
     pub words: Vec<Word>,
+    /// Other lines sung at the same time: a second voice or backing vocals.
+    pub also: Vec<(usize, Vec<Word>)>,
 }
 /// A line of notes stands for music without words.
 fn silent(words: &str) -> bool {
     !words.chars().any(|c| !c.is_whitespace() && !matches!(c, '♪' | '♫' | '♩' | '♬' | '•' | '·'))
 }
+/// A shorter overlap than this is just rounding between one line and the next.
+const OVERLAP: u64 = 120;
 pub fn rows(l: &lyrics::Lyrics, duration: u64) -> Vec<Row> {
-    let line = |i: usize, words: Vec<Word>| Row { line: Some(i), from: l.lines[i].start_ms, until: l.lines[i].start_ms + interval(l, i, duration), words };
     if l.sync_type == "UNSYNCED" {
-        return (0..l.lines.len()).map(|i| line(i, Vec::new())).collect();
+        return (0..l.lines.len())
+            .map(|i| Row {
+                line: Some(i),
+                from: l.lines[i].start_ms,
+                until: l.lines[i].start_ms + interval(l, i, duration),
+                words: Vec::new(),
+                also: Vec::new(),
+            })
+            .collect();
     }
     let mut out: Vec<Row> = Vec::with_capacity(l.lines.len() + 4);
     let mut end = 0;
-    for (i, x) in l.lines.iter().enumerate() {
-        let quiet = silent(&x.words);
-        let until = if quiet { l.lines.get(i + 1).map_or(duration, |n| n.start_ms) } else { x.start_ms };
-        // Joins the pause before a line of notes with what that stands for.
-        let from = if quiet && until.saturating_sub(end) < 9000 { end.max(out.last().map_or(0, |r| r.from)) } else if quiet { x.start_ms } else { end };
+    let n = l.lines.len();
+    let mut i = 0;
+    while i < n {
+        let x = &l.lines[i];
+        if silent(&x.words) {
+            let until = l.lines.get(i + 1).map_or(duration, |n| n.start_ms);
+            // Joins the pause before a line of notes with what that stands for.
+            let from = if until.saturating_sub(end) < 9000 { end.max(out.last().map_or(0, |r| r.from)) } else { x.start_ms };
+            let guessed = i > 0 && !silent(&l.lines[i - 1].words) && l.lines[i - 1].syllables.is_empty();
+            let least = if out.is_empty() { 2000 } else if guessed { 6000 } else { 3000 };
+            if until.saturating_sub(from) >= least && !out.last().is_some_and(|r| r.line.is_none()) {
+                out.push(Row { line: None, from, until, words: Vec::new(), also: Vec::new() })
+            } else if let Some(r) = out.last_mut().filter(|r| r.line.is_none()) {
+                r.until = r.until.max(until)
+            }
+            end = end.max(until);
+            i += 1;
+            continue;
+        }
+        let start = x.start_ms;
+        let mut group_end = start + interval(l, i, duration);
+        let mut next = i + 1;
+        while next < n {
+            let y = &l.lines[next];
+            if silent(&y.words) {
+                break;
+            }
+            let y_end = y.start_ms + interval(l, next, duration);
+            // A shared start or a real overlap is another voice, not the next line.
+            if y.start_ms < group_end && group_end - y.start_ms >= OVERLAP {
+                group_end = group_end.max(y_end);
+                next += 1;
+            } else {
+                break;
+            }
+        }
         // Where a line without timings ends is only a guess.
-        let guessed = i > 0 && !quiet && l.lines[i - 1].syllables.is_empty();
+        let guessed = i > 0 && !silent(&l.lines[i - 1].words) && l.lines[i - 1].syllables.is_empty();
         let least = if out.is_empty() { 2000 } else if guessed { 6000 } else { 3000 };
-        if until.saturating_sub(from) >= least && !out.last().is_some_and(|r| r.line.is_none()) {
-            out.push(Row { line: None, from, until, words: Vec::new() })
+        if start.saturating_sub(end) >= least && !out.last().is_some_and(|r| r.line.is_none()) {
+            out.push(Row { line: None, from: end, until: start, words: Vec::new(), also: Vec::new() })
         }
-        if !quiet {
-            let words = words(x, interval(l, i, duration));
-            end = words.last().map_or(x.start_ms, |w| w.until);
-            out.push(line(i, words))
-        } else if let Some(r) = out.last_mut().filter(|r| r.line.is_none()) {
-            r.until = until;
-            end = until
+        let primary = words(x, interval(l, i, duration));
+        let mut last_end = primary.last().map_or(start, |w| w.until);
+        let mut also = Vec::with_capacity(next - i - 1);
+        for k in i + 1..next {
+            let y = &l.lines[k];
+            let w = words(y, interval(l, k, duration));
+            last_end = last_end.max(w.last().map_or(y.start_ms, |z| z.until));
+            also.push((k, w));
         }
+        let following = l.lines.get(next).map_or(duration, |z| z.start_ms);
+        out.push(Row { line: Some(i), from: start, until: group_end.min(following.max(start)), words: primary, also });
+        end = end.max(last_end);
+        i = next;
     }
     out
 }
@@ -294,5 +349,28 @@ mod tests {
         assert_eq!(r, [(None, 0, 5000), (Some(0), 5000, 6000), (Some(1), 6000, 8000), (None, 8000, 20_000), (Some(3), 20_000, 30_000), (None, 20_500, 30_000), (Some(4), 30_000, 40_000)]);
         let unsynced = lyrics::Lyrics { sync_type: "UNSYNCED".into(), ..l };
         assert_eq!(rows(&unsynced, 40_000).len(), 5);
+    }
+    #[test]
+    fn overlapping_lines_share_a_row() {
+        let mut l = lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), ..Default::default() };
+        l.lines.push(lyrics::LyricLine { end_ms: Some(15_000), ..line("I will follow the river", 10_000, vec![]) });
+        l.lines.push(lyrics::LyricLine { end_ms: Some(16_500), ..line("Follow the river home", 12_500, vec![]) });
+        l.lines.push(lyrics::LyricLine { end_ms: Some(19_000), ..line("Next line", 17_000, vec![]) });
+        let r = rows(&l, 30_000);
+        assert_eq!(r.len(), 3);
+        assert_eq!((r[0].line, r[0].from, r[0].until), (None, 0, 10_000));
+        assert_eq!((r[1].line, r[1].from, r[1].until), (Some(0), 10_000, 16_500));
+        assert_eq!(r[1].also.len(), 1);
+        assert_eq!(r[1].also[0].0, 1);
+        assert_eq!(r[1].words.last().unwrap().until, 14_500);
+        assert_eq!((r[2].line, r[2].from, r[2].until), (Some(2), 17_000, 19_000));
+        // Two lines with the same timestamp are two voices of one row too.
+        let mut same = lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), ..Default::default() };
+        same.lines.push(line("Lead", 1000, vec![]));
+        same.lines.push(line("Oh", 1000, vec![]));
+        same.lines.push(line("Next", 4000, vec![]));
+        let r = rows(&same, 8000);
+        assert_eq!((r.len(), r[0].line, r[0].also.len(), r[0].until), (2, Some(0), 1, 4000));
+        assert_eq!(r[0].words[0].until, 3700);
     }
 }

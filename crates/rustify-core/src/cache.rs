@@ -56,8 +56,12 @@ impl AudioCache {
         clean
     }
 
+    fn key_for(uri: &str, tag: &str) -> String {
+        format!("{}.{}", Self::sanitize(uri), tag)
+    }
+
     fn key(uri: &str) -> String {
-        format!("{}.{}", Self::sanitize(uri), crate::spclient::audio_quality().cache_tag())
+        Self::key_for(uri, crate::spclient::audio_quality().cache_tag())
     }
 
     /// Stable key for pinned audio, independent of the streaming quality setting.
@@ -66,11 +70,19 @@ impl AudioCache {
     }
 
     fn data_path(&self, uri: &str) -> PathBuf {
-        self.dir.join(format!("{}.ogg", Self::key(uri)))
+        self.data_path_for(&Self::key(uri))
     }
 
     fn format_path(&self, uri: &str) -> PathBuf {
-        self.dir.join(format!("{}.fmt", Self::key(uri)))
+        self.format_path_for(&Self::key(uri))
+    }
+
+    fn data_path_for(&self, key: &str) -> PathBuf {
+        self.dir.join(format!("{key}.ogg"))
+    }
+
+    fn format_path_for(&self, key: &str) -> PathBuf {
+        self.dir.join(format!("{key}.fmt"))
     }
 
     pub fn pinned_dir(&self) -> PathBuf {
@@ -128,9 +140,16 @@ impl AudioCache {
     /// Starts an entry that is filled while it is being played. It only shows
     /// up in the cache after [`CacheEntry::commit`].
     pub fn begin(&self, uri: &str, format: u32) -> Result<CacheEntry, SpotifyError> {
+        self.begin_tagged(uri, format, crate::spclient::audio_quality().cache_tag())
+    }
+
+    /// Like [`Self::begin`], under the quality the stream was chosen for, so a
+    /// change of setting while it downloads cannot file it under the new one.
+    pub fn begin_tagged(&self, uri: &str, format: u32, tag: &str) -> Result<CacheEntry, SpotifyError> {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
         fs::create_dir_all(&self.dir)?;
-        let data = self.data_path(uri);
+        let key = Self::key_for(uri, tag);
+        let data = self.data_path_for(&key);
         let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
         let tmp = data.with_extension(format!("{}-{serial}.tmp", std::process::id()));
         let file = fs::File::options()
@@ -144,7 +163,7 @@ impl AudioCache {
             file,
             tmp,
             data,
-            info: self.format_path(uri),
+            info: self.format_path_for(&key),
             format,
         })
     }

@@ -48,8 +48,6 @@ pub struct Head<'a> {
     pub own: bool,
     /// Playlist page URI when this page can be downloaded for offline listening.
     pub download: Option<&'a str>,
-    /// Album page URI for downloading its songs to the download folder.
-    pub export_album: Option<&'a str>,
     pub rows: Rows<'a>,
 }
 impl<'a> Head<'a> {
@@ -81,7 +79,6 @@ impl<'a> Head<'a> {
             saves: None,
             own: false,
             download: None,
-            export_album: None,
             rows: Rows { name, uri, tracks, order: None, own: None, limit: usize::MAX, art: true },
         };
         match p {
@@ -101,7 +98,7 @@ impl<'a> Head<'a> {
             Page::Album(a) => {
                 h.artists = &a.artists;
                 h.saves = Some(LibraryKind::Album);
-                h.export_album = Some(&a.uri);
+                h.download = Some(&a.uri);
                 h.rows.art = false;
                 h.facts = vec![a.year.clone(), count(a.tracks.len() as u64, "{count} song", "{count} songs"), long(a.total_ms)];
             }
@@ -527,8 +524,18 @@ impl Desk {
     }
     /// Where the cover of a page head is while the page is not scrolled.
     pub fn hero_slot(body: Rect, inset: f32) -> Rect {
+        Self::hero_slot_in(body, inset, css::spotify())
+    }
+    fn hero_slot_in(body: Rect, inset: f32, spotify_skin: bool) -> Rect {
+        if spotify_skin {
+            // The Spotify page is a column centered in its panel.
+            let column = (body.width() - 2. * (spotify::SIDE + 24.)).max(120.).min(body.width());
+            let indent = ((body.width() - column) * 0.5).max(0.);
+            let z = spotify::head_cover(column);
+            return rect(body.left() + indent, body.top() + inset, z, z);
+        }
         let w = body.width().min(PAGE);
-        let z = if css::spotify() { spotify::head_cover(w) } else if w < TIGHT { TIGHT_HEAD } else { HEAD };
+        let z = if w < TIGHT { TIGHT_HEAD } else { HEAD };
         rect(body.left(), body.top() + inset, z, z)
     }
     /// The cover of a page head, unless it is still on its way from the card that opened the page.
@@ -2291,9 +2298,12 @@ fn a_day_reads_like_one() {
 #[test]
 fn the_flying_cover_lands_where_the_head_draws_it() {
     let body = rect(328., 0., 988., 844.);
-    assert_eq!(Desk::hero_slot(body, 24.), rect(328., 24., HEAD, HEAD));
+    assert_eq!(Desk::hero_slot_in(body, 24., false), rect(328., 24., HEAD, HEAD));
+    // The Spotify page centers its column, so the cover sits 48 points in.
+    let spotify = Desk::hero_slot_in(body, 24., true);
+    assert_eq!(spotify, rect(328. + 48., 24., 208., 208.));
     // A very wide page keeps its left edge.
     let wide = rect(0., 0., PAGE + 200., 900.);
-    assert_eq!(Desk::hero_slot(wide, 0.).left(), 0.);
-    assert_eq!(Desk::hero_slot(rect(0., 0., TIGHT - 1., 500.), 0.).width(), TIGHT_HEAD);
+    assert_eq!(Desk::hero_slot_in(wide, 0., false).left(), 0.);
+    assert_eq!(Desk::hero_slot_in(rect(0., 0., TIGHT - 1., 500.), 0., false).width(), TIGHT_HEAD);
 }

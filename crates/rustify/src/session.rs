@@ -630,7 +630,6 @@ impl Desk {
         if self.v.edit_when_ready.as_deref() != Some(r.uri()) {
             self.v.edit_when_ready = None;
         }
-        let leave_home = matches!(old_route, Route::Home(_)) && !matches!(r, Route::Home(_));
         let transition = self
             .v
             .next_transition
@@ -681,15 +680,8 @@ impl Desk {
             let recents = self.route.clone();
             self.reload(recents);
         }
-        // Refresh Home in the background while the user is on another page,
-        // so returning to it never swaps the visible feed in place.
-        if leave_home
-            && self.pages.contains_key(&old_route)
-            && !self.loading.contains_key(&old_route)
-            && !self.errors.contains_key(&old_route)
-        {
-            self.reload(old_route);
-        }
+        // Spotify reorders Home's shelves between loads, so reloading it while the
+        // listener is away shifts the feed they come back to. Keep the Home they left.
     }
     /// Switching from the sidebar moves the page vertically in the direction
     /// of the sidebar item (`1.0` from below, `-1.0` from above).

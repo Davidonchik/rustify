@@ -1463,37 +1463,72 @@ impl Desk {
                 .show(ui)
         });
         if picked {
-            self.extra.audio_quality = AudioQuality::from_index(quality);
-            rustify_core::spclient::set_audio_quality(self.extra.audio_quality);
-            self.save();
+            let next = AudioQuality::from_index(quality);
+            if next != self.extra.audio_quality {
+                self.extra.audio_quality = next;
+                rustify_core::spclient::set_audio_quality(next);
+                self.save();
+                if self.remote_target().is_none() && self.audio.now_playing.is_some() {
+                    self.player.reload_audio();
+                }
+            }
         }
         para(ui, tr(self.extra.audio_quality.detail()));
         let format = &self.audio.format_label;
-        let badge = playback::stream_badge(format).filter(|_| self.audio.now_playing.is_some());
-        let display_format = playback::quality_line(format).map(|(s, _)| s).unwrap_or_else(|| playback::localized_format(format));
-        let a = row(ui, 28.);
-        if let Some(badge) = badge {
-            let line = tf("Currently playing: {format}", &[("format", &display_format)]);
-            let text_w = ui.ctx.measure(&line, 14., Weight::Regular).x;
-            text(
-                ui,
-                rect(a.left(), a.top(), (text_w + 2.).min(a.width()), a.height()),
-                &line,
-                14.,
-                Weight::Regular,
-                MUTED,
-            );
-            let badge_w = ui.ctx.measure(badge, 11.5, Weight::Semibold).x + 22.;
-            let bx = (a.left() + text_w + 10.).min((a.right() - badge_w).max(a.left()));
-            let b = rect(bx, a.center().y - 11., badge_w, 22.);
-            ui.painter().fill(b, Corner::Capsule, Color::hex(0x3b82f6));
-            center(ui, b, badge, 11.5, Weight::Semibold, WHITE);
-        } else {
-            para(
-                ui,
-                tr("Auto picks the best quality available. Lossless prefers FLAC and falls back to 320 kbps; requires Spotify Premium."),
-            );
+        let target = playback::stream_name(format)
+            .filter(|_| self.audio.now_playing.is_some())
+            .map(|name| (name.to_owned(), playback::stream_badge(format)));
+        if self.v.stream_note != target {
+            self.v.stream_note_prev = self.v.stream_note.take();
+            self.v.stream_note = target;
+            self.v.stream_note_at = ui.ctx.time.max(0.001);
         }
+        let t = if self.extra.reduce || self.v.stream_note_at <= 0. {
+            1.
+        } else {
+            ((ui.ctx.time - self.v.stream_note_at) / 0.18).clamp(0., 1.) as f32
+        };
+        if t < 1. {
+            ui.ctx.request_repaint()
+        }
+        let ease = t * t * (3. - 2. * t);
+        // Both notes share one slot, so "Downloads" never moves when the line changes.
+        let fallback = tr("Auto picks the best quality available. Lossless prefers FLAC and falls back to 320 kbps; requires Spotify Premium.");
+        let fallback_layout = ui.layout_text(fallback, &TextStyle::new(14.).wrap(ui.available_width()));
+        let a = row(ui, fallback_layout.size.y.max(28.));
+        let draw_note = |ui: &mut Ui, note: &Option<(String, Option<&'static str>)>, alpha: f32| {
+            if alpha <= 0.002 {
+                return;
+            }
+            match note {
+                None => {
+                    let y = (a.center().y - fallback_layout.size.y * 0.5).round();
+                    ui.painter().text(vec2(a.left().round(), y), &fallback_layout, muted_color().fade(alpha));
+                }
+                Some((name, badge)) => {
+                    let line = tf("Currently playing: {format}", &[("format", name)]);
+                    let l = ui.layout_text(&line, &TextStyle::new(14.));
+                    let y = (a.center().y - l.size.y * 0.5).round();
+                    ui.painter().text(vec2(a.left().round(), y), &l, muted_color().fade(alpha));
+                    if let Some(badge) = badge {
+                        let bl = ui.layout_text(badge, &TextStyle::new(11.5).weight(Weight::Semibold));
+                        let badge_w = bl.size.x + 22.;
+                        let bx = (a.left() + l.size.x + 10.).min((a.right() - badge_w).max(a.left()));
+                        let b = rect(bx, a.center().y - 11., badge_w, 22.);
+                        ui.painter().fill(b, Corner::Capsule, Color::hex(0x3b82f6).fade(alpha));
+                        ui.painter().text(
+                            vec2((b.center().x - bl.size.x * 0.5).round(), (b.center().y - bl.size.y * 0.5).round()),
+                            &bl,
+                            WHITE.fade(alpha),
+                        );
+                    }
+                }
+            }
+        };
+        if self.v.stream_note_at > 0. && t < 1. {
+            draw_note(ui, &self.v.stream_note_prev, 1. - ease);
+        }
+        draw_note(ui, &self.v.stream_note, if self.v.stream_note_at > 0. { ease } else { 1. });
         group(ui, tr("Downloads"));
         let b = self.setting(ui, tr("Download quality"));
         let mut quality = self.extra.download_quality.index();

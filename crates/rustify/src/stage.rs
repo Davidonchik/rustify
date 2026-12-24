@@ -97,6 +97,7 @@ impl Desk {
             let sign = if self.v.stage.requested < 0 { -1. } else { 1. };
             self.v.stage.requested = 0;
             self.v.bar_old = self.audio.now_playing.clone();
+            self.v.bar_old_format = self.audio.format_label.clone();
             self.v.bar_sign = sign;
             self.v.bar_since = ctx.time;
             self.v.seek = None
