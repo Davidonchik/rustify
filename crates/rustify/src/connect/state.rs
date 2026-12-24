@@ -76,7 +76,7 @@ fn transfer_data(remote: &RemoteState) -> TransferState {
         playback: MessageField::some(Playback {
             timestamp: remote.timestamp,
             position_as_of_timestamp: remote.position_as_of_timestamp as i32,
-            playback_speed: 1.,
+            playback_speed: remote.playback_speed,
             is_paused: remote.is_paused,
             current_track: MessageField::some(context_track(&remote.track)),
             ..Default::default()
@@ -191,7 +191,7 @@ impl Publisher {
         let elapsed = self.sent.elapsed().as_millis() as u64;
         let expected = old
             .position_ms
-            .saturating_add(if old.is_playing() { elapsed } else { 0 });
+            .saturating_add(if old.is_playing() { (elapsed as f64 * old.speed() as f64) as u64 } else { 0 });
         let changed_track = old.now_playing.as_ref().map(|t| &t.uri)
             != s.now_playing.as_ref().map(|t| &t.uri)
             || old.finished_serial != s.finished_serial
@@ -203,6 +203,7 @@ impl Publisher {
             || old.paused != s.paused
             || old.playing != s.playing
             || old.audio_loading != s.audio_loading
+            || old.speed() != s.speed()
             || s.position_ms.abs_diff(expected) > 800
             || (s.is_playing() && elapsed > 30000);
         if !self.dirty
@@ -265,7 +266,7 @@ impl Publisher {
                 track.metadata.insert("media.type".into(), "audio".into());
                 track
                     .metadata
-                    .insert("playback_speed".into(), "1.000000".into());
+                    .insert("playback_speed".into(), format!("{:.6}", s.speed()));
                 if t.narration.is_some() {
                     track
                         .metadata
@@ -303,7 +304,7 @@ impl Publisher {
             p.position_as_of_timestamp = s.position_ms as i64;
             p.position = p.position_as_of_timestamp;
             p.duration = s.duration_ms as i64;
-            p.playback_speed = 1.;
+            p.playback_speed = s.speed() as f64;
             p.is_playing = true;
             p.is_paused = s.paused;
             p.is_buffering = s.audio_loading;
@@ -380,6 +381,25 @@ mod tests {
         s.paused = true;
         assert!(state.update(Arc::new(s)));
         assert!(state.request.is_active);
+    }
+
+    #[test]
+    fn only_episodes_are_published_with_their_speed() {
+        let mut s = PlayerState { playing: true, episode_speed: 2., ..Default::default() };
+        for (uri, speed) in [("spotify:track:3zOYmiNOuyDL0ClxJcEJ0T", 1.), ("spotify:episode:3zOYmiNOuyDL0ClxJcEJ0T", 2.)] {
+            s.now_playing = Some(Track { uri: uri.into(), ..Default::default() });
+            let mut state = Publisher::new("desk", Arc::new(PlayerState::default()));
+            assert!(state.update(Arc::new(s.clone())));
+            assert_eq!(state.request.device.player_state.playback_speed, speed);
+            // Two seconds of an episode in one of real time are no jump.
+            state.sent -= std::time::Duration::from_secs(5);
+            s.position_ms += 5000 * speed as u64;
+            assert!(!state.update(Arc::new(s.clone())), "{uri}");
+        }
+        let mut state = Publisher::new("desk", Arc::new(PlayerState::default()));
+        assert!(state.update(Arc::new(s.clone())));
+        s.episode_speed = 1.5;
+        assert!(state.update(Arc::new(s)), "a new speed is told at once");
     }
 
     #[test]

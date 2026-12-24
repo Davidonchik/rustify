@@ -9,6 +9,7 @@ pub mod playback;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod spectrum;
+mod stretch;
 pub use spectrum::Spectrum;
 
 pub use eq::{EqShared, EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};

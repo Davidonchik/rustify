@@ -478,6 +478,8 @@ pub struct Extras {
     pub no_connect: bool,
     pub custom_css: bool,
     pub skip_dj_speech: bool,
+    /// Of podcasts. `None` is the normal one.
+    pub episode_speed: Option<f32>,
     #[serde(default)]
     pub dj_access: Option<bool>,
     pub connect_id: String,
