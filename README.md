@@ -185,7 +185,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - Two versions of the interface, Spotify and Liquid Glass, chosen on the first start and in Settings;
 - Mix: songs of a playlist blend into each other on the beat, with tempo, key and an editor for every transition;
-- Lyrics from Spotify and LRCLIB, highlighted by word, by line, or as a fill;
+- Lyrics from Spotify, LyricsPlus, lrc.red, AMLL, and LRCLIB, highlighted by word, by line, or as a fill;
 - Furigana above kanji, and Japanese, Korean and Chinese lyrics in Latin letters, worked out offline;
 - Canvas and Discord Rich Presence with a built-in application;
 - system media keys and headphone controls: SMTC on Windows, MPRIS2 on Linux, Now Playing on macOS;

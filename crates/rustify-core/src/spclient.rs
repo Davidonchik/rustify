@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
 const PLAYPLAY_APP_VERSION: &str = "130800620";
 const PLAYPLAY_USER_AGENT: &str = "Spotify/130800620 Linux/0 (PC desktop)";
+const TRACK_METADATA: u64 = 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
@@ -803,8 +804,13 @@ impl SpClient {
     }
 
     async fn alternative_tracks(&self, track_uri: &str) -> Result<Vec<String>, SpotifyError> {
-        let raw = self.extended_metadata(&[track_uri], 10).await?;
+        let raw = self.extended_metadata(&[track_uri], TRACK_METADATA).await?;
         parse_alternatives(extension_value(&raw)?)
+    }
+
+    pub async fn isrc(&self, track_uri: &str) -> Result<Option<String>, SpotifyError> {
+        let raw = self.extended_metadata(&[track_uri], TRACK_METADATA).await?;
+        parse_isrc(extension_value(&raw)?)
     }
 
     /// Fetch extended-metadata audio file entries (Ogg/FLAC/AAC formats).
@@ -1307,6 +1313,21 @@ fn parse_alternatives(track: &[u8]) -> Result<Vec<String>, SpotifyError> {
     Ok(out)
 }
 
+fn parse_isrc(track: &[u8]) -> Result<Option<String>, SpotifyError> {
+    for field in parse_fields(track)? {
+        if field.num != 10 || field.wire != 2 {
+            continue;
+        }
+        let external_id = parse_fields(field.bytes)?;
+        if first_bytes(&external_id, 1).is_some_and(|kind| kind.eq_ignore_ascii_case(b"isrc")) {
+            let isrc = first_bytes(&external_id, 2).and_then(|id| std::str::from_utf8(id).ok());
+            let is_code = |isrc: &String| !isrc.is_empty() && isrc.bytes().all(|byte| byte.is_ascii_alphanumeric());
+            return Ok(isrc.map(|isrc| isrc.trim().to_ascii_uppercase()).filter(is_code));
+        }
+    }
+    Ok(None)
+}
+
 fn track_uri_from_gid(gid: &[u8]) -> Option<String> {
     const DIGITS: &[u8; 62] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let mut n = u128::from_be_bytes(gid.try_into().ok()?);
@@ -1531,6 +1552,25 @@ mod tests {
             vec!["spotify:track:4UgQtwlW2Kd6fyv3y6DQ3e"]
         );
         assert_eq!(track_uri_from_gid(&[0; 16]).unwrap(), format!("spotify:track:{}", "0".repeat(22)));
+    }
+
+    #[test]
+    fn the_isrc_is_found_among_the_external_ids() {
+        let external_id = |kind: &str, id: &str| {
+            let mut out = Vec::new();
+            field_string(&mut out, 1, kind);
+            field_string(&mut out, 2, id);
+            out
+        };
+        let isrc_among = |ids: &[Vec<u8>]| {
+            let mut track = Vec::new();
+            field_string(&mut track, 2, "Blinding Lights");
+            ids.iter().for_each(|id| field_bytes(&mut track, 10, id));
+            parse_isrc(&track).unwrap()
+        };
+        assert_eq!(isrc_among(&[]), None);
+        assert_eq!(isrc_among(&[external_id("upc", "00602508924637"), external_id("isrc", "usug11904206")]).as_deref(), Some("USUG11904206"));
+        assert_eq!(isrc_among(&[external_id("isrc", "../USUG1190420")]), None);
     }
 
     #[test]

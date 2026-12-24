@@ -28,6 +28,7 @@ pub enum Event {
     Account(String, String),
     Saved(String, u64, bool),
     Page(Route, u64, Result<Arc<Page>, &'static str>),
+    BetterLyrics(String, lyrics::Lyrics),
     /// `Err(true)` if the server does not have the picture. The bool is true
     /// when the bytes came from a local/disk cache and should show without a fade.
     Art(String, Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>, bool),
@@ -222,7 +223,7 @@ impl Jobs {
                     .await
                     .unwrap_or_default(),
             ),
-            Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
+            Route::Lyrics(u) => Page::Lyrics(self.first_lyrics(u).await?),
             Route::Cards(_) => {
                 return Err(SpotifyError::Status {
                     status: 200,
@@ -230,6 +231,22 @@ impl Jobs {
                 });
             }
         })
+    }
+    async fn first_lyrics(&self, uri: &str) -> Result<lyrics::Lyrics, SpotifyError> {
+        let (j, uri) = (self.clone(), uri.to_owned());
+        let (first, answer) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let mut first = Some(first);
+            let show = |found| match first.take() {
+                Some(first) => drop(first.send(Ok(found))),
+                None => j.send(Event::BetterLyrics(uri.clone(), found)),
+            };
+            let search = lyrics::load_lyrics(&j.api, &uri, show).await;
+            if let (Some(first), Err(e)) = (first, search) {
+                drop(first.send(Err(e)))
+            }
+        });
+        answer.await.unwrap_or_else(|_| Err(SpotifyError::Status { status: 200, body: "the search for lyrics stopped".into() }))
     }
     /// `full` keeps up to 1280 pixels instead of [`COVER_PX`].
     pub fn image(&self, url: String, avatar: bool, full: bool) {
@@ -483,9 +500,9 @@ impl Jobs {
             j.send(Event::LibraryFolder(folder, request, result));
         });
     }
-    pub fn readings(&self, uri: String, lines: Vec<String>) {
+    pub fn readings(&self, key: String, lines: Vec<String>) {
         let j = self.clone();
-        tokio::task::spawn_blocking(move || j.send(Event::Readings(uri, rustify_core::readings::read(&lines))));
+        tokio::task::spawn_blocking(move || j.send(Event::Readings(key, rustify_core::readings::read(&lines))));
     }
     pub fn credits(&self, uri: String) {
         let j = self.clone();

@@ -636,7 +636,8 @@ async fn lyrics_are_sung() {
         w.desk().v.stage.mode = 1;
         w.wait().await;
         w.wait().await;
-        let read = w.desk().v.readings[&uri].clone().expect("readings");
+        let Page::Lyrics(sung) = sung_page() else { unreachable!() };
+        let read = w.desk().v.readings[&verse::readings_key(&sung)].clone().expect("readings");
         assert_eq!(read[1].ruby.len(), 4);
         w.desk().player.seek_ms(12_900);
         w.wait().await;

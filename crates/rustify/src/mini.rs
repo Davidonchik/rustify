@@ -560,7 +560,7 @@ fn marker_start(ab:rustify_player::AbRepeat)->Option<u64> {
 }
 
 fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
-    use crate::sung::{look_of, looks, rest, rows as sung_rows};
+    use crate::sung::{estimated_line, lit_by_letter, lit_by_word, look_of, rest, rows as sung_rows, SOFT_EDGE_EM};
     use rust_glass::{accessibility::Role,widgets::scroll::{scroll_to,set_scroll_offset}};
     use std::rc::Rc;
     surface(ui,a,16.,0.22);
@@ -603,7 +603,11 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
     let reduce=ui.ctx.theme.reduce_motion;
     let mode=if reduce{LyricMode::Line}else{snapshot.lyric_mode};
     let now=snapshot.position_ms.saturating_add_signed(snapshot.lyric_offset);
-    let rows=sung_rows(l,snapshot.duration_ms.max(1));
+    let rows_id=ui.make_id(("mini-lyrics-rows",page_id,snapshot.duration_ms));
+    let rows:Rc<Vec<_>>=ui.ctx.try_get(rows_id).unwrap_or_else(||{
+        let rows=Rc::new(sung_rows(l,snapshot.duration_ms.max(1)));
+        ui.ctx.set(rows_id,rows.clone());rows
+    });
     if rows.is_empty(){return None;}
     let mut seek=None;
     ui.in_rect(("mini-lyrics",snapshot.track_key.as_str(),page_id),b,|ui|{
@@ -627,12 +631,13 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
         let active=if synced{rows.partition_point(|r|r.from<=now).checked_sub(1)}else{None};
         let manual=ui.make_id("manual");
         if ui.ctx.input.scroll.y!=0.&&ui.ctx.input.pointer.is_some_and(|p|b.contains(p)){
-            ui.ctx.set(manual,ui.ctx.time+3.);
+            ui.ctx.set(manual,ui.ctx.time+if synced{3.}else{f64::INFINITY});
         }
         let resume=ui.ctx.get::<f64>(manual);
         let lead=if synced{(b.height()-heights[0]).max(0.)*0.5}else{0.};
         let tail=if synced{(b.height()-heights.last().copied().unwrap_or(0.)).max(0.)*0.5}else{0.};
-        let n=active.unwrap_or(0).min(rows.len()-1);
+        let current=if synced{active.unwrap_or(0)}else{estimated_line(l,now,snapshot.duration_ms)};
+        let n=current.min(rows.len()-1);
         let mut wake=if active.is_none(){
             rows.first().map(|r|r.from.saturating_sub(now).max(1))
         }else{
@@ -672,7 +677,8 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
                     let dim=if !synced{WHITE}else if on&&mode!=LyricMode::Line{Color::white(0.42)}else if on{WHITE}else{MUTED.fade(0.66)};
                     let bright=if !synced||on{WHITE}else{MUTED.fade(0.66)};
                     if synced&&mode!=LyricMode::Line&&(on||lit>0.01){
-                        let mut looks=looks(vwords,words,&layout,now,l.is_rtl,mode==LyricMode::Word);
+                        let mut looks=if mode==LyricMode::Word{lit_by_word(vwords,&layout,now)}
+                            else{lit_by_letter(vwords,&layout,now,l.is_rtl,SOFT_EDGE_EM)};
                         if !on{
                             for look in &mut looks{(look.1.lift,look.1.grow)=(look.1.lift*lit,look.1.grow*lit);}
                         }
@@ -704,7 +710,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
                 ui.ctx.request_repaint_after(Duration::from_millis(ms.clamp(8,250)));
             }
         }
-        if synced&&ui.ctx.time>=resume&&(last!=Some(n)||resume>0.){
+        if ui.ctx.time>=resume&&(last!=Some(n)||resume>0.){
             let y=(lead+heights[..n].iter().sum::<f32>()+(heights[n]-b.height())*0.5).max(0.);
             if last.is_none(){set_scroll_offset(ui,"mini-lyric-lines",vec2(0.,y));ui.ctx.request_repaint();}
             else{scroll_to(ui,"mini-lyric-lines",vec2(0.,y));}

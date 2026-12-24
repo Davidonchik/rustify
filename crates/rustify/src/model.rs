@@ -762,7 +762,7 @@ pub struct View {
     pub queue_tab_at: f64,
     /// Credits of the song in the sidebar, once they are there.
     pub side_credits: (String, Option<TrackCredits>),
-    /// By song. `None` while they are worked out.
+    /// By text of the lyrics. `None` while they are worked out.
     pub readings: HashMap<String, Option<Arc<Vec<rustify_core::readings::LineReading>>>>,
     /// The song that went into the played ones last.
     pub played_last: String,
