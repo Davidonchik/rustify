@@ -312,7 +312,8 @@ async fn main() {
         "lyrics" => {
             let uri = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
             let result: Result<(), rustify_core::SpotifyError> = async {
-                let l = rustify_core::lyrics::load_lyrics(&api, uri).await?;
+                let mut l = rustify_core::lyrics::Lyrics::default();
+                rustify_core::lyrics::load_lyrics(&api, uri, |found| l = found).await?;
                 println!(
                     "lyrics: sync_type={} lines={} provider={:?} language={:?} rtl={}",
                     l.sync_type,

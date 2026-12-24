@@ -1955,8 +1955,15 @@ impl Desk {
                         }
                     }
                 }
-                Event::Readings(uri, found) => {
-                    self.v.readings.insert(uri, Some(Arc::new(found)));
+                Event::BetterLyrics(uri, found) => {
+                    let r = Route::Lyrics(uri);
+                    if self.loading.remove(&r).is_some() || self.pages.contains_key(&r) {
+                        self.pages.insert(r, Arc::new(Page::Lyrics(found)));
+                        ctx.request_repaint()
+                    }
+                }
+                Event::Readings(key, found) => {
+                    self.v.readings.insert(key, Some(Arc::new(found)));
                     ctx.request_repaint()
                 }
                 Event::Credits(uri, result) => {

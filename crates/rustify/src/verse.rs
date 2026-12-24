@@ -5,8 +5,9 @@ use rust_glass::{
     widgets::scroll::{scroll_to, set_scroll_offset},
 };
 use rustify_core::readings::{self, LineReading};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
-use sung::{look_of, looks, rest, rows, Row};
+use sung::{estimated_line, lit_by_letter, lit_by_word, look_of, rest, rows, Row, SHARP_EDGE_EM, SOFT_EDGE_EM};
 
 /// Kana above the words, in em of the line.
 const RUBY: f32 = 0.42;
@@ -82,21 +83,28 @@ fn chip(ui: &mut Ui, key: &str, a: Rect, label: &str, on: bool) -> bool {
     r.clicked()
 }
 
+pub fn readings_key(l: &lyrics::Lyrics) -> String {
+    let mut hasher = DefaultHasher::new();
+    l.lines.iter().for_each(|line| line.words.hash(&mut hasher));
+    hasher.finish().to_string()
+}
+
 impl Desk {
     /// How the lines of a song are read, once that is worked out.
-    fn readings(&mut self, uri: &str, l: &lyrics::Lyrics) -> Option<Arc<Vec<LineReading>>> {
+    fn readings(&mut self, l: &lyrics::Lyrics) -> Option<Arc<Vec<LineReading>>> {
         let (furigana, latin) = readings::wanted(l.lines.iter().map(|l| l.words.as_str()));
         if !(furigana && !self.extra.no_furigana || latin && self.extra.lyric_latin) {
             return None;
         }
-        if let Some(found) = self.v.readings.get(uri) {
+        let key = readings_key(l);
+        if let Some(found) = self.v.readings.get(&key) {
             return found.clone();
         }
         if self.v.readings.len() >= 60 {
             self.v.readings.clear()
         }
-        self.v.readings.insert(uri.to_owned(), None);
-        self.jobs.readings(uri.to_owned(), l.lines.iter().map(|l| l.words.clone()).collect());
+        self.v.readings.insert(key.clone(), None);
+        self.jobs.readings(key, l.lines.iter().map(|l| l.words.clone()).collect());
         None
     }
     /// Who wrote the lyrics down, and how they can be read.
@@ -149,7 +157,7 @@ impl Desk {
             }
             return;
         };
-        let found = self.readings(&song.uri, l);
+        let found = self.readings(l);
         let show = [!self.extra.no_furigana, self.extra.lyric_latin];
         let synced = l.sync_type != "UNSYNCED";
         let playing = self.audio.is_playing();
@@ -158,6 +166,7 @@ impl Desk {
         let flat = big && css::spotify();
         // Black text needs a cover that is bright enough, and the big player is dark at the bottom.
         let dark = self.v.expanded || self.cover_color(Some((&song.art, song.color))).luma() < 0.36;
+        let edge_em = if flat && !dark { SHARP_EDGE_EM } else { SOFT_EDGE_EM };
         let size = if flat {
             (width * 0.034).clamp(24., 48.)
         } else if big {
@@ -207,14 +216,14 @@ impl Desk {
             // Dots take no room before and after their time.
             let height = |n: usize| if laid[n].0.line.is_some() || active == Some(n) { laid[n].1 } else { 0. };
             let (lead, tail) = if synced { ((b.height() - size - pad).max(0.) * 0.5, (b.height() - laid.last().unwrap().1).max(0.) * 0.5) } else { (0., 0.) };
-            let manual = ui.make_id("manual");
+            let manual = id.with("manual");
             if ui.ctx.input.scroll.y != 0. && ui.ctx.input.pointer.is_some_and(|p| b.contains(p)) {
-                ui.ctx.set(manual, ui.ctx.time + 3.)
+                ui.ctx.set(manual, ui.ctx.time + if synced { 3. } else { f64::INFINITY })
             }
             let resume = ui.ctx.try_get::<f64>(manual).unwrap_or(0.);
-            let n = active.unwrap_or(0);
+            let n = if synced { active.unwrap_or(0) } else { estimated_line(l, now, song.duration_ms) };
             let last = ui.ctx.try_get::<usize>(id.with("last"));
-            let follow = synced && ui.ctx.time >= resume && (last != Some(n) || resume > 0.);
+            let follow = ui.ctx.time >= resume && (last != Some(n) || resume > 0.);
             let mode = if self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
             let tint = song.color.map(Color::hex).unwrap_or(accent_color()).lerp(WHITE, 0.80);
             let mut next = laid.get(active.map_or(0, |n| n + 1)).map(|r| r.0.from.saturating_sub(now).max(1));
@@ -304,7 +313,11 @@ impl Desk {
                         let bright = dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });
                         // The last letters settle while the next line begins.
                         if synced && mode != LyricMode::Line && (on || lit > 0.01) {
-                            let mut looks = looks(vwords, text, &main, now, l.is_rtl, mode == LyricMode::Word);
+                            let mut looks = if mode == LyricMode::Word {
+                                lit_by_word(vwords, &main, now)
+                            } else {
+                                lit_by_letter(vwords, &main, now, l.is_rtl, edge_em)
+                            };
                             if !on {
                                 for l in &mut looks {
                                     (l.1.lift, l.1.grow) = (l.1.lift * lit, l.1.grow * lit)
@@ -388,11 +401,11 @@ fn render_lyric_progress() {
             ctx.background().fill(a, 0., Color::hex(0x191927));
             region(ctx, "steps", a, |ui| {
                 let line = lyrics::LyricLine { words: "Rustify".into(), ..Default::default() };
-                let words = sung::words(&line, 1000);
+                let words = sung::words(&line, 1000, 250);
                 let layout = ui.layout_text(&line.words, &TextStyle::new(44.).weight(Weight::Bold));
                 for (i, ms) in [0, 250, 500, 2000].into_iter().enumerate() {
                     let p = vec2(236., 92. + 65. * i as f32);
-                    let looks = looks(&words, &line.words, &layout, ms, false, false);
+                    let looks = lit_by_letter(&words, &layout, ms, false, SOFT_EDGE_EM);
                     ui.painter().text_sung(p - layout.size * 0.5, &layout, [WHITE.fade(0.39), WHITE], 1., p, |byte| look_of(&looks, byte));
                 }
             });
