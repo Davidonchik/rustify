@@ -1,11 +1,13 @@
 use super::*;
 use actions::{PlaylistPosition as Position, RootlistPosition as Root};
 use changes::Change;
-use rust_glass::geometry::smoothstep;
+use rust_glass::{geometry::smoothstep, widgets::popup::{place, Bubble}};
 
 pub struct MenuExit {
     at: f64,
     confirmed: bool,
+    /// What it showed. A choice can change the lines while they are still in sight.
+    entries: Vec<Entry>,
 }
 
 #[derive(Clone)]
@@ -85,6 +87,9 @@ impl Menu {
     pub fn same_target(&self, other: &Self) -> bool {
         self.key() == other.key()
     }
+    fn dialog(&self) -> bool {
+        matches!(self, Edit { .. } | Delete(..) | Clear | Logout | ProfileEdit { .. })
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -162,6 +167,17 @@ impl Entry {
             hint: None,
             divider: false,
             danger: false,
+        }
+    }
+    fn picture(&self) -> Self {
+        Self {
+            icon: self.icon,
+            label: self.label.clone(),
+            action: None,
+            submenu: self.submenu.clone(),
+            hint: self.hint.clone(),
+            divider: self.divider,
+            danger: self.danger,
         }
     }
     fn divider(mut self) -> Self {
@@ -243,6 +259,8 @@ const ROW_H: f32 = 38.;
 const DIVIDER_H: f32 = 9.;
 const MENU_PAD: f32 = 10.;
 const PICK_W: f32 = 300.;
+/// Size of the drop that a menu under the pointer grows from.
+const DROP: f32 = 28.;
 
 enum PickAction {
     Back,
@@ -262,11 +280,25 @@ impl Desk {
         self.v.menu_exit = None;
         self.v.menu_time = ctx.time;
         self.v.menu_pos = ctx.pointer_or(ctx.screen.center());
+        self.v.menu_anchor = if ctx.input.secondary_clicked { None } else { pressed_button(ctx) };
         self.v.submenu = None;
         self.v.submenu_time = ctx.time;
         self.v.menu_from = ctx.key_focus().or(self.v.menu_from);
         ctx.set_focus(None);
         ctx.request_repaint()
+    }
+
+    /// Next to the button that opened it, or under the pointer.
+    fn menu_area(&self, ctx: &Context, size: Vec2) -> Rect {
+        match self.v.menu_anchor {
+            Some(button) => place(button, size, ctx.screen),
+            None => Rect::from_min_size(self.v.menu_pos, size).clamp_inside(ctx.screen.shrink(12.)),
+        }
+    }
+
+    /// A menu that is on its way out no longer keeps anything from the rest.
+    pub fn menu_leaves(&self) -> bool {
+        self.v.menu_exit.is_some() && self.v.menu.as_ref().is_some_and(|m| !m.dialog())
     }
 
     /// Gives the focus back to what the keyboard opened the menu from.
@@ -797,7 +829,7 @@ impl Desk {
         list
     }
 
-    fn dismiss_menu(&mut self, ctx: &mut Context, menu: Menu, confirmed: bool) {
+    fn dismiss_menu(&mut self, ctx: &mut Context, menu: Menu, entries: Vec<Entry>, confirmed: bool) {
         if matches!(menu, Edit { .. }) {
             self.v.create_add_track = None;
         }
@@ -807,9 +839,13 @@ impl Desk {
             self.v.logout = confirmed && matches!(menu, Logout);
             self.leave_menu(ctx);
         } else {
+            if !menu.dialog() {
+                self.leave_menu(ctx)
+            }
             self.v.menu_exit = Some(MenuExit {
                 at: ctx.time,
                 confirmed,
+                entries,
             });
             self.v.menu = Some(menu);
         }
@@ -937,7 +973,11 @@ impl Desk {
         let Some(mut m) = self.v.menu.take() else {
             return;
         };
-        let mut entries = self.options(&m, ctx);
+        let mut entries = match &self.v.menu_exit {
+            Some(exit) => exit.entries.iter().map(Entry::picture).collect(),
+            None => self.options(&m, ctx),
+        };
+        let picture = |entries: &[Entry]| entries.iter().map(Entry::picture).collect::<Vec<_>>();
         if ctx.input.secondary_clicked && ctx.time > self.v.menu_time && self.v.menu_exit.is_none()
         {
             let pointer = ctx.input.pointer.unwrap_or(self.v.menu_pos);
@@ -948,11 +988,10 @@ impl Desk {
                 .find(|(rect, _)| rect.contains(pointer))
                 .map(|(_, menu)| menu.clone());
             let (w, h, _) = self.menu_dims(ctx, &m, &entries);
-            let area = if matches!(m, Edit { .. } | Delete(..) | Clear | Logout | ProfileEdit { .. }) {
+            let area = if m.dialog() {
                 Rect::from_center_size(ctx.screen.center(), vec2(w, h))
             } else {
-                Rect::from_min_size(self.v.menu_pos, vec2(w, h))
-                    .clamp_inside(ctx.screen.shrink(12.))
+                self.menu_area(ctx, vec2(w, h))
             };
             let sub_rect = self.v.submenu.as_ref().map(|sub| {
                 let size = self.submenu_size(ctx, sub);
@@ -963,7 +1002,7 @@ impl Desk {
                 // Right-clicks inside the open dialog/menu belong to its fields.
             } else if let Some(target_menu) = target {
                 if target_menu.same_target(&m) {
-                    self.dismiss_menu(ctx, m.clone(), false);
+                    self.dismiss_menu(ctx, m.clone(), picture(&entries), false);
                     if self.v.menu_exit.is_none() {
                         return;
                     }
@@ -972,6 +1011,7 @@ impl Desk {
                     self.v.menu_exit = None;
                     self.v.menu_time = ctx.time;
                     self.v.menu_pos = pointer;
+                    self.v.menu_anchor = None;
                     self.v.submenu = None;
                     self.v.submenu_time = ctx.time;
                     self.v.menu_from = None;
@@ -981,16 +1021,19 @@ impl Desk {
                     entries = self.options(&m, ctx);
                 }
             } else {
-                self.dismiss_menu(ctx, m.clone(), false);
+                self.dismiss_menu(ctx, m.clone(), picture(&entries), false);
                 if self.v.menu_exit.is_none() {
                     return;
                 }
             }
         }
         let closing = self.v.menu_exit.is_some();
+        let dialog = m.dialog();
         let entered = |now: f64| ((now - self.v.menu_time) / 0.18).clamp(0., 1.) as f32;
         let appear = |t: f32| 1. - (1. - t).powi(3);
-        let (t, presence) = if let Some(exit) = &self.v.menu_exit {
+        let (t, presence) = if !dialog {
+            (1., 1.)
+        } else if let Some(exit) = &self.v.menu_exit {
             let progress = ((ctx.time - exit.at) / 0.15) as f32;
             if progress >= 1. || ctx.theme.reduce_motion {
                 self.v.logout = exit.confirmed && matches!(m, Logout);
@@ -1012,52 +1055,47 @@ impl Desk {
         if t < 1. || closing {
             ctx.request_repaint();
         }
-        // Tab stays in the menu: a press of Enter must not reach what is under it.
-        ctx.clear_focus_list();
-        let mut escape = ctx.input.take_key(Key::Escape);
+        let gone = closing && !dialog;
+        if !gone {
+            // Tab stays in the menu: a press of Enter must not reach what is under it.
+            ctx.clear_focus_list();
+        }
+        let mut escape = !gone && ctx.input.take_key(Key::Escape);
         if matches!(m, Logout) {
             match sign_out_dialog(ctx, self.v.menu_time, t, presence, closing, escape) {
-                Some(confirmed) if !closing => self.dismiss_menu(ctx, m, confirmed),
+                Some(confirmed) if !closing => self.dismiss_menu(ctx, m, Vec::new(), confirmed),
                 _ => self.v.menu = Some(m),
             }
             return;
         }
-        if !closing && escape && self.v.submenu.is_some() {
-            self.v.submenu = None;
-            self.v.submenu_time = ctx.time;
+        if !closing && escape && self.v.submenu.is_some() && !self.v.submenu_leaves {
+            self.v.submenu_leaves = true;
             escape = false;
             let back = self.v.submenu_from.filter(|_| ctx.key_focus().is_some());
             ctx.set_focus(back);
             ctx.request_repaint();
         }
-        let dialog = matches!(m, Edit { .. } | Delete(..) | Clear | ProfileEdit { .. });
         let (w, h, pad) = self.menu_dims(ctx, &m, &entries);
         let area = if dialog {
             Rect::from_center_size(ctx.screen.center(), vec2(w, h))
         } else {
-            Rect::from_min_size(self.v.menu_pos, vec2(w, h)).clamp_inside(ctx.screen.shrink(12.))
+            self.menu_area(ctx, vec2(w, h))
         };
-        let block = ctx.layer(Id::new("scrim"), Order::Modal);
-        ctx.interact(
-            Id::new("block"),
-            ctx.screen,
-            ctx.screen,
-            block,
-            Sense::Click,
-        );
-        let s = ctx.screen;
-        ctx.painter(block, s).fill(
-            s,
-            0.,
-            Color::black(if dialog { 0.52 * t } else { 0.14 * t }),
-        );
+        if !gone {
+            let s = ctx.screen;
+            let block = ctx.layer(Id::new("scrim"), Order::Modal);
+            ctx.interact(Id::new("block"), s, s, block, Sense::Click);
+            if dialog {
+                ctx.painter(block, s).fill(s, 0., Color::black(0.52 * t));
+            }
+        }
         let mut submenu = self.v.submenu.take();
-        let sub_rect_now = submenu.as_ref().map(|sub| {
+        let sub_rect_now = submenu.as_ref().filter(|_| !self.v.submenu_leaves).map(|sub| {
             let size = self.submenu_size(ctx, sub);
             Rect::from_min_size(self.v.submenu_pos, size).clamp_inside(ctx.screen.shrink(8.))
         });
         let mut close = escape;
-        if ctx.input.pressed {
+        if ctx.input.pressed && !gone {
             if let Some(p) = ctx.input.pointer {
                 if !area.contains(p) && !sub_rect_now.is_some_and(|r| r.contains(p)) {
                     close = true;
@@ -1068,15 +1106,11 @@ impl Desk {
         let mut pick_action: Option<PickAction> = None;
         let mut open_sub: Option<(SubKind, Rect, Id)> = None;
         let mut plain_hover = false;
-        let offset = 1. - presence;
-        let panel_rect = area.scale_from_center(1. - 0.08 * offset, 1. - 0.12 * offset);
-        Panel::new(("options", self.v.menu_time.to_bits()), panel_rect)
-            .presence(1. - offset)
-            .order(Order::Popup)
-            .padding(pad)
-            .corner(if dialog { 24. } else { 22. })
-            .show(ctx, |ui| {
-                if closing || close {
+        let shown = picture(&entries);
+        let id = Id::new(("options", self.v.menu_time.to_bits()));
+        let anchor = self.v.menu_anchor.unwrap_or_else(|| Rect::from_center_size(self.v.menu_pos, Vec2::splat(DROP)));
+        let content = |ui: &mut Ui| {
+                if dialog && closing || close {
                     freeze_menu(ui);
                 }
                 let a = ui.available();
@@ -1325,12 +1359,27 @@ impl Desk {
                         });
                     }
                 }
-            });
+            };
+        if dialog {
+            let offset = 1. - presence;
+            Panel::new(id, area.scale_from_center(1. - 0.08 * offset, 1. - 0.12 * offset))
+                .presence(presence)
+                .order(Order::Popup)
+                .padding(pad)
+                .corner(24.)
+                .show(ctx, content)
+        } else if (Bubble { id, anchor, full: area, open: !closing, pad }).show(ctx, content).is_none() {
+            self.v.menu_exit = None;
+            ctx.request_repaint();
+            return;
+        }
         if let Some((kind, anchor, from)) = open_sub {
-            if !submenu
+            if submenu
                 .as_ref()
                 .is_some_and(|sub| Self::same_submenu(sub, &kind))
             {
+                self.v.submenu_leaves = false
+            } else {
                 let (sub, size) = match kind {
                     SubKind::Sleep => (Submenu::Sleep, Vec2::ZERO),
                     SubKind::Artists(a) => (Submenu::Artists(a), Vec2::ZERO),
@@ -1342,13 +1391,17 @@ impl Desk {
                     self.submenu_size(ctx, &sub)
                 };
                 self.v.submenu_pos = Self::submenu_pos(ctx, anchor, size);
+                // It comes out of the end of the line that it opens at.
+                let end = if self.v.submenu_pos.x > anchor.left() { anchor.right() - 34. } else { anchor.left() };
+                self.v.submenu_anchor = Rect::from_min_size(vec2(end, anchor.top()), vec2(34., anchor.height()));
+                self.v.submenu_leaves = false;
                 self.v.submenu_time = ctx.time;
                 self.v.submenu_from = Some(from);
                 submenu = Some(sub);
                 ctx.request_repaint();
             }
         } else if plain_hover {
-            submenu = None;
+            self.v.submenu_leaves = true
         }
         if let Some(mut sub) = submenu {
             let size = self.submenu_size(ctx, &sub);
@@ -1366,45 +1419,28 @@ impl Desk {
                     .max(screen.top()),
             );
             self.v.submenu_pos = pos;
-            let rect = Rect::from_min_size(pos, size);
-            let sub_presence = if closing {
-                presence
-            } else if ctx.theme.reduce_motion {
-                1.
-            } else {
-                appear(((ctx.time - self.v.submenu_time) / 0.14).clamp(0., 1.) as f32)
-            };
-            if sub_presence < 1. || closing {
-                ctx.request_repaint();
-            }
             let mark = ctx.focus_mark();
-            if sub_presence > 0.001 {
-                Panel::new(("submenu", self.v.submenu_time.to_bits()), rect)
-                    .presence(sub_presence)
-                    .order(Order::Popup)
-                    .padding(MENU_PAD)
-                    .corner(22.)
-                    .show(ctx, |ui| {
-                        if closing || close {
-                            freeze_menu(ui);
-                        }
-                        ui.opacity *= sub_presence;
-                        let action = self.draw_submenu(ui, &mut sub);
-                        match action {
-                            Some(SubAction::Do(d)) => selected = Some(d),
-                            Some(SubAction::Pick(p)) => pick_action = Some(p),
-                            None => {}
-                        }
-                    });
-            }
+            let bubble = Bubble {
+                id: Id::new(("submenu", self.v.submenu_time.to_bits())),
+                anchor: self.v.submenu_anchor,
+                full: Rect::from_min_size(pos, size),
+                open: !closing && !self.v.submenu_leaves,
+                pad: MENU_PAD,
+            };
+            let there = bubble.show(ctx, |ui| {
+                if close {
+                    freeze_menu(ui);
+                }
+                match self.draw_submenu(ui, &mut sub) {
+                    Some(SubAction::Do(d)) => selected = Some(d),
+                    Some(SubAction::Pick(p)) => pick_action = Some(p),
+                    None => {}
+                }
+            });
             if let Some(from) = self.v.submenu_from {
                 ctx.focus_after(mark, from);
             }
-            let consumed = selected.is_some() || pick_action.is_some();
-            let keep_pick = pick_action
-                .as_ref()
-                .is_some_and(|a| matches!(a, PickAction::Back | PickAction::OpenFolder(_)));
-            if !closing && selected.is_none() && !close && (!consumed || keep_pick) {
+            if there.is_some() {
                 self.v.submenu = Some(sub);
             }
         }
@@ -1440,8 +1476,7 @@ impl Desk {
                     self.v.menu = Some(m);
                 }
                 PickAction::Add(item, track) => {
-                    self.v.submenu = None;
-                    ctx.set_focus(None);
+                    self.dismiss_menu(ctx, m, shown, false);
                     if item.kind == LibraryKind::LikedSongs {
                         if !self.saved(&track.uri) {
                             self.like(ctx, &track);
@@ -1468,7 +1503,7 @@ impl Desk {
                 }
             }
         } else if let Some(d) = selected {
-            self.v.submenu = None;
+            let seen = m.clone();
             ctx.set_focus(None);
             match d {
                 Do::Change(Change::Like(t, _)) => self.like(ctx, &t),
@@ -1620,9 +1655,13 @@ impl Desk {
                     ctx.request_repaint();
                 }
             }
+            // Unless the choice led to another menu, this one flows back.
+            if self.v.menu.is_none() && !dialog {
+                self.v.menu_from = None;
+                self.dismiss_menu(ctx, seen, shown, false)
+            }
         } else if close {
-            self.v.submenu = None;
-            self.dismiss_menu(ctx, m, false);
+            self.dismiss_menu(ctx, m, shown, false);
         } else {
             self.v.menu = Some(m);
         }

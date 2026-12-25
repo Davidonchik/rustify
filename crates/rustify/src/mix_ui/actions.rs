@@ -113,18 +113,20 @@ impl Desk {
         let layer = ctx.layer(Id::new("mix-scrim"), Order::Modal);
         ctx.interact(Id::new("mix-block"), screen, screen, layer, Sense::Click);
         ctx.painter(layer, screen)
-            .fill(screen, 0., Color::black(0.7));
+            .fill(screen, 0., Color::black(if css::spotify() { 0.7 } else { 0.52 }));
         ctx.clear_focus_list();
         let area =
             Rect::from_center_size(screen.center(), vec2(screen.width().min(470.) - 24., 224.));
         let mut cancel_clicked = ctx.pressed_outside(area) || ctx.input.take_key(Key::Escape);
         let mut accepted = false;
         Panel::new("mix-confirm", area)
-            .corner(10.)
+            .corner(if css::spotify() { 10. } else { 24. })
             .padding(24.)
             .order(Order::Popup)
             .show(ctx, |ui| {
-                ui.painter().fill(area, 10., Color::hex(0x282828));
+                if css::spotify() {
+                    ui.painter().fill(area, 10., Color::hex(0x282828));
+                }
                 let a = ui.available();
                 let heading = ui.layout_text(
                     tr(title),

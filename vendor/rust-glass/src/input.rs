@@ -27,7 +27,8 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
-    F11,
+    /// A function key, by its number.
+    F(u8),
     /// A character key, lowercase.
     Char(char),
 }
@@ -68,6 +69,8 @@ pub enum Event {
     Scroll(Vec2),
     /// A key was pressed.
     Key(Key),
+    /// The same key again, because it is held.
+    Repeat(Key),
     /// Text was typed.
     Text(String),
     /// The modifier keys changed.
@@ -133,6 +136,8 @@ pub struct Input {
     /// Keys pressed this frame. Widgets remove the ones they handle with
     /// [`Input::take_key`].
     pub keys: Vec<(Key, Modifiers)>,
+    /// Keys of this frame come from one that is held.
+    pub repeat: bool,
     /// Text typed or pasted this frame.
     pub text: String,
     /// Modifier keys held now.
@@ -166,6 +171,7 @@ impl Input {
         self.double_clicked = false;
         self.scroll = Vec2::ZERO;
         self.keys.clear();
+        self.repeat = false;
         self.text.clear();
         self.typed.clear();
         let mut events: VecDeque<Event> = self.waiting.drain(..).chain(events.iter().cloned()).collect();
@@ -205,6 +211,10 @@ impl Input {
                 Event::Forward => self.forward = true,
                 Event::Scroll(d) => self.scroll += d,
                 Event::Key(k) => self.push_key(k, self.modifiers),
+                Event::Repeat(k) => {
+                    self.repeat = true;
+                    self.push_key(k, self.modifiers)
+                }
                 Event::Text(t) => self.push_text(t, false),
                 Event::Paste(t) => self.push_text(t, true),
                 Event::Preedit(text, cursor) => {
@@ -235,7 +245,7 @@ impl Input {
             Event::PointerMoved(_) | Event::PointerLeft => clicked,
             Event::PointerDown => clicked || self.released || !self.typed.is_empty(),
             Event::PointerUp | Event::PointerCanceled | Event::Focus(false) => self.pressed,
-            Event::Key(Key::Tab) => self.typed.iter().any(|t| !matches!(t, Typed::Key(Key::Tab, _))),
+            Event::Key(Key::Tab) | Event::Repeat(Key::Tab) => self.typed.iter().any(|t| !matches!(t, Typed::Key(Key::Tab, _))),
             // Keys belong to an input method while it composes.
             Event::Preedit(t, _) => !t.is_empty() && !self.keys.is_empty(),
             _ => false,

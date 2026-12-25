@@ -126,7 +126,7 @@ async fn live_home_news() {
         image::imageops::crop_imm(&frame, 260, 145, 580, 470)
             .to_image().save(PathBuf::from(dir).join("home-news.png")).unwrap();
     }
-    host.step(&mut app, 0.04, &[E::Key(Key::F11)]);
+    host.step(&mut app, 0.04, &[E::Key(Key::F(11))]);
     assert!(!app.0.v.fullscreen);
     host.step(&mut app, 0.04, &[E::PointerMoved(vec2(550., 535.))]);
     host.step(&mut app, 0.04, &[E::PointerDown]);
@@ -178,7 +178,7 @@ async fn live_profile_and_sign_out_dialog() {
     };
     let finish_cancel = |host: &mut Headless, app: &mut Demo| {
         assert!(app.0.v.menu_exit.is_some());
-        host.step(app, 0.06, &[E::Key(Key::F11)]);
+        host.step(app, 0.06, &[E::Key(Key::F(11))]);
         assert!(app.0.v.menu.is_some() && !app.0.v.fullscreen);
         host.settle(app, 0.2);
         assert!(app.0.v.menu.is_none() && !app.0.v.logout);
@@ -192,7 +192,7 @@ async fn live_profile_and_sign_out_dialog() {
         image::imageops::crop_imm(&frame, dj.x as u32 - 60, dj.y as u32 - 48, 120, 96)
             .to_image().save(PathBuf::from(dir).join("sign-out-dj.png")).unwrap();
     }
-    host.step(&mut app, 0.03, &[E::Key(Key::F11)]);
+    host.step(&mut app, 0.03, &[E::Key(Key::F(11))]);
     assert!(!app.0.v.fullscreen);
     click(&mut host, &mut app, vec2(430., 425.));
     assert!(app.0.v.menu_exit.is_some());

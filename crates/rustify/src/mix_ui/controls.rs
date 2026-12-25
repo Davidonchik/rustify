@@ -50,7 +50,7 @@ impl Promo {
 
     pub(super) fn show(self, ui: &mut Ui) -> bool {
         let a = row(ui, self.height);
-        ui.painter().fill(a, 8., Color::hex(CARD_BG));
+        ui.painter().fill(a, corner(8.), field_color(0.));
         let x = |l: &TextLayout| {
             if self.wide {
                 a.left() + 16.
@@ -138,13 +138,7 @@ fn control<T: Copy + PartialEq>(
         0.
     };
     let op = if enabled { 1. } else { 0.5 };
-    ui.painter().fill(
-        a,
-        8.,
-        Color::hex(CARD_BG)
-            .lerp(Color::hex(0x2a2a2a), hover)
-            .fade(op),
-    );
+    ui.painter().fill(a, corner(8.), field_color(hover).fade(op));
     ui.painter().fill(
         rect(a.left() + 16., a.center().y - 7., 3., 14.),
         1.5,
@@ -170,7 +164,7 @@ fn control<T: Copy + PartialEq>(
     let (shown, tint) = if customised {
         ("Custom", WHITE)
     } else if customise {
-        ("Customise", Color::hex(GREEN))
+        ("Customise", accent_color())
     } else {
         (labels[selected], MUTED.lerp(WHITE, hover))
     };
@@ -217,7 +211,7 @@ fn beatmatching(ui: &mut Ui, a: Rect, on: bool, possible: bool, enabled: bool) -
         (r, 0.)
     };
     ui.painter()
-        .fill(a, 8., Color::hex(CARD_BG).lerp(Color::hex(0x2a2a2a), h));
+        .fill(a, corner(8.), field_color(h));
     text(
         ui,
         sub(a, 16., 0., a.width() - 80., a.height()),
@@ -236,8 +230,8 @@ fn beatmatching(ui: &mut Ui, a: Rect, on: bool, possible: bool, enabled: bool) -
     ui.painter().fill(
         sw,
         Corner::Capsule,
-        Color::hex(0x535353)
-            .lerp(Color::hex(GREEN), t)
+        if css::spotify() { Color::hex(0x535353) } else { Color::white(0.2) }
+            .lerp(accent_color(), t)
             .fade(opacity),
     );
     ui.painter().fill(
@@ -492,14 +486,10 @@ impl Desk {
             }
             let (r, h) = hit(ui, ("mix-preset", key), b, tr(key));
             let active = shown == key;
-            let bg = if active {
-                WHITE
-            } else {
-                Color::hex(CARD_BG).lerp(Color::hex(0x303030), h)
-            };
+            let bg = if active { WHITE } else { field_color(1.2 * h) };
             let fg = if active { Color::BLACK } else { WHITE };
             let b = b.shrink(press(ui, &r) * 1.5);
-            ui.painter().fill(b, 8., bg);
+            ui.painter().fill(b, corner(8.), bg);
             let l = ui.layout_text(tr(key), &TextStyle::new(14.).weight(Weight::Medium));
             let mut start = b.center() - l.size * 0.5;
             if key == "Auto" {

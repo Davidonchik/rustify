@@ -430,8 +430,9 @@ impl Desk {
         b: &Blend,
         enabled: bool,
     ) {
-        ui.painter().fill(a, 4., Color::hex(CARD_BG));
-        ui.painter().stroke(a, 4., 2., Color::hex(0x333333));
+        let (bg, edge) = if css::spotify() { (Color::hex(CARD_BG), Color::hex(0x333333)) } else { (Color::black(0.24), Color::white(0.1)) };
+        ui.painter().fill(a, corner(4.), bg);
+        ui.painter().stroke(a, corner(4.), 2., edge);
         let a = a.shrink(2.);
         let center = a.center().x;
         let duration = songs[0].duration_ms.max(songs[1].duration_ms);
@@ -539,7 +540,7 @@ impl Desk {
         let margin = (a.height() * 0.085).clamp(10., 32.);
         let clip = ui.clip;
         ui.clip = clip.expand2(vec2(16., 0.)).intersect(frame);
-        ui.painter().fill(card, 16., Color::hex(0x252525));
+        ui.painter().fill(card, 16., if css::spotify() { Color::hex(0x252525) } else { Color::black(0.3) });
 
         let mut lanes = [Rect::default(); 2];
         let mut inners = [Rect::default(); 2];
@@ -901,7 +902,7 @@ impl Desk {
         if enabled {
             let progress = self.local.mix_preview.or_else(|| self.playing_transition(e));
             let x = card.left() + progress.unwrap_or_default().clamp(0., 1.) * card.width();
-            ui.painter().line(vec2(x, card.top()), vec2(x, card.bottom()), 2., Color::hex(GREEN));
+            ui.painter().line(vec2(x, card.top()), vec2(x, card.bottom()), 2., accent_color());
 
             let hide_preview = e.curve_drag.is_some()
                 || e.dragging.is_some()
@@ -911,8 +912,8 @@ impl Desk {
                 let label = if active { "Stop transition preview" } else { "Play transition preview" };
                 let (r, h) = hit(ui, "mix-preview", btn, tr(label));
                 let d = press(ui, &r);
-                ui.painter().fill(btn.shrink(d), 12., Color::hex(0x454545).lerp(Color::hex(0x616161), h));
-                ui.painter().stroke(btn.shrink(d), 12., 1., Color::hex(0x525151));
+                ui.painter().fill(btn.shrink(d), 12., wave_button(h));
+                ui.painter().stroke(btn.shrink(d), 12., 1., Color::white(0.12));
                 if active {
                     ui.painter().fill(Rect::from_center_size(btn.center(), Vec2::splat(12.)), 1., WHITE);
                 } else {
@@ -937,7 +938,7 @@ impl Desk {
                 }
                 if show_bars {
                     let (r, h) = hit(ui, "bars", bar_area, tr("Length in bars"));
-                    ui.painter().fill(bar_area, 10., Color::hex(0x454545).lerp(Color::hex(0x616161), h));
+                    ui.painter().fill(bar_area, 10., wave_button(h));
                     let labels: Vec<_> = bars.iter().map(|n| tf("{n} bars", &[("n", &n.to_string())])).collect();
                     let selected = bars.iter().position(|&n| n == b.bars).unwrap_or(0);
                     center(ui, sub(bar_area, 0., 0., 64., 32.), &labels[selected], 12., Weight::Medium, WHITE);

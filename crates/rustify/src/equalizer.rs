@@ -1,8 +1,11 @@
 use super::*;
+use rust_glass::geometry::lerp;
 use rustify_player::{EqConfig, EqEffect, Spectrum, BASIC, PRO_FREQ};
 use serde::{Deserialize, Serialize};
 
 const DETAIL: [usize; 6] = [0, 2, 4, 6, 9, 10];
+/// How close to its point a press takes hold of a band.
+const GRAB: f32 = 16.;
 
 /// Accepts the numeric effect index written by current builds, effect names,
 /// and the legacy boolean `eq_underwater`/`underwater` field where `true`
@@ -43,6 +46,18 @@ where
     deserializer.deserialize_any(EffectVisitor)
 }
 
+#[test]
+fn the_curve_stays_between_its_points() {
+    let g = rect(0., 0., 300., 100.);
+    let points = [vec2(25., 80.), vec2(75., 20.), vec2(125., 20.), vec2(175., 60.), vec2(225., 10.), vec2(275., 50.)];
+    let line = through(&points, g);
+    assert_eq!((line[0], line[line.len() - 1]), (vec2(0., 80.), vec2(300., 50.)));
+    assert!(points.iter().all(|p| line.contains(p)) && line.windows(2).all(|l| l[0].x < l[1].x));
+    for p in points.windows(2) {
+        let (low, high) = (p[0].y.min(p[1].y) - 0.01, p[0].y.max(p[1].y) + 0.01);
+        assert!(line.iter().filter(|l| l.x >= p[0].x && l.x <= p[1].x).all(|l| (low..=high).contains(&l.y)), "{p:?}");
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +295,8 @@ pub struct Editor {
     deleting: Option<String>,
     last_press: Option<usize>,
     ignore_drag: Option<usize>,
+    /// How far from the middle of its point a band is held.
+    grab: f32,
     manual: Option<f32>,
     redo: bool,
 }
@@ -662,23 +679,33 @@ impl Desk {
         let scale = grid(ui, graph, EQ_MAX_DB);
         let (dx, mid) = (graph.width() / indices.len() as f32, graph.center().y);
         let mut changed = false;
+        let mut points = Vec::with_capacity(indices.len());
         for (k, &i) in indices.iter().enumerate() {
             let x = graph.left() + (k as f32 + 0.5) * dx;
             let id = ui.make_id(("eq-point", i));
             let hit = Rect::from_center_size(vec2(x, mid), vec2(dx - 1., graph.height() + 24.));
             let r = ui.interact(id, hit, Sense::Drag);
             ui.focusable(id);
+            let mut v = cfg.gains[i];
             if r.pressed {
                 self.v.eq.ignore_drag =
                     (r.double_clicked && self.v.eq.last_press == Some(i)).then_some(i);
                 self.v.eq.last_press = Some(i);
+                // Taken by its point it does not jump, elsewhere the point comes to the hand.
+                let off = r.pointer.map_or(0., |p| p.y - (mid - v * scale));
+                self.v.eq.grab = if off.abs() <= GRAB { off } else { 0. };
             }
-            let mut v = cfg.gains[i];
+            let mut step = 0.5;
             if r.secondary_clicked || (r.held && self.v.eq.ignore_drag == Some(i)) {
                 v = 0.;
-            } else if r.held || r.pressed {
+            } else if (r.held || r.pressed) && (r.pressed || r.delta != Vec2::ZERO) {
                 if let Some(pointer) = r.pointer {
-                    v = (mid - pointer.y) / scale;
+                    v = (mid - pointer.y + self.v.eq.grab) / scale;
+                    step = 0.1;
+                    // Zero is easy to hit.
+                    if v.abs() < 0.2 {
+                        v = 0.
+                    }
                 }
             }
             if r.focused {
@@ -695,10 +722,10 @@ impl Desk {
             if let Some(number) = ui.ctx.take_access_number(id) {
                 v = number as f32;
             }
-            v = (v.clamp(-EQ_MAX_DB, EQ_MAX_DB) * 2.).round() * 0.5;
             if v != cfg.gains[i] {
+                v = (v.clamp(-EQ_MAX_DB, EQ_MAX_DB) / step).round() / (1f32 / step).round();
+                changed |= v != cfg.gains[i];
                 cfg.gains[i] = v;
-                changed = true;
             }
             if let Some(n) = ui.access(id, rust_glass::accessibility::Role::Slider, hit) {
                 let label = tf("{rate} Hz equalizer", &[("rate", &PRO_FREQ[i].to_string())]);
@@ -715,26 +742,13 @@ impl Desk {
                 ui.ctx.set(value_id, rust_glass::animation::Spring::new(v));
             }
             let gain = ui.ctx.animate(value_id, v, Tuning::new(0.26, 0.95)).clamp(-EQ_MAX_DB, EQ_MAX_DB);
-            let y = mid - gain * scale;
-            let width = (dx * 0.68).min(26. + 4. * hot);
-            let thumb = Rect::from_center_size(vec2(x, y), vec2(width, 7. + 2. * hot - down));
-            let rail = (width * 0.38).min(9.);
-            let floor = mid + EQ_MAX_DB * scale;
-            let tint = accent_color().lerp(WHITE, 0.32 + hot * 0.25);
-            let mut p = ui.painter();
-            p.fill(rect(x - rail * 0.5, mid - EQ_MAX_DB * scale, rail, 2. * EQ_MAX_DB * scale),
-                Corner::Capsule, Color::white(0.08 + 0.09 * hot));
-            if floor > y {
-                p.gradient(rect(x - rail * 0.5, y, rail, floor - y), Corner::Capsule,
-                    tint.fade(dim), accent_color().fade(0.42 * dim), vec2(0., 1.));
-            }
-            p.shadow(thumb, Corner::Capsule, 4., Color::black(0.36 * dim));
-            p.fill(thumb, Corner::Capsule, WHITE.fade(dim));
+            points.push((vec2(x, mid - gain * scale), hot, down));
+            ui.focus_ring(id, Rect::from_center_size(vec2(x, mid - gain * scale), Vec2::splat(20.)), 10.);
             // Too narrow for a number each: one at a time, and every other frequency.
             let tight = dx < 34.;
             if !tight {
-                let gain = if dx < 43. { 11.5 } else { 12.5 };
-                center(ui, rect(x - 24., graph.top() - 24., 48., 20.), &signed(v), gain, Weight::Semibold, if v == 0. || !self.extra.eq_enabled { MUTED } else { WHITE });
+                let size = if dx < 43. { 11.5 } else { 12.5 };
+                center(ui, rect(x - 24., graph.top() - 24., 48., 20.), &signed(v), size, Weight::Semibold, if v == 0. || !self.extra.eq_enabled { MUTED } else { WHITE });
             } else if r.hovered || r.held {
                 readout(ui, graph, x, PRO_FREQ[i], v);
             }
@@ -742,10 +756,24 @@ impl Desk {
                 center(ui, rect(x - 24., graph.bottom() + 6., 48., 20.), LABELS[i], 12., Weight::Medium, muted_color().lerp(WHITE, hot));
             }
         }
+        for (at, hot, _) in &points {
+            ui.painter().fill(rect(at.x - 0.5, graph.top() + 6., 1., graph.height() - 12.), 0., Color::white(0.05 + 0.13 * hot));
+        }
+        let line: Vec<_> = points.iter().map(|p| p.0).collect();
+        shape(ui, graph, &through(&line, graph), dim);
+        for (at, hot, down) in points {
+            let size = 13. + 4. * hot - 2. * down;
+            let mut p = ui.painter();
+            p.fill(Rect::from_center_size(at, Vec2::splat(size + 12.)), Corner::Capsule, accent_color().fade(0.28 * hot));
+            let dot = Rect::from_center_size(at, Vec2::splat(size));
+            p.shadow(dot, Corner::Capsule, 5., Color::black(0.4 * dim));
+            // Opaque also when off, or the line would show through.
+            p.fill(dot, Corner::Capsule, Color::hex(0x8a8796).lerp(WHITE, (dim - 0.48) / 0.52));
+        }
         changed
     }
 
-    /// Five spectrum samples per band share the faders' lower baseline.
+    /// Five spectrum samples per band, faint behind the curve.
     fn live_bars(&mut self, ui: &mut Ui, graph: Rect, indices: &[usize]) {
         // Connect reports remote playback progress but supplies no audio samples.
         if self.extra.eq_no_spectrum || self.remote_target().is_some() || !graph.intersects(&ui.clip) {
@@ -786,8 +814,8 @@ impl Desk {
             let height = (level * range).max(1.5);
             let x = graph.left() + (i as f32 + 0.5) * pitch;
             ui.painter().gradient(rect(x - width * 0.5, floor - height, width, height),
-                Corner::Capsule, accent_color().lerp(WHITE, 0.36).fade(0.12 + 0.42 * level),
-                accent_color().fade(0.10), vec2(0., 1.));
+                Corner::Capsule, Color::white(0.05 + 0.2 * level),
+                Color::white(0.04), vec2(0., 1.));
         }
     }
 }
@@ -849,6 +877,51 @@ fn grid(ui: &mut Ui, g: Rect, span: f32) -> f32 {
     }
     scale
 }
+/// A smooth line through `points`, which goes on level to both edges of `g`. Between two of them it
+/// never leaves their range, so nothing seems louder than it was set.
+fn through(points: &[Vec2], g: Rect) -> Vec<Vec2> {
+    let slope: Vec<f32> = points.windows(2).map(|p| (p[1].y - p[0].y) / (p[1].x - p[0].x)).collect();
+    let tangent = |i: usize| match (i.checked_sub(1).map(|i| slope[i]), slope.get(i)) {
+        (Some(a), Some(&b)) if a * b > 0. => 2. * a * b / (a + b),
+        _ => 0.,
+    };
+    let mut out = vec![vec2(g.left(), points[0].y)];
+    for (i, p) in points.windows(2).enumerate() {
+        let (a, b, w) = (p[0], p[1], p[1].x - p[0].x);
+        let steps = (w / 4.).ceil().max(1.) as usize;
+        for n in 0..steps {
+            let t = n as f32 / steps as f32;
+            let (t2, t3) = (t * t, t * t * t);
+            let y = a.y * (2. * t3 - 3. * t2 + 1.) + b.y * (3. * t2 - 2. * t3) + w * (tangent(i) * (t3 - 2. * t2 + t) + tangent(i + 1) * (t3 - t2));
+            out.push(vec2(a.x + w * t, y))
+        }
+    }
+    out.extend(points.last());
+    out.push(vec2(g.right(), points[points.len() - 1].y));
+    out
+}
+/// The line and the light below it.
+fn shape(ui: &mut Ui, g: Rect, line: &[Vec2], dim: f32) {
+    let color = Color::hex(0x6c697a).lerp(accent_color(), ((dim - 0.48) / 0.52).clamp(0., 1.));
+    let step = 2f32.max(1. / ui.ctx.pixels_per_point);
+    let mut p = ui.painter();
+    let (mut x, mut n) = (g.left(), 0);
+    while x < g.right() - 0.01 {
+        let w = step.min(g.right() - x);
+        while n + 2 < line.len() && line[n + 1].x < x + w * 0.5 {
+            n += 1
+        }
+        let (a, b) = (line[n], line[n + 1]);
+        let t = ((x + w * 0.5 - a.x) / (b.x - a.x).max(0.001)).clamp(0., 1.);
+        let y = lerp(a.y, b.y, t);
+        p.gradient(rect(x, y, w, (g.bottom() - y).max(0.)), 0., color.fade(0.34 * dim), color.fade(0.02), vec2(0., 1.));
+        x += w
+    }
+    // Opaque also when off: the round ends of see-through segments would show as beads.
+    for l in line.windows(2) {
+        p.line(l[0], l[1], 2.5, color);
+    }
+}
 fn response_plot(ui: &mut Ui, g: Rect, values: &[f32], dim: f32, inspected: &mut Option<usize>) {
     let scale = grid(ui, g, (values.iter().map(|v| v.abs()).fold(6., f32::max) / 6.).ceil() * 6.);
     for f in [20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000.] {
@@ -865,12 +938,7 @@ fn response_plot(ui: &mut Ui, g: Rect, values: &[f32], dim: f32, inspected: &mut
         center(ui, rect(label_x - 20., g.bottom() + 6., 40., 20.), &label, 12., Weight::Medium, MUTED);
     }
     let point = |i: usize| vec2(g.left() + g.width() * i as f32 / 256., g.center().y - values[i] * scale);
-    // Opaque also when off: the round ends of see-through segments would show as beads.
-    let c = Color::hex(0x5a5768).lerp(WHITE, dim);
-    let mut p = ui.painter();
-    for i in 1..values.len() {
-        p.line(point(i - 1), point(i), 2., c);
-    }
+    shape(ui, g, &(0..values.len()).map(point).collect::<Vec<_>>(), dim);
     let id = ui.make_id("eq-inspect");
     let r = ui.interact(id, g, Sense::Hover);
     ui.focusable(id);

@@ -2,7 +2,7 @@
 //! this computer, by playlist and pair of songs; tempo, key and beats come from Spotify.
 use super::*;
 use rustify_core::mix::{plan, Beatmatch, FxStyle, Grid, LoopStyle, Preset, Song, Tempo, Transition};
-use rustify_player::{Blend, Curve, EqBlend, FilterBlend, VolumeBlend};
+use rustify_player::{Blend, Curve, EqBlend};
 
 /// Height a transition takes under its song.
 pub const GAP: f32 = 36.;
@@ -98,7 +98,7 @@ impl Editor {
         Self {
             list, songs, opened: now, closing: None, expanded, saved, draft: saved,
             undo: Vec::new(), redo: Vec::new(), custom: saved.filter(|t| t.preset.is_none()),
-            audition: css::spotify().then_some(Audition::Open), dragging: None,
+            audition: Some(Audition::Open), dragging: None,
             curve_drag: None, editing_curve: None, hover_curve: None, pending: None,
             preset_offset: 0., reveal_preset: true, nudge: None,
         }
@@ -227,33 +227,6 @@ impl Drop for Mixer {
         }
     }
 }
-/// Loudness of the song that leaves (0) or comes (1) when `u` of the transition is over.
-fn gain(which: usize, volume: VolumeBlend, u: f32) -> f32 {
-    let p = u.clamp(0., 1.);
-    let u = if which == 0 { 1. - p } else { p };
-    let smooth = |x: f32| x * x * (3. - 2. * x);
-    match volume {
-        VolumeBlend::Smooth => (u * std::f32::consts::FRAC_PI_2).sin(),
-        VolumeBlend::Linear => u,
-        VolumeBlend::Overlap => (u * 3.).min(1.),
-        VolumeBlend::Cut => (u >= 0.5) as u8 as f32,
-        VolumeBlend::FadeInFadeOut => smooth(u),
-        VolumeBlend::CutInFadeOut => {
-            if which == 0 { 1. - smooth(p) } else { (3. * p).min(1.) }
-        }
-        VolumeBlend::FadeInCutOut => {
-            if which == 0 { 1. - ((p - 0.66) / 0.34).clamp(0., 1.) } else { smooth(p) }
-        }
-        VolumeBlend::FadeInFastOut => {
-            if which == 0 { u.powf(1.5) } else { p * p }
-        }
-        VolumeBlend::SlowInFastOut => {
-            if which == 0 { u.sqrt() } else { p * p }
-        }
-        VolumeBlend::Switcheroo => u.powi(4),
-    }
-}
-
 /// Name Spotify shows for a transition, `Auto` when nothing is stored for the pair.
 pub fn transition_name(t: Option<&Transition>) -> &'static str {
     match t {
@@ -490,7 +463,7 @@ impl Desk {
             let a = self.v.head_actions;
             let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
             if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Sliders), on) {
-                self.toggle_mix(&l.uri)
+                self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx)
             }
             return;
         }
@@ -530,7 +503,7 @@ impl Desk {
         };
         let available = mixable(from) && mixable(to);
         let label = tr(if available { transition_name(stored.as_ref()) } else { "Content cannot be mixed" });
-        let w = ui.ctx.measure(label, 13.5, Weight::Medium).x + 42.;
+        let w = ui.ctx.measure(label, 13.5, Weight::Medium).x + 24.;
         let b = sub(a, 0., 4., w, 28.);
         let line = |y: f32| sub(a, 19., y, 1., 3.5);
         ui.painter().fill(line(0.), 0., Color::white(0.1));
@@ -539,9 +512,8 @@ impl Desk {
         let bg = if editing { Color::WHITE } else { Color::white(0.1 + 0.07 * h) };
         ui.painter().fill(b, 8., bg);
         let c = if editing { Color::hex(0x121212) } else if available { text_color() } else { MUTED };
-        ui.painter().icon(vec2(b.left() + 18., b.center().y), 15., if editing { Icon::Pencil } else { Icon::Transition }, c);
         let l = ui.layout_text(label, &TextStyle::new(13.5).weight(Weight::Medium));
-        ui.painter().text(vec2(b.left() + 32., (b.center().y - l.size.y * 0.5).round()), &l, c);
+        ui.painter().text(vec2(b.left() + 12., (b.center().y - l.size.y * 0.5).round()), &l, c);
         if !available && r.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::NotAllowed;
             tooltip(ui.ctx, r.id, b, label);
@@ -562,132 +534,6 @@ impl Desk {
 
     pub fn editing_mix(&self) -> bool {
         self.mixer.editor.is_some()
-    }
-    pub fn mix_editor(&mut self, ctx: &mut Context) {
-        if css::spotify() {
-            return;
-        }
-        let Some(mut e) = self.mixer.editor.take() else { return };
-        let t = match e.closing {
-            Some(_) if self.extra.reduce => 0.,
-            Some(at) => 1. - stage::phase(ctx.time, at, 0.2),
-            None if self.extra.reduce => 1.,
-            None => stage::phase(ctx.time, e.opened, 0.24),
-        };
-        if e.closing.is_some() && t <= 0.001 {
-            return;
-        }
-        if t < 1. {
-            ctx.request_repaint()
-        }
-        let screen = ctx.screen;
-        let area = Rect::from_center_size(screen.center(), vec2((screen.width() - 48.).min(720.), (screen.height() - 32.).min(560.)));
-        let scrim = ctx.layer(Id::new("mix-scrim"), Order::Modal);
-        ctx.interact(Id::new("mix-block"), screen, screen, scrim, Sense::Click);
-        ctx.painter(scrim, screen).fill(screen, 0., Color::black(0.5 * t));
-        let mut close = e.closing.is_none() && (ctx.pressed_outside(area) || ctx.input.take_key(Key::Escape));
-        ctx.clear_focus_list();
-        Panel::new("mix-editor", area.scale_from_center(0.96 + 0.04 * t, 0.96 + 0.04 * t)).presence(t).order(Order::Popup).padding(24.).corner(26.).show(ctx, |ui| {
-            ui.opacity = t;
-            ui.enabled = e.closing.is_none();
-            ui.spacing = 0.;
-            close |= self.transition(ui, &mut e)
-        });
-        if close && e.closing.is_none() {
-            self.player.send(PlayerCommand::StopMixPreview);
-            e.closing = Some(ctx.time);
-        }
-        self.mixer.editor = Some(e)
-    }
-    /// The Glass modal editor. Returns whether it is done.
-    fn transition(&mut self, ui: &mut Ui, e: &mut Editor) -> bool {
-        let [a, b] = [&e.songs[0], &e.songs[1]];
-        let head = row(ui, 40.);
-        text(ui, sub(head, 0., 0., head.width() - 44., 34.), tr("Transition"), 22., Weight::Bold, WHITE);
-        let close = icon(ui, "close", sub(head, head.width() - 34., 0., 34., 34.), Icon::Close, tr("Close"), false);
-        let Some(blend) = self.planned([a, b], e.draft.as_ref()).or_else(|| self.planned([a, b], None)) else {
-            state(ui, Icon::Warning, tr("These songs are too short to mix"), tr("They play one after the other"), None);
-            return close;
-        };
-        for (n, song) in e.songs.iter().enumerate() {
-            let lane = row(ui, 72.);
-            let beats = self.lane(ui, lane, n, song, &blend);
-            if beats != 0 {
-                let mut moved = e.draft.unwrap_or_else(|| self.automatic(&blend));
-                if let Some(start) = moved.start_ms[n] {
-                    let bpm = self.tempo(&song.uri).map_or(120., |v| v.bpm.max(1.));
-                    moved.start_ms[n] = Some(start.saturating_add_signed((f32::from(beats) * 60_000. / bpm) as i64));
-                } else {
-                    moved.shift[n] = moved.shift[n].saturating_add(beats);
-                }
-                moved.preset = None;
-                // At the end of the song there is nowhere further to go.
-                if self.planned([a, b], Some(&moved)).is_some_and(|p| (p.leave_ms, p.enter_ms) != (blend.leave_ms, blend.enter_ms)) {
-                    e.draft = Some(moved)
-                }
-            }
-            ui.space(8.)
-        }
-        ui.space(4.);
-        let shown = transition_name(e.draft.as_ref());
-        let choices: Vec<(&'static str, Option<Preset>)> = std::iter::once(("Auto", None)).chain(Preset::ALL.into_iter().map(|p| (p.label(), Some(p)))).collect();
-        for chunk in choices.chunks(6) {
-            let line = row(ui, 34.);
-            let mut x = 0.;
-            for (name, preset) in chunk.iter() {
-                let label = tr(name);
-                let w = ui.ctx.measure(label, 13., Weight::Semibold).x + 28.;
-                if chip(ui, ("glass-preset", *name), sub(line, x, 0., w, 32.), label, 13., shown == *name) {
-                    e.draft = preset.map(|p| p.transition());
-                }
-                x += w + 6.;
-            }
-        }
-        ui.space(10.);
-        let auto = self.automatic(&blend);
-        let mut t = e.draft.unwrap_or(auto);
-        let usual = t;
-        let bars = [2, 4, 8, 16];
-        let lengths = bars.map(|n| n.to_string());
-        let mut n = bars.iter().position(|n| *n == t.bars).unwrap_or(2);
-        setting(ui, tr("Length in bars"), &lengths.each_ref().map(String::as_str), &mut n);
-        t.bars = bars[n];
-        let volume_labels = ["Smooth crossfade", "Overlap", "Fade in fade out", "Cut in fade out", "Fade in cut out", "Center cut", "Crossfade", "Fade in fast out", "Slow in fast out", "Switcheroo"];
-        let mut n = VolumeBlend::ALL.iter().position(|v| *v == t.volume).unwrap_or(0);
-        setting(ui, tr("Volume"), &volume_labels.map(tr), &mut n);
-        t.volume = VolumeBlend::ALL[n];
-        let eq_labels = ["Center bass swap", "End bass swap", "Start bass swap", "3-band fade", "Quick bass cut", "Long bass cut", "Start fade out", "Bass fade out", "None"];
-        let mut n = EqBlend::MENU.iter().position(|v| *v == t.eq).unwrap_or(8);
-        setting(ui, tr("EQ"), &eq_labels.map(tr), &mut n);
-        t.eq = EqBlend::MENU[n];
-        let filter_labels = ["Low-pass filter out", "Low-pass filter in", "Low-pass filter in low-pass filter out", "Low-pass filter in high-pass filter out", "High-pass filter out", "High-pass filter in", "High-pass filter in high-pass filter out", "High-pass filter in low-pass filter out", "High-pass filter half out", "Noise out end", "None"];
-        let mut n = FilterBlend::MENU.iter().position(|v| *v == t.filter).unwrap_or(10);
-        setting(ui, tr("Filter"), &filter_labels.map(tr), &mut n);
-        t.filter = FilterBlend::MENU[n];
-        let beatmatch_labels = ["Auto", "On", "Off"];
-        let mut n = match t.beatmatch { Beatmatch::Auto => 0, Beatmatch::On => 1, Beatmatch::Off => 2 };
-        setting(ui, tr("Beatmatching"), &beatmatch_labels.map(tr), &mut n);
-        t.beatmatch = match n { 0 => Beatmatch::Auto, 1 => Beatmatch::On, _ => Beatmatch::Off };
-        if t != usual {
-            t.preset = None;
-            e.draft = Some(t);
-        }
-        ui.space(6.);
-        let line = row(ui, 36.);
-        let w = ui.ctx.measure(tr("Listen"), 14., Weight::Semibold).x + 58.;
-        if pill(ui, "listen", sub(line, 0., 0., w, 36.), tr("Listen"), Some(Icon::Play), true) {
-            if let Some(b) = self.planned([a, b], e.draft.as_ref()) {
-                self.listen_pair(&e.songs, b)
-            }
-        }
-        text(ui, sub(line, w + 16., 0., line.width() - w - 16., 36.), tr("Drag the waves to choose where the songs meet."), 13., Weight::Regular, MUTED);
-        if e.draft != e.saved {
-            if self.remote_target().is_none() {
-                self.send_mix_edit(e, true);
-            }
-            self.commit_mix_draft(e);
-        }
-        close
     }
     /// What an automatic transition does, as a start for changes.
     pub(crate) fn automatic(&self, blend: &Blend) -> Transition {
@@ -719,102 +565,11 @@ impl Desk {
         let songs = songs.each_ref().map(|song| (song.uri.clone(), song.duration_ms));
         self.player.send(PlayerCommand::PreviewMix { songs, blend });
     }
-    /// One song around the transition: its waveform, beats and loudness. Returns how many beats it
-    /// was dragged by.
-    fn lane(&mut self, ui: &mut Ui, a: Rect, which: usize, song: &Track, blend: &Blend) -> i16 {
-        let info = 168.;
-        self.cover(ui, sub(a, 0., 12., 48., 48.), &song.art, false, Icon::Music);
-        text(ui, sub(a, 58., 12., info - 66., 22.), &song.title, 14., Weight::Semibold, WHITE);
-        let tempo = self.tempo(&song.uri).cloned();
-        if let Some(t) = &tempo {
-            let bpm = format!("{:.0} BPM", t.bpm);
-            let w = ui.ctx.measure(&bpm, 12.5, Weight::Regular).x;
-            text(ui, sub(a, 58., 36., w + 2., 20.), &bpm, 12.5, Weight::Regular, MUTED);
-            if 58. + w + 36. < info {
-                key_chip(ui, sub(a, 58. + w + 8., 36., 30., 20.), t)
-            }
-        }
-        let b = Rect { min: vec2(a.left() + info, a.top()), max: a.max };
-        let id = ui.make_id(("lane", which));
-        let r = ui.interact(id, b, Sense::Drag);
-        ui.focusable(id);
-        if r.pressed {
-            ui.ctx.set_focus(Some(id))
-        }
-        if let Some(n) = ui.access(id, rust_glass::accessibility::Role::Slider, b) {
-            n.label(&song.title);
-        }
-        if r.hovered || r.held {
-            ui.ctx.cursor = rust_glass::context::Cursor::ResizeHorizontal
-        }
-        // Half a transition before it, the transition, and half of one after it.
-        let length = blend.length_ms as f32;
-        let speed = if which == 1 { blend.speed } else { 1. };
-        let start = [blend.leave_ms, blend.enter_ms][which] as f32;
-        let x = |t: f32| b.left() + (t / length + 0.5) * 0.5 * b.width();
-        let grid = self.grid(&song.uri);
-        ui.painter().fill(b, 8., Color::white(0.05));
-        ui.painter().fill(Rect { min: vec2(x(0.), b.top()), max: vec2(x(length), b.bottom()) }, 0., Color::white(0.06));
-        let color = if which == 0 { text_color() } else { accent_color() };
-        let heard = |t: f32| gain(which, blend.volume, t / length);
-        if let Some(wave) = grid.as_ref().map(|g| &g.wave).filter(|w| !w.is_empty()) {
-            let (step, n) = (3., (b.width() / 3.) as usize);
-            let mut p = ui.painter();
-            for i in 0..n {
-                let t = ((i as f32 + 0.5) / n as f32 * 2. - 0.5) * length;
-                let at = (start + t * speed) / song.duration_ms.max(1) as f32;
-                if !(0. ..1.).contains(&at) {
-                    continue;
-                }
-                let bands = wave[((at * wave.len() as f32) as usize).min(wave.len() - 1)];
-                let tall = bands.into_iter().max().unwrap_or(0) as f32 / 255. * (b.height() - 16.);
-                let bar = Rect::from_center_size(vec2(b.left() + (i as f32 + 0.5) * step, b.center().y), vec2(1.8, tall.max(2.)));
-                p.fill(bar, 1., color.fade(0.2 + 0.7 * heard(t)))
-            }
-        }
-        if let Some(g) = &grid {
-            let ms = |t: f32| (start + t * speed).max(0.) as u32;
-            let (from, to) = (g.beats.partition_point(|b| b.0 < ms(-0.5 * length)), g.beats.partition_point(|b| b.0 < ms(1.5 * length)));
-            let mut p = ui.painter();
-            for (at, first) in &g.beats[from..to] {
-                let line = vec2(x((*at as f32 - start) / speed), b.bottom() - if *first { 12. } else { 6. });
-                p.line(line, vec2(line.x, b.bottom()), 1., Color::white(if *first { 0.55 } else { 0.25 }))
-            }
-        }
-        let y = |t: f32| b.bottom() - 6. - heard(t) * (b.height() - 12.);
-        let mut last = vec2(b.left(), y(-0.5 * length));
-        for i in 1..=48 {
-            let t = (i as f32 / 24. - 0.5) * length;
-            let next = vec2(x(t), y(t));
-            ui.painter().line(last, next, 1.5, color);
-            last = next
-        }
-        ui.focus_ring(id, b, 8.);
-        // A beat is as far as the hand has to go for the next one.
-        let beat = 60_000. / tempo.map_or(120., |t| t.bpm) / speed / length * 0.5 * b.width();
-        let pulled = id.with("pulled");
-        let mut far: f32 = if r.held { ui.ctx.get(pulled) } else { 0. };
-        far += if r.held { r.delta.x } else { 0. };
-        let beats = (far / beat).trunc();
-        ui.ctx.set(pulled, far - beats * beat);
-        let keys = if r.focused { ui.ctx.input.take_key(Key::Left) as i16 - ui.ctx.input.take_key(Key::Right) as i16 } else { 0 };
-        keys - beats as i16
-    }
 }
 pub(crate) fn mixable(track: &Track) -> bool {
     track.is_playable() && track.narration.is_none() && track.duration_ms >= 1250
         && (track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:local:"))
 }
-/// A line with a few choices at its end.
-fn setting(ui: &mut Ui, label: &str, choices: &[&str], on: &mut usize) {
-    let a = row(ui, 40.);
-    text(ui, sub(a, 0., 0., 168., 40.), label, 14., Weight::Medium, WHITE);
-    let w = a.width() - 168.;
-    ui.in_rect(label, sub(a, 168., 3., w, 34.), |ui| {
-        ComboBox::new(on, choices).width(w).max_height(260.).show(ui);
-    });
-}
-
 #[test]
 fn a_transition_is_named_by_what_it_does() {
     assert_eq!(transition_name(None), "Auto");
@@ -825,14 +580,4 @@ fn a_transition_is_named_by_what_it_does() {
     assert_eq!(transition_name(Some(&t)), "Custom");
     t.shift = [0, 4];
     assert_eq!(transition_name(Some(&t)), "Custom");
-}
-#[test]
-fn songs_cross_in_the_middle() {
-    for volume in VolumeBlend::ALL {
-        assert_eq!((gain(0, volume, 0.), gain(1, volume, 1.)), (1., 1.), "{volume:?}");
-        assert!((gain(0, volume, 0.) - gain(1, volume, 1.)).abs() < 0.001, "{volume:?}");
-    }
-    for volume in [VolumeBlend::Smooth, VolumeBlend::Linear, VolumeBlend::Cut] {
-        assert!((gain(0, volume, 0.4999) - gain(1, volume, 0.5001)).abs() < 0.01, "{volume:?} is the same for both");
-    }
 }

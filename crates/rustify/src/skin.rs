@@ -129,7 +129,7 @@ fn store_to(path: &std::path::Path, skin: Skin) {
 
 impl Desk {
     pub fn set_skin(&mut self, ctx: &mut Context, skin: Skin) {
-        if css::spotify() && skin != Skin::Spotify && self.editing_mix() {
+        if css::spotify() != (skin == Skin::Spotify) && self.editing_mix() {
             self.request_mix_action(mixer::MixAction::ChangeSkin(skin), ctx);
             return;
         }

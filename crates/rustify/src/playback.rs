@@ -284,8 +284,6 @@ pub const SMALL_BAR: f32 = 640.;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tool {
     More,
-    Full,
-    Mini,
     Volume,
     Details,
     Devices,
@@ -294,7 +292,7 @@ enum Tool {
     Dj,
 }
 impl Tool {
-    const FROM_THE_RIGHT: [Self; 9] = [Self::More, Self::Full, Self::Mini, Self::Volume, Self::Details, Self::Devices, Self::Queue, Self::Lyrics, Self::Dj];
+    const FROM_THE_RIGHT: [Self; 7] = [Self::More, Self::Volume, Self::Details, Self::Devices, Self::Queue, Self::Lyrics, Self::Dj];
     fn width(self) -> f32 {
         match self {
             Self::Volume => 104.,
@@ -306,7 +304,7 @@ impl Tool {
     fn fitting(room: f32, dj: bool) -> (Vec<Self>, f32) {
         let mut left = room;
         let mut out = Vec::new();
-        for tool in [Self::More, Self::Queue, Self::Lyrics, Self::Dj, Self::Mini, Self::Volume, Self::Full, Self::Devices, Self::Details] {
+        for tool in [Self::More, Self::Queue, Self::Lyrics, Self::Dj, Self::Volume, Self::Devices, Self::Details] {
             if tool.width() <= left && (dj || tool != Self::Dj) {
                 left -= tool.width();
                 out.push(tool)
@@ -793,12 +791,6 @@ impl Desk {
             };
             match tool {
                 Tool::More => self.more_button(ui, b, loud),
-                Tool::Full => {
-                    if icon(ui, "full-screen", b, Icon::ArrowsOut, tr("Full screen"), false) {
-                        self.full_screen()
-                    }
-                }
-                Tool::Mini => self.mini_button(ui, b),
                 Tool::Volume => self.volume(ui, sub(a, x, 25., size - 10., 34.)),
                 Tool::Details => pane(ui, self, Icon::TrackDetails, "Song details", Pane::Details),
                 Tool::Devices => pane(ui, self, Icon::Connect, "Devices", Pane::Connect),
@@ -877,6 +869,7 @@ impl Desk {
         let id = Self::more_id();
         let (mut close, mut song) = (false, false);
         let volume = self.v.more_has_volume;
+        let [mini, full] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen].map(|a| self.extra.shortcuts.label(a));
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
             if !volume {
                 let a = row(ui, 40.);
@@ -923,13 +916,13 @@ impl Desk {
                 self.save()
             }
             if self.can_mini_player()
-                && ui.add(MenuItem::new(tr("Mini player")).icon(Icon::ArrowsIn).shortcut("Ctrl+Shift+M")).clicked()
+                && ui.add(MenuItem::new(tr("Mini player")).icon(Icon::ArrowsIn).shortcut(&mini)).clicked()
             {
                 self.v.mini_requested = true;
                 close = true
             }
             let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
-            if ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut("F11")).clicked() {
+            if ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut(&full)).clicked() {
                 self.full_screen();
                 close = true
             }
@@ -938,7 +931,8 @@ impl Desk {
             ctx.set_popup(id, false)
         }
         if song {
-            self.song_menu(ctx)
+            self.song_menu(ctx);
+            self.v.menu_anchor = Some(self.v.more)
         }
     }
     pub fn full_screen(&mut self) {
@@ -964,7 +958,7 @@ impl Desk {
         let w = a.width() - 44.;
         if let Some(at) = tabs.iter().position(|p| *p == pane) {
             let mut n = at;
-            let tab_labels = [tr("Queue tab"), tr("Lyrics tab"), tr("Details tab")];
+            let tab_labels = [tr("Queue|tab"), tr("Lyrics|tab"), tr("Details|tab")];
             let natural: f32 = tab_labels.iter().map(|l| ui.ctx.measure(l, 12.8, Weight::Semibold).x + 36.).sum();
             let scale = (w / natural.max(1.)).min(1.);
             ui.in_rect("tabs", sub(a, 0., 1., w, 34.), |ui| {

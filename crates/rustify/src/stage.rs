@@ -2,9 +2,12 @@
 use super::*;
 use changes::Change;
 use menus::Menu;
+use rust_glass::geometry::{lerp, smoothstep};
 use std::sync::atomic::Ordering;
 /// Height of the title and controls next to the big cover.
 const DECK: f32 = 256.;
+/// How the cover and the controls make room for the lyrics.
+const ROOM: Tuning = Tuning::new(0.46, 1.);
 #[derive(Default)]
 pub struct Stage {
     /// 1 shows the lyrics next to the cover.
@@ -494,6 +497,12 @@ impl Desk {
     pub fn stage(&mut self, ctx: &mut Context, area: Rect, t: f32) {
         let playing = self.audio.now_playing.clone();
         let words = self.v.stage.mode == 1 && playing.is_some();
+        // What nobody has seen yet has nowhere to come from.
+        let id = Id::new("stage-words");
+        if t < 0.05 {
+            ctx.set(id, Spring::new(words as u8 as f32))
+        }
+        let sung = ctx.animate_bool(id, words, ROOM).clamp(0., 1.);
         region(ctx, "stage", area.translate(vec2(0., 12. * (1. - t))), |ui| {
             ui.opacity = t;
             let a = ui.available();
@@ -513,30 +522,48 @@ impl Desk {
             let b = Rect { min: a.min + vec2(0., 52.), max: a.max - vec2(0., 12.) };
             let (w, h) = (b.width(), b.height());
             let gap = if w < 760. { 28. } else { 48. };
-            if words && w < 560. {
-                // No room for both: the words take the place of the cover.
-                let deck = w.min(480.);
-                self.deck(ui, sub(b, (w - deck) * 0.5, h - DECK, deck, DECK));
-                if let Some(t) = &playing {
-                    self.verse(ui, sub(b, 0., 0., w, h - DECK - 16.), t, self.audio.position_ms, false)
-                }
-            } else if words || w < 560. {
-                let col = if words { (w * 0.36).clamp(256., 400.) } else { w };
+            let narrow = w < 560.;
+            // The cover above the controls, in a column of this width.
+            let column = |col: f32, x: f32| {
                 let z = col.min(h - DECK - 24.).max(80.);
                 let top = (h - z - 24. - DECK) * 0.5;
-                self.stage_art(ui, sub(b, if words { 0. } else { (col - z) * 0.5 }, top, z, z));
-                self.deck(ui, sub(b, 0., top + z + 8., col, DECK));
-                if let (Some(t), true) = (&playing, words) {
-                    self.verse(ui, sub(b, col + gap, 0., w - col - gap, h), t, self.audio.position_ms, w >= 760.)
-                }
+                (sub(b, x * (col - z), top, z, z), sub(b, 0., top + z + 8., col, DECK))
+            };
+            let col = (w * 0.36).clamp(256., 400.);
+            let (art, deck) = if narrow {
+                column(w, 0.5)
             } else {
                 let z = (w * 0.46).min(h - 24.).min(640.);
                 let deck = (w - z - gap).min(440.);
                 let x = (w - z - gap - deck) * 0.5;
-                self.stage_art(ui, sub(b, x, (h - z) * 0.5, z, z));
                 // Most titles take one of the two lines, so the middle of the deck lies lower.
-                self.deck(ui, sub(b, x + z + gap, (h - DECK) * 0.5 - 16., deck, DECK))
+                (sub(b, x, (h - z) * 0.5, z, z), sub(b, x + z + gap, (h - DECK) * 0.5 - 16., deck, DECK))
+            };
+            // Without room for both the words take the place of the cover.
+            let (small, low, verse) = if narrow {
+                let deck = w.min(480.);
+                (art, sub(b, (w - deck) * 0.5, h - DECK, deck, DECK), sub(b, 0., 0., w, h - DECK - 16.))
+            } else {
+                let (art, deck) = column(col, 0.);
+                (art, deck, sub(b, col + gap, 0., w - col - gap, h))
+            };
+            // The controls go down first and then below the cover, so they never cross it.
+            let (first, then) = (smoothstep(0., 0.6, sung), smoothstep(0.3, 1., sung));
+            let art = art.lerp(&small, first);
+            let deck = sub(b, lerp(deck.left(), low.left(), then) - b.left(), lerp(deck.top(), low.top(), first) - b.top(), lerp(deck.width(), low.width(), then), DECK);
+            let gone = if narrow { first } else { 0. };
+            if gone < 0.999 {
+                ui.opacity = t * (1. - gone);
+                self.stage_art(ui, art)
             }
+            let seen = smoothstep(0.45, 1., sung);
+            if let Some(song) = playing.as_ref().filter(|_| seen > 0.001) {
+                ui.opacity = t * seen;
+                let verse = verse.translate(if narrow { vec2(0., 24. * (1. - seen)) } else { vec2(48. * (1. - seen), 0.) });
+                self.verse(ui, verse, song, self.audio.position_ms, w >= 760.)
+            }
+            ui.opacity = t;
+            self.deck(ui, deck)
         });
     }
     /// The Canvas of the current track when it has one and it is wanted, otherwise its cover.
@@ -571,7 +598,8 @@ impl Desk {
                 item_title(&t.uri, &t.title)
             }
         });
-        let l = clamp(ui, name, if w < 360. { 22. } else { 28. }, Weight::Bold, w - 48., 2);
+        let size = lerp(22., 28., ((w - 320.) / 80.).clamp(0., 1.)).round();
+        let l = clamp(ui, name, size, Weight::Bold, w - 48., 2);
         // The title grows upwards, so everything under it stays put.
         ui.painter().text(vec2(a.left(), (a.top() + 72. - l.size.y).round()), &l, WHITE);
         let low = sub(a, 0., 76., w, 24.);

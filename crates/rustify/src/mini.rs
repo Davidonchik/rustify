@@ -283,6 +283,7 @@ pub struct Snapshot {
     pub lyrics: LyricsPanel,
     pub lyric_mode: LyricMode,
     pub lyric_offset: i64,
+    pub shortcuts: shortcuts::Shortcuts,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MiniAction {
@@ -908,12 +909,17 @@ pub fn draw(
         return Some(if snapshot.lyrics.open {MiniAction::Lyrics}else{MiniAction::Restore});
     }
     if action.is_none() {
-        if ctx.input.take_key(Key::Space) && snapshot.can_toggle { action=Some(MiniAction::Toggle); }
-        else if snapshot.can_volume {
-            let count=ctx.input.keys.len();
-            ctx.input.keys.retain(|(key,m)|!(*key==Key::Char('m')&&!m.command&&!m.ctrl&&!m.alt&&!m.shift));
-            if ctx.input.keys.len()!=count {action=Some(MiniAction::Mute);}
-        }
+        use shortcuts::Action;
+        action=match snapshot.shortcuts.take(&mut ctx.input,false,|_|true) {
+            Some(Action::Play) if snapshot.can_toggle=>Some(MiniAction::Toggle),
+            Some(Action::Previous) if snapshot.can_previous=>Some(MiniAction::Previous),
+            Some(Action::Next) if snapshot.can_next=>Some(MiniAction::Next),
+            Some(Action::Mute) if snapshot.can_volume=>Some(MiniAction::Mute),
+            Some(Action::Louder) if snapshot.can_volume=>Some(MiniAction::Volume((snapshot.volume+0.05).min(1.))),
+            Some(Action::Quieter) if snapshot.can_volume=>Some(MiniAction::Volume((snapshot.volume-0.05).max(0.))),
+            Some(Action::MiniPlayer)=>Some(MiniAction::Restore),
+            _=>None,
+        };
     }
     action
 }
@@ -972,6 +978,7 @@ impl Desk {
             can_seek:caps.seek,can_volume:caps.volume,position_ms:self.audio.position_ms,
             duration_ms:self.audio.duration_ms,volume,ab_available:self.ab_available(),ab:self.audio.ab_repeat,
             lyrics:lyric_panel,lyric_mode:self.extra.lyric_mode,lyric_offset:self.extra.offset as i64,
+            shortcuts:self.extra.shortcuts.clone(),
         };
         draw(ctx,glow,wall,tint,&snap,|ui,a| {
             if let Some(t)=&song {
@@ -1232,7 +1239,7 @@ mod tests {
                 playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
                 can_seek:true,can_volume:true,position_ms:42000,duration_ms:225000,volume:0.65,
                 ab_available:true,ab:AbRepeat::Off,lyrics:LyricsPanel::default(),
-                lyric_mode:LyricMode::Fill,lyric_offset:0,
+                lyric_mode:LyricMode::Fill,lyric_offset:0,shortcuts:Default::default(),
             }};
             host.step(&mut app,0.05,&[E::Focus(true)]);
             for _ in 0..8 {host.step(&mut app,0.05,&[])}
@@ -1392,7 +1399,7 @@ mod tests {
                 can_seek:true,can_volume:true,position_ms:1000,duration_ms:24000,volume:0.68,
                 ab_available:false,ab:rustify_player::AbRepeat::Off,
                 lyrics:LyricsPanel{page:Some(page),local:true,..Default::default()},
-                lyric_mode:LyricMode::Fill,lyric_offset:0,
+                lyric_mode:LyricMode::Fill,lyric_offset:0,shortcuts:Default::default(),
             }};
             host.step(&mut app,0.05,&[E::Focus(true)]);
             for _ in 0..5{host.step(&mut app,0.05,&[]);}

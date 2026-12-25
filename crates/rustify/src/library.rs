@@ -49,23 +49,8 @@ const SMALL_COVER: f32 = 80.;
 /// Height of a place in the column, and how high the column has to be for that.
 const PLACE: f32 = 38.;
 const TALL: f32 = 560.;
-const SHORTCUTS: [(&str, &str); 15] = [
-    ("Space", "Play or pause"),
-    ("Ctrl ← →", "Previous or next"),
-    ("Shift ← →", "5 seconds back or ahead"),
-    ("Ctrl S", "Shuffle"),
-    ("Ctrl R", "Repeat"),
-    ("Ctrl ↑ ↓", "Volume"),
-    ("M", "Mute"),
-    ("Ctrl K", "Search"),
-    ("Alt ← →", "Back or forward"),
-    ("L", "Lyrics"),
-    ("Q", "Queue"),
-    ("F11", "Full screen"),
-    ("Esc", "Close"),
-    ("Ctrl + −", "Zoom"),
-    ("Ctrl 0", "Default size"),
-];
+/// Between the places and the library, with the line in the middle.
+const LIBRARY_GAP: f32 = 17.;
 
 /// A filtered and sorted library, kept until something it is made of changes.
 pub struct Found {
@@ -245,7 +230,18 @@ impl Desk {
             Page::Library(l) => &l.items[..],
             _ => &[],
         });
-        let mut items = filter(all, kind, &q, sort);
+        let mut items = if slot == 2 {
+            let plays = self.v.library_plays.entry(route.clone()).or_default();
+            let held: Vec<_> = all
+                .map(|i| {
+                    let played_at = plays.entry(i.uri.clone()).or_insert_with(|| i.played_at.clone()).clone();
+                    LibraryItem { played_at, ..i.clone() }
+                })
+                .collect();
+            filter(held.iter(), kind, &q, sort)
+        } else {
+            filter(all, kind, &q, sort)
+        };
         if apart {
             items.retain(|i| i.kind != LibraryKind::LikedSongs)
         }
@@ -258,10 +254,10 @@ impl Desk {
         [
             (Icon::Home, "Home", Route::home()),
             (Icon::Search, "Search", Route::Search(String::new())),
-            (Icon::Library, "Your Library", Route::library()),
             (Icon::Heart, "Liked Songs", Route::item(LIKED)),
             (Icon::Clock, "Recents", Route::Recents(0)),
             (Icon::Folder, "Local files", Route::Files),
+            (Icon::Books, "Library", Route::library()),
         ]
     }
     /// The page with the listener's own files, not the downloads it shares a place with.
@@ -299,8 +295,8 @@ impl Desk {
         self.v.liked_apart = tall;
         let mut y = 10.;
         if tall {
-            self.place_rows(ui, sub(a, 8., y, a.width() - 16., PLACE * 6.));
-            y += PLACE * 6. + 8.;
+            self.place_rows(ui, sub(a, 8., y, a.width() - 16., PLACE * 5.));
+            y += PLACE * 5. + 8.;
             let b = sub(a, 8., a.height() - PLACE - 8., a.width() - 16., PLACE);
             let on = self.route == Route::Settings;
             let t = ui.ctx.animate_bool(ui.make_id("settings-on"), on, Tuning::SNAP).clamp(0., 1.);
@@ -309,7 +305,7 @@ impl Desk {
                 self.visit(Route::Settings)
             }
         } else {
-            let places = [0, 1, 4, 5].map(|n| self.places()[n].clone());
+            let places = [0, 1, 3, 4].map(|n| self.places()[n].clone());
             let at = sidebar_index(&self.route);
             let cell = (w - 12.) / 4.;
             for (n, (i, label, route)) in places.into_iter().enumerate() {
@@ -327,14 +323,18 @@ impl Desk {
             y += 56.
         }
         ui.painter().fill(sub(a, 16., y, w, 1.), 0., Color::white(0.1));
-        y += 11.;
-        let b = sub(a, 16., y, w, 28.);
-        let library = tr("Library");
-        let name = ui.ctx.measure(library, 17., Weight::Bold).x;
-        text(ui, sub(b, 0., 0., name + 4., 28.), library, 17., Weight::Bold, WHITE);
-        if icon(ui, "fold", sub(b, name + 4., 0., 28., 28.), Icon::Sidebar, tr("Show covers only"), false) {
-            self.fold_library(true)
+        y += LIBRARY_GAP - 8.;
+        // The name of the list is a place too, the whole library on a page.
+        let b = sub(a, 8., y, a.width() - 16., PLACE);
+        let whole = self.route == Route::library();
+        if !tall {
+            let t = ui.ctx.animate_bool(ui.make_id("library-on"), whole, Tuning::SNAP).clamp(0., 1.);
+            ui.painter().fill(b, 12., accent_color().fade(0.16 * t));
         }
+        if place(ui, b, Icon::Books, "Library", whole) {
+            self.visit(Route::library())
+        }
+        let b = sub(a, 16., y + (PLACE - 28.) * 0.5, w, 28.);
         if icon(ui, "search", sub(b, w - 92., 0., 28., 28.), Icon::Search, tr("Search in Library"), self.v.library_search) {
             self.search_library(ui.ctx, !self.v.library_search)
         }
@@ -342,7 +342,7 @@ impl Desk {
         if icon(ui, "create", sub(b, w - 28., 0., 28., 28.), Icon::Plus, tr("Create playlist or folder"), false) {
             self.popup(ui.ctx, Menu::Create)
         }
-        y += 36.;
+        y += PLACE + 6.;
         if self.v.library_search {
             self.library_field(ui, sub(a, 16., y, w, 36.));
             y += 46.
@@ -351,19 +351,21 @@ impl Desk {
         let bottom = a.bottom() - if tall { PLACE + 12. } else { 0. };
         self.items(ui, Rect { min: vec2(a.left(), a.top() + y + 8. + kinds), max: vec2(a.right(), bottom) }, false)
     }
-    /// The places as lines. The mark of the open one slides from line to line.
+    /// The places as lines. The mark of the open one slides from line to line, and to the library
+    /// below them.
     fn place_rows(&mut self, ui: &mut Ui, a: Rect) {
-        let at = sidebar_index(&self.route);
+        // A folder has a line of its own in the list.
+        let at = sidebar_index(&self.route).filter(|n| *n < 5 || self.route == Route::library());
         let last = ui.make_id("place-last");
         if let Some(n) = at {
-            ui.ctx.set(last, n as f32)
+            ui.ctx.set(last, n as f32 * PLACE + if n == 5 { LIBRARY_GAP } else { 0. })
         }
         let to: f32 = ui.ctx.get(last);
         let y = ui.ctx.animate(ui.make_id("place-at"), to, Tuning::SNAP);
         let shown = ui.ctx.animate_bool(ui.make_id("place-shown"), at.is_some(), Tuning::SNAP).clamp(0., 1.);
-        let mark = sub(a, 0., y * PLACE, a.width(), PLACE);
+        let mark = sub(a, 0., y, a.width(), PLACE);
         ui.painter().fill(mark, 12., accent_color().fade(0.16 * shown));
-        for (n, (i, label, route)) in self.places().into_iter().enumerate() {
+        for (n, (i, label, route)) in self.places().into_iter().enumerate().take(5) {
             if place(ui, sub(a, 0., n as f32 * PLACE, a.width(), PLACE), i, label, at == Some(n)) {
                 self.visit(route)
             }
@@ -634,7 +636,7 @@ impl Desk {
             self.cover(ui, a, &i.art, i.kind == LibraryKind::Artist, item_icon(i))
         }
     }
-    /// The library folded to covers. Its first button opens it again, and so does a press on its edge.
+    /// The library folded to covers. A press on its edge opens it again.
     pub fn rail(&mut self, ui: &mut Ui) {
         let a = ui.available();
         let at = sidebar_index(&self.route);
@@ -652,13 +654,6 @@ impl Desk {
             r.clicked()
         };
         let mut y = 12.;
-        // A small tile has no room to open it.
-        if !self.v.library_stuck {
-            if line(ui, y, Icon::Sidebar, "Open library", false) {
-                self.fold_library(false)
-            }
-            y += 36.
-        }
         for (n, (i, label, route)) in self.places().into_iter().enumerate() {
             if line(ui, y, i, label, at == Some(n)) {
                 self.visit(route)
@@ -704,7 +699,7 @@ impl Desk {
             } else {
                 (tr("This folder is empty"), tr("Move playlists here from their menu"))
             };
-            state(ui, if root { Icon::Library } else { Icon::Folder }, title, hint, None);
+            state(ui, if root { Icon::Books } else { Icon::Folder }, title, hint, None);
             return;
         }
         self.covers(ui, &items, self.look.card)
@@ -996,7 +991,7 @@ impl Desk {
             let title = sub(b, text_x, if artists { y - 20. } else { y - 11. }, title_w, 22.);
             let (size, weight) = if flat { (14.5, Weight::Regular) } else { (14.5, Weight::Semibold) };
             text(ui, title, name, size, weight, if on { accent_color() } else { WHITE });
-            let mut on_artist = false;
+            let (mut on_artist, mut on_album) = (false, false);
             if artists {
                 let mut artists_x = text_x;
                 if self.downloads.has_track(&t.uri) {
@@ -1027,7 +1022,9 @@ impl Desk {
             }
             if let Some(al) = t.album.as_ref().filter(|_| album) {
                 let a = mid(album_x, date_x - album_x - 14.);
-                if link_text_ex(ui, id.with("album"), a, &al.name, 12.2, Weight::Regular, MUTED).0 && !al.uri.is_empty() {
+                let (open, menu) = link_text_ex(ui, id.with("album"), a, &al.name, 12.2, Weight::Regular, MUTED);
+                on_album = menu;
+                if open && !al.uri.is_empty() {
                     self.open(ui.ctx, &al.uri)
                 }
             }
@@ -1053,7 +1050,7 @@ impl Desk {
             ui.opacity *= hover;
             let dots = icon(ui, id.with("dots"), sub(b, w - 38., y - 17., 34., 34.), Icon::Ellipsis, tr("Song options"), false);
             ui.opacity = old;
-            if dots || r.secondary_clicked && !on_artist {
+            if dots || on_album || r.secondary_clicked && !on_artist {
                 self.popup(ui.ctx, Menu::track(t.clone(), source))
             } else if r.clicked() {
                 let mods = ui.ctx.input.modifiers;
@@ -1855,23 +1852,15 @@ impl Desk {
             }
         }
         if !searching { group(ui, tr("Keyboard")); }
-        let shortcuts: Vec<(&str, &str)> = SHORTCUTS
-            .iter()
-            .copied()
-            .filter(|&(key, what)| !searching || settings_hit_any(&q, &[key, what]))
-            .collect();
-        if searching && !shortcuts.is_empty() {
-            settings_mark();
+        let mut actions: Vec<_> = shortcuts::Action::all().collect();
+        if searching {
+            actions.retain(|a| settings_hit_any(&q, &[a.label(), &self.extra.shortcuts.label(*a), "Keyboard", "Keyboard shortcuts"]));
         }
-        let columns = if ui.available_width() < 560. { 1 } else { 2 };
-        let half = ui.available_width() / columns as f32;
-        for pair in shortcuts.chunks(columns) {
-            let a = row(ui, 26.);
-            for (n, (key, what)) in pair.iter().enumerate() {
-                let x = n as f32 * half;
-                text(ui, sub(a, x, 0., 98., 26.), tr(key), 14., Weight::Medium, WHITE);
-                text(ui, sub(a, x + 102., 0., half - 110., 26.), tr(what), 14., Weight::Regular, MUTED);
+        if !actions.is_empty() {
+            if searching {
+                settings_mark();
             }
+            self.shortcut_lines(ui, &actions)
         }
         if !searching { group(ui, tr("About Rustify")); }
         if !searching || settings_hit_any(&q, &["About Rustify", "debug", "update", "license", "version", "bug"]) {
@@ -1934,7 +1923,10 @@ impl Desk {
     fn zoom_level(&mut self, ui: &mut Ui) {
         let now = self.extra.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
         let w = ui.available_width();
-        let hint = ui.layout_text(tr("Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to 100%."), &TextStyle::new(13.).wrap(w - 122.));
+        let [larger, smaller, usual] = [shortcuts::Action::Larger, shortcuts::Action::Smaller, shortcuts::Action::UsualSize].map(|a| self.extra.shortcuts.caps(a).join(" "));
+        let keys = [("larger", larger.as_str()), ("smaller", &smaller), ("usual", &usual)];
+        let hint = if keys.iter().all(|k| !k.1.is_empty()) { tf("{larger} and {smaller} change it anywhere, {usual} goes back to 100%.", &keys) } else { String::new() };
+        let hint = ui.layout_text(&hint, &TextStyle::new(13.).wrap(w - 122.));
         let a = row(ui, hint.size.y + 224.);
         ui.painter().fill(a, 13., Color::white(0.044));
         text(ui, sub(a, 15., 12., w - 122., 22.), tr("Zoom level"), 15., Weight::Medium, WHITE);

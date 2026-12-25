@@ -814,7 +814,18 @@ impl<A: App> Host<A> {
                 NamedKey::End => Key::End,
                 NamedKey::PageUp => Key::PageUp,
                 NamedKey::PageDown => Key::PageDown,
-                NamedKey::F11 => Key::F11,
+                NamedKey::F1 => Key::F(1),
+                NamedKey::F2 => Key::F(2),
+                NamedKey::F3 => Key::F(3),
+                NamedKey::F4 => Key::F(4),
+                NamedKey::F5 => Key::F(5),
+                NamedKey::F6 => Key::F(6),
+                NamedKey::F7 => Key::F(7),
+                NamedKey::F8 => Key::F(8),
+                NamedKey::F9 => Key::F(9),
+                NamedKey::F10 => Key::F(10),
+                NamedKey::F11 => Key::F(11),
+                NamedKey::F12 => Key::F(12),
                 _ => return None,
             },
             WKey::Character(s) => Key::Char(shortcut_letter(s.chars().next()?, physical)),
@@ -1023,9 +1034,8 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                         if let Some(t) = self.clipboard.as_mut().and_then(Clipboard::text) {
                             self.events.push(Event::Paste(t));
                         }
-                    } else if !(event.repeat && k == Key::F11) {
-                        // Holding F11 would switch full screen on and off.
-                        self.events.push(Event::Key(k));
+                    } else {
+                        self.events.push(if event.repeat { Event::Repeat(k) } else { Event::Key(k) });
                     }
                 }
                 if !m.command

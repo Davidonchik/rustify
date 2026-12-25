@@ -81,23 +81,13 @@ impl Desk {
         let side_w = self.side_width();
         let covers = s.width() - RAIL - side_w - 4. * gap < PAGE_MIN;
         let side = Rect { min: vec2(s.right() - gap - side_w, lerp(top, strip + gap, expand)), max: vec2(s.right() - gap, lerp(bottom, s.bottom() - gap, expand)) };
-        let max_mix = (s.width() - shelf.right() - 3. * gap - 310.).clamp(296., 560.);
-        let panel_w = self.mixer.panel_width.unwrap_or(s.width() * 0.23).clamp(296., max_mix);
-        let base_mix = Rect {
-            min: vec2(s.right() - gap - panel_w * mix_t, top),
-            max: vec2(s.right() - gap, bottom),
-        };
-        let full_mix = Rect { min: vec2(gap, top), max: vec2(s.right() - gap, bottom) };
-        let mix_rect = Rect {
-            min: vec2(lerp(base_mix.min.x, full_mix.min.x, mix_full), lerp(base_mix.min.y, full_mix.min.y, mix_full)),
-            max: vec2(lerp(base_mix.max.x, full_mix.max.x, mix_full), lerp(base_mix.max.y, full_mix.max.y, mix_full)),
-        };
+        let place = self.mix_place(s, shelf.right(), (top, bottom), mix_t, mix_full);
         let full_page = mix_editor && mix_full >= 0.999;
-        let overlay = mix_editor && base_mix.left() - shelf.right() - 2. * gap < 310.;
+        let overlay = mix_editor && place.docked.left() - shelf.right() - 2. * gap < 310.;
         let right = if full_page || overlay {
             s.right()
         } else if mix_editor {
-            base_mix.left()
+            place.docked.left()
         } else if pane_mode && !covers {
             side.left()
         } else {
@@ -105,7 +95,7 @@ impl Desk {
         };
         let main = Rect { min: vec2(shelf.right() + gap, top), max: vec2(right - gap, bottom) };
         let over = if covers && pane_mode && !mix_editor { side } else { Rect::default() };
-        self.v.floating = [Rect { min: vec2(0., bottom), max: s.max }, over, Rect::default(), Rect::default()];
+        self.v.floating = [Rect { min: vec2(0., bottom), max: s.max }, over, Rect::default(), Rect::default(), if mix_editor { place.now } else { Rect::default() }];
 
         if expand < 0.999 {
             self.top_bar(ctx, rect(0., strip, s.width(), TOP), 1. - expand);
@@ -141,20 +131,11 @@ impl Desk {
         }
         if mix_editor && mix_t > 0.001 && expand < 0.999 {
             if mix_full < 0.001 && mix_t >= 0.999 {
-                let handle = rect(mix_rect.left() - gap, top, gap, h);
-                let layer = ctx.layer(Id::new("mix-width"), Order::Bar);
-                let r = ctx.interact(Id::new("mix-resize"), handle, s, layer, Sense::Drag);
-                if r.hovered || r.held {
-                    ctx.cursor = rust_glass::context::Cursor::ResizeHorizontal;
-                    ctx.painter(layer, s).fill(handle.shrink2(vec2((gap - 3.) / 2., 8.)), 2., Color::white(0.38));
-                }
-                if r.held && !r.pressed {
-                    self.mixer.panel_width = Some((panel_w - r.delta.x).clamp(296., max_mix));
-                }
+                self.mix_edge(ctx, &place)
             }
-            slab("mix-panel", mix_rect).presence(mix_t).padding(0.).show(ctx, |ui| {
-                ui.clip = ui.clip.intersect(mix_rect);
-                self.spotify_mix_editor(ui);
+            slab("mix-panel", place.now).presence(mix_t).show(ctx, |ui| {
+                ui.clip = ui.clip.intersect(place.now);
+                self.mix_panel(ui)
             });
         }
         if expand < 0.999 {
@@ -197,7 +178,8 @@ impl Desk {
         }
         self.recent_searches(ctx);
         self.library_menu(ctx);
-        self.more_menu(ctx, f32::MAX)
+        self.more_menu(ctx, f32::MAX);
+        self.leave_mix(ctx)
     }
     /// The color Spotify picked for a cover, or its average, dark enough for white text.
     pub fn cover_color(&self, art: Option<(&ImageSet, Option<u32>)>) -> Color {
@@ -438,7 +420,7 @@ impl Desk {
     /// The plus that opens the menu for new playlists. It turns into a cross while that is open.
     fn create_button(&mut self, ui: &mut Ui, a: Rect, words: bool) -> Response {
         let (r, h) = hit(ui, "create", a, if words { tr("Create") } else { tr("Create playlist or folder") });
-        let open = matches!(self.v.menu, Some(Menu::Create));
+        let open = matches!(self.v.menu, Some(Menu::Create)) && !self.menu_leaves();
         let t = ui.ctx.animate_bool(r.id.with("open"), open, Tuning::SNAP);
         let b = a.shrink(press(ui, &r));
         ui.painter().fill(b, Corner::Capsule, card_color().lerp(WHITE, 0.06 * h.max(t)));
@@ -479,11 +461,7 @@ impl Desk {
         self.now_cover(ui, art);
         let r = hit(ui, "expand", art, tr("Expand player")).0;
         if r.clicked() {
-            if self.editing_mix() {
-                self.request_mix_action(mixer::MixAction::ExpandPlayer, ui.ctx);
-            } else {
-                self.expand_player()
-            }
+            self.expand_player()
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
@@ -503,33 +481,25 @@ impl Desk {
         if !speaking {
             self.progress(ui, sub(a, (w - mid) * 0.5, 45., mid, 32.));
         }
-        // The volume slider takes 134 more pixels from the right-hand tools, so
-        // only draw it when the timeline still clears them by a small gap.
-        let loud = w - 382. - (w + mid) * 0.5 >= 8.;
+        // What the other tools leave next to the timeline. The slider gets shorter before it goes.
+        let room = (w - 214. - (w + mid) * 0.5 - 8.).min(134.);
+        let loud = room >= 90.;
         let mut x = w - 44.;
         self.more_button(ui, sub(a, x, 23., 34., 34.), loud);
         x -= 34.;
         if icon(ui, "full-screen", sub(a, x, 23., 34., 34.), Icon::ArrowsOut, tr("Full screen"), false) {
-            if self.editing_mix() {
-                self.request_mix_action(mixer::MixAction::FullScreen, ui.ctx);
-            } else {
-                self.full_screen()
-            }
+            self.full_screen()
         }
         x -= 34.;
         self.mini_button(ui, sub(a, x, 23., 34., 34.));
         if loud {
-            x -= 134.;
-            self.volume(ui, sub(a, x, 23., 128., 34.))
+            x -= room;
+            self.volume(ui, sub(a, x, 23., room - 6., 34.))
         }
         for (i, label, pane) in [(Icon::Connect, "Devices", Pane::Connect), (Icon::MusicQueue, "Queue", Pane::Queue), (Icon::Lyrics, "Lyrics", Pane::Lyrics)] {
             x -= 34.;
             if icon(ui, label, sub(a, x, 23., 34., 34.), i, tr(label), self.v.pane == pane) {
-                if self.editing_mix() {
-                    self.request_mix_action(mixer::MixAction::Panel(pane), ui.ctx);
-                } else {
-                    self.flip(pane)
-                }
+                self.flip(pane)
             }
         }
     }

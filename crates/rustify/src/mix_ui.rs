@@ -1,4 +1,4 @@
-//! Spotify skin: the docked and expanded transition editor share one draft.
+//! The editor of a transition. Docked next to the page and expanded over it are one draft.
 mod actions;
 mod controls;
 mod waves;
@@ -14,10 +14,39 @@ use rustify_player::{Blend, Curve, EqBlend, FilterBlend, VolumeBlend};
 use std::hash::Hash;
 
 const CARD_BG: u32 = 0x1f1f1f;
-const GREEN: u32 = 0x1ed760;
 const CYAN: u32 = 0x39b8e8;
 const YELLOW: u32 = 0xf8c828;
 const PURPLE: u32 = 0xef97ff;
+const NARROWEST: f32 = 296.;
+
+/// A line with a choice. In glass the artwork behind it shows through.
+fn field_color(hover: f32) -> Color {
+    if css::spotify() {
+        Color::hex(CARD_BG).lerp(Color::hex(0x2a2a2a), hover)
+    } else {
+        Color::white(0.07 + 0.06 * hover)
+    }
+}
+/// Buttons between the waves have to stand out from any of them.
+fn wave_button(hover: f32) -> Color {
+    if css::spotify() {
+        Color::hex(0x454545).lerp(Color::hex(0x616161), hover)
+    } else {
+        Color::hex(0x2c2836).lerp(Color::hex(0x4a4459), hover)
+    }
+}
+/// Corners are rounder in glass.
+fn corner(r: f32) -> f32 {
+    if css::spotify() { r } else { r + 4. }
+}
+
+/// Where the editor is.
+pub(crate) struct Place {
+    /// Next to the page, and right now, which can be on the way to the whole window.
+    pub(crate) docked: Rect,
+    pub(crate) now: Rect,
+    most: f32,
+}
 
 fn green_button(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, enabled: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
@@ -26,8 +55,10 @@ fn green_button(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, enabled: bool
     } else {
         a
     };
-    let bg = if enabled {
-        Color::hex(GREEN).lerp(Color::hex(0x3be478), h)
+    let bg = if !css::spotify() {
+        accent_color().lerp(WHITE, 0.2 * h).fade(if enabled { 1. } else { 0.3 })
+    } else if enabled {
+        accent_color().lerp(Color::hex(0x3be478), h)
     } else {
         Color::hex(0x174c2c)
     };
@@ -54,6 +85,59 @@ fn tool(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, enabled: boo
 }
 
 impl Desk {
+    /// The place of the editor in the window `s`, right of `left`. `t` says how far it is open, and
+    /// `full` how far it is expanded.
+    pub(crate) fn mix_place(&self, s: Rect, left: f32, (top, bottom): (f32, f32), t: f32, full: f32) -> Place {
+        let gap = self.look.gap;
+        let most = (s.width() - left - 3. * gap - 310.).clamp(NARROWEST, 560.);
+        let w = self.mixer.panel_width.unwrap_or(s.width() * 0.23).clamp(NARROWEST, most);
+        let right = s.right() - gap;
+        let docked = if css::spotify() {
+            Rect { min: vec2(right - w * t, top), max: vec2(right, bottom) }
+        } else {
+            rect(s.right() - (w + gap) * t, top, w, bottom - top)
+        };
+        let whole = Rect { min: vec2(gap, top), max: vec2(right, bottom) };
+        let corner = |a: Vec2, b: Vec2| vec2(lerp(a.x, b.x, full), lerp(a.y, b.y, full));
+        Place { docked, now: Rect { min: corner(docked.min, whole.min), max: corner(docked.max, whole.max) }, most }
+    }
+
+    /// The gap left of the docked editor changes its width.
+    pub(crate) fn mix_edge(&mut self, ctx: &mut Context, place: &Place) {
+        let (a, gap, s) = (place.now, self.look.gap, ctx.screen);
+        let handle = rect(a.left() - gap, a.top(), gap, a.height());
+        let layer = ctx.layer(Id::new("mix-width"), Order::Bar);
+        let r = ctx.interact(Id::new("mix-resize"), handle, s, layer, Sense::Drag);
+        if r.hovered || r.held {
+            ctx.cursor = Cursor::ResizeHorizontal;
+            let line = handle.shrink2(vec2((gap - 3.) / 2., self.look.radius.max(8.)));
+            ctx.painter(layer, s).fill(line, 2., Color::white(0.38));
+        }
+        if r.held && !r.pressed {
+            self.mixer.panel_width = Some((a.width() - r.delta.x).clamp(NARROWEST, place.most));
+        }
+    }
+
+    /// Buttons of the player open something else in place of the editor. That waits until the
+    /// editor is closed, which asks first when there is something to lose.
+    pub(crate) fn leave_mix(&mut self, ctx: &mut Context) {
+        if !self.mixer.editor.as_ref().is_some_and(|e| e.closing.is_none()) {
+            return;
+        }
+        let action = match self.v.pane {
+            _ if self.v.expanded && self.v.fullscreen => MixAction::FullScreen,
+            _ if self.v.expanded => MixAction::ExpandPlayer,
+            Pane::None => return,
+            pane => MixAction::Panel(pane),
+        };
+        if self.v.expanded {
+            self.v.fullscreen = false
+        }
+        self.v.expanded = false;
+        self.v.pane = Pane::None;
+        self.request_mix_action(action, ctx)
+    }
+
     pub fn mix_panel_motion(&mut self, ctx: &mut Context) -> (f32, f32) {
         if self
             .mixer
@@ -207,7 +291,7 @@ impl Desk {
         }
         if room >= l.size.x + 46. {
             let badge = rect(r.right() + 8., r.center().y - 8., 36., 16.);
-            ui.painter().fill(badge, 4., Color::hex(GREEN));
+            ui.painter().fill(badge, 4., accent_color());
             center(ui, badge, tr("Beta"), 11., Weight::Bold, Color::BLACK);
         }
         action
@@ -302,7 +386,7 @@ impl Desk {
         }
     }
 
-    pub(crate) fn spotify_mix_editor(&mut self, ui: &mut Ui) {
+    pub(crate) fn mix_panel(&mut self, ui: &mut Ui) {
         let Some(mut e) = self.mixer.editor.take() else {
             return;
         };

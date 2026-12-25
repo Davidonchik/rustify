@@ -655,13 +655,16 @@ impl Desk {
         self.v.rendering_old = false;
         if matches!(
             transition,
-            Transition::Slide(_) | Transition::SlideX(_) | Transition::Morph
+            Transition::Slide(_) | Transition::SlideX(_) | Transition::Morph | Transition::Unfold
         ) {
             self.v.prev_route = Some(old_route.clone());
             self.v.prev_page = old_page;
         } else {
             self.v.prev_route = None;
             self.v.prev_page = None;
+        }
+        if !matches!(transition, Transition::Unfold) {
+            self.v.flight = None;
         }
         if !matches!(transition, Transition::Morph) {
             self.v.cover_morph = None;
@@ -675,6 +678,10 @@ impl Desk {
         }
         if r == Route::Settings {
             self.jobs.cache(false)
+        }
+        if matches!(r, Route::Library(_)) {
+            self.v.library_plays.remove(&r);
+            self.v.found[2] = None
         }
         self.ensure(&r);
         self.route = r;
@@ -752,6 +759,12 @@ impl Desk {
             reverse: false,
         })
     }
+    /// The flight between the page `all` with the cards of a shelf and the page `shelf`.
+    fn flight(&self, all: &Route, shelf: &Route, back: bool) -> Option<Flight> {
+        let Some(Page::Cards(p)) = self.pages.get(all).map(|p| &**p) else { return None };
+        let (_, places) = p.from.as_ref().filter(|(r, _)| r == shelf)?;
+        Some(Flight { page: all.clone(), title: p.title.clone(), shelf: places.clone(), back })
+    }
     pub fn history_back(&mut self) {
         let Some(r) = self.v.past.pop() else {
             return;
@@ -771,9 +784,13 @@ impl Desk {
         let reverse = self
             .reverse_morph_for(&r, &self.route)
             .filter(|_| !same_home);
+        let flight = self.flight(&self.route, &r, true);
         self.v.next_transition = Some(if let Some(m) = reverse {
             self.v.cover_morph = Some(m);
             Transition::Morph
+        } else if flight.is_some() {
+            self.v.flight = flight;
+            Transition::Unfold
         } else if same_home {
             Transition::SlideX(-1.)
         } else {
@@ -800,9 +817,13 @@ impl Desk {
         let forward = self
             .forward_morph_for(&r, &self.route)
             .filter(|_| !same_home);
+        let flight = self.flight(&r, &self.route, false);
         self.v.next_transition = Some(if let Some(m) = forward {
             self.v.cover_morph = Some(m);
             Transition::Morph
+        } else if flight.is_some() {
+            self.v.flight = flight;
+            Transition::Unfold
         } else if same_home {
             Transition::SlideX(1.)
         } else {

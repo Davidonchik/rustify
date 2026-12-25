@@ -14,7 +14,7 @@ const TEXT: f32 = 880.;
 const HEAD: f32 = 132.;
 const TIGHT_HEAD: f32 = 112.;
 /// Height of a compact card.
-const ENTRY: f32 = 64.;
+const ENTRY: f32 = 58.;
 /// Below this width a page gives its covers up to keep names readable.
 pub const TIGHT: f32 = 440.;
 const SEARCH_FILTERS: &[&str] = &[
@@ -196,7 +196,7 @@ impl Desk {
                 Page::List(_) | Page::Album(_) | Page::Artist(_) | Page::Track(_) | Page::Show(..) => self.collection(ui, p),
                 Page::Episode(e) => self.episode(ui, e),
                 Page::User(u) => self.user(ui, route, u),
-                Page::Cards(c) => self.cards_page(ui, c),
+                Page::Cards(c) => self.cards_page(ui, route, c),
                 Page::Files(ts) => self.files(ui, ts),
                 _ => (),
             },
@@ -966,8 +966,7 @@ impl Desk {
             return;
         };
         let cols = columns(ui);
-        let cells_h = if css::spotify() { 58. } else { ENTRY };
-        for (i, b) in cells(ui, first.cards.len(), cols, vec2(12., 8.), cells_h) {
+        for (i, b) in cells(ui, first.cards.len(), cols, vec2(12., 8.), ENTRY) {
             let c = &first.cards[i];
             self.entry(ui, i, b, c, self.audio.is_context_active(&c.uri))
         }
@@ -1034,8 +1033,7 @@ impl Desk {
             ui.space(20.);
             section_title(ui, if title.is_empty() { tr("Earlier") } else { &title });
             ui.space(8.);
-            let cells_h = if css::spotify() { 58. } else { ENTRY };
-            for (n, b) in cells(ui, group.len(), cols, vec2(12., 8.), cells_h) {
+            for (n, b) in cells(ui, group.len(), cols, vec2(12., 8.), ENTRY) {
                 let i = &group[n];
                 let round = i.kind == EntityKind::Artist;
                 let c = Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), art: i.art.clone(), color: i.color, round, track: None };
@@ -1168,7 +1166,7 @@ impl Desk {
             }
         }
         if let Some((title, cards)) = open_people {
-            self.open_cards_page(ui.ctx, &title, None, &cards);
+            self.open_cards_page(ui.ctx, &title, None, &cards, None);
         }
         if !about.is_empty() {
             text(ui, rect(b.left(), sy - 20., w, 20.), &about, 12.5, Weight::Regular, MUTED);
@@ -1579,13 +1577,16 @@ impl Desk {
             let w = b.width() - 82. - 44. * h.max(on as u8 as f32);
             // In the history a song and its album may lie side by side.
             let line = !flat || matches!(d.route, Route::Recents(_));
-            let (x, y, weight) = (if flat { 76. } else { 72. }, if line { 10. } else { 21. }, if flat { Weight::Bold } else { Weight::Semibold });
+            let (x, y, weight) = match flat {
+                true => (76., if line { 10. } else { 21. }, Weight::Bold),
+                false => (66., 8., Weight::Semibold),
+            };
             let w = w + 72. - x;
-            text(ui, sub(b, x, y, w, 22.), item_title(&c.uri, &c.title), if flat { 12.5 } else { 15. }, weight, if on { accent_color() } else { WHITE });
+            text(ui, sub(b, x, y, w, 22.), item_title(&c.uri, &c.title), if flat { 12.5 } else { 14. }, weight, if on { accent_color() } else { WHITE });
             if line {
-                text(ui, sub(b, x, 33., w, 19.), &i18n::subtitle(&strip_html(&c.subtitle)), if flat { 11.5 } else { 13. }, Weight::Regular, MUTED)
+                text(ui, sub(b, x, if flat { 33. } else { 30. }, w, 19.), &i18n::subtitle(&strip_html(&c.subtitle)), if flat { 11.5 } else { 12.5 }, Weight::Regular, MUTED)
             }
-            let a = sub(b, b.width() - 48., 14., 36., 36.);
+            let a = sub(b, b.width() - 48., (b.height() - 36.) * 0.5, 36., 36.);
             if on && h < 0.99 {
                 let old = ui.opacity;
                 ui.opacity *= 1. - h;
@@ -1613,7 +1614,7 @@ impl Desk {
         near
     }
     /// Opens all cards of a shelf on their own page.
-    fn open_cards_page(&mut self, ctx: &mut Context, title: &str, subtitle: Option<&str>, cards: &[Card]) {
+    fn open_cards_page(&mut self, ctx: &mut Context, title: &str, subtitle: Option<&str>, cards: &[Card], shelf: Option<Shelf>) {
         self.v.card_seq = self.v.card_seq.wrapping_add(1);
         let route = Route::Cards(format!("cards-{}", self.v.card_seq));
         self.pages.insert(
@@ -1622,32 +1623,74 @@ impl Desk {
                 title: title.to_string(),
                 subtitle: subtitle.unwrap_or("").to_string(),
                 cards: cards.to_vec(),
+                from: shelf.clone().map(|s| (self.route.clone(), s)),
             })),
         );
+        self.v.flight = Some(Flight { page: route.clone(), title: title.to_string(), shelf: shelf.unwrap_or_default(), back: false });
+        self.v.next_transition = Some(Transition::Unfold);
         self.go(route);
         ctx.request_repaint();
     }
-    fn cards_page(&mut self, ui: &mut Ui, p: &CardPage) {
+    fn cards_page(&mut self, ui: &mut Ui, route: &Route, p: &CardPage) {
+        let flight = self.v.flight.clone().filter(|f| f.page == *route);
+        let opacity = ui.opacity;
+        let age = ui.ctx.time - self.v.transition_at.max(0.);
+        // How far something is that sets out a little later: 0 on the shelf, 1 on this page.
+        let way = |wait: f64, long: f64| {
+            let x = 1. - (1. - ((age - wait) / long).clamp(0., 1.) as f32).powi(3);
+            if flight.as_ref().is_some_and(|f| f.back) { 1. - x } else { x }
+        };
+        let come = if flight.is_some() { way(0., FLIGHT) } else { 1. };
         ui.spacing = 0.;
         let title = row(ui, 36.);
-        mark_heading(ui, title, &p.title);
-        text(ui, title, &p.title, section_size(), Weight::Bold, WHITE);
+        mark_heading(ui, title, tr(&p.title));
+        match flight.as_ref().map(|f| f.shelf.title).filter(|a| a.width() > 0.) {
+            Some(a) => text(ui, a.lerp(&title, come), tr(&p.title), section_size(), Weight::Bold, WHITE),
+            None => {
+                ui.opacity = opacity * come;
+                text(ui, title, tr(&p.title), section_size(), Weight::Bold, WHITE)
+            }
+        }
         if !p.subtitle.is_empty() {
             let sub = row(ui, 22.);
+            ui.opacity = opacity * come;
             text(ui, sub, &p.subtitle, 12.5, Weight::Regular, MUTED);
         }
+        ui.opacity = opacity;
         ui.space(20.);
         if p.cards.is_empty() {
             return;
         }
         let gap = self.look.space.max(16.);
         let w = ui.available_width();
-        let cols = ((w + gap) / (self.look.card + gap)).floor().max(2.) as usize;
+        // As close to their size on the shelf as whole columns allow.
+        let cols = ((w + gap) / (self.look.card + gap)).round().max(2.) as usize;
         let cell_w = ((w - gap * (cols.saturating_sub(1)) as f32) / cols as f32).max(80.);
         let tile_h = cell_w + 46.;
-        for (i, b) in cells(ui, p.cards.len(), cols, vec2(gap, gap + 10.), tile_h) {
+        let first = ui.next_pos();
+        let mut tiles = cells(ui, p.cards.len(), cols, vec2(gap, gap + 10.), tile_h);
+        let Some(f) = &flight else {
+            for (i, b) in tiles {
+                let c = &p.cards[i];
+                self.tile(ui, ("cards-page", i), b, c, self.card_target(c));
+            }
+            return ui.space(28.);
+        };
+        // Those the shelf does not show come up from below, and they are below the others.
+        let shelf = &f.shelf.tiles;
+        tiles.retain(|(i, _)| shelf.iter().all(|s| s.0 != *i));
+        for (n, (i, b)) in tiles.into_iter().enumerate() {
+            let t = if f.back { way(0., 0.2) } else { way((0.07 + n as f64 * 0.014).min(UNFOLD - FLIGHT), FLIGHT) };
+            ui.opacity = opacity * t;
             let c = &p.cards[i];
-            self.tile(ui, ("cards-page", i), b, c, self.card_target(c));
+            self.tile(ui, ("cards-page", i), b.translate(vec2(0., 56. * (1. - t))), c, self.card_target(c))
+        }
+        ui.opacity = opacity;
+        for (n, &(i, a)) in shelf.iter().enumerate() {
+            let Some(c) = p.cards.get(i) else { continue };
+            let place = rect(first.x + (i % cols) as f32 * (cell_w + gap), first.y + (i / cols) as f32 * (tile_h + gap + 10.), cell_w, tile_h);
+            let t = way((n as f64 * 0.02).min(UNFOLD - FLIGHT), FLIGHT);
+            self.tile(ui, ("cards-page", i), a.lerp(&place, t), c, self.card_target(c))
         }
         ui.space(28.);
     }
@@ -1762,7 +1805,12 @@ impl Desk {
             return false;
         }
         let mut near = false;
-        text(ui, sub(head, 0., 0., head.width() - 96., 32.), tr(title), section_size(), Weight::Bold, WHITE);
+        // While its covers fly they are drawn by the page with all of them.
+        let mut shelf = Shelf { title: sub(head, 0., 0., head.width() - 96., 32.), tiles: Vec::new() };
+        let away = self.v.flight.as_ref().is_some_and(|f| f.title == title);
+        if !away {
+            text(ui, shelf.title, tr(title), section_size(), Weight::Bold, WHITE)
+        }
         if let Some(note) = subtitle {
             text(ui, sub(head, 0., 28., head.width() - 96., 20.), note, 11.5, Weight::Regular, MUTED);
         }
@@ -1786,7 +1834,10 @@ impl Desk {
                 for (i, c) in cards.iter().enumerate() {
                     let b = sub(area, bleed.0 + i as f32 * (w + gap), pad, w, w + 46.);
                     if b.intersects(&ui.clip) {
-                        self.tile(ui, i, b, c, self.card_target(c))
+                        shelf.tiles.push((i, b));
+                        if !away {
+                            self.tile(ui, i, b, c, self.card_target(c))
+                        }
                     }
                 }
             });
@@ -1825,15 +1876,17 @@ impl Desk {
                 }
             }
         });
-        if open_all {
-            self.open_cards_page(ui.ctx, title, subtitle, cards);
+        if let Some(f) = self.v.flight.as_mut().filter(|_| away) {
+            f.shelf = shelf
+        } else if open_all {
+            self.open_cards_page(ui.ctx, title, subtitle, cards, Some(shelf));
         }
         near
     }
     /// The pointer is over `a` and nothing floats in between, whichever widget inside takes the press.
     pub fn over(&self, ui: &Ui, a: Rect) -> bool {
         let above = |p| {
-            self.v.menu.is_some()
+            self.v.menu.is_some() && !self.menu_leaves()
                 || [Self::sort_id(), Self::more_id()].iter().any(|id| ui.ctx.popup_open(*id))
                 || self.v.search_history_open
                 || self.v.floating.iter().any(|r| r.contains(p))

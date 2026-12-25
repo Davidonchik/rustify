@@ -134,6 +134,24 @@ pub struct CardPage {
     pub title: String,
     pub subtitle: String,
     pub cards: Vec<Card>,
+    /// The page it was opened from, when that has a shelf of them.
+    pub from: Option<(Route, Shelf)>,
+}
+/// Where a shelf has its title and the covers in view.
+#[derive(Clone, Default)]
+pub struct Shelf {
+    pub title: Rect,
+    pub tiles: Vec<(usize, Rect)>,
+}
+/// The covers of a shelf on their way to the page with all of them, or back.
+#[derive(Clone)]
+pub struct Flight {
+    /// The page with all of them.
+    pub page: Route,
+    /// Title of the shelf.
+    pub title: String,
+    pub shelf: Shelf,
+    pub back: bool,
 }
 impl Page {
     pub fn playback(&self) -> Option<(&str, &str, &[Track])> {
@@ -220,7 +238,7 @@ pub fn apply_playlist_covers(page: &mut Page, covers: &HashMap<String, String>) 
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Pane {
     #[default]
     None,
@@ -240,8 +258,13 @@ pub enum Transition {
     Slide(f32),
     SlideX(f32),
     Morph,
+    /// Covers fly between a shelf and the page with all of them, see [`Flight`].
+    Unfold,
 }
 pub const MORPH_DURATION: f64 = 0.26;
+/// How long a cover flies, and all of them together: one starts after the other.
+pub const FLIGHT: f64 = 0.36;
+pub const UNFOLD: f64 = 0.54;
 pub const PAGE_FADE: f64 = 0.26;
 pub const SPINNER_FADE: f64 = 0.26;
 #[derive(Clone)]
@@ -541,6 +564,8 @@ pub struct Extras {
     #[serde(default)]
     pub language: Option<Language>,
     pub no_keys: bool,
+    /// Keys the listener gave to actions in the window.
+    pub shortcuts: shortcuts::Shortcuts,
     /// Shortcuts that work in other windows too.
     #[serde(default)]
     pub hotkeys: bool,
@@ -764,6 +789,9 @@ pub struct View {
     /// The button that the menu of sort orders and views grows from.
     pub library_sort: Rect,
     /// The list that played last, and since when which ones did. Spotify learns that later.
+    /// When what is on an open page of the library had played last. It stays in its place there, and
+    /// moves up with the next visit.
+    pub library_plays: HashMap<Route, HashMap<String, String>>,
     pub library_last: String,
     pub library_played: HashMap<String, String>,
     /// The library shows covers only.
@@ -778,6 +806,8 @@ pub struct View {
     /// Where the edge of the library was drawn, and how far it is dragged, past limits too.
     pub library_edge: Rect,
     pub library_pull: f32,
+    /// How wide it was when its edge was pressed.
+    pub library_grabbed: f32,
     /// Lists and texts that were asked to show everything.
     pub opened: HashSet<String>,
     /// Home categories stay in place while the next one loads.
@@ -786,8 +816,9 @@ pub struct View {
     pub home_prev: Option<HomeData>,
     pub home_dir: f32,
     pub home_at: f64,
-    /// Glass that floats over the page: the player, and the parts of the line above the page.
-    pub floating: [Rect; 4],
+    /// Glass that floats over the page: the player, the parts of the line above the page, and the
+    /// editor of a transition.
+    pub floating: [Rect; 5],
     /// How far the page is scrolled.
     pub page_scroll: f32,
     /// Horizontal shelf being dragged, and the momentum after letting go.
@@ -823,6 +854,8 @@ pub struct View {
     pub seek: Option<f32>,
     pub menu: Option<menus::Menu>,
     pub menu_pos: Vec2,
+    /// The button it grows from. Without one it does so from the pointer.
+    pub menu_anchor: Option<Rect>,
     pub menu_time: f64,
     pub menu_focus: bool,
     pub menu_exit: Option<menus::MenuExit>,
@@ -830,7 +863,10 @@ pub struct View {
     pub menu_from: Option<Id>,
     pub submenu: Option<menus::Submenu>,
     pub submenu_pos: Vec2,
+    pub submenu_anchor: Rect,
     pub submenu_time: f64,
+    /// It flows back into its line.
+    pub submenu_leaves: bool,
     /// The line of the menu it belongs to.
     pub submenu_from: Option<Id>,
     pub right_targets: Vec<(Rect, menus::Menu)>,
@@ -876,6 +912,9 @@ pub struct View {
     pub page_in_at: f64,
     pub cover_morph: Option<CoverMorph>,
     pub morph_back: Option<MorphBack>,
+    pub flight: Option<Flight>,
+    /// The action that waits for its new keys.
+    pub recording: Option<shortcuts::Action>,
     pub hero_current: Option<(Route, Rect)>,
     pub rendering_old: bool,
     pub search_history_open: bool,
@@ -1148,10 +1187,10 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
     match route {
         Route::Home(_) => Some(0),
         Route::Search(_) => Some(1),
-        Route::Library(_) => Some(2),
-        Route::Item(u, _) if u == LIKED => Some(3),
-        Route::Recents(_) => Some(4),
-        Route::Files => Some(5),
+        Route::Item(u, _) if u == LIKED => Some(2),
+        Route::Recents(_) => Some(3),
+        Route::Files => Some(4),
+        Route::Library(_) => Some(5),
         _ => None,
     }
 }

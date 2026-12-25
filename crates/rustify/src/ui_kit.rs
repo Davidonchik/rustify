@@ -51,7 +51,7 @@ pub struct Look {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { blur: 28., tint: 0.22, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 168., space: 18. }
+        Self { blur: 28., tint: 0.22, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 155., space: 18. }
     }
 }
 impl Look {
@@ -61,7 +61,7 @@ impl Look {
                 let usual = Self::default();
                 Self { radius: glass.radius().unwrap_or(usual.radius), ..usual }
             }
-            Skin::Spotify => Self { radius: 8., gap: 8., side: 320., row: 50., card: 155., space: 20., ..Self::default() },
+            Skin::Spotify => Self { radius: 8., gap: 8., side: 320., row: 50., space: 20., ..Self::default() },
         }
     }
     pub fn apply(&self, ctx: &mut Context) {
@@ -603,7 +603,15 @@ pub fn hit(ui: &mut Ui, key: impl Hash, a: Rect, label: &str) -> (Response, f32)
         .ctx
         .animate_bool(id.with("hover"), r.hovered, Tuning::SNAP);
     ui.focus_ring(id, a, 12.);
+    if r.clicked() {
+        ui.ctx.set(Id::new("pressed-button"), (ui.ctx.frame, a));
+    }
     (r, t)
+}
+/// What was pressed in this frame, for a menu to grow from.
+pub fn pressed_button(ctx: &mut Context) -> Option<Rect> {
+    let (frame, a): (u64, Rect) = ctx.try_get(Id::new("pressed-button"))?;
+    (frame == ctx.frame).then_some(a)
 }
 /// [`hit`] for a line of a list, which also shows that the keyboard is on it.
 pub fn hit_line(ui: &mut Ui, key: impl Hash, a: Rect, label: &str) -> (Response, f32) {
