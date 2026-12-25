@@ -959,6 +959,7 @@ pub struct View {
     /// Kind of results the search page is narrowed to.
     pub search_kind: &'static str,
     pub search_filter: usize,
+    pub playlist_query: (String, String),
     /// When the current UI language was picked, for the fade/slide swap.
     pub lang_at: f64,
     /// Scroll position of each search page and filter. The state of a scroll
