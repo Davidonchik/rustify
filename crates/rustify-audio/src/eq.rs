@@ -23,11 +23,12 @@ pub enum EqEffect {
     Echo,
     Chorus,
     Reverb,
+    Warmth,
 }
 
 impl EqEffect {
     /// Stable order used by the UI and persisted settings.
-    pub const ALL: [EqEffect; 8] = [
+    pub const ALL: [EqEffect; 9] = [
         EqEffect::None,
         EqEffect::Underwater,
         EqEffect::UnderwaterWave,
@@ -36,6 +37,7 @@ impl EqEffect {
         EqEffect::Echo,
         EqEffect::Chorus,
         EqEffect::Reverb,
+        EqEffect::Warmth,
     ];
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(EqEffect::None)
@@ -53,6 +55,7 @@ impl EqEffect {
             EqEffect::Echo => "Echo",
             EqEffect::Chorus => "Chorus",
             EqEffect::Reverb => "Reverb",
+            EqEffect::Warmth => "Warmth",
         }
     }
 }
@@ -339,6 +342,7 @@ pub(crate) struct EqRuntime {
     lofi_period: u32,
     limit: f32,
     release: f32,
+    bypass: bool,
     capture: bool,
 }
 fn make_fx_channels(fs: f32, channels: usize) -> Vec<EffectChannel> {
@@ -413,6 +417,7 @@ impl EqRuntime {
             lofi_period: ((fs / 11025.).round() as u32).max(1),
             limit: 1.,
             release: 1. - (-1. / (0.100 * fs)).exp(),
+            bypass: !cfg.enabled,
             capture: false,
         };
         rt.update();
@@ -441,6 +446,11 @@ impl EqRuntime {
                 self.version = ver;
             }
         }
+        // Wait until all ramps have settled before skipping the filter bank.
+        self.bypass = !self.enabled
+            && self.current == self.target
+            && self.preamp == 1.
+            && self.active_effect == EqEffect::None;
     }
     fn update_fx_coeffs(&mut self) {
         let hi = self.fs * 0.45;
@@ -471,7 +481,7 @@ impl EqRuntime {
             EqEffect::LoFi => {
                 self.fx_coeffs[0] = Biquad::lowpass(self.fs, 3400., 0.70);
             }
-            EqEffect::None | EqEffect::Echo | EqEffect::Chorus | EqEffect::Reverb => {}
+            EqEffect::Warmth | EqEffect::None | EqEffect::Echo | EqEffect::Chorus | EqEffect::Reverb => {}
         }
     }
     fn reset_fx_states(&mut self) {
@@ -577,6 +587,8 @@ impl EqRuntime {
                 let ch = &mut self.fx_channels[channel];
                 match effect {
                     EqEffect::None => dry,
+                    // Parallel soft saturation keeps some of the original transient.
+                    EqEffect::Warmth => 0.65 * dry + 0.35 * (1.6 * dry).tanh(),
                     EqEffect::Underwater | EqEffect::UnderwaterWave => {
                         let a = ch.states[0].run(coeffs[0], dry as f64);
                         ch.states[1].run(coeffs[1], a) as f32
@@ -628,8 +640,14 @@ impl EqRuntime {
     #[inline]
     pub(crate) fn frame(&mut self, frame: &mut [f32], volume: f32) {
         let mut peak = 0f32;
-        for (c, x) in frame.iter_mut().enumerate() {
-            *x = self.process(c, *x);
+        if self.bypass {
+            for x in frame.iter_mut() {
+                *x = finite(*x).clamp(-16., 16.);
+            }
+        } else {
+            for (c, x) in frame.iter_mut().enumerate() {
+                *x = self.process(c, *x);
+            }
         }
         if self.capture {
             self.shared.tap.push(frame);
@@ -763,6 +781,34 @@ mod tests {
             }
         }
         (sum / count.max(1) as f64).sqrt() as f32
+    }
+
+    #[test]
+    fn bypass_retains_peak_protection_and_waits_for_warmth_to_fade() {
+        let shared = Arc::new(EqShared::new());
+        let mut rt = EqRuntime::new(shared.clone(), 48000., 2);
+        rt.begin_buffer();
+        assert!(rt.bypass);
+        let mut frame = [f32::NAN, 2.];
+        rt.frame(&mut frame, 1.);
+        assert_eq!(frame, [0., 1.]);
+
+        let mut cfg = EqConfig::basic(true, [0.; 6]);
+        cfg.effect = EqEffect::Warmth;
+        shared.configure(cfg);
+        rt.begin_buffer();
+        assert!(!rt.bypass);
+        for _ in 0..24000 {
+            rt.frame(&mut [0.2, -0.2], 1.);
+        }
+        shared.configure(EqConfig::default());
+        rt.begin_buffer();
+        assert!(!rt.bypass);
+        for _ in 0..24000 {
+            rt.frame(&mut [0.2, -0.2], 1.);
+        }
+        rt.begin_buffer();
+        assert!(rt.bypass);
     }
 
     #[test]

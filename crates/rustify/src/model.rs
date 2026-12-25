@@ -899,7 +899,7 @@ pub struct View {
     pub scanning: bool,
     pub rescan: bool,
     /// The settings could not be written the last time.
-    pub unsaved: bool,
+    pub settings_writer: Option<crate::session::SettingsWriter>,
     pub error_serial: u64,
     pub empty_next_serial: u64,
     pub finished: u64,

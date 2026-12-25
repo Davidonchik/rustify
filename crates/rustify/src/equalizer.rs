@@ -287,6 +287,8 @@ pub struct Editor {
     spectrum: Option<Spectrum>,
     pub levels: Vec<f32>,
     sampled: f64,
+    edges: Vec<f32>,
+    edges_response: bool,
     undo: Option<Profile>,
     dragging: bool,
     naming: bool,
@@ -309,6 +311,7 @@ fn effect_hint(e: EqEffect) -> &'static str {
         EqEffect::Telephone => tr("Narrow band and saturation like a phone call"),
         EqEffect::Echo => tr("Slapback echo with soft feedback"),
         EqEffect::Chorus => tr("Shimmering modulated stereo delay"),
+        EqEffect::Warmth => tr("Gentle saturation for a fuller sound"),
         EqEffect::Reverb => tr("Cavernous reverb tail"),
     }
 }
@@ -334,7 +337,8 @@ impl Desk {
         let top = low + if name_row { 48. } else { 0. };
         let view = top + if tiny && remote { 24. } else { 0. };
         let trim = if narrow && manual { 38. } else { 0. };
-        let card = ui.allocate(vec2(width, 446. + view + trim));
+        let hint_height = if narrow { 24. } else { 0. };
+        let card = ui.allocate(vec2(width, 446. + view + trim + hint_height));
         if !card.intersects(&ui.clip) {
             return;
         }
@@ -538,13 +542,18 @@ impl Desk {
         let b = line(392. + view + trim, 36.);
         text(ui, sub(b, 0., 0., 52., 36.), tr("Effect"), 14., Weight::Semibold, WHITE);
         let mut effect = EqEffect::from_index(self.extra.eq_effect as usize).index();
-        let effect_names: Vec<&str> = EqEffect::ALL.iter().map(|e| tr(e.label())).collect();
+        let effect_names = EqEffect::ALL.map(|e| tr(e.label()));
         if picker(ui, "eq-effect", sub(b, 60., 0., 172., 36.), &mut effect, &effect_names) {
             self.extra.eq_effect = effect as u8;
         }
         let fx = EqEffect::ALL.get(effect).copied().unwrap_or(EqEffect::None);
         let fx_color = if fx != EqEffect::None && self.extra.eq_enabled { accent_color() } else { MUTED };
-        text(ui, sub(b, 244., 0., if tiny { 0. } else { (w - 244.).max(0.) }, 36.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
+        let hint = if narrow {
+            line(428. + view + trim, hint_height)
+        } else {
+            sub(b, 244., 0., w - 244., 36.)
+        };
+        text(ui, hint, effect_hint(fx), 12.5, Weight::Regular, fx_color);
 
         if before != self.extra.profile() {
             if !self.v.eq.dragging {
@@ -788,16 +797,20 @@ impl Desk {
             let period = if self.extra.eco || self.extra.reduce { 0.085 } else { 0.033 };
             let t = ui.ctx.time;
             if t - self.v.eq.sampled >= period || fresh {
-                let edges: Vec<_> = (0..=bars)
-                    .map(|k| {
-                        if self.v.eq.response {
+                let editor = &mut self.v.eq;
+                if editor.edges.len() != bars + 1 || editor.edges_response != editor.response {
+                    editor.edges_response = editor.response;
+                    editor.edges.clear();
+                    editor.edges.extend((0..=bars).map(|k| {
+                        if editor.response {
                             log_hz(k as f32 / bars as f32)
                         } else {
                             frequency(indices, k as f32 / 5. - 0.5)
                         }
-                    })
-                    .collect();
-                self.v.eq.spectrum.get_or_insert_with(Default::default).read(self.player.equalizer(), &edges, &mut self.v.eq.levels);
+                    }));
+                }
+                editor.spectrum.get_or_insert_with(Default::default)
+                    .read(self.player.equalizer(), &editor.edges, &mut editor.levels);
                 self.v.eq.sampled = t;
             }
             ui.ctx.request_repaint_after(Duration::from_secs_f64((period - (t - self.v.eq.sampled)).max(0.001)));
