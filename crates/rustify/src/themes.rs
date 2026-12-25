@@ -19,8 +19,9 @@ const GUIDE: &str = include_str!("../../../themes/AGENTS.md");
 const STYLE_GUIDE: &str = include_str!("../../../themes/CUSTOM_CSS.md");
 const MOST_BYTES: u64 = 64 << 10;
 const MOST_THEMES: usize = 500;
-/// Seconds until the gallery is loaded again, and until that is tried again after it failed.
-const FRESH: f64 = 900.;
+/// Seconds until the gallery is loaded again, which is how long GitHub hands out an old one, and until
+/// that is tried again after it failed.
+const FRESH: f64 = 300.;
 const RETRY: f64 = 30.;
 /// The least width of the card of a theme and of a color theme, and the space between two.
 const CARD: f32 = 300.;
@@ -533,15 +534,15 @@ fn picture(ui: &mut Ui, a: Rect, own: CustomTheme, skin: Skin) {
 
 /// Buttons one after the other, in as many lines as they need. With `main` the first one is what the
 /// place is for. Returns the one that was pressed.
-fn buttons(ui: &mut Ui, key: &str, main: bool, all: &[(&'static str, Icon)]) -> Option<usize> {
-    let widths: Vec<f32> = all.iter().map(|(label, _)| button_width(ui, tr(label), 14., 51., 0.)).collect();
+fn buttons(ui: &mut Ui, key: &str, main: bool, all: &[(&'static str, Option<Icon>)]) -> Option<usize> {
+    let widths: Vec<f32> = all.iter().map(|(label, i)| button_width(ui, tr(label), 14., if i.is_some() { 51. } else { 36. }, 0.)).collect();
     let places = flow(&widths, 8., ui.available_width());
     let lines = places.last().map_or(0, |p| p.1 + 1) as f32;
     let a = row(ui, lines * 44. - 8.);
     let mut pressed = None;
     for (n, (label, i)) in all.iter().enumerate() {
         let (x, line) = places[n];
-        if pill(ui, (key, label), sub(a, x, line as f32 * 44., widths[n].min(a.width()), 36.), tr(label), Some(*i), main && n == 0) {
+        if pill(ui, (key, label), sub(a, x, line as f32 * 44., widths[n].min(a.width()), 36.), tr(label), *i, main && n == 0) {
             pressed = Some(n)
         }
     }
@@ -863,7 +864,7 @@ impl Desk {
                 ui.space(14.);
                 para(ui, tr("The themes of other people could not be loaded."));
                 ui.space(10.);
-                if buttons(ui, "gallery", false, &[("Try Again", Icon::Undo)]).is_some() {
+                if buttons(ui, "gallery", false, &[("Try Again", Some(Icon::Undo))]).is_some() {
                     self.themes.load_again(ui.ctx.time)
                 }
             }
@@ -928,19 +929,16 @@ impl Desk {
         if state.fixed {
             official_mark(ui, pic.min + vec2(10., 10.), true);
         }
-        let wear = tf("Use “{name}”", &[("name", name)]);
         // It stays while the keyboard is on it.
         let near = self.over(ui, a) || [r.id, ui.make_id(("wear", &theme.id))].iter().any(|id| ui.ctx.shows_focus(*id));
         let near = ui.ctx.animate_bool(r.id.with("near"), near && !state.on && !state.ahead, Tuning::SNAP).clamp(0., 1.);
         if near > 0.01 {
             ui.opacity = opacity * near;
-            let b = rect(pic.right() - 46., pic.bottom() - 46. + 6. * (1. - near), 36., 36.);
-            let (r, _) = hit(ui, ("wear", &theme.id), b, &wear);
+            let w = button_width(ui, tr("Use theme"), 13.5, 30., 0.).min(pic.width() - 20.);
+            let b = rect(pic.right() - w - 10., pic.bottom() - 44. + 6. * (1. - near), w, 34.);
+            let (r, _) = hit(ui, ("wear", &theme.id), b, &tf("Use “{name}”", &[("name", name)]));
             let (gel, c) = bezel(ui, &r, Tone::Main, 1.);
-            ui.painter().icon(gel.rect.center(), 18., Icon::Check, c);
-            if r.hovered {
-                tooltip(ui.ctx, r.id, b, &wear)
-            }
+            button_words(ui, b, &gel, tr("Use theme"), None, 13.5, Weight::Semibold, c);
             if r.clicked() {
                 act = Some(Act::Use)
             }
@@ -1085,19 +1083,19 @@ impl Desk {
             ui.vertical(w, |ui| para(ui, &theme.about))
         }
         ui.space(16.);
-        let mut tools: Vec<(&'static str, Icon, Act)> = Vec::new();
+        let mut tools: Vec<(&'static str, Option<Icon>, Act)> = Vec::new();
         if !state.on && !state.ahead {
-            tools.push(("Use theme", Icon::Check, Act::Use))
+            tools.push(("Use theme", None, Act::Use))
         }
         if state.old {
-            tools.push(("Update", Icon::Download, Act::Update))
+            tools.push(("Update", Some(Icon::Download), Act::Update))
         }
         if state.own {
-            tools.push(("Suggest for everyone", Icon::Share, Act::Share));
+            tools.push(("Suggest for everyone", Some(Icon::Share), Act::Share));
         }
         if state.here && !state.fixed {
-            tools.push(("Edit theme", Icon::Pencil, Act::Edit));
-            tools.push(("Remove theme", Icon::Trash, Act::Remove))
+            tools.push(("Edit theme", Some(Icon::Pencil), Act::Edit));
+            tools.push(("Remove theme", Some(Icon::Trash), Act::Remove))
         }
         let labels: Vec<_> = tools.iter().map(|(label, i, _)| (*label, *i)).collect();
         if !labels.is_empty() {
@@ -1233,7 +1231,7 @@ impl Desk {
             }
         });
         ui.space(14.);
-        match buttons(ui, "suggest", true, &[("Copy guide for an AI", Icon::Sparkles), ("New theme", Icon::Plus), ("New color theme", Icon::Palette), ("Open folder", Icon::Folder)]) {
+        match buttons(ui, "suggest", true, &[("Copy guide for an AI", Some(Icon::Sparkles)), ("New theme", Some(Icon::Plus)), ("New color theme", Some(Icon::Palette)), ("Open folder", Some(Icon::Folder))]) {
             Some(0) => copied(ui.ctx, guide()),
             Some(n @ 1..=2) => self.new_theme(ui.ctx, n == 2),
             Some(_) => {
@@ -1256,7 +1254,7 @@ impl Desk {
             }
             let css_path = css::default_css_path();
             para(ui, &tf("CSS file: {path}", &[("path", &css_path.display().to_string())]));
-            match buttons(ui, "own-style", false, &[("Open file", Icon::Pencil), ("Open folder", Icon::Folder), ("Copy guide for an AI", Icon::Sparkles)]) {
+            match buttons(ui, "own-style", false, &[("Open file", Some(Icon::Pencil)), ("Open folder", Some(Icon::Folder)), ("Copy guide for an AI", Some(Icon::Sparkles))]) {
                 Some(0) => css::open_file(&css_path),
                 Some(1) => css::open_folder(&css_path),
                 Some(_) => copied(ui.ctx, style_guide()),
@@ -1511,7 +1509,16 @@ mod tests {
     fn the_published_gallery_can_be_read() {
         let themes = gallery(&download().expect("an answer")).expect("a gallery");
         assert!(themes.len() >= 13 && themes.iter().all(|t| t.fits() && t.colors != CustomTheme::default()));
-        assert!(themes.iter().filter(|t| t.base.is_some()).all(|t| !t.facts.pictures.is_empty() && !t.facts.avatar.is_empty()));
+        for theme in themes.iter().filter(|t| t.base.is_some()) {
+            assert!(!theme.facts.pictures.is_empty() && !theme.facts.avatar.is_empty(), "{}", theme.id);
+            for url in theme.facts.pictures.iter().chain([&theme.facts.avatar]) {
+                assert!(url.starts_with("https://"), "{url}");
+                let answer = updater::http_client(20).unwrap().get(url).send().and_then(|a| a.error_for_status()).unwrap();
+                let picture = image::load_from_memory(&answer.bytes().unwrap()).unwrap();
+                let shape = picture.height() as f32 / picture.width() as f32;
+                assert!((shape - if *url == theme.facts.avatar { 1. } else { SHAPE }).abs() < 0.02, "{url}: {shape}");
+            }
+        }
     }
     #[test]
     fn a_theme_says_what_it_needs() {

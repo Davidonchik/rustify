@@ -6,7 +6,7 @@ use crate::color::Color;
 use crate::context::{Context, Cursor, Id, Response, Sense};
 use crate::geometry::{Rect, Vec2, vec2};
 use crate::icon::Icon;
-use crate::material::{Corner, Glass};
+use crate::material::Glass;
 use crate::text::{TextStyle, Weight};
 use crate::ui::{Ui, Widget};
 use crate::widgets::popup::{popup, popup_presence, popup_progress};
