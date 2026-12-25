@@ -50,6 +50,7 @@ mod smoke;
 mod spotify;
 mod themes;
 mod toolbar;
+mod transpose;
 mod tray;
 mod ui_kit;
 mod updater;

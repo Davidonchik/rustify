@@ -294,15 +294,16 @@ impl Desk {
         // the page.
         let tall = a.height() >= TALL;
         self.v.liked_apart = tall;
-        let mut y = 10.;
+        let round = self.nested(8., PLACE);
+        let mut y = if tall { 8. } else { 10. };
         if tall {
             self.place_rows(ui, sub(a, 8., y, a.width() - 16., PLACE * 5.));
             y += PLACE * 5. + 8.;
             let b = sub(a, 8., a.height() - PLACE - 8., a.width() - 16., PLACE);
             let on = self.route == Route::Settings;
             let t = ui.ctx.animate_bool(ui.make_id("settings-on"), on, Tuning::SNAP).clamp(0., 1.);
-            ui.painter().fill(b, 12., accent_color().fade(0.16 * t));
-            if place(ui, b, Icon::Gear, "Settings", on) {
+            ui.painter().fill(b, round, accent_color().fade(0.16 * t));
+            if place(ui, b, round, Icon::Gear, "Settings", on) {
                 self.visit(Route::Settings)
             }
         } else {
@@ -330,7 +331,7 @@ impl Desk {
         let whole = self.route == Route::library();
         if !tall {
             let t = ui.ctx.animate_bool(ui.make_id("library-on"), whole, Tuning::SNAP).clamp(0., 1.);
-            ui.painter().fill(b, 12., accent_color().fade(0.16 * t));
+            ui.painter().fill(b, round, accent_color().fade(0.16 * t));
         }
         self.library_line(ui, b, whole);
         y += PLACE + 6.;
@@ -349,7 +350,7 @@ impl Desk {
         // Whole pixels, so that all that moves keeps its distance.
         let ppp = ui.ctx.pixels_per_point;
         let gone = ((w - 92.) * t * ppp).round() / ppp;
-        let name = place_moved(ui, a, Icon::Books, "Library", whole, (!on, gone, 1. - smoothstep(0.1, 0.75, t)));
+        let name = place_moved(ui, a, self.nested(8., PLACE), Icon::Books, "Library", whole, (!on, gone, 1. - smoothstep(0.1, 0.75, t)));
         // The second click of a double click on the cross is not meant for the name that comes back.
         if name && t < 0.5 {
             self.visit(Route::library())
@@ -365,6 +366,10 @@ impl Desk {
             self.popup(ui.ctx, Menu::Create)
         }
     }
+    /// Corners of a line `inset` points inside a panel, around the same center as those of the panel.
+    fn nested(&self, inset: f32, height: f32) -> f32 {
+        (self.look.radius - inset).clamp(4., height * 0.5)
+    }
     /// The places as lines. The mark of the open one slides from line to line, and to the library
     /// below them.
     fn place_rows(&mut self, ui: &mut Ui, a: Rect) {
@@ -378,9 +383,10 @@ impl Desk {
         let y = ui.ctx.animate(ui.make_id("place-at"), to, Tuning::SNAP);
         let shown = ui.ctx.animate_bool(ui.make_id("place-shown"), at.is_some(), Tuning::SNAP).clamp(0., 1.);
         let mark = sub(a, 0., y, a.width(), PLACE);
-        ui.painter().fill(mark, 12., accent_color().fade(0.16 * shown));
+        let round = self.nested(8., PLACE);
+        ui.painter().fill(mark, round, accent_color().fade(0.16 * shown));
         for (n, (i, label, route)) in self.places().into_iter().enumerate().take(6).skip(1) {
-            if place(ui, sub(a, 0., (n - 1) as f32 * PLACE, a.width(), PLACE), i, label, at == Some(n)) {
+            if place(ui, sub(a, 0., (n - 1) as f32 * PLACE, a.width(), PLACE), round, i, label, at == Some(n)) {
                 self.visit(route)
             }
         }
@@ -599,7 +605,8 @@ impl Desk {
         let t = ui.ctx.animate_bool(id.with("on"), open, Tuning::SNAP);
         let plays = self.audio.is_context_active(route.as_ref().map_or(&i.uri, |r| r.uri()));
         let flat = css::spotify();
-        ui.painter().fill(c, if flat { 6. } else { 12. }, Color::white(0.14 * t + 0.07 * h * (1. - t)));
+        let round = if flat { 6. } else { self.nested(8., PLACE) };
+        ui.painter().fill(c, round, Color::white(0.14 * t + 0.07 * h * (1. - t)));
         let color = if plays { accent_color() } else { WHITE };
         let line = item_line(i);
         match shape {
@@ -680,12 +687,13 @@ impl Desk {
         let a = ui.available();
         let at = sidebar_index(&self.route);
         self.v.liked_apart = true;
+        let round = self.nested((a.width() - 44.) * 0.5, 34.);
         let line = |ui: &mut Ui, y: f32, i: Icon, label: &'static str, on: bool| {
             let b = sub(a, a.width() * 0.5 - 22., y, 44., 34.);
             let (r, h) = hit(ui, label, b, tr(label));
             let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP);
-            ui.painter().fill(b, 12., Color::white(0.07 * h * (1. - t)));
-            ui.painter().fill(b, 12., accent_color().fade(0.16 * t));
+            ui.painter().fill(b, round, Color::white(0.07 * h * (1. - t)));
+            ui.painter().fill(b, round, accent_color().fade(0.16 * t));
             ui.painter().icon(b.center(), 19., i, place_color(i, h, t));
             if r.hovered {
                 beside(ui, r.id, b, tr(label))
@@ -1497,6 +1505,7 @@ impl Desk {
             }
             draw_note(ui, &self.v.stream_note, if self.v.stream_note_at > 0. { ease } else { 1. });
         }
+        self.transpose_settings(ui);
         if !searching { group(ui, tr("Downloads")); }
         if let Some(b) = self.setting(ui, tr("Download quality")) {
             let mut quality = self.extra.download_quality.index();
@@ -2183,12 +2192,12 @@ impl Desk {
     }
 }
 /// One line of the places. `label` is not translated yet.
-fn place(ui: &mut Ui, a: Rect, i: Icon, label: &'static str, on: bool) -> bool {
-    place_moved(ui, a, i, label, on, (true, 0., 1.))
+fn place(ui: &mut Ui, a: Rect, round: f32, i: Icon, label: &'static str, on: bool) -> bool {
+    place_moved(ui, a, round, i, label, on, (true, 0., 1.))
 }
 /// [`place`], with whether it can be pressed, how far its name has gone to the left, and how much of
 /// that can still be seen.
-fn place_moved(ui: &mut Ui, a: Rect, i: Icon, label: &'static str, on: bool, (live, gone, shown): (bool, f32, f32)) -> bool {
+fn place_moved(ui: &mut Ui, a: Rect, round: f32, i: Icon, label: &'static str, on: bool, (live, gone, shown): (bool, f32, f32)) -> bool {
     let id = ui.make_id(label);
     let (clicked, h, down) = if live {
         let (r, h) = hit(ui, label, a, tr(label));
@@ -2199,12 +2208,12 @@ fn place_moved(ui: &mut Ui, a: Rect, i: Icon, label: &'static str, on: bool, (li
         (false, h, down)
     };
     let t = ui.ctx.animate_bool(id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
-    ui.painter().fill(a.shrink(down * 2.), 12., Color::white(0.07 * h * (1. - t)));
+    ui.painter().fill(a.shrink(down * 2.), round, Color::white(0.07 * h * (1. - t)));
     if shown > 0.001 {
         let (opacity, mask) = (ui.opacity, ui.mask);
         if gone > 0. {
             ui.opacity = opacity * shown;
-            ui.mask = ui.painter().add_mask(a, 12., false, rust_glass::paint::Feather { left: 12., ..Default::default() })
+            ui.mask = ui.painter().add_mask(a, round, false, rust_glass::paint::Feather { left: 12., ..Default::default() })
         }
         let b = a.translate(vec2(-gone, 0.));
         ui.painter().icon(vec2(b.left() + 22., b.center().y), 19. - down * 2., i, place_color(i, h, t));
@@ -2261,7 +2270,7 @@ fn control_width(ui: &Ui) -> f32 {
     (ui.available_width() * 0.47).clamp(190., 266.)
 }
 /// A settings line with a control of `size` points at its end.
-fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
+pub fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
     let w = ui.available_width();
     let l = ui.layout_text(label, &TextStyle::new(15.).weight(Weight::Medium).wrap(w - size - 35.));
     let a = row(ui, (l.size.y + 24.).max(48.).round());
@@ -2276,7 +2285,7 @@ fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
 }
 
 /// A settings row with a hex label, color swatch and per-color reset.
-fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option<u32>, fallback: Color) -> bool {
+pub fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option<u32>, fallback: Color) -> bool {
     let control = setting_row(ui, label, 168.);
     let mut swatch = value.map(Color::hex).unwrap_or(fallback);
     let before = *value;
@@ -2288,9 +2297,13 @@ fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option<u32
         muted_color(),
     );
     let pick = rect(control.left() + 68., control.top() + 2., 46., 30.);
-    let changed = ui
-        .in_rect(("color-pick", key), pick, |ui| ui.add(ColorPicker::new(&mut swatch)))
-        .changed();
+    let r = ui.in_rect(("color-pick", key), pick, |ui| ui.add(ColorPicker::new(&mut swatch)));
+    ui.ctx.access_label(r.id, label);
+    if css::spotify() {
+        // Flat, a color like that of the line could not be seen.
+        ui.painter().stroke(r.rect, Corner::Capsule, 1., text_color().fade(0.2))
+    }
+    let changed = r.changed();
     if changed {
         *value = Some(swatch.to_hex() & 0xffffff);
     }

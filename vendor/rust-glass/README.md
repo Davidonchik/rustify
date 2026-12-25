@@ -7,8 +7,9 @@ inherited from the original workspace are set directly in Cargo.toml.
 
 Taken over from 0.5.0
 
-- `animation::Liquid` and `Flow`: menus, combo boxes and context menus flow out
-  of their control and back into it (`widgets/popup.rs`).
+- Menus, combo boxes and context menus take over the glass of their control and
+  give it back (`widgets/popup.rs`). They move on plain springs: the drop, the
+  bulge and the push of 0.5.0 are left out on purpose.
 - Thumbs change shape with their speed, and presses, scrolling past an end and
   slowly moving text behave the same at every frame rate.
 - Changes far apart are drawn in up to four areas, and a frame drawn in part

@@ -302,6 +302,7 @@ impl Desk {
         player.send(PlayerCommand::SetOutput(extra.output.clone()));
         player.set_auto_advance(prefs.auto_advance);
         player.set_blocked_artists(extra.blocked_artists.clone());
+        player.set_transpose(extra.transpose.clone());
         player.set_shuffle(prefs.shuffle);
         player.set_repeat(match prefs.repeat.as_str() {
             "track" => RepeatMode::Track,

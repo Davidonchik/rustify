@@ -5,7 +5,9 @@
 mod ab_repeat;
 mod loader;
 mod preview;
+mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
+pub use transpose::{Transpose, MAX_TRANSPOSE};
 
 use loader::{Load, Loaded, Loader};
 use rustify_audio::{DecodedAudio, Player as AudioOutput, StreamDecoder};
@@ -235,6 +237,8 @@ pub enum PlayerCommand {
         enabled: bool,
         gains: [f32; EQ_BANDS],
     },
+    /// Plays songs in other keys from here on.
+    SetTranspose(Transpose),
     ToggleShuffle,
     SetShuffle(bool),
     CycleRepeat,
@@ -372,6 +376,10 @@ impl Player {
 
     pub fn set_equalizer(&self, enabled: bool, gains: [f32; EQ_BANDS]) {
         self.eq.set(enabled, &gains);
+    }
+
+    pub fn set_transpose(&self, transpose: Transpose) {
+        self.send(PlayerCommand::SetTranspose(transpose));
     }
 
     pub fn equalizer(&self) -> &EqShared {
@@ -1092,6 +1100,7 @@ struct Engine {
     autoplay: Option<AutoplayJob>,
     autoplay_suppress: Option<(String, String)>,
     eq: Arc<EqShared>,
+    transpose: Transpose,
     /// The pending track was chosen by playback finishing, not by a user action.
     pending_auto: bool,
     auto_skips: u8,
@@ -1134,6 +1143,7 @@ impl Engine {
             autoplay: None,
             autoplay_suppress: None,
             eq,
+            transpose: Transpose::default(),
             pending_auto: false,
             auto_skips: 0,
             dj_levels: Vec::new(),
@@ -1583,6 +1593,7 @@ impl Engine {
                 Ok(Ok((format, audio))) => {
                     let rate = audio.sample_rate();
                     let label = Self::audio_format_label(format, rate);
+                    let audio = audio.transposed(self.transpose.shift(&coming.track));
                     coming.stage = if player.blend_into(audio, coming.track.duration_ms, coming.blend) {
                         ComingStage::Ready(label, format, rate)
                     } else {
@@ -1633,11 +1644,19 @@ impl Engine {
             self.state.error = None;
             self.sync_queue_state();
             changed = true;
+            // It may have been changed while the output went over to this song.
+            self.apply_transpose();
         }
         if changed {
             self.publish();
         }
         handed_over
+    }
+
+    fn apply_transpose(&self) {
+        let (Some(player), Some(now)) = (&self.player, &self.state.now_playing) else { return };
+        let next = self.coming.as_ref().map_or(0., |c| self.transpose.shift(&c.track));
+        player.transpose(self.transpose.shift(now), next);
     }
 
     fn fail(&mut self, message: String) {
@@ -1815,7 +1834,7 @@ impl Engine {
     fn play_stream(&mut self, track: Track, format: u32, audio: StreamDecoder) {
         let sample_rate = audio.sample_rate();
         let output = AudioOutput::play_decoder(
-            audio, track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
+            audio.transposed(self.transpose.shift(&track)), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
         );
         self.start_output(output, track.duration_ms, format, sample_rate);
     }
@@ -2073,6 +2092,10 @@ impl Engine {
             }
             PlayerCommand::SetEqualizer { enabled, gains } => {
                 self.eq.set(enabled, &gains);
+            }
+            PlayerCommand::SetTranspose(transpose) => {
+                self.transpose = transpose;
+                self.apply_transpose();
             }
             PlayerCommand::ToggleShuffle => {
                 self.queue.toggle_shuffle();

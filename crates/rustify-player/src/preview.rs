@@ -4,6 +4,8 @@ use super::*;
 
 pub(super) struct Preview {
     songs: [(String, u64); 2],
+    /// Semitones both songs are moved by.
+    shifts: [f32; 2],
     blend: Blend,
     output: Option<AudioOutput>,
     requested: Instant,
@@ -108,8 +110,10 @@ impl Engine {
         for (uri, _) in &songs {
             self.prefetch_uri(uri);
         }
+        let shifts = [0, 1].map(|n| self.transpose.of(&songs[n].0) as f32);
         self.preview = Some(Preview {
             songs,
+            shifts,
             blend,
             output: None,
             requested: Instant::now(),
@@ -220,12 +224,12 @@ impl Preview {
                 StreamDecoder::cached(file)
             };
             let [(a, first), (c, second)] = &self.songs;
-            let output = AudioOutput::cue_decoder(decoder(a)?, *first, device, eq, volume)?;
+            let output = AudioOutput::cue_decoder(decoder(a)?.transposed(self.shifts[0]), *first, device, eq, volume)?;
             output.seek_ms(
                 b.leave_ms
                     .saturating_sub(if self.lead_in { 3000 } else { 0 }),
             )?;
-            if !output.blend_into(decoder(c)?, *second, b) {
+            if !output.blend_into(decoder(c)?.transposed(self.shifts[1]), *second, b) {
                 return Err("Transition preview unavailable".into());
             }
             self.output = Some(output);

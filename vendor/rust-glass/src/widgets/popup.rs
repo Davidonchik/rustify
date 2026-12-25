@@ -1,6 +1,6 @@
 //! Popups and tooltips. A popup grows out of the control that opened it.
 
-use crate::animation::{Flow, Liquid, POINTS, Spring, Tuning};
+use crate::animation::{POINTS, Spring, SpringRect, Tuning};
 use crate::context::{Context, Id, Order, Response, Sense};
 use crate::geometry::{Rect, Vec2, lerp, smoothstep, vec2};
 use crate::input::Key;
@@ -11,7 +11,7 @@ use crate::ui::Ui;
 
 #[derive(Clone, Copy, Default)]
 struct PopupState {
-    shape: Liquid,
+    shape: SpringRect,
     t: Spring,
     live: bool,
     anchor: Vec2,
@@ -21,12 +21,6 @@ struct PopupState {
     seen: (u64, bool),
     /// How much of the control the glass of the popup covers, 0 to 1.
     cover: f32,
-    /// The glass of the control is pinching into the drop the popup grows
-    /// out of.
-    pinching: bool,
-    /// The drop the popup grows out of, placed as it sets off. It stays put
-    /// while the press of the control still moves.
-    drop: Rect,
 }
 
 /// What a popup grows out of. A rectangle is a [`PopupFrom::Fill`] with the
@@ -76,7 +70,7 @@ impl PopupFrom {
     fn rect(&self) -> Rect {
         match *self {
             PopupFrom::Glass { rect, .. } | PopupFrom::Fill { rect, .. } => rect,
-            PopupFrom::Point(p) => Rect::from_center_size(p, Vec2::ZERO),
+            PopupFrom::Point(p) => Rect::from_center_size(p, Vec2::splat(POINT_DROP)),
         }
     }
     fn corner(&self) -> Corner {
@@ -130,7 +124,7 @@ pub fn popup_at(
     let s: PopupState = ctx.get(key);
     // One that was left open on a page that is gone starts over, and so does one from a point that
     // was asked for again elsewhere.
-    let moved = matches!(from, PopupFrom::Point(p) if p != s.anchor);
+    let moved = matches!(from, PopupFrom::Point(_)) && from.rect().min != s.anchor;
     if s.live && (ctx.popup_left(id, s.seen) || moved) {
         ctx.set(key, PopupState::default());
     }
@@ -166,8 +160,7 @@ pub fn popup_at(
 /// Glass that grows out of a control or a point to `full` while it is `open`, and flows back when it
 /// closes. Every popup is one, and so can be a menu that knows its size.
 ///
-/// The glass of the control first pinches into a small round drop, and the bubble grows out of that
-/// drop, as menus do on iOS 27.
+/// All its edges move together, so a corner that it shares with the control stays where it is.
 pub struct Bubble {
     /// Keeps its motion. A new one starts at the control.
     pub id: Id,
@@ -190,82 +183,44 @@ impl Bubble {
         if !open && !s.live {
             return None;
         }
+        let anchor = from.rect();
         if !s.live {
             s = PopupState {
-                shape: Liquid::new(from.rect()),
+                shape: SpringRect::new(anchor),
                 t: Spring::new(0.0),
                 live: true,
-                anchor: from.rect().min,
+                anchor: anchor.min,
                 born: ctx.frame,
-                drop: seed(from, full),
                 ..PopupState::default()
             };
-            if let PopupFrom::Point(_) = from {
-                s.shape.set(s.drop);
-            }
         }
         s.seen = (ctx.frame, open);
         let flat = ctx.theme.flat.is_some();
         // Stay glued to an anchor that scrolls or moves with its window.
-        let carried = from.rect().min - s.anchor;
-        s.anchor = from.rect().min;
-        if carried != Vec2::ZERO {
-            s.shape.translate(carried);
-            s.drop = s.drop.translate(carried);
-        }
+        let carried = anchor.min - s.anchor;
+        s.anchor = anchor.min;
+        s.shape.center.x.value += carried.x;
+        s.shape.center.y.value += carried.y;
         let dt = ctx.dt;
         // In the frame it opens the popup measures its content and the glass
         // stays as the control, pressed. It sets off in the next frame towards
         // its real size, so it never turns towards a new shape halfway.
-        let measuring = open && ctx.frame == s.born;
-        if open && ctx.frame == s.born + 1 {
-            // The size of the popup is known now, and so where its drop sits.
-            s.drop = seed(from, full);
-            match from {
-                // A point has no glass to pour from: the drop appears there and
-                // fades in.
-                PopupFrom::Point(_) => s.shape.set(s.drop),
-                // The glass of the control pinches into the drop first. A plain
-                // surface just unfolds.
-                _ => s.pinching = !flat,
-            }
+        let mut moving = open && ctx.frame == s.born;
+        if !moving {
+            let way = ctx.tuning(match (open, flat) {
+                (true, false) => GROW,
+                (true, true) => UNFOLD,
+                (false, _) => SHRINK,
+            });
+            moving = s.shape.step_within(if open { full } else { anchor }, way, way, dt, POINTS);
         }
-        s.pinching &= open;
-        // A popup from a point closes back into its drop, and one from a
-        // control flows back into the control.
-        let anchor = match from {
-            PopupFrom::Point(_) => s.drop,
-            _ => from.rect(),
-        };
-        let mut moving = measuring;
-        if measuring {
-        } else if s.pinching {
-            // Once the drop is formed, it swells round and stretches into the
-            // popup.
-            s.pinching = s.shape.step_within(s.drop, Flow::GROW, ctx.flow(Flow::PINCH), dt, 0.5);
-            moving = true;
-        } else {
-            let target = if open { full } else { anchor };
-            // On the way home it rounds up, drains and lands with a small give.
-            let (grow, shrink) = if flat { (UNFOLD, UNFOLD) } else { (Flow::GROW, Flow::SHRINK) };
-            moving |= s.shape.step_within(target, ctx.flow(grow), ctx.flow(shrink), dt, POINTS);
-        }
-        // The popup only starts to form once its drop is there: while the glass
-        // pinches, the label of the control fades but no content shows yet.
-        let goal = if s.pinching { PINCHED } else { open as u32 as f32 };
-        moving |= s.t.step(goal, ctx.tuning(Tuning::new(if open { 0.30 } else { 0.24 }, 1.0)), dt);
+        moving |= s.t.step(open as u32 as f32, ctx.tuning(Tuning::new(if open { 0.30 } else { 0.24 }, 1.0)), dt);
         let shape = s.shape.rect();
-        // A closing popup is gone once it is back. Glass that took over a
-        // control is handed back once it has the shape of the control again, so
-        // the control's own glass or fill takes its place without a jump. Glass
-        // from a point is gone once it has faded out, even if its shape is still
-        // a fraction of a point from it.
-        let home = (shape.min - anchor.min).abs().max((shape.max - anchor.max).abs());
-        let home = home.x.max(home.y);
+        // A closing popup is gone once it is back in the shape of the control,
+        // so the control's own glass or fill takes its place without a jump.
+        let home = apart(shape, anchor);
         let takes_over = !matches!(from, PopupFrom::Point(_));
-        let back =
-            if takes_over { home < 1.0 && s.shape.speed() < 20.0 && s.t.value < 0.05 } else { s.t.value < 0.01 };
-        if !open && (!moving || back) {
+        if !open && (!moving || home < 0.5) {
             s.live = false;
             ctx.request_repaint();
             // The control decided earlier in this frame to leave its glass to the
@@ -287,26 +242,23 @@ impl Bubble {
         }
 
         // The corners turn from those of the control, at its size, into the
-        // rounded corners of a menu. While the glass flows it is a capsule: round
-        // ends and straight sides, never an oval, as iOS menus are on their way.
-        // It takes on its corners as it settles.
-        let k = smoothstep(0.0, 1.0, t);
-        let corner = if flat {
-            // A plain surface goes from the corners of the control straight to its own.
-            let (radius, power) = from.corner().resolve(from.rect().size());
-            Corner::Exact { radius, power }.blend(Corner::Radius(FLAT_RADIUS), k, shape.size())
-        } else {
-            let settled = from.corner().blend(Corner::Radius(22.0), k, shape.size());
-            settled.blend(Corner::Capsule, s.shape.unsettled(), shape.size())
-        };
+        // rounded corners of a menu, and the material with them. Both go by the
+        // way the glass has come, so it has the look of the control again
+        // exactly when it is back.
+        let k = smoothstep(0.0, 1.0, home / apart(full, anchor).max(1.0));
+        let (radius, power) = from.corner().resolve(anchor.size());
+        let settled = Corner::Radius(if flat { FLAT_RADIUS } else { 22.0 });
+        let corner = Corner::Exact { radius, power }.blend(settled, k, shape.size());
         // Glass from a control covers it at once and leaves it only as it lands,
         // so control and popup never show as two pieces. A fill is lifted into
-        // glass in the first frames, and comes back over the last points.
+        // glass in the first frames, and comes back over the last points. At a
+        // point there is nothing to come back to, so the glass fades there.
         s.cover = match from {
             PopupFrom::Glass { .. } => 1.0,
             PopupFrom::Fill { .. } if open => s.cover.max(smoothstep(0.0, 0.12, t)),
-            PopupFrom::Fill { .. } => s.cover.min(smoothstep(1.0, 8.0, home)),
-            PopupFrom::Point(_) => popup_presence(t),
+            PopupFrom::Fill { .. } => s.cover.min(smoothstep(0.5, 8.0, home)),
+            PopupFrom::Point(_) if open => s.cover.max(popup_presence(t)),
+            PopupFrom::Point(_) => s.cover.min(smoothstep(0.5, 40.0, home)),
         };
         ctx.set(key, s);
         let presence = s.cover;
@@ -331,9 +283,8 @@ impl Bubble {
         if open || show > 0.01 {
             let clip = shape.shrink(1.0);
             let mask = ctx.painter(layer, Rect::EVERYTHING).add_mask(clip, inside, false, Feather::default());
-            // The content waits at its place and shows through the glass as the
-            // glass reaches it, drifting only a little with the drop.
-            let offset = (shape.center() - full.center()) * 0.2;
+            // The content waits near its place and comes along with the glass.
+            let offset = (shape.center() - full.center()) * 0.4;
             let mut ui = Ui::new(ctx, layer, key, full.translate(offset).shrink(pad));
             ui.clip = clip;
             ui.mask = mask;
@@ -354,39 +305,20 @@ impl Bubble {
     }
 }
 
-/// The round drop a popup grows out of. The glass of a control pinches into
-/// a drop a little smaller than its short side, moved a little towards the
-/// popup, so a long control never stretches into an oval on the way. At a
-/// point, a small drop appears just inside the corner of the popup there.
-fn seed(from: PopupFrom, popup: Rect) -> Rect {
-    let (center, d) = match from {
-        PopupFrom::Point(p) => {
-            let toward = (popup.center() - p).normalized();
-            (p + toward * POINT_DROP * 0.5, POINT_DROP)
-        }
-        _ => {
-            let r = from.rect();
-            let short = r.width().min(r.height());
-            let toward = (popup.center() - r.center()).normalized();
-            (r.center() + toward * short * SEED_SHIFT, short * SEED_SIZE)
-        }
-    };
-    Rect::from_center_size(center, Vec2::splat(d))
+/// How far the edge that has the longest way from `a` to `b` has to go.
+fn apart(a: Rect, b: Rect) -> f32 {
+    let d = (a.min - b.min).abs().max((a.max - b.max).abs());
+    d.x.max(d.y)
 }
 
-/// How a popup moves in a theme without glass.
-const UNFOLD: Flow =
-    Flow { stretch: Tuning::new(0.30, 0.95), volume: Tuning::new(0.30, 0.95), drain: 0.0, kick: 0.0 };
+/// How the glass of a popup opens, with a give of about a hundredth of the way.
+const GROW: Tuning = Tuning::new(0.38, 0.82);
 
-/// How far a popup has formed, see [`popup_progress`], while the glass of
-/// its control pinches into the drop it grows out of.
-const PINCHED: f32 = 0.2;
+/// How a popup opens in a theme without glass.
+const UNFOLD: Tuning = Tuning::new(0.30, 0.95);
 
-/// Size of the drop a control pinches into, as a part of its short side.
-const SEED_SIZE: f32 = 0.85;
-
-/// How far the drop moves towards the popup, as a part of the short side.
-const SEED_SHIFT: f32 = 0.2;
+/// How a popup goes back. It arrives without a bounce, or the control would give it.
+const SHRINK: Tuning = Tuning::new(0.28, 1.0);
 
 /// Size of the drop a popup from a point grows out of, in points.
 const POINT_DROP: f32 = 22.0;
