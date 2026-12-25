@@ -847,5 +847,6 @@
  "Size of covers": "Размер обложек",
  "Space between covers": "Отступ между обложками",
  "Background at the bottom": "Фон снизу",
- "What you change here is saved and shown at once. The file of the theme can do even more.": "Всё, что вы меняете здесь, сразу сохраняется и видно. В файле темы можно сделать ещё больше."
+ "What you change here is saved and shown at once. The file of the theme can do even more.": "Всё, что вы меняете здесь, сразу сохраняется и видно. В файле темы можно сделать ещё больше.",
+ "Shortcuts with {key} belong to the system": "Комбинации с {key} занимает система"
 }

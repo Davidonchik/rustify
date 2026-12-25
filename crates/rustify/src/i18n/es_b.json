@@ -847,5 +847,6 @@
  "Size of covers": "Tamaño de las portadas",
  "Space between covers": "Espacio entre portadas",
  "Background at the bottom": "Fondo de abajo",
- "What you change here is saved and shown at once. The file of the theme can do even more.": "Lo que cambias aquí se guarda y se ve al momento. El archivo del tema permite aún más."
+ "What you change here is saved and shown at once. The file of the theme can do even more.": "Lo que cambias aquí se guarda y se ve al momento. El archivo del tema permite aún más.",
+ "Shortcuts with {key} belong to the system": "Los atajos con {key} son del sistema"
 }

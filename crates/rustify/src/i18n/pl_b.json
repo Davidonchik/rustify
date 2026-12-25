@@ -847,5 +847,6 @@
  "Size of covers": "Rozmiar okładek",
  "Space between covers": "Odstęp między okładkami",
  "Background at the bottom": "Tło na dole",
- "What you change here is saved and shown at once. The file of the theme can do even more.": "To, co tu zmienisz, jest od razu zapisywane i widoczne. Plik motywu potrafi jeszcze więcej."
+ "What you change here is saved and shown at once. The file of the theme can do even more.": "To, co tu zmienisz, jest od razu zapisywane i widoczne. Plik motywu potrafi jeszcze więcej.",
+ "Shortcuts with {key} belong to the system": "Skróty z {key} należą do systemu"
 }

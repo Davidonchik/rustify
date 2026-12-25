@@ -846,5 +846,6 @@
  "Size of covers": "Taille des pochettes",
  "Space between covers": "Espace entre les pochettes",
  "Background at the bottom": "Arrière-plan en bas",
- "What you change here is saved and shown at once. The file of the theme can do even more.": "Ce que tu changes ici est enregistré et visible aussitôt. Le fichier du thème permet encore plus."
+ "What you change here is saved and shown at once. The file of the theme can do even more.": "Ce que tu changes ici est enregistré et visible aussitôt. Le fichier du thème permet encore plus.",
+ "Shortcuts with {key} belong to the system": "Les raccourcis avec {key} appartiennent au système"
 }

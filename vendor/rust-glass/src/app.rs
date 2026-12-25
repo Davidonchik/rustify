@@ -1270,6 +1270,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     ctrl: s.control_key(),
                     alt: s.alt_key(),
                     command: if cfg!(target_os = "macos") { s.super_key() } else { s.control_key() },
+                    system: !cfg!(target_os = "macos") && s.super_key(),
                 }));
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
