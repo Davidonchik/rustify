@@ -439,6 +439,10 @@ pub struct Glass {
     /// How formed the element is, from 0 (absent) to 1. It scales the optics,
     /// not just the opacity, so glass appears by thickening.
     pub presence: f32,
+    /// How much of the element covers what is behind it, from 0 to 1. Glass
+    /// that goes by its opacity keeps its look, and what is behind it comes
+    /// through sharp.
+    pub opacity: f32,
     /// 0 uses the light range of the material, 1 the dark range.
     pub darkness: f32,
     /// Extra shadow over busy content.
@@ -467,6 +471,7 @@ impl Glass {
             material,
             fuse: 12.0,
             presence: 1.0,
+            opacity: 1.0,
             darkness: 0.0,
             shadow_boost: 0.0,
             brightness: 0.0,
@@ -478,6 +483,11 @@ impl Glass {
     /// Sets [`Glass::presence`].
     pub fn presence(mut self, presence: f32) -> Self {
         self.presence = presence.clamp(0.0, 1.0);
+        self
+    }
+    /// Sets [`Glass::opacity`].
+    pub fn opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity.clamp(0.0, 1.0);
         self
     }
     /// Sets [`Glass::glow`]: light at `position` with `strength` from 0 to 1.

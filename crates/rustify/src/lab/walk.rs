@@ -3624,6 +3624,46 @@ async fn menus_grow_and_flow_back() {
         assert!(w.desk().v.menu.is_none() && w.desk().v.menu_exit.is_none(), "{tag}: nothing is left");
     }
 }
+/// The menu of the player goes back into its button bit by bit, up to the last frame.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_menu_of_the_player_flows_back() {
+    use rust_glass::widgets::popup::popup_cover;
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp")] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.wait().await;
+        w.click("More controls");
+        w.wait().await;
+        w.save(&format!("more-{tag}-open"));
+        w.tap(Key::Escape);
+        let mut covers = vec![1.];
+        for n in 0..40 {
+            w.save(&format!("more-{tag}-back-{n:02}"));
+            covers.push(popup_cover(&mut w.host.ctx, Desk::more_id()));
+            w.frames(1);
+        }
+        let step = covers.windows(2).map(|c| c[0] - c[1]).fold(0., f32::max);
+        assert!(covers.last() == Some(&0.) && step < 0.25, "{tag}: it goes at once: {covers:?}");
+        assert!(covers.windows(2).all(|c| c[1] <= c[0]), "{tag}: it comes back: {covers:?}");
+        // One that is asked for on its way back does not flash.
+        w.click("More controls");
+        w.wait().await;
+        w.tap(Key::Escape);
+        w.frames(9);
+        let left = popup_cover(&mut w.host.ctx, Desk::more_id());
+        assert!(left > 0. && left < 1., "{tag}: {left}");
+        w.click("More controls");
+        for n in 0..8 {
+            w.save(&format!("more-{tag}-again-{n}"));
+            w.frames(1);
+        }
+        w.wait().await;
+        assert_eq!(popup_cover(&mut w.host.ctx, Desk::more_id()), 1.);
+        w.tap(Key::Escape);
+        w.wait().await;
+    }
+}
 /// The key on the player opens a menu that moves the song, or all songs, into another key.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

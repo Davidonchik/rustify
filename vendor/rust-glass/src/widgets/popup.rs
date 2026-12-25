@@ -19,8 +19,14 @@ struct PopupState {
     born: u64,
     /// The last frame that drew it, and whether it was open there.
     seen: (u64, bool),
+    /// How far the glass has formed, 0 to 1. It stays formed until it is gone.
+    formed: f32,
     /// How much of the control the glass of the popup covers, 0 to 1.
     cover: f32,
+    /// How much of the content shows.
+    show: f32,
+    /// What keeps the first words of a closing popup at the edge of its glass.
+    slack: Vec2,
 }
 
 /// What a popup grows out of. A rectangle is a [`PopupFrom::Fill`] with the
@@ -201,6 +207,7 @@ impl Bubble {
         s.anchor = anchor.min;
         s.shape.center.x.value += carried.x;
         s.shape.center.y.value += carried.y;
+        let before = s.shape.rect();
         let dt = ctx.dt;
         // In the frame it opens the popup measures its content and the glass
         // stays as the control, pressed. It sets off in the next frame towards
@@ -216,6 +223,11 @@ impl Bubble {
         }
         moving |= s.t.step(open as u32 as f32, ctx.tuning(Tuning::new(if open { 0.30 } else { 0.24 }, 1.0)), dt);
         let shape = s.shape.rect();
+        s.slack = if open {
+            s.slack * (-dt / 0.05).exp()
+        } else {
+            s.slack + (shape.min - before.min) - (shape.center() - before.center()) * FOLLOW
+        };
         // A closing popup is gone once it is back in the shape of the control,
         // so the control's own glass or fill takes its place without a jump.
         let home = apart(shape, anchor);
@@ -245,28 +257,37 @@ impl Bubble {
         // rounded corners of a menu, and the material with them. Both go by the
         // way the glass has come, so it has the look of the control again
         // exactly when it is back.
-        let k = smoothstep(0.0, 1.0, home / apart(full, anchor).max(1.0));
+        let all = apart(full, anchor).max(1.0);
+        let way = (home / all).min(1.0);
+        let k = smoothstep(0.0, 1.0, way);
         let (radius, power) = from.corner().resolve(anchor.size());
         let settled = Corner::Radius(if flat { FLAT_RADIUS } else { 22.0 });
         let corner = Corner::Exact { radius, power }.blend(settled, k, shape.size());
         // Glass from a control covers it at once and leaves it only as it lands,
         // so control and popup never show as two pieces. A fill is lifted into
-        // glass in the first frames, and comes back over the last points. At a
-        // point there is nothing to come back to, so the glass fades there.
-        s.cover = match from {
-            PopupFrom::Glass { .. } => 1.0,
-            PopupFrom::Fill { .. } if open => s.cover.max(smoothstep(0.0, 0.12, t)),
-            PopupFrom::Fill { .. } => s.cover.min(smoothstep(0.5, 8.0, home)),
-            PopupFrom::Point(_) if open => s.cover.max(popup_presence(t)),
-            PopupFrom::Point(_) => s.cover.min(smoothstep(0.5, 40.0, home)),
-        };
+        // glass in the first frames. Going back, the glass dissolves on the last
+        // stretch while it still moves, and the control comes through it sharp.
+        if open {
+            let formed = s.formed.max(match from {
+                PopupFrom::Glass { .. } => 1.0,
+                PopupFrom::Fill { .. } => smoothstep(0.0, 0.12, t),
+                PopupFrom::Point(_) => popup_presence(t),
+            });
+            // One that opens again on its way back takes a moment to cover the control.
+            s.cover = if s.cover < s.formed { (s.cover + dt / 0.08).min(formed) } else { formed };
+            s.formed = formed;
+        } else if !matches!(from, PopupFrom::Glass { .. }) {
+            s.cover = s.cover.min(smoothstep(0.5, LANDING.min(all * 0.5), home));
+        }
+        // The content comes with the glass, and goes with it.
+        s.show = if open { s.show.max(smoothstep(0.30, 0.85, t)) } else { s.show.min(smoothstep(0.08, 0.60, way)) };
         ctx.set(key, s);
-        let presence = s.cover;
+        let opacity = if s.formed > 0.0 { s.cover / s.formed } else { 0.0 };
         let (from_material, lent) = match from {
             PopupFrom::Glass { material, darkness, glow, .. } => (material, Some((darkness, glow))),
             _ => (ctx.theme.regular, None),
         };
-        let mut g = Glass::new(shape, corner, from_material.lerp(&ctx.theme.thick, k)).presence(presence);
+        let mut g = Glass::new(shape, corner, from_material.lerp(&ctx.theme.thick, k)).presence(s.formed).opacity(opacity);
         let mut a = ctx.prepare_glass(key, &mut g, false);
         if let Some((darkness, glow)) = lent {
             a.darkness = lerp(darkness, a.darkness, k);
@@ -277,18 +298,18 @@ impl Bubble {
 
         // Content is laid out at full size and revealed as the bubble opens,
         // inside the rounded shape of the bubble.
-        let show = smoothstep(0.30, 0.85, t);
         let (radius, power) = corner.resolve(shape.size());
         let inside = Corner::Exact { radius: (radius - Vec2::splat(1.0)).max(Vec2::ZERO), power };
-        if open || show > 0.01 {
+        if open || s.show > 0.01 {
             let clip = shape.shrink(1.0);
             let mask = ctx.painter(layer, Rect::EVERYTHING).add_mask(clip, inside, false, Feather::default());
-            // The content waits near its place and comes along with the glass.
-            let offset = (shape.center() - full.center()) * 0.4;
+            // The content waits near its place and comes along with the glass. On the way
+            // back it goes with the corner it starts at, so no word loses its beginning.
+            let offset = (shape.center() - full.center()) * FOLLOW + s.slack;
             let mut ui = Ui::new(ctx, layer, key, full.translate(offset).shrink(pad));
             ui.clip = clip;
             ui.mask = mask;
-            ui.opacity = show;
+            ui.opacity = s.show;
             ui.surface = a.surface();
             let ghost = ui.ctx.ghost;
             ui.ctx.ghost |= !open;
@@ -299,8 +320,9 @@ impl Bubble {
         // content comes into focus as it opens. There is no blur at either end,
         // so the label of the control is sharp in the first frame and again in
         // the frame the control takes its glass back.
+        let t = if open { t } else { way };
         let blur = BLUR_WHILE_FORMING * smoothstep(0.0, 0.25, t) * (1.0 - smoothstep(0.30, 0.95, t));
-        forming_blur(&mut ctx.painter(layer, Rect::EVERYTHING), shape.shrink(1.0), inside, blur, presence);
+        forming_blur(&mut ctx.painter(layer, Rect::EVERYTHING), shape.shrink(1.0), inside, blur, s.cover);
         Some(shape)
     }
 }
@@ -318,7 +340,13 @@ const GROW: Tuning = Tuning::new(0.38, 0.82);
 const UNFOLD: Tuning = Tuning::new(0.30, 0.95);
 
 /// How a popup goes back. It arrives without a bounce, or the control would give it.
-const SHRINK: Tuning = Tuning::new(0.28, 1.0);
+const SHRINK: Tuning = Tuning::new(0.32, 1.0);
+
+/// The share of the way of the glass that its content goes along.
+const FOLLOW: f32 = 0.4;
+
+/// The last stretch of a popup that goes back, in points. The control takes over there.
+const LANDING: f32 = 40.0;
 
 /// Size of the drop a popup from a point grows out of, in points.
 const POINT_DROP: f32 = 22.0;

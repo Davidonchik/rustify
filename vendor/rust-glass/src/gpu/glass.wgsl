@@ -59,6 +59,9 @@ struct Glass {
     // The inside of the body that is drawn at half resolution, in pixels.
     // Empty (zero size) when the whole element is drawn here.
     interior: vec4f,
+
+    // x: how far the element has dissolved into what is behind it.
+    gone: vec4f,
 };
 
 struct GShape {
@@ -416,5 +419,5 @@ fn shade(g: Glass, p: vec2f) -> vec4f {
         out = vec4f(clamp(c, vec3f(0.0), vec3f(1.0)) * a, a) + under * (1.0 - a);
     }
 
-    return out;
+    return out * (1.0 - g.gone.x);
 }

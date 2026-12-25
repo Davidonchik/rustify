@@ -95,6 +95,7 @@ pub(crate) struct GlassInst {
     /// The inside of the body drawn at half resolution, in pixels. Set by the
     /// renderer; empty when the glass is drawn at full resolution.
     pub interior: [f32; 4],
+    pub gone: [f32; 4],
 }
 
 const RRECT: u32 = 0;
@@ -642,6 +643,7 @@ impl Painter<'_> {
     fn flat_glass(&mut self, g: &Glass, face: Color) {
         const RADIUS: f32 = FLAT_RADIUS;
         let m = &g.material;
+        let there = g.presence * g.opacity;
         // A lens only bends what is painted already. Without a color of its own nothing is left of it.
         let lens = m.glass_tint_response < 0.1;
         for sh in &g.shapes {
@@ -659,16 +661,16 @@ impl Painter<'_> {
             // Controls lie flat, only what floats over the content casts a shadow.
             if m.shadow > 0.2 {
                 let under = sh.rect.translate(vec2(0.0, m.shadow_y * 0.5));
-                self.shadow(under, corner, m.shadow_radius, Color::black(0.5 * g.presence));
+                self.shadow(under, corner, m.shadow_radius, Color::black(0.5 * there));
             }
-            self.fill(sh.rect, corner, color.fade(g.presence));
+            self.fill(sh.rect, corner, color.fade(there));
         }
     }
 
     /// Paints a glass element. It bends and blurs everything painted before
     /// it, on this layer and below.
     pub fn glass(&mut self, g: &Glass) {
-        if self.hidden || g.presence <= 0.001 || g.shapes.is_empty() || self.opacity <= 0.001 {
+        if self.hidden || g.presence.min(g.opacity) <= 0.001 || g.shapes.is_empty() || self.opacity <= 0.001 {
             return;
         }
         if let Some(face) = self.paint.flat {
@@ -684,8 +686,9 @@ impl Painter<'_> {
                 let lens = m.glass_tint_response < 0.1 || m.blur <= 0.01;
                 let opacity = if lens { 0.10 } else if self.paint.reduce_transparency { 1.0 } else { 0.80 };
                 let tint = sh.tint.or(m.tint).unwrap_or(base.alpha(opacity));
-                self.fill(sh.rect, sh.corner, tint.fade(g.presence));
-                self.stroke(sh.rect, sh.corner, 1.0, Color::white(0.25*g.presence));
+                let there = g.presence * g.opacity;
+                self.fill(sh.rect, sh.corner, tint.fade(there));
+                self.stroke(sh.rect, sh.corner, 1.0, Color::white(0.25 * there));
             }
             return;
         }
@@ -786,6 +789,7 @@ impl Painter<'_> {
             glow: glow * presence,
             glow_radius: glow_radius * s,
             interior: [0.0; 4],
+            gone: [1.0 - g.opacity, 0.0, 0.0, 0.0],
         };
         let l = &mut self.paint.layers[self.layer];
         l.order.push((true, l.glasses.len() as u32, ImageId(0)));
