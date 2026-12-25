@@ -693,7 +693,7 @@ mod tests {
         assert_eq!(run(&[Event::PointerUp]), (0, 7));
     }
 
-    const COMMAND: Modifiers = Modifiers { shift: false, ctrl: true, alt: false, command: true };
+    const COMMAND: Modifiers = Modifiers { shift: false, ctrl: true, alt: false, command: true, system: false };
 
     /// A focused field with `events`, one per frame, behind it.
     fn typed(events: &[Event]) -> (Context, String) {
