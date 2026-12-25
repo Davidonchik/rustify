@@ -179,11 +179,13 @@ impl Walk {
         out.dedup();
         out.into_iter().map(|n| n.2).collect()
     }
+    /// The edge of the page, where no slider takes the wheel.
+    fn margin(&self) -> Vec2 {
+        vec2(if css::spotify() { self.app.0.v.library_edge.right() + 14. } else { self.page().left() + 2. }, 200.)
+    }
     /// Scrolls the page until the control is `y` below the top of the window.
     async fn scroll_to(&mut self, label: &str, y: f32) {
-        // At the edge of the page, where no slider takes the wheel.
-        let at = self.page().left() + 2.;
-        self.at(vec2(at, 200.));
+        self.at(self.margin());
         // What is far below is not drawn yet.
         for _ in 0..20 {
             if self.host.ctx.access_nodes().iter().any(|n| n.label == label) {
@@ -201,8 +203,7 @@ impl Walk {
     }
     /// Scrolls the page back to its beginning.
     async fn scroll_up(&mut self) {
-        let edge = self.page().left() + 2.;
-        self.at(vec2(edge, 200.));
+        self.at(self.margin());
         self.events(&[E::Scroll(vec2(0., 50_000.))]);
         self.wait().await;
         self.at(Vec2::ZERO);
@@ -2935,7 +2936,7 @@ async fn themes_are_a_page() {
     // The page of a theme has pictures, the author and the days.
     w.click("Liquid Glass");
     w.wait().await;
-    assert!(w.desk().route == Route::Theme("liquid-glass".into()) && !label(&w, "Edit theme") && !label(&w, "Use theme"));
+    assert!(w.desk().route == Route::Theme("liquid-glass".into()) && !label(&w, "Open file") && !label(&w, "Use theme"));
     w.save("63-theme-page");
     if label(&w, "Next picture") {
         w.click("Next picture");
@@ -3020,7 +3021,7 @@ async fn themes_are_a_page() {
     w.click("Remove theme");
     w.wait().await;
     assert!(!folder.join("nord.css").exists() && w.desk().extra.theme.is_none());
-    assert!(label(&w, "Use theme") && !label(&w, "Edit theme"), "it can be had again");
+    assert!(label(&w, "Use theme") && !label(&w, "Open file"), "it can be had again");
     w.save("63-theme-page-use");
     w.click("Use theme");
     w.wait().await;
@@ -3037,6 +3038,21 @@ async fn themes_are_a_page() {
     assert!(text.contains("@base glass") && text.contains("@colors nord") && text.contains("--radius: 26px"), "{text}");
     let extra = w.desk().extra.clone();
     assert_eq!((extra.custom.as_deref(), extra.theme, css::active().accent), (Some("my-theme"), None, nord.accent));
+    // It is changed on its page.
+    assert!(w.desk().route == Route::Theme("my-theme".into()));
+    w.save("63-theme-page-new");
+    w.scroll_to("Corners of the panels", 400.).await;
+    w.save("63-theme-editor");
+    let slider = w.host.ctx.access_nodes().iter().rev().find(|n| n.label == "Corners of the panels" && n.rect.width() > 60.).map(|n| n.rect).expect("a slider");
+    w.press(vec2(slider.right() - 4., slider.center().y));
+    let radius = w.desk().look.radius;
+    assert!(radius > 38. && std::fs::read_to_string(&mine).unwrap() == text, "it is shown before it is written: {radius}");
+    w.wait().await;
+    assert!(std::fs::read_to_string(&mine).unwrap().contains(&format!("--radius: {radius:.0}px")));
+    w.scroll_to("Accent", 400.).await;
+    w.save("63-theme-editor-colors");
+    std::fs::write(&mine, &text).unwrap();
+    w.go(Route::Themes).await;
     let sharp = text.replace("--radius: 26px", "--radius: 4px").replace("--button-radius: 24px", "--button-radius: 5px").replace("--cover-radius: 8px", "--cover-radius: 0px");
     let sharp = sharp.replace("--gap: 12px", "--gap: 6px").replace("--library-width: 304px", "--library-width: 260px").replace("--row-height: 48px", "--row-height: 60px").replace("--cover-size: 155px", "--cover-size: 210px");
     std::fs::write(&mine, sharp.replace("--edge-light: 1;", "--edge-light: 1;\n  --shadow: 3px;\n  --muted: #444444;")).unwrap();
@@ -3054,7 +3070,7 @@ async fn themes_are_a_page() {
     w.save("63-themes-own");
     w.click("My theme");
     w.wait().await;
-    assert!(label(&w, "Suggest for everyone") && label(&w, "Edit theme"));
+    assert!(label(&w, "Suggest for everyone") && label(&w, "Open file"));
     w.save("63-theme-page-own");
     for (name, route, pane) in [("list", list("m_rain"), Pane::Queue), ("home", Route::home(), Pane::None), ("settings", Route::Settings, Pane::None)] {
         w.go(route).await;
@@ -3081,6 +3097,8 @@ async fn themes_are_a_page() {
     w.go(list("m_rain")).await;
     w.save("63-own-spotify");
     w.go(Route::Theme("my-theme".into())).await;
+    w.scroll_up().await;
+    w.save("63-theme-page-own-spotify");
     w.click("Remove theme");
     w.wait().await;
     assert!(!mine.exists() && folder.join("removed/my-theme.css").is_file(), "work of one's own is kept");

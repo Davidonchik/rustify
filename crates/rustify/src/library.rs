@@ -2270,7 +2270,7 @@ fn control_width(ui: &Ui) -> f32 {
     (ui.available_width() * 0.47).clamp(190., 266.)
 }
 /// A settings line with a control of `size` points at its end.
-fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
+pub fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
     let w = ui.available_width();
     let l = ui.layout_text(label, &TextStyle::new(15.).weight(Weight::Medium).wrap(w - size - 35.));
     let a = row(ui, (l.size.y + 24.).max(48.).round());
@@ -2285,7 +2285,7 @@ fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
 }
 
 /// A settings row with a hex label, color swatch and per-color reset.
-fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option<u32>, fallback: Color) -> bool {
+pub fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option<u32>, fallback: Color) -> bool {
     let control = setting_row(ui, label, 168.);
     let mut swatch = value.map(Color::hex).unwrap_or(fallback);
     let before = *value;
@@ -2297,9 +2297,13 @@ fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option<u32
         muted_color(),
     );
     let pick = rect(control.left() + 68., control.top() + 2., 46., 30.);
-    let changed = ui
-        .in_rect(("color-pick", key), pick, |ui| ui.add(ColorPicker::new(&mut swatch)))
-        .changed();
+    let r = ui.in_rect(("color-pick", key), pick, |ui| ui.add(ColorPicker::new(&mut swatch)));
+    ui.ctx.access_label(r.id, label);
+    if css::spotify() {
+        // Flat, a color like that of the line could not be seen.
+        ui.painter().stroke(r.rect, Corner::Capsule, 1., text_color().fade(0.2))
+    }
+    let changed = r.changed();
     if changed {
         *value = Some(swatch.to_hex() & 0xffffff);
     }

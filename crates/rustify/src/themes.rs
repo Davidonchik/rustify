@@ -2,6 +2,8 @@
 //! in the `themes` folder of the repository. A theme is made for one version of the interface, changes
 //! its shape and may bring colors along. A color theme goes with all of them. See its `AGENTS.md`.
 
+mod editor;
+
 use super::*;
 use crate::{css::CustomTheme, pages::TEXT};
 use rust_glass::context::HostCommand;
@@ -258,9 +260,9 @@ fn named(id: &str) -> CustomTheme {
 }
 /// All that the files of these two themes change. The color theme takes the place of the colors that the
 /// other one has.
-fn outfit(custom: Option<&str>, colors: Option<&str>) -> CustomTheme {
-    let theme = custom.and_then(open).filter(|t| t.base.is_some()).unwrap_or_default();
-    match colors.and_then(open) {
+fn outfit(custom: Option<Theme>, colors: Option<Theme>) -> CustomTheme {
+    let theme = custom.filter(|t| t.base.is_some()).unwrap_or_default();
+    match colors {
         Some(c) => c.colors.colors_only().over(theme.colors.shape_only()),
         None => theme.colors.over(named(&theme.palette)),
     }
@@ -306,7 +308,7 @@ fn shelf_of_the_repository() -> Vec<u8> {
 
 /// Shows the chosen themes before there is a [`Desk`].
 pub fn start(custom: Option<&str>, colors: Option<&str>) {
-    css::set_theme(outfit(custom, colors), false)
+    css::set_theme(outfit(custom.and_then(open), colors.and_then(open)), false)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -336,6 +338,10 @@ pub struct Themes {
     /// The theme with a page of its own, which of its pictures is large, the one before that, and
     /// when it changed.
     view: (String, usize, usize, f64),
+    /// What was changed on the page of a theme and is not in its file yet, and when.
+    draft: Option<(Rc<Theme>, f64)>,
+    /// The name somebody types for a theme.
+    naming: Option<(String, String)>,
 }
 impl Default for Themes {
     fn default() -> Self {
@@ -355,6 +361,8 @@ impl Default for Themes {
             checked: never,
             only_mine: false,
             view: (String::new(), 0, 0, never),
+            draft: None,
+            naming: None,
         }
     }
 }
@@ -564,7 +572,9 @@ fn encoded(s: &str) -> String {
 fn proposal(theme: &Theme) -> Option<String> {
     let kind = if theme.base.is_some() { "Theme" } else { "Color theme" };
     let message = encoded(&format!("{kind}: {}", theme.name));
-    let url = format!("{SHARE}?filename={}.css&message={message}&value={}", slug(&theme.id), encoded(&theme.css));
+    // One that was begun here got its name later than its file.
+    let file = slug(if theme.id.starts_with("my-") { &theme.name } else { &theme.id });
+    let url = format!("{SHARE}?filename={file}.css&message={message}&value={}", encoded(&theme.css));
     (url.len() < 7500).then_some(url)
 }
 
@@ -616,6 +626,7 @@ impl Desk {
     /// Follows the files of the chosen themes, so that they can be written while the app shows them.
     pub fn themes_tick(&mut self, ctx: &mut Context) {
         css::tick(ctx);
+        self.save_draft(ctx);
         if ctx.time - self.themes.checked < 0.5 {
             return;
         }
@@ -645,7 +656,12 @@ impl Desk {
     /// Shows the chosen themes as their files are now.
     fn dress(&mut self, ctx: &mut Context) {
         (self.themes.shown, self.themes.missing) = (None, 0);
-        css::set_theme(outfit(self.extra.custom.as_deref(), self.extra.theme.as_deref()), true);
+        let draft = self.themes.draft.as_ref().map(|d| &d.0);
+        let read = |id: &Option<String>| {
+            let id = id.as_deref()?;
+            draft.filter(|t| t.id == id).map(|t| (**t).clone()).or_else(|| open(id))
+        };
+        css::set_theme(outfit(read(&self.extra.custom), read(&self.extra.theme)), draft.is_none());
         ctx.request_repaint()
     }
     /// The name of the theme that is shown.
@@ -707,6 +723,7 @@ impl Desk {
             return Ok(());
         }
         self.themes.looked = f64::NEG_INFINITY;
+        self.themes.draft = self.themes.draft.take().filter(|d| d.0.id != id);
         if open(id).is_some_and(|mine| self.themes.shared(id).is_some_and(|t| t.css == mine.css)) {
             return std::fs::remove_file(path);
         }
@@ -730,7 +747,7 @@ impl Desk {
             self.visit(Route::Themes)
         }
     }
-    /// Starts a theme, or one that is only colors, and opens its file.
+    /// Starts a theme, or one that is only colors, and goes to its page, where it can be changed.
     fn new_theme(&mut self, ctx: &mut Context, colors: bool) {
         let (plain, name) = if colors { ("my-colors", tr("My colors")) } else { ("my-theme", tr("My theme")) };
         let id = free(plain);
@@ -743,9 +760,7 @@ impl Desk {
         let theme = Theme::read(&id, &css);
         if self.keep_theme(ctx, &theme) {
             self.use_theme(ctx, &theme);
-            if !cfg!(test) {
-                css::open_file(&file(&id))
-            }
+            self.go(Route::Theme(id))
         }
     }
     fn share_theme(&mut self, ctx: &mut Context, theme: &Theme) {
@@ -1093,7 +1108,7 @@ impl Desk {
             tools.push(("Suggest for everyone", Some(Icon::Share), Act::Share));
         }
         if state.here && !state.fixed {
-            tools.push(("Edit theme", Some(Icon::Pencil), Act::Edit));
+            tools.push(("Open file", Some(Icon::Pencil), Act::Edit));
             tools.push(("Remove theme", Some(Icon::Trash), Act::Remove))
         }
         let labels: Vec<_> = tools.iter().map(|(label, i, _)| (*label, *i)).collect();
@@ -1122,6 +1137,14 @@ impl Desk {
         }
         self.theme_pictures(ui, &theme, &facts, state.own);
         ui.space(26.);
+        if state.own {
+            let w = ui.available_width().min(TEXT);
+            ui.vertical(w, |ui| {
+                ui.spacing = 6.;
+                self.theme_editor(ui, &theme)
+            });
+            ui.space(26.)
+        }
         self.theme_maker(ui, &theme, &facts);
         ui.space(12.)
     }
