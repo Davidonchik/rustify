@@ -765,7 +765,11 @@ impl Desk {
         let top = field.bottom() + 12.;
         let tall = 32. + items.len().max(1) as f32 * LINE + 44. + 24.;
         let x = (field.left() - 12.).clamp(self.look.gap, (ctx.screen.right() - w - self.look.gap).max(self.look.gap));
-        let panel = rect(x, top, w, tall.min(ctx.screen.bottom() - top - self.look.gap));
+        // It ends above the player and leaves some of the page in sight. The rest scrolls.
+        let (all, bar) = (ctx.screen, self.v.floating[0]);
+        let below = if bar.width() > 1. { bar.top().min(all.bottom()) } else { all.bottom() };
+        let most = (all.height() * 0.6).max(100. + 3. * LINE).min(below - top - self.look.gap);
+        let panel = rect(x, top, w, tall.min(most));
         let open = self.v.search_history_open;
         let mark = ctx.focus_mark();
         let mut rows: Vec<Id> = Vec::new();

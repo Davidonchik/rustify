@@ -375,6 +375,15 @@ async fn songs_are_mixed() {
         let stored = |w: &mut Walk| w.desk().extra.mixes.get("spotify:playlist:m_road").and_then(|m| m.pairs.values().next().copied());
         assert_eq!(stored(&mut w).map(|t| (t.volume, t.eq, t.filter)), Some((VolumeBlend::Overlap, EqBlend::BassSwap, FilterBlend::None)), "{tag}");
         w.save(&format!("mix-43-{tag}-rise"));
+        // A line that is pointed at can be changed, which its control says in the same color.
+        let wave = w.host.ctx.access_nodes().iter().find(|n| n.role == Role::Slider && n.rect.height() > 40. && n.rect.width() > 100.).expect("a waveform").rect;
+        let found = (0..wave.height() as u32).any(|y| {
+            w.at(vec2(wave.center().x, wave.top() + y as f32));
+            w.desk().mixer.editor.as_ref().is_some_and(|e| e.hover_curve.is_some())
+        });
+        assert!(found, "{tag}: no line in {wave:?}");
+        w.frames(30);
+        w.save(&format!("mix-45-{tag}-customise"));
         // The first song leaves four beats earlier, moved by keys instead of the hand.
         let song = match &w.desk().pages[&list("m_road")].playback().unwrap().2[0] {
             t => t.title.clone(),
@@ -2357,7 +2366,9 @@ async fn glass_layout() {
     let p = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Search" && n.rect.left() < 300.).map(|n| n.rect.center()).next().unwrap_or(p);
     w.press(p);
     w.wait().await;
-    assert!(w.desk().v.searching && matches!(w.desk().route, Route::Search(_)));
+    let v = &w.desk().v;
+    assert!(!v.searching && !v.search_history_open, "it shows what there is to browse, and the field waits for a press");
+    assert_eq!(w.desk().route, Route::Search(String::new()));
     w.save("86-place-search");
 
     w.host.ctx.set_focus(None);
@@ -2787,6 +2798,11 @@ async fn themes_are_a_page() {
     w.at(card.center());
     w.frames(40);
     w.save("63-themes-over");
+    i18n::set(i18n::Language::Russian);
+    w.frames(40);
+    w.save("63-themes-over-ru");
+    i18n::set(i18n::Language::English);
+    w.frames(40);
     w.click("Use “Spotify”");
     w.wait().await;
     assert!(css::spotify() && w.desk().route == Route::Themes);
@@ -2838,6 +2854,7 @@ async fn themes_are_a_page() {
     w.wait().await;
     assert!(!folder.join("nord.css").exists() && w.desk().extra.theme.is_none());
     assert!(label(&w, "Use theme") && !label(&w, "Edit theme"), "it can be had again");
+    w.save("63-theme-page-use");
     w.click("Use theme");
     w.wait().await;
     w.go(Route::Themes).await;
@@ -3103,37 +3120,92 @@ async fn dialogs_have_buttons_of_their_kind() {
         }
     }
 }
-/// What opens above the player covers the DJ button in it, for the eye and for the pointer.
+/// The recent searches end above the player, whose DJ button takes their place with one press.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn the_dj_button_lies_below_what_is_open() {
-    let mut w = Walk::playing((900, 640)).await;
-    w.desk().extra.local_recent = fixture::all_tracks()[..14].iter().map(recent_item_from_track).collect();
-    w.wait().await;
-    let dj = w.find("Spotify DJ").expect("the DJ button");
-    let bare = w.host.pixels();
-    w.save("58-dj-bare");
-    w.key(Key::Char('k'), true, false);
-    w.wait().await;
-    w.save("58-dj-covered");
-    let list = w.node("Browse categories").expect("the list is open").rect;
-    let at = ((dj.y as u32 * w.size.0 + dj.x as u32) * 4) as usize;
-    assert!(list.top() > w.desk().v.floating[0].top(), "the list reaches over the player: {list:?} {dj:?}");
-    assert!(w.host.pixels()[at..at + 3] != bare[at..at + 3]);
-    w.press(dj);
-    w.frames(4);
-    assert!(!w.desk().dj.open, "the press belongs to the list");
-    w.tap(Key::Escape);
-    w.wait().await;
-    // Everything the DJ can do is in the panel, which lies above the page and below no bar.
-    w.press(dj);
-    w.wait().await;
-    w.save("58-dj-open");
-    let (b, bar) = (w.desk().dj.bounds, w.desk().v.floating[0]);
-    assert!(w.desk().dj.open && b.bottom() <= bar.top() && b.top() >= 0., "{b:?} {bar:?}");
-    w.key(Key::Char('k'), true, false);
-    w.wait().await;
-    assert!(!w.desk().dj.open && w.desk().v.search_history_open, "the search takes its place");
+async fn recent_searches_and_the_dj_share_the_window() {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "spotify")] {
+        for size in [(900, 640), NORMAL, (1900, 1000)] {
+            let mut w = Walk::playing(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            let tag = format!("{tag}-{}", size.0);
+            for count in [2, 14] {
+                w.desk().extra.local_recent = fixture::all_tracks()[..count].iter().map(recent_item_from_track).collect();
+                w.key(Key::Char('k'), true, false);
+                w.wait().await;
+                w.save(&format!("58-{tag}-recent-{count}"));
+                let (end, bar) = (w.node("Browse categories").expect("the list is open").rect, w.desk().v.floating[0]);
+                assert!(end.bottom() + 12. <= bar.top(), "{tag}: {end:?} {bar:?}");
+                assert!(end.bottom() < size.1 as f32 * 0.8, "{tag}: it leaves some of the page in sight, {end:?}");
+                if count == 2 {
+                    w.tap(Key::Escape);
+                    w.wait().await;
+                }
+            }
+            let dj = w.find("Spotify DJ").expect("the DJ button");
+            assert!(w.desk().v.floating[0].contains(dj), "{tag}: it is in the player");
+            w.press(dj);
+            w.wait().await;
+            w.save(&format!("58-{tag}-dj"));
+            let (b, bar) = (w.desk().dj.bounds, w.desk().v.floating[0]);
+            assert!(!w.desk().v.search_history_open);
+            assert!(w.desk().dj.open && b.bottom() <= bar.top() && b.top() >= 0., "{tag}: {b:?} {bar:?}");
+            w.key(Key::Char('k'), true, false);
+            w.wait().await;
+            assert!(!w.desk().dj.open && w.desk().v.search_history_open, "{tag}: the search takes its place");
+        }
+    }
+}
+/// Next to the search of the Spotify version a name slides out over the buttons behind it, and
+/// they are still found below it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn names_slide_out_next_to_the_search() {
+    const PLACES: [&str; 3] = ["Themes", "Recents", "Local files"];
+    for (size, tag) in [((760, 540), "small"), (NORMAL, "normal"), (WIDE, "wide")] {
+        let mut w = Walk::playing(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+        w.wait().await;
+        assert!(w.node("Mini player").is_none() && w.node("Full screen").is_none(), "{tag}: they are in the menu");
+        let places = |w: &Walk| PLACES.map(|name| w.node(name).unwrap_or_else(|| panic!("{tag}: no {name:?}")).rect);
+        let before = places(&w);
+        let field = w.desk().v.search_rect;
+        assert!(field.right() < before[0].left() && before.is_sorted_by(|a, b| (a.right() - b.left()).abs() < 0.01), "{tag}: {field:?} {before:?}");
+        assert!(before.iter().all(|b| b.height() == 64. && b.width() == 58.), "{tag}: {before:?}");
+        assert!(before[2].right() < w.node("Profile and settings").unwrap().rect.left(), "{tag}: {before:?}");
+        w.save(&format!("64-{tag}-rest"));
+        for (n, a) in before.iter().enumerate() {
+            w.at(a.center());
+            w.frames(7);
+            w.save(&format!("64-{tag}-{n}-comes"));
+            w.frames(50);
+            w.save(&format!("64-{tag}-{n}-there"));
+            assert_eq!(places(&w), before, "{tag}: nothing moves");
+            // It goes as softly as it came: no frame takes much of it, least of all the last ones.
+            let spot = (a.center() - vec2(18., 0.)) * w.host.ctx.pixels_per_point;
+            let ground = |w: &Walk| w.host.pixels()[(spot.y as usize * w.size.0 as usize + spot.x as usize) * 4] as i32;
+            let mut seen = vec![ground(&w)];
+            w.at(vec2(before[0].left() - 300., 300.));
+            for frame in 0..60 {
+                seen.push(ground(&w));
+                if frame % 4 == 0 && frame < 28 {
+                    w.save(&format!("64-{tag}-{n}-goes-{:02}", frame));
+                }
+                w.frames(1);
+            }
+            let (from, to) = (seen[0], seen[60]);
+            let most = seen.windows(2).map(|s| (s[0] - s[1]).abs()).max().unwrap();
+            assert!(from - to > 20 && most * 6 <= from - to, "{tag} {n}: {most} at once, {seen:?}");
+        }
+        for (n, route) in [(0, Route::Themes), (1, Route::Recents(0)), (2, Route::Files)] {
+            // From the button before it, whose name lies over this one, and no further than its corner.
+            w.at(before[n.max(1) - 1].center());
+            w.frames(50);
+            w.press(before[n].min + vec2(0.5, 0.5));
+            w.wait().await;
+            assert_eq!(w.desk().route, route, "{tag}");
+        }
+    }
 }
 /// A panel next to the page leaves what is on the page where it is, whatever the scale.
 #[tokio::test(flavor = "multi_thread")]

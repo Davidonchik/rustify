@@ -200,6 +200,30 @@ mod frames {
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+    async fn the_panel_opens_and_closes_at_every_refresh_rate() {
+        for skin in [Skin::Glass, Skin::Spotify] {
+            let mut s = Shot::new("rate", skin, (520, 640), 1.).await;
+            s.frames(3);
+            for rate in [30, 60, 144, 240, 360, 540, 1000] {
+                s.app.0.open_dj();
+                for _ in 0..rate {
+                    s.host.step(&mut s.app, 1. / rate as f64, &[]);
+                }
+                let split = |s: &mut Shot| s.host.ctx.get::<Spring>(Id::new("dj-chat").with("split")).value;
+                let (t, bounds) = (split(&mut s), s.app.0.dj.bounds);
+                assert!(t > 0.99 && bounds.width() > 380., "{skin:?} {rate} Hz: {t} {bounds:?}");
+                s.app.0.dj_close();
+                for _ in 0..rate {
+                    s.host.step(&mut s.app, 1. / rate as f64, &[]);
+                }
+                assert_eq!(split(&mut s), 0., "{skin:?} {rate} Hz");
+            }
+        }
+        css::set_skin(Skin::Glass);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
     async fn talk_without_motion_and_in_other_languages() {
         let mut s = Shot::new("still", Skin::Glass, (520, 640), 1.).await;
         s.host.ctx.theme.reduce_motion = true;

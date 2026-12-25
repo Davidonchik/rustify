@@ -200,7 +200,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 
 **Themes** in the side panel, or the palette in the bar of the Spotify version, shows the gallery:
 
-- **Themes** change how the app looks: corners, gaps, sizes, glass and, if the author wants, colors. Spotify and Liquid Glass are the first two. A press on a card opens its page with pictures, the author and the dates, and the check mark on the picture puts it on.
+- **Themes** change how the app looks: corners, gaps, sizes, glass and, if the author wants, colors. Spotify and Liquid Glass are the first two. A press on a card opens its page with pictures, the author and the dates, and **Use theme** on the picture puts it on.
 - **Color themes** only change colors and go with every theme. One press puts them on, and **Default** goes back to the colors of the theme. In Liquid Glass the background comes from the music, or from the color theme if you like that better.
 
 Either is one small CSS file. **New theme** and **New color theme** open a copy of what you have now in your editor, and the app follows every save. **Copy guide for an AI** copies everything an assistant needs to know to make one with you and to propose it, in the version that fits your Rustify. To put yours into the gallery, press **Suggest for everyone** on its page. See [themes/README.md](themes/README.md).

@@ -285,7 +285,6 @@ impl Desk {
         if route == Route::Files {
             self.v.files_tab = 0;
         }
-        self.v.focus_search = matches!(&route, Route::Search(_));
         // Settings are below everything else.
         let index = sidebar_index(&route).unwrap_or(usize::MAX);
         self.navigate_side(route, index)

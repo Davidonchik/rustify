@@ -84,11 +84,14 @@ impl Desk {
         }
         let id = Id::new("dj-chat");
         let split = id.with("split");
-        let fresh = ctx.get::<Spring>(split).value <= 0.001;
+        let spring: Spring = ctx.get(split);
+        if spring.value <= 0.001 && !self.dj.open {
+            ctx.set(split, Spring::new(0.));
+            return;
+        }
+        // At 540 Hz its first steps are smaller than any limit, so only one at rest is about to begin.
+        let fresh = spring.value == 0. && spring.velocity == 0.;
         if fresh {
-            if !self.dj.open {
-                return;
-            }
             // A spring that is new jumps to where it is sent.
             ctx.set(split, Spring::new(0.))
         }
@@ -96,7 +99,13 @@ impl Desk {
             ctx.set(split, Spring::new(self.dj.open as u8 as f32));
             self.dj.open as u8 as f32
         } else {
-            let tuning = if self.dj.open { Tuning::new(0.52, 0.86) } else { Tuning::new(0.4, 0.95) };
+            // A card only has to fade in, and glass has a way to go.
+            let tuning = match (css::spotify(), self.dj.open) {
+                (true, true) => Tuning::new(0.3, 1.),
+                (true, false) => Tuning::new(0.22, 1.),
+                (false, true) => Tuning::new(0.52, 0.86),
+                (false, false) => Tuning::new(0.4, 0.95),
+            };
             ctx.animate_bool(split, self.dj.open, tuning).clamp(0., 1.)
         };
         let (screen, flat) = (ctx.screen, css::spotify());
