@@ -22,6 +22,11 @@ pub(crate) struct Raster {
     frame: Vec<u8>,
 }
 impl Raster {
+    /// Gives back what is as large as the window until the next frame.
+    pub fn rest(&mut self) {
+        self.frame = Vec::new();
+        self.background = None
+    }
     pub fn upload(&mut self, ctx: &mut Context) {
         for u in ctx.uploads.drain(..) {
             self.images.insert(

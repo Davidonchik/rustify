@@ -432,8 +432,10 @@ struct Host<A: App> {
     paced: Paced,
     /// The window may have lost what it shows, so the next frame is presented in any case.
     exposed: bool,
-    /// A redraw that this loop asked for is on its way. Any other one comes from the system.
-    asked: bool,
+    /// Since when a redraw that this loop asked for is on its way. Any other one comes from the system.
+    asked: Option<Instant>,
+    /// It has been on its way for so long that nobody can see the window.
+    unseen: bool,
     /// When the refresh rate of the display is read again.
     look_at: Instant,
     error: Option<String>,
@@ -471,7 +473,8 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         was_animating: false,
         paced: Paced::No,
         exposed: true,
-        asked: false,
+        asked: None,
+        unseen: false,
         look_at: start,
         error: None,
         asleep: false,
@@ -666,6 +669,10 @@ impl<A: App> Host<A> {
             send_images(renderer, &mut self.ctx);
             renderer.rest();
         }
+        if let Some(raster) = self.live.as_mut().and_then(|l| l.raster.as_mut()) {
+            raster.upload(&mut self.ctx);
+            raster.rest()
+        }
     }
 
     /// Gives back everything on the graphics card, and what was kept to draw faster. Only the app
@@ -729,6 +736,7 @@ impl<A: App> Host<A> {
         self.ctx.set_accessibility(false);
         self.window_dark = None;
         self.was_animating = false;
+        (self.asked, self.unseen) = (None, false);
     }
 
     /// Opens the window again after [`Self::hide`] destroyed it.
@@ -884,6 +892,8 @@ impl<A: App> Host<A> {
                 let pixels = raster.draw(&self.ctx, width as usize, height as usize);
                 live.window.pre_present_notify();
                 crate::raster::present(&live.window, pixels, width, height);
+                // Drawn in full, and how long that took is in `encode_ms`.
+                self.info.gpu = crate::FrameStats { redrawn_px: u64::from(width) * u64::from(height), ..Default::default() };
             }
         }
         let encode_ms = enc.elapsed().as_secs_f32() * 1000.0;
@@ -1220,7 +1230,8 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             WindowEvent::RedrawRequested => {
                 self.redraw = false;
-                self.exposed |= !std::mem::take(&mut self.asked);
+                self.exposed |= self.asked.take().is_none();
+                self.unseen = false;
                 self.frame();
                 dirty = false;
             }
@@ -1270,6 +1281,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     ctrl: s.control_key(),
                     alt: s.alt_key(),
                     command: if cfg!(target_os = "macos") { s.super_key() } else { s.control_key() },
+                    system: !cfg!(target_os = "macos") && s.super_key(),
                 }));
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -1382,9 +1394,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     return;
                 }
             }
-            self.asked = true;
+            let rest_at = *self.asked.get_or_insert(now) + REST_AFTER;
             live.window.request_redraw();
-            el.set_control_flow(ControlFlow::Wait);
+            // Wayland does not tell that a window is minimized or covered, but it gets no frames.
+            if !self.unseen && now >= rest_at {
+                self.unseen = true;
+                self.rest();
+            }
+            el.set_control_flow(if self.unseen { ControlFlow::Wait } else { ControlFlow::WaitUntil(rest_at) });
             return;
         }
         // Nothing to draw, but measurements may still be on their way.
@@ -1392,7 +1409,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         if let Some(renderer)=&mut live.renderer && renderer.stats_pending() {
             let stats = renderer.poll_stats();
             if self.ctx.apply_stats(stats) {
-                self.asked = true;
+                self.asked.get_or_insert(now);
                 live.window.request_redraw();
             }
             let soon = now + Duration::from_millis(8);

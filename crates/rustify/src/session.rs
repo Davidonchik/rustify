@@ -338,6 +338,7 @@ impl Desk {
             pace: Default::default(),
             jobs,
             rx,
+            waiting: Default::default(),
             player,
             audio: audio.clone(),
             local: audio,
@@ -1676,7 +1677,20 @@ impl Desk {
             )
         }
     }
+    /// Pictures are as large as they are shown, and would wait in memory for a window that is closed.
+    pub fn drop_pictures(&mut self) {
+        if !self.art.away {
+            return;
+        }
+        while let Ok(event) = self.rx.try_recv() {
+            match event {
+                Event::Art(url, ..) => self.art.forget(&url),
+                event => self.waiting.push_back(event),
+            }
+        }
+    }
     pub fn tick(&mut self, ctx: &mut Context) {
+        self.art.away = false;
         self.themes_tick(ctx);
         #[cfg(windows)]
         setup::handoff(ctx, &mut self.setup_child);
@@ -1725,7 +1739,7 @@ impl Desk {
         };
         ctx.theme.reduce_motion = self.extra.reduce;
         for _ in 0..10 {
-            let Ok(evt) = self.rx.try_recv() else { break };
+            let Some(evt) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) else { break };
             match evt {
                 Event::Outputs(list) => self.v.outputs = Some(list),
                 Event::Account(plan, market) => {

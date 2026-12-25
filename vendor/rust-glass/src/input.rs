@@ -44,6 +44,9 @@ pub struct Modifiers {
     pub alt: bool,
     /// The key for shortcuts: Command on macOS, Control elsewhere.
     pub command: bool,
+    /// The key of the system: Windows or Super. Never on macOS, where it is
+    /// Command.
+    pub system: bool,
 }
 
 /// Something that happened since the last frame. Positions are in points.
@@ -141,7 +144,7 @@ pub struct Input {
     pub keys: Vec<(Key, Modifiers)>,
     /// Keys of this frame come from one that is held.
     pub repeat: bool,
-    /// The digit or symbol that a US keyboard has where the last key of this
+    /// The digit or symbol that a US keyboard has where the first key of this
     /// frame is, whatever the layout and the modifiers make of it.
     pub place: Option<char>,
     /// Text typed or pasted this frame.
@@ -217,7 +220,8 @@ impl Input {
                 Event::Back => self.back = true,
                 Event::Forward => self.forward = true,
                 Event::Scroll(d) => self.scroll += d,
-                Event::Place(c) => self.place = Some(c),
+                Event::Place(c) if self.keys.is_empty() => self.place = Some(c),
+                Event::Place(_) => {}
                 Event::Key(k) => self.push_key(k, self.modifiers),
                 Event::Repeat(k) => {
                     self.repeat = true;

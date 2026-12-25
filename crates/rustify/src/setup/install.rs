@@ -164,15 +164,20 @@ fn shortcut(path: &Path, exe: &Path, create: bool) -> Result<bool> {
     }
 }
 
-/// Deletes programs that an uninstall could not, because something held them for too long.
-fn clear_retired(dir: &Path) {
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        let id = name.to_str().and_then(|n| n.strip_suffix(".uninstall"));
-        if id.is_some_and(|id| uuid::Uuid::try_parse(id).is_ok()) {
-            let _ = fs::remove_file(entry.path());
+/// A program that an uninstall could not delete, because something held it for too long.
+fn is_retired(file: &fs::DirEntry) -> bool {
+    let name = file.file_name();
+    let id = name.to_str().and_then(|n| n.strip_suffix(".uninstall"));
+    id.is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
+}
+/// Whether there is nothing in a folder that belongs to somebody else.
+fn is_free(dir: &Path) -> io::Result<bool> {
+    for file in fs::read_dir(dir)? {
+        if !is_retired(&file?) {
+            return Ok(false);
         }
     }
+    Ok(true)
 }
 
 struct Locations {
@@ -220,9 +225,11 @@ impl Locations {
             }
         }
         let fresh = !dir.try_exists()?;
-        clear_retired(dir);
-        if !fresh && previous.is_none() && fs::read_dir(dir)?.next().is_some() {
+        if !fresh && previous.is_none() && !is_free(dir)? {
             return Err(tr("Choose an empty folder or create a new one.").into());
+        }
+        for file in fs::read_dir(dir).into_iter().flatten().flatten().filter(is_retired) {
+            let _ = fs::remove_file(file.path());
         }
         super::drives::check_space(dir, source.metadata()?.len())?;
         fs::create_dir_all(dir)?;
@@ -413,11 +420,12 @@ mod tests {
         let desktop = tmp.join("Desktop.lnk");
         let result = (|| -> Result<()> {
             fs::write(&exe, "unrelated")?;
-            assert!(locations.install(&setup, &dir).is_err());
-            assert_eq!(fs::read(&exe)?, b"unrelated");
-            fs::remove_file(&exe)?;
             let retired = dir.join(format!("{}.uninstall", uuid::Uuid::new_v4()));
             fs::write(&retired, "left by an uninstall")?;
+            assert!(locations.install(&setup, &dir).is_err());
+            assert_eq!(fs::read(&exe)?, b"unrelated");
+            assert!(retired.exists(), "nothing is deleted in a folder that is not taken");
+            fs::remove_file(&exe)?;
             locations.install(&setup, &dir)?;
             assert!(!retired.exists());
             assert_eq!(fs::read(&exe)?, payload);

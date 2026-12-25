@@ -80,17 +80,26 @@ fn grab(conn: &RustConnection, root: Window, keys: &Keys, report: &Report) -> Ve
     let (mut grabbed, mut taken) = (Vec::new(), Vec::new());
     for (action, s) in keys {
         let mods = [(s.command, CONTROL), (s.alt, ALT), (s.shift, SHIFT)].into_iter().filter(|h| h.0).map(|h| h.1).sum::<u16>();
+        let all = [0, CAPS_LOCK, NUM_LOCK, CAPS_LOCK | NUM_LOCK].map(|locks| ModMask::from(mods | locks));
         let try_all = |code| -> Result<(), ReplyError> {
-            for locks in [0, CAPS_LOCK, NUM_LOCK, CAPS_LOCK | NUM_LOCK] {
-                conn.grab_key(false, root, (mods | locks).into(), code, GrabMode::ASYNC, GrabMode::ASYNC)?.check()?
+            for held in all {
+                conn.grab_key(false, root, held, code, GrabMode::ASYNC, GrabMode::ASYNC)?.check()?
             }
             Ok(())
         };
         match codes(s.key) {
             Some(code) if try_all(code).is_ok() => grabbed.push((code, mods, *action)),
-            _ => taken.push(*action),
+            code => {
+                // Those that were free do nothing here, and others may want them.
+                for (code, held) in code.into_iter().flat_map(|code| all.map(|held| (code, held))) {
+                    let _ = conn.ungrab_key(code, root, held);
+                }
+                taken.push(*action)
+            }
         }
     }
+    // What was let go is free before anybody hears of it.
+    let _ = conn.sync();
     report.status(Status::Ready { taken });
     grabbed
 }
@@ -177,6 +186,16 @@ mod tests {
             let second = run(keys());
             assert_eq!(second.status(), Status::Ready { taken: keys().iter().map(|k| k.0).collect() });
         }
+        // Somebody else has one of the keys, but only with Num Lock on.
+        let root = conn.setup().roots[0].root;
+        let f9 = find(Key::F(9)).unwrap();
+        let take = |held: u16| conn.grab_key(false, root, held.into(), f9, GrabMode::ASYNC, GrabMode::ASYNC).unwrap().check();
+        take(NUM_LOCK).unwrap();
+        let h = run(keys());
+        assert_eq!(h.status(), Status::Ready { taken: vec![Action::GlobalNext] });
+        take(0).expect("what does nothing is free again");
+        conn.ungrab_key(f9, root, ModMask::ANY).unwrap().check().unwrap();
+        drop(h);
         // A held key: only the volume goes on.
         let h = run(keys());
         for (held, key, more) in [(vec![ctrl, alt], Key::Char('p'), true), (vec![], Key::F(9), false)] {

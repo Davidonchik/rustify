@@ -847,5 +847,6 @@
  "Size of covers": "Größe der Cover",
  "Space between covers": "Abstand zwischen Covern",
  "Background at the bottom": "Hintergrund unten",
- "What you change here is saved and shown at once. The file of the theme can do even more.": "Was du hier änderst, wird sofort gespeichert und angezeigt. Die Datei des Themes kann noch mehr."
+ "What you change here is saved and shown at once. The file of the theme can do even more.": "Was du hier änderst, wird sofort gespeichert und angezeigt. Die Datei des Themes kann noch mehr.",
+ "Shortcuts with {key} belong to the system": "Tastenkürzel mit {key} gehören dem System"
 }

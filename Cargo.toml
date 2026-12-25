@@ -24,3 +24,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", features = ["json", "socks"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+
+# Sound is worked out while it plays. Without this, tests on a slow computer hear gaps.
+[profile.dev.package.rustify-audio]
+opt-level = 2

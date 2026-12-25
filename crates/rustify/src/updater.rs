@@ -433,7 +433,7 @@ if [ -d "$NEW" ]; then
         else
             rm -rf "$APP"
         fi
-        if [ -e "$OLD" ]; then
+        if [ -z "$OPENED" ] && [ -e "$OLD" ]; then
             rm -rf "$APP"
             mv "$OLD" "$APP"
         fi
@@ -1657,7 +1657,7 @@ mod tests {
     /// Runs the macOS helper with a stand-in for `open` and returns what is
     /// installed afterwards and how often it was opened.
     #[cfg(unix)]
-    fn run_mac_helper(new: bool, old: bool, block_move: bool, block_open: bool) -> (Option<String>, bool, usize) {
+    fn run_mac_helper(new: bool, old: bool, block_move: bool, block_open: bool, block_clean: bool) -> (Option<String>, bool, usize) {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("rustify it's-{}", unique_suffix()));
         let app = dir.join("Applications").join("Rustify.app");
@@ -1690,6 +1690,10 @@ mod tests {
                     .into(),
             );
         }
+        if block_clean {
+            // Only a part of the old app can be deleted.
+            tool("rm", "#!/bin/sh\ncase \"$2\" in *.previous) /bin/rm -f \"$2/version\"; exit 1;; esac\nexec /bin/rm \"$@\"\n".into());
+        }
         let script = helper.join("update.sh");
         // No process has this number.
         fs::write(&script, mac_update_script(u32::MAX >> 1, &staged, &app, &helper)).unwrap();
@@ -1712,12 +1716,14 @@ mod tests {
     #[test]
     fn mac_update_never_loses_the_installed_app() {
         let done = |v: &str| (Some(v.to_string()), true, 1);
-        assert_eq!(run_mac_helper(true, true, false, false), done("new"));
-        assert_eq!(run_mac_helper(true, false, false, false), done("new"));
+        assert_eq!(run_mac_helper(true, true, false, false, false), done("new"));
+        assert_eq!(run_mac_helper(true, false, false, false, false), done("new"));
+        // What is left of the old one does not take the place of the new one that runs.
+        assert_eq!(run_mac_helper(true, true, false, false, true), (Some("new".into()), false, 1));
         // The staged app is gone, or cannot be moved: the old one stays.
-        assert_eq!(run_mac_helper(false, true, false, false), done("old"));
-        assert_eq!(run_mac_helper(true, true, true, false), done("old"));
+        assert_eq!(run_mac_helper(false, true, false, false, false), done("old"));
+        assert_eq!(run_mac_helper(true, true, true, false, false), done("old"));
         // The new one does not start: the old one is opened after it.
-        assert_eq!(run_mac_helper(true, true, false, true), (Some("old".into()), true, 2));
+        assert_eq!(run_mac_helper(true, true, false, true, false), (Some("old".into()), true, 2));
     }
 }

@@ -254,11 +254,15 @@ impl Shortcuts {
             self.0.insert(action.name(), s.map(Shortcut::text).unwrap_or_default());
         }
     }
-    /// Gives `action` these keys, and returns the action that had them.
+    /// Gives `action` these keys, and returns the action that had them. Keys for other windows do not
+    /// reach this one, so an action here has to give them up as well.
     fn give(&mut self, action: Action, s: Shortcut) -> Option<Action> {
-        let before = self.owner(s, action.global()).filter(|a| *a != action);
-        if let Some(a) = before {
-            self.set(a, None)
+        let mut before = None;
+        for global in [action.global(), !action.global()] {
+            if let Some(a) = self.owner(s, global).filter(|a| *a != action) {
+                self.set(a, None);
+                before = before.or(Some(a))
+            }
         }
         self.set(action, Some(s));
         before
@@ -268,7 +272,7 @@ impl Shortcuts {
         let mut n = 0;
         while let Some(&(key, m)) = input.keys.get(n) {
             let s = Shortcut::new(key, m);
-            match self.action(s).filter(|a| wanted(*a) && (!typing || a.while_typing() && s.beside_text())) {
+            match self.action(s).filter(|a| !m.system && wanted(*a) && (!typing || a.while_typing() && s.beside_text())) {
                 Some(a) => {
                     input.keys.remove(n);
                     if !input.repeat || a.repeats() {
@@ -370,6 +374,12 @@ impl Desk {
             match key {
                 Key::Enter | Key::Tab => continue,
                 Key::Escape => (),
+                // Without it they would be other keys than the ones that were pressed.
+                _ if m.system => {
+                    let key = if cfg!(windows) { "Win" } else { "Super" };
+                    ctx.toast(Some(Icon::Info), &tf("Shortcuts with {key} belong to the system", &[("key", key)]));
+                    break;
+                }
                 Key::Backspace | Key::Delete if alone => self.extra.shortcuts.set(action, None),
                 _ => {
                     let s = if action.global() { Shortcut::global(key, input.place, m) } else { Some(s) };
@@ -404,7 +414,8 @@ impl Desk {
             }
             let group = if global { OTHER_WINDOWS } else { "Keyboard shortcuts" };
             let keys = &self.extra.shortcuts;
-            let actions: Vec<_> = Action::all(global).filter(|a| settings_hit_any(q, &[a.label(), &keys.label(*a), "Keyboard", group])).collect();
+            let label = |a| self.desktop_caps(a).map_or_else(|| keys.label(a), |caps| caps.join("+"));
+            let actions: Vec<_> = Action::all(global).filter(|a| settings_hit_any(q, &[a.label(), &label(*a), "Keyboard", group])).collect();
             if actions.is_empty() {
                 continue;
             }
@@ -515,8 +526,8 @@ impl Desk {
 mod tests {
     use super::*;
 
-    const CTRL: Modifiers = Modifiers { shift: false, ctrl: !cfg!(target_os = "macos"), alt: false, command: true };
-    const NONE: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, command: false };
+    const NONE: Modifiers = Modifiers { shift: false, ctrl: false, alt: false, command: false, system: false };
+    const CTRL: Modifiers = Modifiers { ctrl: !cfg!(target_os = "macos"), command: true, ..NONE };
     fn input(keys: &[(Key, Modifiers)]) -> Input {
         let mut input = Input::new();
         input.keys = keys.to_vec();
@@ -536,18 +547,22 @@ mod tests {
         }
     }
     #[test]
-    fn keys_for_other_windows_are_apart_from_those_here() {
+    fn keys_for_other_windows_have_one_action_too() {
         let mut keys = Shortcuts::default();
         assert_eq!(keys.global().len(), 5);
+        let s = Shortcut::parse("F11").unwrap();
+        assert_eq!(keys.give(Action::GlobalMute, s), Some(Action::FullScreen), "they would not reach the window any more");
+        assert_eq!((keys.action(s), keys.owner(s, true)), (None, Some(Action::GlobalMute)));
+        assert_eq!(keys.give(Action::FullScreen, s), Some(Action::GlobalMute));
+        assert_eq!((keys.action(s), keys.owner(s, true)), (Some(Action::FullScreen), None));
+        keys.reset(true);
         let s = Shortcut::parse("Ctrl+Right").unwrap();
-        assert_eq!(keys.give(Action::GlobalMute, s), None, "the next track in the window keeps them");
-        assert_eq!((keys.action(s), keys.owner(s, true)), (Some(Action::Next), Some(Action::GlobalMute)));
+        assert_eq!(keys.give(Action::GlobalMute, s), Some(Action::Next));
         assert_eq!(keys.give(Action::GlobalPlay, s), Some(Action::GlobalMute));
         assert!(keys.global().contains(&(Action::GlobalPlay, s)) && keys.global().len() == 5);
         let first = Action::GlobalPlay.usual().unwrap();
         assert!(keys.action(first).is_none());
-        assert!(keys.changed(true) && !keys.changed(false));
-        keys.give(Action::Mute, Shortcut::parse("Ctrl+B").unwrap());
+        assert!(keys.changed(true) && keys.changed(false));
         keys.reset(true);
         assert!(!keys.changed(true) && keys.changed(false));
         keys.reset(false);
@@ -584,6 +599,7 @@ mod tests {
         assert_eq!(pressed(Key::Char('m'), NONE), Some(Action::Mute));
         assert_eq!(pressed(Key::Char('m'), shift), Some(Action::MiniPlayer));
         assert_eq!(pressed(Key::Char('m'), CTRL), None);
+        assert_eq!(pressed(Key::Char('m'), Modifiers { system: true, ..NONE }), None, "it is for the system");
     }
     #[test]
     fn keys_belong_to_one_action_and_survive_a_restart() {

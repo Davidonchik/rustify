@@ -71,7 +71,7 @@ use rustify_core::{
 };
 use rustify_player::{Player, PlayerCommand, PlayerState, RepeatMode, EQ_BANDS, EQ_MAX_DB};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{mpsc, Arc},
     time::{Duration, Instant},
@@ -449,6 +449,10 @@ impl Rustify {
         Look::of(skin, &Default::default()).apply(ctx)
     }
 }
+/// The least time between two frames that the listener wants.
+fn chosen_limit(d: &Desk) -> Option<Duration> {
+    if d.extra.eco { Some(Duration::from_micros(33333)) } else { d.extra.fps_limit.interval() }
+}
 impl App for Rustify {
     fn zoom(&self) -> f32 {
         // Spotify's 100 % is about a step smaller than the glass layout's usual size.
@@ -491,6 +495,7 @@ impl App for Rustify {
             d.sleep_poll(None);
             d.sync_discord();
             d.sync_tray();
+            d.drop_pictures()
         }
     }
     fn rest(&mut self, ctx: &mut Context) {
@@ -512,17 +517,11 @@ impl App for Rustify {
         self.glow = Some(glow(ctx))
     }
     fn loading(&self) -> bool {
-        self.desk.as_ref().is_some_and(|d| !d.art.idle())
+        self.desk.as_ref().is_some_and(|d| !d.art.settled())
     }
     fn frame_limit(&self) -> Option<Duration> {
-        self.desk.as_ref().and_then(|d| {
-            if d.extra.eco {
-                Some(Duration::from_micros(33333))
-            } else {
-                // `None` is the least of all.
-                d.extra.fps_limit.interval().max(d.pace.interval().filter(|_| !d.extra.no_tune))
-            }
-        })
+        // `None` is the least of all.
+        self.desk.as_ref().and_then(|d| chosen_limit(d).max(d.pace.interval().filter(|_| !d.extra.no_tune && !d.extra.eco)))
     }
     fn host_window(&mut self, w: Arc<Window>) {
         chrome::native_frame(&w, true);
@@ -597,7 +596,8 @@ impl App for Rustify {
         self.poll_auth();
         if let Some(d) = self.desk.as_mut() {
             d.pump_hotkeys(ctx);
-            d.pace.feed(info);
+            let limit = chosen_limit(d);
+            d.pace.feed(info, limit, ctx.time);
         }
         self.css
             .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
@@ -881,6 +881,8 @@ struct Desk {
     pace: pace::Pace,
     jobs: Jobs,
     rx: mpsc::Receiver<Event>,
+    /// Events that arrived while nobody saw the window.
+    waiting: VecDeque<Event>,
     player: Player,
     audio: Arc<PlayerState>,
     local: Arc<PlayerState>,

@@ -3,7 +3,7 @@
 
 use super::thread::{Paint, LINE};
 use super::*;
-use rust_glass::widgets::scroll::{scroll_offset, scroll_to, ScrollArea};
+use rust_glass::widgets::scroll::{scroll_offset, scroll_to, set_scroll_offset, ScrollArea};
 
 const PAD: f32 = 16.;
 const HEAD: f32 = 56.;
@@ -39,6 +39,8 @@ fn liquid_panel(home: Rect, target: Rect, above: bool, t: f32) -> (Rect, f32) {
 /// The ideas with their widths, and where each is when all of them are shown.
 struct Ideas {
     words: Vec<&'static str>,
+    /// In the line that scrolls, where every name is there in full.
+    line: Vec<f32>,
     widths: Vec<f32>,
     spots: Vec<Vec2>,
     height: f32,
@@ -54,6 +56,7 @@ impl Ideas {
         // The first one has a mark.
         let size = |(n, s): (usize, &&str)| (ctx.measure(s, IDEA_FONT, Weight::Medium).x + if n == 0 { 52. } else { 28. }).ceil();
         let mut widths: Vec<_> = words.iter().enumerate().map(size).collect();
+        let line = widths.clone();
         // The button is beside the last line, and beside any where they scroll.
         let beside = w - IDEAS - 6.;
         let mut spots = spots(&widths, w, beside);
@@ -64,7 +67,7 @@ impl Ideas {
             widths.iter_mut().for_each(|x| *x = x.min(beside))
         }
         widths.iter_mut().for_each(|x| *x = x.min(w));
-        Self { words, widths, spots, height, skip }
+        Self { words, line, widths, spots, height, skip }
     }
 }
 
@@ -347,32 +350,50 @@ impl Desk {
     fn dj_ideas(&mut self, ui: &mut Ui, a: Rect, ideas: &Ideas, more: f32, time: f32, corner: Vec2) {
         let line = Rect { min: vec2(a.left(), a.bottom() - IDEAS), ..a };
         let view = Rect { max: line.max - vec2(IDEAS + 6., 0.), ..line };
-        let whole = ideas.widths.iter().sum::<f32>() + GAP * SUGGESTIONS.len() as f32;
+        let whole = ideas.line.iter().sum::<f32>() + GAP * SUGGESTIONS.len() as f32;
         let end = (whole - view.width()).max(0.);
         let busy = self.dj.waiting();
         let mut chosen = None;
+        // They stay the same ones in the line, on the way and in the list, or the keyboard would lose them.
+        let id = ui.make_id("ideas");
         ui.in_rect("ideas", a, |ui| {
             let strip = !self.dj.more && more < 0.002;
             // The wheel turns it too, there is nothing else to scroll here.
             let turned = if strip { ui.scroll_wheel(ui.make_id("wheel"), line, false, true).y } else { 0. };
             let at = ui.row_in_rect("strip", view, |ui| {
                 ui.spacing = 0.;
-                let at = scroll_offset(ui, "line").x.min(end);
+                let mut at = scroll_offset(ui, "line").x.min(end);
                 if turned != 0. {
                     scroll_to(ui, "line", vec2((at - turned).clamp(0., end), 0.))
+                }
+                // The line folds up around the idea that the keyboard is on.
+                let kept = (0..ideas.line.len()).find(|n| ui.ctx.key_focus() == Some(id.with(("idea", *n))));
+                if let Some(n) = kept.filter(|_| !strip && !self.dj.more) {
+                    let left = ideas.line[..n].iter().map(|w| w + GAP).sum::<f32>();
+                    let most = left - 26.;
+                    at = at.clamp((left + ideas.line[n] + 26. - view.width()).min(most), most).clamp(0., end);
+                    set_scroll_offset(ui, "line", vec2(at, 0.))
                 }
                 if strip {
                     ScrollArea::horizontal().id("line").width(view.width()).height(IDEAS).fade_sides(26., 26.).show(ui, |ui| {
                         ui.spacing = GAP;
-                        for (n, w) in ideas.widths.iter().enumerate() {
+                        for (n, w) in ideas.line.iter().enumerate() {
                             let b = ui.allocate(vec2(*w, IDEAS));
-                            if dj_idea(ui, ideas, n, b, busy, time) {
+                            if dj_idea(ui, id, ideas, n, b, busy, time) {
                                 chosen = Some((n, b))
                             }
                         }
                     });
                 }
                 at
+            });
+            // How far the list is scrolled. It folds up from there, and starts from its top the next time.
+            let down = ui.in_rect("all", a, |ui| {
+                let down = scroll_offset(ui, "list").y;
+                if strip && down != 0. {
+                    set_scroll_offset(ui, "list", Vec2::ZERO)
+                }
+                down
             });
             if !strip {
                 let k = more.clamp(0., 1.);
@@ -387,16 +408,17 @@ impl Desk {
                 let inside = Rect { min: inside.min - vec2(30. * k, 0.), max: inside.max + vec2(30. * k, 0.) };
                 ui.clip = clip.intersect(inside);
                 ui.mask = ui.painter().add_mask(inside, 0., false, soft);
+                let scrolls = self.dj.more && ideas.height > area.height() + 1. && k > 0.98;
                 let mut all = |ui: &mut Ui, top: Vec2| {
                     let mut x = view.left() - at;
                     for (n, (&w, &spot)) in ideas.widths.iter().zip(&ideas.spots).enumerate() {
-                        let from = rect(x, view.top(), w, IDEAS);
-                        x += w + GAP;
-                        let to = Rect::from_min_size(top + spot, from.size());
+                        let from = rect(x, view.top(), ideas.line[n], IDEAS);
+                        x += from.width() + GAP;
+                        let to = Rect::from_min_size(top + spot, vec2(w, IDEAS));
                         let (b, shown) = if from.right() > view.left() && from.left() < view.right() {
                             // Those of the line go first, down and then aside, so none runs over another.
                             let (down, aside) = (smoothstep(0., 0.42, k), smoothstep(0.22, 0.7, k));
-                            (rect(lerp(from.left(), to.left(), aside), top.y + spot.y * down, w, IDEAS), 1.)
+                            (rect(lerp(from.left(), to.left(), aside), top.y + spot.y * down, lerp(from.width(), w, aside), IDEAS), 1.)
                         } else {
                             // The others come up line by line.
                             let late = 0.2 + 0.3 * spot.y / ideas.height;
@@ -406,23 +428,26 @@ impl Desk {
                         if shown < 0.01 {
                             continue;
                         }
-                        let usual = ui.opacity;
-                        ui.opacity *= shown;
-                        if dj_idea(ui, ideas, n, b, busy, time) {
+                        // On the way only what can be seen can be pressed. The list scrolls to the rest.
+                        let live = ui.enabled && (scrolls || shown > 0.5 && inside.contains(b.center()));
+                        let usual = (ui.opacity, ui.enabled);
+                        ui.opacity *= if usual.1 && !live { shown / OFF } else { shown };
+                        ui.enabled = live;
+                        if dj_idea(ui, id, ideas, n, b, busy, time) {
                             chosen = Some((n, b))
                         }
-                        ui.opacity = usual
+                        (ui.opacity, ui.enabled) = usual
                     }
                 };
-                if self.dj.more && ideas.height > area.height() + 1. && k > 0.98 {
+                if scrolls {
                     ui.in_rect("all", area, |ui| {
-                        ScrollArea::new().height(area.height()).fade(18., 18.).show(ui, |ui| {
+                        ScrollArea::new().id("list").height(area.height()).fade(18., 18.).show(ui, |ui| {
                             let whole = ui.allocate(vec2(area.width(), ideas.height));
                             all(ui, whole.min)
                         })
                     });
                 } else {
-                    all(ui, area.min)
+                    all(ui, area.min - vec2(0., down * k))
                 }
                 (ui.clip, ui.mask) = (clip, mask);
             }
@@ -545,9 +570,14 @@ impl Desk {
 }
 
 /// One idea. Returns whether it was pressed.
-fn dj_idea(ui: &mut Ui, ideas: &Ideas, n: usize, b: Rect, busy: bool, time: f32) -> bool {
+fn dj_idea(ui: &mut Ui, id: Id, ideas: &Ideas, n: usize, b: Rect, busy: bool, time: f32) -> bool {
+    let ui = &mut steady(ui, id, b);
     let skip = ideas.skip && n == 0;
     let (r, h) = hit(ui, ("idea", n), b, ideas.words[n]);
+    // One that cannot be pressed on its way still keeps the keyboard.
+    if !ui.enabled && ui.ctx.shows_focus(r.id) {
+        ui.ctx.focusable(r.id)
+    }
     let gel = PressEffect::update(ui.ctx, &r, !busy as u8 as f32);
     let quiet = if busy && !skip { 0.45 } else { 1. };
     let mut p = ui.painter();
@@ -568,6 +598,9 @@ fn dj_idea(ui: &mut Ui, ideas: &Ideas, n: usize, b: Rect, busy: bool, time: f32)
             mark::logo(ui, c, 21. * gel.scale, time, 0.);
             ui.opacity = opacity
         }
+    }
+    if short.is_some() && (r.hovered || ui.ctx.shows_focus(r.id)) {
+        tooltip(ui.ctx, r.id, b, ideas.words[n])
     }
     r.clicked()
 }

@@ -2,7 +2,9 @@
 //! shows the shortcuts to the listener once, and remembers the keys they chose there.
 use super::*;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 use zbus::blocking::{connection::Builder, Connection, MessageIterator};
 use zbus::message::{Flags, Type};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
@@ -71,9 +73,15 @@ fn listen(conn: &Connection, keys: Keys, report: &Report, found: &OnceLock<Owned
     let created = ask(conn, &mut signals, "CreateSession", &(options,))?;
     let session = created.get("session_handle").and_then(|s| s.downcast_ref::<&str>().ok()).and_then(|s| OwnedObjectPath::try_from(s).ok()).ok_or(Status::Missing)?;
 
-    let wanted: Vec<_> = keys
-        .iter()
-        .map(|(action, s)| (action.name(), Options::from([("description", crate::i18n::tr(action.label()).into()), ("preferred_trigger", trigger(*s).into())])))
+    // All of them, or the listener could not give keys to the others there.
+    let wanted: Vec<_> = Action::all(true)
+        .map(|action| {
+            let mut about = Options::from([("description", crate::i18n::tr(action.label()).into())]);
+            if let Some((_, s)) = keys.iter().find(|k| k.0 == action) {
+                about.insert("preferred_trigger", trigger(*s).into());
+            }
+            (action.name(), about)
+        })
         .collect();
     let bound = ask(conn, &mut signals, "BindShortcuts", &(&session, wanted, "", token("rustify_bind")))?;
     let named = |bound: Bound| {
@@ -84,16 +92,17 @@ fn listen(conn: &Connection, keys: Keys, report: &Report, found: &OnceLock<Owned
     if version >= 2 {
         let _ = found.set(session.clone());
     }
-    report.status(if bound.is_empty() { Status::Refused } else { named(bound) });
+    report.status(named(bound));
 
+    let mut held = Held::default();
     for signal in signals {
         let Ok(signal) = signal else { break };
         let body = signal.body();
         match signal.header().member().map(|m| m.as_str()) {
-            Some("Activated") => {
+            Some(member @ ("Activated" | "Deactivated")) => {
                 if let Ok((at, id, ..)) = body.deserialize::<(ObjectPath, &str, u64, HashMap<&str, Value>)>() {
                     if let Some(action) = Action::named(id).filter(|_| at == *session) {
-                        report.press(action)
+                        if member == "Activated" { held.down(action, report) } else { held.up() }
                     }
                 }
             }
@@ -109,6 +118,43 @@ fn listen(conn: &Connection, keys: Keys, report: &Report, found: &OnceLock<Owned
         }
     }
     Ok(())
+}
+
+/// The desktop says when keys go down and when they come up. In between the volume has to go on.
+#[derive(Default)]
+struct Held {
+    /// Counts what the desktop said, so that a thread knows that its keys are not held any more.
+    now: Arc<AtomicU32>,
+    /// Some desktops may never say that keys came up, and then nothing goes on by itself.
+    comes_up: bool,
+}
+
+impl Held {
+    fn down(&self, action: Action, report: &Report) {
+        report.press(action);
+        let mine = self.now.fetch_add(1, Ordering::Relaxed) + 1;
+        if !self.comes_up || !action.repeats() {
+            return;
+        }
+        let (now, report) = (self.now.clone(), report.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(450));
+            while now.load(Ordering::Relaxed) == mine {
+                report.press(action);
+                std::thread::sleep(Duration::from_millis(70))
+            }
+        });
+    }
+    fn up(&mut self) {
+        self.comes_up = true;
+        self.now.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.now.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Calls a method that answers with a signal, and waits for that.
@@ -138,7 +184,7 @@ fn trigger(s: Shortcut) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     #[test]
     fn keys_are_written_as_desktops_read_them() {
@@ -179,9 +225,10 @@ mod tests {
             let bound: Vec<_> = shortcuts
                 .iter()
                 .filter(|s| s.0 != "GlobalMute")
-                .map(|(id, about)| (id.clone(), HashMap::from([("trigger_description".to_owned(), Value::from(format!("Press {}", String::try_from(about["preferred_trigger"].try_clone().unwrap()).unwrap())))])))
+                .filter_map(|(id, about)| Some((id.clone(), String::try_from(about.get("preferred_trigger")?.try_clone().unwrap()).unwrap())))
+                .map(|(id, keys)| (id, HashMap::from([("trigger_description".to_owned(), Value::from(format!("Press {keys}")))])))
                 .collect();
-            self.asked.send(session.to_string()).unwrap();
+            self.asked.send(format!("{} for {session}", shortcuts.len())).unwrap();
             Self::respond(conn, &options, u32::from(self.no), Options::from([("shortcuts", bound.into())]))
         }
         fn configure_shortcuts(&self, session: OwnedObjectPath, _parent: String, _options: HashMap<String, OwnedValue>) {
@@ -216,7 +263,7 @@ mod tests {
             let desktop = Builder::session().unwrap().serve_at(PATH, Desktop { asked: tx, no }).unwrap().name(PORTAL).unwrap().build().unwrap();
             let h = run();
             wait("an answer", &mut || h.status() != Status::Waiting);
-            assert_eq!(asked.try_recv().as_deref(), Ok(session.as_str()));
+            assert_eq!(asked.try_recv(), Ok(format!("8 for {session}")), "those without keys can get some there");
             if no {
                 assert_eq!(h.status(), Status::Refused);
                 desktop.close().unwrap();
@@ -239,6 +286,19 @@ mod tests {
                 pressed.is_some()
             });
             assert_eq!((pressed, h.next()), (Some(Action::GlobalPlay), None));
+
+            // The volume goes on while its keys are held, once this desktop has said that keys come up.
+            let say = |member: &str, id: &str| desktop.emit_signal(None::<&str>, PATH, SHORTCUTS, member, &(&at, id, 1u64, Options::new())).unwrap();
+            for (id, more) in [("GlobalLouder", false), ("GlobalLouder", true), ("GlobalMute", false)] {
+                say("Activated", id);
+                std::thread::sleep(Duration::from_millis(900));
+                say("Deactivated", id);
+                std::thread::sleep(Duration::from_millis(200));
+                let n = std::iter::from_fn(|| h.next()).count();
+                assert!(if more { n > 3 } else { n == 1 }, "{id}: {n}");
+                std::thread::sleep(Duration::from_millis(200));
+                assert_eq!(h.next(), None, "{id} came up");
+            }
 
             let changed = vec![("GlobalPlay", Options::from([("trigger_description", "F9".into())]))];
             desktop.emit_signal(None::<&str>, PATH, SHORTCUTS, "ShortcutsChanged", &(&at, changed)).unwrap();

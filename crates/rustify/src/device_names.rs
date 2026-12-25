@@ -94,21 +94,19 @@ impl Desk {
         let near = self.over(ui, a) || ui.ctx.shows_focus(ui.make_id(("pencil", &device.id)));
         let near = ui.ctx.animate_bool(ui.make_id(("near", &device.id)), near, Tuning::SNAP).clamp(0., 1.);
         let opacity = ui.opacity;
-        if near.max(t) > 0.01 {
-            // One goes before the other comes.
-            let half = t < 0.5;
-            ui.opacity = opacity * near.max(smoothstep(0., 0.2, t)) * (2. * t - 1.).abs();
-            let (i, label) = if half { (Icon::Pencil, tr("Rename")) } else { (Icon::Close, tr("Cancel")) };
-            if icon(ui, ("pencil", &device.id), pencil, i, label, false) {
-                if open {
-                    self.stop_renaming(ui.ctx);
-                } else {
-                    let text = self.extra.device_name(device).to_owned();
-                    self.v.renaming = Some(Renaming { id: device.id.clone(), text, focus: true, open: true, seen: ui.ctx.frame, ..Default::default() })
-                }
+        // One goes before the other comes. The keyboard reaches the pencil before it is seen.
+        let half = t < 0.5;
+        ui.opacity = opacity * near.max(smoothstep(0., 0.2, t)) * (2. * t - 1.).abs();
+        let (i, label) = if half { (Icon::Pencil, tr("Rename")) } else { (Icon::Close, tr("Cancel")) };
+        if icon(ui, ("pencil", &device.id), pencil, i, label, false) {
+            if open {
+                self.stop_renaming(ui.ctx);
+            } else {
+                let text = self.extra.device_name(device).to_owned();
+                self.v.renaming = Some(Renaming { id: device.id.clone(), text, focus: true, open: true, seen: ui.ctx.frame, ..Default::default() })
             }
-            ui.opacity = opacity
         }
+        ui.opacity = opacity;
         let Some(r) = self.v.renaming.as_mut().filter(|r| r.id == device.id) else { return };
         r.seen = ui.ctx.frame;
         if t <= 0.001 {

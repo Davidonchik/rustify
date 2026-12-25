@@ -248,6 +248,55 @@ mod frames {
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+    async fn the_keyboard_stays_with_ideas_that_can_be_seen() {
+        let mut s = Shot::new("keys", Skin::Glass, (520, 640), 1.).await;
+        let ideas = |s: &Shot| s.host.ctx.access_nodes().iter().filter(|n| SUGGESTIONS.contains(&n.label.as_str())).cloned().collect::<Vec<_>>();
+        let on = |s: &Shot| s.host.ctx.access_nodes().iter().find(|n| s.host.ctx.shows_focus(n.id)).map(|n| n.label.clone()).unwrap_or_default();
+        s.app.0.open_dj();
+        s.frames(90);
+        let free = s.app.2;
+        for up in [0., 160.] {
+            // With less room the list scrolls.
+            s.app.2 = free.translate(vec2(0., -up));
+            s.frames(60);
+            let more = s.node("More requests").center();
+            s.press(more);
+            for _ in 0..30 {
+                let bounds = s.app.0.dj.bounds;
+                for n in ideas(&s).iter().filter(|n| !n.disabled) {
+                    let y = n.rect.center().y;
+                    assert!(up == 0. || s.host.ctx.get::<Spring>(Id::new("dj-chat").with("more")).value > 0.98 || y > bounds.top() && y < bounds.bottom() - 60., "{}: {y} in {bounds:?}", n.label)
+                }
+                s.frames(1)
+            }
+            s.frames(60);
+            s.save(&format!("list-{up}"));
+            while on(&s) != SUGGESTIONS[4] {
+                s.host.step(&mut s.app, 1. / 60., &[E::Key(Key::Tab)]);
+                s.frames(1);
+            }
+            s.frames(40);
+            s.save(&format!("list-{up}-focus"));
+            // The panel changes around it.
+            s.app.2 = free.translate(vec2(0., up - 160.));
+            s.frames(60);
+            assert_eq!(on(&s), SUGGESTIONS[4], "{up}");
+            s.app.0.dj.more = false;
+            for n in 0..4 {
+                s.save(&format!("list-{up}-folds-{n}"));
+                s.frames(5)
+            }
+            s.frames(60);
+            assert_eq!(on(&s), SUGGESTIONS[4], "{up}");
+            let (there, bounds) = (s.node(SUGGESTIONS[4]).center().x, s.app.0.dj.bounds);
+            assert!(there > bounds.left() && there < bounds.right() - 50., "{up}: {there} in {bounds:?}");
+            s.host.ctx.set_focus(None);
+        }
+        css::set_skin(Skin::Glass);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
     async fn talk_without_motion_and_in_other_languages() {
         let mut s = Shot::new("still", Skin::Glass, (520, 640), 1.).await;
         s.host.ctx.theme.reduce_motion = true;
