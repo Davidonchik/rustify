@@ -9,6 +9,8 @@ pub struct ActiveDownload {
     pub title: String,
     pub done: usize,
     pub total: usize,
+    pub current_track: Option<String>,
+    pub completed_tracks: HashSet<String>,
     pub canceling: bool,
     pub cancel: Arc<AtomicBool>,
 }
@@ -17,7 +19,7 @@ pub struct ActiveDownload {
 pub struct ExportRequest {
     pub tracks: Vec<Track>,
     pub folder: PathBuf,
-    pub source: String,
+    pub folder_name: Option<String>,
 }
 
 #[derive(Clone)]
@@ -29,9 +31,10 @@ pub struct ExportPick {
 pub struct ActiveExport {
     pub id: u64,
     pub current: String,
+    pub current_track: Option<String>,
+    pub completed_tracks: HashSet<String>,
     pub done: usize,
     pub total: usize,
-    pub source: String,
     pub canceling: bool,
     pub cancel: Arc<AtomicBool>,
 }
@@ -119,10 +122,32 @@ impl Desk {
             return;
         }
         let folder = folder.unwrap_or_else(|| self.download_dir());
+        let folder_name = (tracks.len() > 1).then(|| {
+            let key = canonical_uri(&source);
+            self.pages
+                .values()
+                .find_map(|p| match &**p {
+                    Page::List(l) if canonical_uri(&l.uri) == key && !l.title.is_empty() => {
+                        Some(l.title.clone())
+                    }
+                    Page::Album(a) if canonical_uri(&a.uri) == key && !a.title.is_empty() => {
+                        Some(a.title.clone())
+                    }
+                    _ => None,
+                })
+                .or_else(|| {
+                    let first = tracks.first()?.album.as_ref()?;
+                    (!first.name.is_empty()
+                        && tracks
+                            .iter()
+                            .all(|t| t.album.as_ref().is_some_and(|a| a.uri == first.uri)))
+                    .then(|| first.name.clone())
+                })
+        }).flatten();
         let request = ExportRequest {
             tracks,
             folder,
-            source,
+            folder_name,
         };
         if self.v.export.is_some() {
             self.v.export_queue.push(request);
@@ -150,9 +175,10 @@ impl Desk {
         self.v.export = Some(ActiveExport {
             id,
             current: first,
+            current_track: None,
+            completed_tracks: HashSet::new(),
             done: 0,
             total,
-            source: request.source,
             canceling: false,
             cancel: cancel.clone(),
         });
@@ -160,8 +186,14 @@ impl Desk {
             id,
             request.tracks,
             request.folder.to_string_lossy().into_owned(),
+            request.folder_name,
             cancel,
             self.extra.download_quality,
+            self.extra.export_format,
+            self.extra.export_sample_rate,
+            self.extra.export_bit_depth,
+            self.extra.export_bitrate,
+            self.extra.export_lyrics,
         );
         let msg = if title.is_empty() {
             tr("Downloading…").to_string()
@@ -205,6 +237,19 @@ impl Desk {
         }
         match outcome {
             worker::ExportOutcome::Done(summary) => {
+                for (track, path) in summary.saved_tracks {
+                    self.extra.downloaded_tracks.insert(track.uri.clone());
+                    let exported = self
+                        .extra
+                        .exported_tracks
+                        .entry(track.uri.clone())
+                        .or_default();
+                    exported.track = track;
+                    if !exported.files.contains(&path) {
+                        exported.files.push(path);
+                    }
+                }
+                self.save();
                 let msg = if summary.failed > 0 {
                     tf(
                         "Downloaded {saved} of {total} tracks",
@@ -257,9 +302,127 @@ impl Desk {
 
     pub fn is_downloaded(&self, uri: &str) -> bool {
         if uri.starts_with("spotify:track:") {
-            self.downloads.has_track(uri)
+            self.downloads.has_track(uri) || self.is_exported_track(uri)
         } else {
             self.downloads.get(uri).is_some()
+        }
+    }
+
+    pub fn is_exported_track(&self, uri: &str) -> bool {
+        self.extra.downloaded_tracks.contains(uri) || self.extra.exported_tracks.contains_key(uri)
+    }
+
+    pub fn remove_exported_tracks(&mut self, ctx: &mut Context, tracks: &[Track]) {
+        if self.download.is_some() || self.v.export.is_some() || !self.v.export_queue.is_empty() {
+            ctx.toast(Some(Icon::Info), tr("A download is already in progress."));
+            return;
+        }
+        let cache = AudioCache::default_dir();
+        let mut removed = false;
+        let mut failed = false;
+        let mut seen = HashSet::new();
+        for track in tracks {
+            let uri = track.uri.as_str();
+            if uri.is_empty() || !seen.insert(uri) || !self.is_exported_track(uri) {
+                continue;
+            }
+            let mut exported = self.extra.exported_tracks.remove(uri).unwrap_or_default();
+            let mut remaining = Vec::new();
+            for path in exported.files.drain(..) {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => removed = true,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => removed = true,
+                    Err(_) => {
+                        failed = true;
+                        remaining.push(path);
+                    }
+                }
+            }
+            if remaining.is_empty() {
+                removed = true;
+                self.extra.downloaded_tracks.remove(uri);
+                let pinned_by_playlist = self.downloads.playlists.values().any(|playlist| {
+                    playlist.tracks.iter().any(|saved| canonical_uri(&saved.uri) == canonical_uri(uri))
+                });
+                if !pinned_by_playlist {
+                    cache.remove_pin(uri);
+                }
+            } else {
+                exported.files = remaining;
+                self.extra.exported_tracks.insert(uri.to_owned(), exported);
+            }
+        }
+        if removed || failed {
+            self.save();
+            ctx.toast(
+                Some(if failed { Icon::Warning } else { Icon::Trash }),
+                tr(if failed { "Couldn't remove the download." } else { "Download removed" }),
+            );
+            ctx.request_repaint();
+        }
+    }
+
+    pub fn is_track_downloading(&self, uri: &str) -> bool {
+        self.download
+            .as_ref()
+            .is_some_and(|job| job.current_track.as_deref() == Some(uri))
+            || self
+                .v
+                .export
+                .as_ref()
+                .is_some_and(|export| export.current_track.as_deref() == Some(uri))
+    }
+
+    pub fn is_track_downloaded_live(&self, uri: &str) -> bool {
+        self.downloads.has_track(uri)
+            || self
+                .download
+                .as_ref()
+                .is_some_and(|job| job.completed_tracks.contains(uri))
+            || self
+                .v
+                .export
+                .as_ref()
+                .is_some_and(|export| export.completed_tracks.contains(uri))
+    }
+
+    pub fn export_track_state(
+        &mut self,
+        ctx: &mut Context,
+        id: u64,
+        track_uri: &str,
+        done: bool,
+    ) {
+        if let Some(export) = self.v.export.as_mut().filter(|e| e.id == id) {
+            if done {
+                if export.current_track.as_deref() == Some(track_uri) {
+                    export.current_track = None;
+                }
+                export.completed_tracks.insert(track_uri.to_string());
+            } else {
+                export.current_track = Some(track_uri.to_string());
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    pub fn download_track_state(
+        &mut self,
+        ctx: &mut Context,
+        uri: &str,
+        track_uri: &str,
+        done: bool,
+    ) {
+        if let Some(job) = self.download.as_mut().filter(|d| d.uri == uri) {
+            if done {
+                if job.current_track.as_deref() == Some(track_uri) {
+                    job.current_track = None;
+                }
+                job.completed_tracks.insert(track_uri.to_string());
+            } else {
+                job.current_track = Some(track_uri.to_string());
+            }
+            ctx.request_repaint();
         }
     }
 
@@ -292,6 +455,8 @@ impl Desk {
             title: title.clone(),
             done: 0,
             total: 1,
+            current_track: Some(uri.clone()),
+            completed_tracks: HashSet::new(),
             canceling: false,
             cancel: cancel.clone(),
         });
@@ -330,6 +495,8 @@ impl Desk {
             title: title.clone(),
             done: 0,
             total,
+            current_track: None,
+            completed_tracks: HashSet::new(),
             canceling: false,
             cancel: cancel.clone(),
         });
@@ -492,7 +659,7 @@ impl Desk {
             let w = track.width() * bar;
             if w > 0.5 {
                 let fill = rect(track.left(), track.top(), w.max(4.), track.height());
-                ui.painter().fill(fill, Corner::Capsule, SPOTIFY_GREEN.fade(if canceling { 0.45 } else { 1. }));
+                ui.painter().fill(fill, Corner::Capsule, accent_color().fade(if canceling { 0.45 } else { 1. }));
             }
         });
         shift

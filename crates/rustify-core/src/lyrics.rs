@@ -82,6 +82,33 @@ pub struct Lyrics {
     pub is_rtl: bool,
 }
 
+impl Lyrics {
+    /// Formats synced lyrics as standard LRC (`[mm:ss.xx]line`), returning
+    /// `None` when there are no usable lines.
+    pub fn to_lrc(&self) -> Option<String> {
+        let synced = self.sync_type == "LINE_SYNCED" || self.lines.iter().any(|l| l.start_ms > 0);
+        let mut out = String::new();
+        for line in &self.lines {
+            let text = line.words.trim();
+            if text.is_empty() {
+                continue;
+            }
+            if synced {
+                let total_cs = line.start_ms / 10;
+                let cs = total_cs % 100;
+                let total_s = total_cs / 100;
+                let s = total_s % 60;
+                let m = total_s / 60;
+                out.push_str(&format!("[{m:02}:{s:02}.{cs:02}]{text}\n"));
+            } else {
+                out.push_str(text);
+                out.push('\n');
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+}
+
 fn xml_name(name: &[u8]) -> &[u8] {
     name.rsplit(|b| *b == b':').next().unwrap_or(name)
 }

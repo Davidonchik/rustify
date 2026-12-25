@@ -251,12 +251,13 @@ impl Desk {
         Some(items)
     }
     /// Where [`sidebar_index`] says they are. Home is above the page, next to the search.
-    fn places(&self) -> [(Icon, &'static str, Route); 7] {
+    fn places(&self) -> [(Icon, &'static str, Route); 8] {
         [
             (Icon::Home, "Home", Route::home()),
             (Icon::Search, "Search", Route::Search(String::new())),
             (Icon::Heart, "Liked Songs", Route::item(LIKED)),
             (Icon::Clock, "Recents", Route::Recents(0)),
+            (Icon::Download, "Downloads", Route::Downloads),
             (Icon::Folder, "Local files", Route::Files),
             (Icon::Palette, "Themes", Route::Themes),
             (Icon::Books, "Library", Route::library()),
@@ -599,6 +600,7 @@ impl Desk {
         let open = route.as_ref().is_some_and(|x| x.uri() == self.route.uri());
         let t = ui.ctx.animate_bool(id.with("on"), open, Tuning::SNAP);
         let plays = self.audio.is_context_active(route.as_ref().map_or(&i.uri, |r| r.uri()));
+        let downloaded = i.kind == LibraryKind::Album && self.downloads.get(&i.uri).is_some();
         let flat = css::spotify();
         ui.painter().fill(c, if flat { 6. } else { 12. }, Color::white(0.14 * t + 0.07 * h * (1. - t)));
         let color = if plays { accent_color() } else { WHITE };
@@ -624,24 +626,42 @@ impl Desk {
                 self.item_art(ui, sub(c, 8., mid - z * 0.5, z, z), i);
                 let w = c.width() - x - if plays { 32. } else { 8. };
                 // Without a second line the name sits in the middle.
-                let y = if line.is_empty() && !i.pinned { mid - 11. } else { mid - 19. };
+                let y = if line.is_empty() && !i.pinned && !downloaded { mid - 11. } else { mid - 19. };
                 text(ui, sub(c, x, y, w, 21.), display, name, weight, color);
-                let pin = if i.pinned { 16. } else { 0. };
+                let mut badge = 0.;
                 if i.pinned {
-                    ui.painter().icon(vec2(c.left() + x + 6., c.top() + mid + 10.), 13., if flat { Icon::Pinned } else { Icon::Pin }, accent_color())
+                    ui.painter().icon(vec2(c.left() + x + 6., c.top() + mid + 10.), 13., if flat { Icon::Pinned } else { Icon::Pin }, accent_color());
+                    badge += 16.;
                 }
-                text(ui, sub(c, x + pin, mid + 1., w - pin, 18.), &line, small, Weight::Regular, MUTED)
+                if downloaded {
+                    ui.painter().icon(vec2(c.left() + x + badge + 6., c.top() + mid + 10.), 13., Icon::DownloadCircle, accent_color());
+                    badge += 16.;
+                }
+                text(ui, sub(c, x + badge, mid + 1., w - badge, 18.), &line, small, Weight::Regular, MUTED)
             }
             Shape::Line => {
-                let w = c.width() - 16. - if plays || i.pinned { 24. } else { 0. };
+                let tail = match (plays, i.pinned, downloaded) {
+                    (true, _, _) => 24.,
+                    (false, true, true) => 42.,
+                    (false, true, false) | (false, false, true) => 24.,
+                    (false, false, false) => 0.,
+                };
+                let w = c.width() - 16. - tail;
                 let name = ui.ctx.measure(display, 14., Weight::Semibold).x + 10.;
                 text(ui, sub(c, 8., 0., w, c.height()), display, 14., Weight::Semibold, color);
                 // Less than this holds no word.
                 if w - name > 40. {
                     text(ui, sub(c, 8. + name, 0.5, w - name, c.height()), &line, 12.5, Weight::Regular, MUTED)
                 }
-                if i.pinned && !plays {
-                    ui.painter().icon(vec2(c.right() - 16., c.center().y), 13., if css::spotify() { Icon::Pinned } else { Icon::Pin }, accent_color())
+                if !plays {
+                    let mut rx = c.right() - 16.;
+                    if i.pinned {
+                        ui.painter().icon(vec2(rx, c.center().y), 13., if css::spotify() { Icon::Pinned } else { Icon::Pin }, accent_color());
+                        rx -= 18.;
+                    }
+                    if downloaded {
+                        ui.painter().icon(vec2(rx, c.center().y), 13., Icon::DownloadCircle, accent_color());
+                    }
                 }
             }
         }
@@ -694,6 +714,10 @@ impl Desk {
             r.clicked()
         };
         let mut y = 12.;
+        if line(ui, y, Icon::Sidebar, "Open library", false) {
+            self.fold_library(false)
+        }
+        y += 38.;
         for (n, (i, label, route)) in self.places().into_iter().enumerate().skip(1) {
             if line(ui, y, i, label, at == Some(n)) {
                 self.visit(route)
@@ -999,6 +1023,8 @@ impl Desk {
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP);
             let on = self.current(&t.uri);
             let pickable = offline::can_download(t);
+            let downloaded = self.is_downloaded(&t.uri);
+            let downloading = self.is_track_downloading(&t.uri);
             let picked = choosing && pickable && self.v.selected_tracks.contains(&t.uri);
             if flat {
                 let base = Color::white(0.1 * hover);
@@ -1038,16 +1064,32 @@ impl Desk {
             let (size, weight) = if flat { (14.5, Weight::Regular) } else { (14.5, Weight::Semibold) };
             text(ui, title, name, size, weight, if on { accent_color() } else { WHITE });
             let (mut on_artist, mut on_album) = (false, false);
+            let live_done = self.is_track_downloaded_live(&t.uri);
             if artists {
                 let mut artists_x = text_x;
-                if self.downloads.has_track(&t.uri) {
+                if downloading {
+                    let spin = ui.ctx.time as f32 * 2.4;
+                    let mut p = ui.painter();
+                    download_ring(
+                        &mut p,
+                        vec2(b.left() + artists_x + 7., b.top() + y + 9.),
+                        6.2,
+                        1.8,
+                        0.,
+                        0,
+                        spin,
+                        false,
+                    );
+                    ui.ctx.request_repaint_after(Duration::from_millis(33));
+                    artists_x += 20.;
+                } else if live_done {
                     let mut p = ui.painter();
                     download_glyph(
                         &mut p,
                         vec2(b.left() + artists_x + 7., b.top() + y + 9.),
                         7.,
-                        SPOTIFY_GREEN,
-                        text_color(),
+                        accent_color(),
+                        ink_color(),
                     );
                     artists_x += 20.;
                 }
@@ -1081,7 +1123,15 @@ impl Desk {
                 }
             }
             if let Some(n) = t.playcount.filter(|_| plays) {
-                right(ui, mid(plays_x, 92.), &format_count(n), 12.2, Weight::Regular, MUTED);
+                right(ui, mid(plays_x + 22., 70.), &format_count(n), 12.2, Weight::Regular, MUTED);
+            }
+            if plays && !choosing && hover < 0.01 && !downloading && downloaded && (!artists || !live_done) {
+                ui.painter().icon(
+                    vec2(b.left() + plays_x + 12., b.center().y),
+                    16.,
+                    Icon::DownloadCircle,
+                    accent_color(),
+                );
             }
             self.heart(ui, id.with("like"), sub(b, time_x - 34., y - 17., 34., 34.), t, hover);
             let time = if t.duration_ms == 0 {
@@ -1205,7 +1255,7 @@ impl Desk {
             self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
         }
     }
-    fn downloads_page(&mut self, ui: &mut Ui) {
+    pub fn downloads_page(&mut self, ui: &mut Ui) {
         ui.spacing = 0.;
         let songs = self.downloads.track_count();
         let lists = self.downloads.playlists.len();
@@ -1513,6 +1563,79 @@ impl Desk {
             }
         }
         note(ui, tr(self.extra.download_quality.detail()));
+        {
+            use rustify_core::export_audio::{ExportBitDepth, ExportBitrate, ExportFormat, ExportSampleRate};
+            let format_labels: Vec<&str> = ExportFormat::ALL.iter().map(|f| tr(f.label())).collect();
+            if let Some(b) = self.setting(ui, tr("Export format")) {
+                let mut fmt_idx = self.extra.export_format.index();
+                let picked = ui.in_rect("export-format", b, |ui| {
+                    ComboBox::new(&mut fmt_idx, &format_labels)
+                        .width(b.width())
+                        .max_height(260.)
+                        .show(ui)
+                });
+                if picked {
+                    self.extra.export_format = ExportFormat::from_index(fmt_idx);
+                    self.save();
+                }
+            }
+            note(ui, tr(self.extra.export_format.detail()));
+            if matches!(self.extra.export_format, ExportFormat::Mp3 | ExportFormat::Aac | ExportFormat::Opus) {
+                let bitrate_labels: Vec<&str> = ExportBitrate::ALL.iter().map(|r| tr(r.label())).collect();
+                if let Some(b) = self.setting(ui, tr("Export bitrate")) {
+                    let mut br_idx = self.extra.export_bitrate.index();
+                    let picked = ui.in_rect("export-bitrate", b, |ui| {
+                        ComboBox::new(&mut br_idx, &bitrate_labels)
+                            .width(b.width())
+                            .max_height(260.)
+                            .show(ui)
+                    });
+                    if picked {
+                        self.extra.export_bitrate = ExportBitrate::from_index(br_idx);
+                        self.save();
+                    }
+                }
+            }
+            if !matches!(self.extra.export_format, ExportFormat::Ogg | ExportFormat::Opus) {
+                let rate_labels: Vec<&str> = ExportSampleRate::ALL.iter().map(|r| tr(r.label())).collect();
+                if let Some(b) = self.setting(ui, tr("Export sample rate")) {
+                    let mut rate_idx = self.extra.export_sample_rate.index();
+                    let picked = ui.in_rect("export-sample-rate", b, |ui| {
+                        ComboBox::new(&mut rate_idx, &rate_labels)
+                            .width(b.width())
+                            .max_height(260.)
+                            .show(ui)
+                    });
+                    if picked {
+                        self.extra.export_sample_rate = ExportSampleRate::from_index(rate_idx);
+                        self.save();
+                    }
+                }
+            }
+            if matches!(
+                self.extra.export_format,
+                ExportFormat::Flac | ExportFormat::Wav | ExportFormat::Alac | ExportFormat::Aiff | ExportFormat::Caf | ExportFormat::Au
+            ) {
+                let depth_labels: Vec<&str> = ExportBitDepth::ALL.iter().map(|d| tr(d.label())).collect();
+                if let Some(b) = self.setting(ui, tr("Export bit depth")) {
+                    let mut depth_idx = self.extra.export_bit_depth.index();
+                    let picked = ui.in_rect("export-bit-depth", b, |ui| {
+                        ComboBox::new(&mut depth_idx, &depth_labels)
+                            .width(b.width())
+                            .max_height(260.)
+                            .show(ui)
+                    });
+                    if picked {
+                        self.extra.export_bit_depth = ExportBitDepth::from_index(depth_idx);
+                        self.save();
+                    }
+                }
+            }
+            if self.setting_switch(ui, tr("Save synced lyrics (.lrc)"), self.extra.export_lyrics) {
+                self.extra.export_lyrics ^= true;
+                self.save();
+            }
+        }
         if let Some(a) = self.setting(ui, tr("Download folder")) {
             if pill(ui, "download-folder", a, tr("Change…"), Some(Icon::Folder), false) {
                 self.pick_download_folder(ui.ctx, None);
@@ -1863,6 +1986,13 @@ impl Desk {
                     self.popup(ui.ctx, Menu::Clear)
                 }
             });
+            para(
+                ui,
+                &tf(
+                    "Offline downloads, {size} MB",
+                    &[("size", &(self.v.download_bytes.unwrap_or(0) / 1048576).to_string())],
+                ),
+            );
         }
         if !searching { group(ui, tr("Proxy")); }
         if !searching || settings_hit_any(&q, &["Proxy type", "proxy", "Apply and reconnect"]) {

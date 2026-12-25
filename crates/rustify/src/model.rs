@@ -11,6 +11,7 @@ pub enum Route {
     Library(String),
     Item(String, u64),
     Recents(u64),
+    Downloads,
     Files,
     Themes,
     /// One theme, by the name of its file. Without a name it is the usual colors.
@@ -34,11 +35,12 @@ impl Route {
     }
     /// Whether it needs nothing from Spotify, so that there is no page to load.
     pub fn is_local(&self) -> bool {
-        matches!(self, Self::Settings | Self::Themes | Self::Theme(_))
+        matches!(self, Self::Settings | Self::Downloads | Self::Themes | Self::Theme(_))
     }
     pub fn uri(&self) -> &str {
         match self {
             Self::Item(u, _) | Self::Library(u) => u,
+            Self::Downloads => "rustify:downloads",
             Self::Files => LOCAL,
             _ => "",
         }
@@ -563,6 +565,16 @@ pub struct Extras {
     pub output: Option<String>,
     pub audio_quality: AudioQuality,
     pub download_quality: AudioQuality,
+    #[serde(default)]
+    pub export_format: rustify_core::export_audio::ExportFormat,
+    #[serde(default)]
+    pub export_sample_rate: rustify_core::export_audio::ExportSampleRate,
+    #[serde(default)]
+    pub export_bit_depth: rustify_core::export_audio::ExportBitDepth,
+    #[serde(default)]
+    pub export_bitrate: rustify_core::export_audio::ExportBitrate,
+    #[serde(default)]
+    pub export_lyrics: bool,
     pub quality_split: bool,
     /// Change it with [`Desk::set_artwork`].
     pub artwork: ArtworkQuality,
@@ -648,6 +660,19 @@ pub struct Extras {
     /// Folder track downloads are saved to. `None` means the system Downloads folder.
     #[serde(default)]
     pub download_dir: Option<String>,
+    /// Track URIs successfully exported to the download folder.
+    #[serde(default)]
+    pub downloaded_tracks: HashSet<String>,
+    /// Metadata and exported files for track downloads.
+    #[serde(default)]
+    pub exported_tracks: HashMap<String, ExportedTrack>,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ExportedTrack {
+    pub track: Track,
+    pub files: Vec<String>,
 }
 fn normal_size() -> usize {
     1
@@ -896,6 +921,7 @@ pub struct View {
     /// Settings asked for it. `Rustify::update` has the window and the timings it needs.
     pub copy_debug_info: bool,
     pub cache_bytes: Option<u64>,
+    pub download_bytes: Option<u64>,
     pub scanning: bool,
     pub rescan: bool,
     /// The settings could not be written the last time.
@@ -1210,9 +1236,10 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
         Route::Search(_) => Some(1),
         Route::Item(u, _) if u == LIKED => Some(2),
         Route::Recents(_) => Some(3),
-        Route::Files => Some(4),
-        Route::Themes | Route::Theme(_) => Some(5),
-        Route::Library(_) => Some(6),
+        Route::Downloads => Some(4),
+        Route::Files => Some(5),
+        Route::Themes | Route::Theme(_) => Some(6),
+        Route::Library(_) => Some(7),
         _ => None,
     }
 }

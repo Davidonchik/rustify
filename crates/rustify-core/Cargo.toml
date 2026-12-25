@@ -15,6 +15,9 @@ tokio = { workspace = true, features = ["net"] }
 base64 = "0.22"
 ring = "0.17"
 flate2 = { version = "1", features = ["zlib-rs"] }
+shine-rs = "0.1.6"
+rusty-opus = "1.2.2"
+rusty_aac = "2.3.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

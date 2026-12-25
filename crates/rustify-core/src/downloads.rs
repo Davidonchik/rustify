@@ -235,16 +235,91 @@ pub fn export_file_base(track: &Track) -> String {
     }
 }
 
+/// Filesystem-safe folder name for an album or playlist export.
+pub fn sanitize_folder_name(name: &str) -> String {
+    let mut clean = String::with_capacity(name.len());
+    for ch in name.trim().chars() {
+        let ch = if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+            '_'
+        } else {
+            ch
+        };
+        clean.push(ch);
+    }
+    let clean = clean.trim().trim_end_matches(['.', ' ']).trim();
+    let clean: String = clean.chars().take(100).collect();
+    let clean = clean.trim_end_matches(['.', ' ']).trim();
+    if clean.is_empty() {
+        return "Export".to_string();
+    }
+    let stem = clean.split('.').next().unwrap_or(clean).to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        format!("_{clean}")
+    } else {
+        clean.to_string()
+    }
+}
+
 /// Path for an exported track in `dir`, numbering duplicates instead of overwriting.
 pub fn export_file_path(dir: &Path, track: &Track, format: u32) -> PathBuf {
+    export_file_path_numbered(dir, track, format, 0, 0, 0, 0)
+}
+
+/// Path for an exported track in `dir` with optional zero-padded track/disc
+/// numbering so albums and playlists sort in exact Spotify order.
+pub fn export_file_path_numbered(
+    dir: &Path,
+    track: &Track,
+    format: u32,
+    track_number: u32,
+    track_total: u32,
+    disc_number: u32,
+    disc_total: u32,
+) -> PathBuf {
+    export_file_path_with_ext(
+        dir,
+        track,
+        audio_extension(format),
+        track_number,
+        track_total,
+        disc_number,
+        disc_total,
+    )
+}
+
+/// Path for an exported track in `dir` with an explicit file extension and
+/// optional zero-padded track/disc numbering.
+pub fn export_file_path_with_ext(
+    dir: &Path,
+    track: &Track,
+    ext: &str,
+    track_number: u32,
+    track_total: u32,
+    disc_number: u32,
+    disc_total: u32,
+) -> PathBuf {
     let base = export_file_base(track);
-    let ext = audio_extension(format);
+    let prefix = if track_number > 0 {
+        let width = if track_total >= 100 || track_number >= 100 { 3 } else { 2 };
+        if disc_total > 1 && disc_number > 0 {
+            format!("{disc_number}-{track_number:0width$} - ")
+        } else {
+            format!("{track_number:0width$} - ")
+        }
+    } else {
+        String::new()
+    };
+    let stem = format!("{prefix}{base}");
     let mut number = 1u32;
     loop {
         let name = if number == 1 {
-            format!("{base}.{ext}")
+            format!("{stem}.{ext}")
         } else {
-            format!("{base} ({number}).{ext}")
+            format!("{stem} ({number}).{ext}")
         };
         let path = dir.join(name);
         if !path.exists() {

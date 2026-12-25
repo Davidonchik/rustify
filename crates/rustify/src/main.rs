@@ -32,6 +32,7 @@ mod library;
 mod menus;
 mod native;
 mod offline;
+mod page_cache;
 mod pages;
 mod playback;
 mod proxy;
@@ -641,6 +642,7 @@ impl App for Rustify {
                     self.stored_skin = d.extra.skin;
                     d.extra.local_recent.clear();
                     d.extra.hidden_recent.clear();
+                    let _ = page_cache::clear_all();
                     d.shutdown(ctx);
                     self.desk = None;
                     #[cfg(windows)]

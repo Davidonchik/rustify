@@ -32,7 +32,7 @@ async fn web(api: &ApiClient, operation: &str, variables: Value) -> Result<Value
 // ---------------------------------------------------------------------------
 // Profile
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct UserProfile {
     pub uri: String,
     pub username: String,

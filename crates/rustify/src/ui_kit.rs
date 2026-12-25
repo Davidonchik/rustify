@@ -701,7 +701,7 @@ pub fn download_ring(p: &mut Painter<'_>, center: Vec2, radius: f32, width: f32,
         (spin, tau * 0.24)
     };
     if sweep > 0.002 {
-        let color = SPOTIFY_GREEN.fade(if canceling { 0.45 } else { 1. });
+        let color = accent_color().fade(if canceling { 0.45 } else { 1. });
         p.arc(center, radius, width, start, sweep, color.lerp(Color::WHITE, 0.12), color);
     }
 }
@@ -767,7 +767,7 @@ pub fn download_button(ui: &mut Ui, key: impl Hash, a: Rect, state: DownloadButt
         }
         DownloadButton::Done => {
             let radius = side * 0.30 * scale;
-            download_glyph(&mut p, mid, radius, SPOTIFY_GREEN.lerp(Color::WHITE, 0.12 * h), ink);
+            download_glyph(&mut p, mid, radius, accent_color().lerp(Color::WHITE, 0.12 * h), ink_color());
         }
     }
     r.clicked()

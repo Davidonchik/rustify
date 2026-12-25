@@ -113,7 +113,7 @@ impl Default for EntityKind {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Card {
     pub uri: String,
     pub kind: EntityKind,
@@ -125,27 +125,27 @@ pub struct Card {
     pub track: Option<Track>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HomeChip {
     pub id: String,
     pub label: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HomeSection {
     pub title: String,
     pub subtitle: String,
     pub cards: Vec<Card>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct HomeData {
     pub greeting: String,
     pub chips: Vec<HomeChip>,
     pub sections: Vec<HomeSection>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BrowseCard {
     pub uri: String,
     pub title: String,
@@ -280,7 +280,7 @@ pub struct PlaylistSummary {
     pub length: u64,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PlaylistPage {
     pub uri: String,
     pub title: String,
@@ -298,7 +298,7 @@ pub struct PlaylistPage {
     pub total_ms: u64,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AlbumPage {
     pub uri: String,
     pub title: String,
@@ -314,20 +314,20 @@ pub struct AlbumPage {
     pub copyright: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtistLink {
     pub name: String,
     pub url: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtistCity {
     pub city: String,
     pub country: String,
     pub listeners: u64,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ArtistPage {
     pub uri: String,
     pub name: String,
@@ -372,7 +372,7 @@ pub struct TrackCredits {
     pub sources: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UserProfileView {
     pub uri: String,
     pub username: String,
@@ -2650,7 +2650,7 @@ pub async fn load_account_library(
     })
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LibraryKind {
     #[default]
     Other,
@@ -2665,7 +2665,7 @@ pub enum LibraryKind {
     Folder,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LibraryItem {
     pub uri: String,
     pub kind: LibraryKind,
@@ -2680,7 +2680,7 @@ pub struct LibraryItem {
     pub played_at: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LibraryV3 {
     pub items: Vec<LibraryItem>,
     pub total_count: u64,
@@ -2911,7 +2911,7 @@ pub struct RecentItem {
     pub added_at: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RecentsPage {
     pub items: Vec<RecentItem>,
     pub total_count: u64,

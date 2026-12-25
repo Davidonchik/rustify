@@ -224,6 +224,7 @@ enum Do {
     DownloadTrack(Box<Track>),
     DownloadCancel(String),
     DownloadRemove(String),
+    ExportRemove(Vec<Track>),
     Export {
         tracks: Vec<Track>,
         source: String,
@@ -753,6 +754,18 @@ impl Desk {
                 }
                 if matches!(m, Details(..)) {
                     if let Some(tracks) = self.export_tracks_for(&u) {
+                        let exported: Vec<Track> = tracks
+                            .iter()
+                            .filter(|track| self.is_exported_track(&track.uri))
+                            .cloned()
+                            .collect();
+                        if !exported.is_empty() {
+                            list.push(Entry::new(
+                                Icon::Trash,
+                                tr("Remove download"),
+                                Do::ExportRemove(exported),
+                            ));
+                        }
                         list.push(Entry::new(
                             Icon::Download,
                             tr("Download all tracks"),
@@ -1628,6 +1641,7 @@ impl Desk {
                 Do::DownloadTrack(track) => self.start_track_download(ctx, &track),
                 Do::DownloadCancel(u) => self.cancel_download(ctx, &u),
                 Do::DownloadRemove(u) => self.remove_download(ctx, &u),
+                Do::ExportRemove(tracks) => self.remove_exported_tracks(ctx, &tracks),
                 Do::Export {
                     tracks,
                     source,

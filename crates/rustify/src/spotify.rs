@@ -22,7 +22,7 @@ const PLACE: f32 = 48.;
 const APART: f32 = 10.;
 const PICTURE: f32 = 24.;
 const LEAD: f32 = (PLACE + PICTURE) * 0.5 + 8.;
-const PLACES: [(Icon, &str, Route); 3] = [(Icon::Palette, "Themes", Route::Themes), (Icon::Clock, "Recents", Route::Recents(0)), (Icon::Folder, "Local files", Route::Files)];
+const PLACES: [(Icon, &str, Route); 4] = [(Icon::Palette, "Themes", Route::Themes), (Icon::Clock, "Recents", Route::Recents(0)), (Icon::Download, "Downloads", Route::Downloads), (Icon::Folder, "Local files", Route::Files)];
 
 /// Color of the panels.
 pub fn panel_color() -> Color {
