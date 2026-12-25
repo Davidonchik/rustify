@@ -309,7 +309,7 @@ impl Desk {
             let field = (w * 0.36).clamp(220., 474.).round();
             // In the middle, unless that leaves no room for the names on its other side.
             let names = [0, 1, 2].map(|n| n as f32 * (PLACE + APART) + Self::named_place(ui, n)).into_iter().fold(0., f32::max);
-            let x = ((w - field - 56.) * 0.5).min(w - 52. - names - 8. - field - 56.).max(96.).round();
+            let x = ((w - field - 56.) * 0.5).min(w - 92. - names - 8. - field - 56.).max(96.).round();
             let b = sub(a, x, 8., 48., 48.);
             let (r, h) = hit(ui, "Home", b, tr("Home"));
             let on = matches!(self.route, Route::Home(_));
@@ -324,8 +324,10 @@ impl Desk {
                 ui.ctx.theme.control_height = usual
             });
             self.me(ui, sub(a, w - 44., 16., 32., 32.));
+            // Listening activity sits left of the picture, and the places stop before it.
+            self.friends_button(ui, sub(a, w - 84., 14., 36., 36.));
             let x = x + 56. + field + 8.;
-            self.top_places(ui, sub(a, x, 8., w - x - 12., PLACE))
+            self.top_places(ui, sub(a, x, 8., (w - 92. - x).max(PLACE), PLACE))
         })
     }
     /// Width of the button at `n` with its name.
