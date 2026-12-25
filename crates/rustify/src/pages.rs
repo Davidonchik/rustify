@@ -17,6 +17,9 @@ const TIGHT_HEAD: f32 = 112.;
 const ENTRY: f32 = 58.;
 /// Below this width a page gives its covers up to keep names readable.
 pub const TIGHT: f32 = 440.;
+/// How long the parts of a page take to change places, and when the old one has left.
+const SWAP: f64 = 0.24;
+const LEFT: f64 = 0.26;
 const SEARCH_FILTERS: &[&str] = &[
     "All",
     "Tracks",
@@ -212,43 +215,28 @@ impl Desk {
         ui.vertical(w, draw)
     }
     fn search_filters(&self, ui: &mut Ui) -> usize {
-        let mut selected = self.v.search_filter;
-        let full = ui.available_width();
-        let gap = 8.;
-        let mut lines: Vec<Vec<(usize, f32)>> = Vec::new();
-        let mut line = Vec::new();
-        let mut used = 0.;
-        for (i, label) in SEARCH_FILTERS.iter().enumerate() {
-            let w = ui.ctx.measure(tr(label), 13.5, Weight::Semibold).x + 26.;
-            if !line.is_empty() && used + w > full {
-                lines.push(std::mem::take(&mut line));
-                used = 0.;
-            }
-            used += w + gap;
-            line.push((i, w));
+        let labels: Vec<_> = SEARCH_FILTERS.iter().map(|l| tr(l)).collect();
+        let widths: Vec<f32> = labels.iter().map(|l| ui.ctx.measure(l, 13.5, Weight::Semibold).x + 26.).collect();
+        let at = flow(&widths, 8., ui.available_width());
+        let a = row(ui, 34. * (1 + at.last().map_or(0, |p| p.1)) as f32);
+        let items: Vec<_> = labels.into_iter().enumerate().map(|(n, l)| (sub(a, at[n].0, at[n].1 as f32 * 34. + 1., widths[n], 32.), l)).collect();
+        // A search that slides out next to the new one has buttons of its own.
+        let twin = self.v.rendering_old && matches!(self.route, Route::Search(_));
+        let on = self.v.search_filter;
+        choose(&mut steady(ui, Id::new(("search-filters", twin)), a), Choices::Buttons, &items, 14., Some(on)).unwrap_or(on)
+    }
+    /// How far what was there `at` that time has left, and how far the next has come.
+    fn swap(&self, ctx: &mut Context, at: f64) -> (f32, f32) {
+        if self.extra.reduce || ctx.theme.reduce_motion {
+            return (1., 1.);
         }
-        if !line.is_empty() {
-            lines.push(line);
+        let ease_out = |v: f32| 1. - (1. - v.clamp(0., 1.)).powi(3);
+        let x = ((ctx.time - at) / SWAP) as f32;
+        if x < 1. {
+            ctx.request_repaint()
         }
-        for line in lines {
-            let r = row(ui, 34.);
-            let mut x = r.left();
-            for (i, w) in line {
-                let b = rect(x, r.top() + 1., w, 32.);
-                if pill(
-                    ui,
-                    ("search-filter", i),
-                    b,
-                    tr(SEARCH_FILTERS[i]),
-                    None,
-                    self.v.search_filter == i,
-                ) {
-                    selected = i;
-                }
-                x += w + gap;
-            }
-        }
-        selected
+        // The same timing as page switches: the old one leaves first.
+        (ease_out(x / LEFT as f32), ease_out((x - 0.20) / 0.80))
     }
     /// The page of `route` in its scroll area. Search keeps its filters above
     /// the area, and every filter scrolls on its own. Returns how far the
@@ -263,8 +251,57 @@ impl Desk {
         fade: (f32, f32),
     ) -> f32 {
         let search = matches!(route, Route::Search(q) if !q.is_empty());
-        let filter = if search { self.v.search_filter } else { 0 };
-        let key = (route.clone(), filter);
+        if !search {
+            return self.page_body(ui, route, p, area, insets, fade);
+        }
+        let filter = self.v.search_filter;
+        let (selected, top) = ui.in_rect("search-line", area, |ui| {
+            ui.spacing = 0.;
+            ui.space(insets.0);
+            let selected = self.search_filters(ui);
+            ui.space(6.);
+            (selected, ui.next_pos().y)
+        });
+        let area = Rect { min: vec2(area.left(), top), max: area.max };
+        let insets = (4., insets.1);
+        let (opacity, enabled, mut by) = (ui.opacity, ui.enabled, 0.);
+        if let Some((from, at)) = self.v.filter_swap.filter(|_| !self.v.rendering_old && p.is_some()) {
+            let (out, inn) = self.swap(ui.ctx, at);
+            let dir = if filter > from { 1. } else { -1. };
+            if out < 1. {
+                (ui.opacity, ui.enabled) = (opacity * (1. - out) / OFF, false);
+                (self.v.search_filter, self.v.rendering_old) = (from, true);
+                self.page_body(ui, route, p, area.translate(vec2(-dir * 8. * out, 0.)), insets, fade);
+                (self.v.search_filter, self.v.rendering_old) = (filter, false);
+                ui.enabled = enabled
+            }
+            if inn >= 1. {
+                self.v.filter_swap = None
+            }
+            by = dir * 16. * (1. - inn);
+            ui.opacity = opacity * inn
+        }
+        let position = self.page_body(ui, route, p, area.translate(vec2(by, 0.)), insets, fade);
+        ui.opacity = opacity;
+        if selected != filter && !self.v.rendering_old {
+            self.v.search_filter = selected;
+            self.v.filter_swap = Some((filter, ui.ctx.time));
+            ui.ctx.request_repaint();
+        }
+        position
+    }
+    /// The part of [`Self::page_view`] that scrolls.
+    fn page_body(
+        &mut self,
+        ui: &mut Ui,
+        route: &Route,
+        p: Option<&Page>,
+        area: Rect,
+        insets: (f32, f32),
+        fade: (f32, f32),
+    ) -> f32 {
+        let search = matches!(route, Route::Search(q) if !q.is_empty());
+        let key = (route.clone(), if search { self.v.search_filter } else { 0 });
         let column = if css::spotify() && !search {
             if *route == Route::Settings {
                 area.width()
@@ -274,18 +311,10 @@ impl Desk {
         } else {
             0.
         };
-        let mut selected = filter;
         let mut position = 0.;
         ui.in_rect(&key, area, |ui| {
-            let mut top_inset = insets.0;
-            let mut view_top = area.top() + insets.0;
             if search {
                 ui.spacing = 0.;
-                ui.space(insets.0);
-                selected = self.search_filters(ui);
-                ui.space(6.);
-                top_inset = 4.;
-                view_top = ui.next_pos().y;
                 if let Some(place) = self.v.search_scroll.get_mut(&key).filter(|_| p.is_some()) {
                     if place.resized(area.width()) || scroll_offset(ui, "page").y == 0. {
                         restore_scroll_offset(ui, "page", vec2(0., place.y));
@@ -297,7 +326,7 @@ impl Desk {
                 .id("page")
                 .height(ui.available_height())
                 .fade(fade.0, fade.1)
-                .insets(top_inset, insets.1);
+                .insets(insets.0, insets.1);
             if column > 0. {
                 scroll = scroll.content_width(column);
             }
@@ -312,7 +341,7 @@ impl Desk {
                     let list = self
                         .v
                         .search_list
-                        .map(|(k, top)| (k, top - view_top + position));
+                        .map(|(k, top)| (k, top - area.top() + position));
                     let place = self.v.search_scroll.entry(key.clone()).or_default();
                     place.scrolled(y);
                     if place.laid_out(list, area.width()) {
@@ -324,11 +353,6 @@ impl Desk {
                 }
             }
         });
-        // The scroll area keeps its original filter's widget ID for this frame.
-        if selected != filter && !self.v.rendering_old {
-            self.v.search_filter = selected;
-            ui.ctx.request_repaint();
-        }
         position
     }
     /// What a route shows before its page is there: the reason it failed, or its outline.
@@ -906,8 +930,10 @@ impl Desk {
         }
         let labels: Vec<_> = chips.iter().map(|c| c.1.as_str()).collect();
         let active = chips.iter().position(|c| c.0 == id).unwrap_or(0);
-        if let Some(n) = self.choices(ui, "facets", &labels, active) {
-            let target = Route::Home(chips[n].0.clone());
+        let picked = self.choices(ui, "facets", &labels, active);
+        ui.space(16.);
+        self.home_cards(ui, route, h);
+        if let Some(n) = picked {
             if let Some(h) = h {
                 self.v.home_prev = Some(h.clone());
                 self.v.home_dir = if n >= active { 1. } else { -1. };
@@ -915,41 +941,36 @@ impl Desk {
             }
             // Only the cards below slide: the facet buttons stay still.
             self.v.next_transition = Some(Transition::None);
-            self.go(target);
-            return;
+            self.go(Route::Home(chips[n].0.clone()));
         }
-        ui.space(16.);
-        let Some(h) = h else { return self.pending(ui, route) };
+    }
+    fn home_cards(&mut self, ui: &mut Ui, route: &Route, h: Option<&HomeData>) {
+        let w = ui.available_width();
+        let top = ui.next_pos().y;
+        let Some(h) = h else {
+            if let Some(prev) = self.v.home_prev.clone() {
+                // The cards leave at once, and the next ones come in when they are there.
+                let (out, _) = self.swap(ui.ctx, self.v.home_at);
+                if out < 1. {
+                    let entered = std::mem::replace(&mut self.v.entered, f64::NEG_INFINITY);
+                    self.home_layer(ui, &prev, vec2(-self.v.home_dir * 8. * out, 0.), 1. - out, top, w, 0);
+                    self.v.entered = entered
+                }
+                self.v.home_at = self.v.home_at.max(ui.ctx.time - SWAP * LEFT);
+            }
+            return self.pending(ui, route);
+        };
         if h.sections.is_empty() {
             self.v.home_prev = None;
             state(ui, Icon::Music, tr("Nothing in this category yet"), tr("Choose another one above"), None);
             return;
         }
-        let w = ui.available_width();
-        let top = ui.next_pos().y;
-        let reduce = self.extra.reduce || ui.ctx.theme.reduce_motion;
         let switching = self.v.home_prev.is_some();
         let dir = if self.v.home_dir == 0. { 1. } else { self.v.home_dir };
-        let x = if switching && !reduce {
-            ((ui.ctx.time - self.v.home_at) / 0.24).clamp(0., 1.) as f32
-        } else {
-            1.
-        };
-        if x < 1. {
-            ui.ctx.request_repaint();
-        }
-        let ease_out = |v: f32| {
-            let v = v.clamp(0., 1.);
-            1. - (1. - v).powi(3)
-        };
-        // The same timing as page switches: the old body leaves first and the
-        // new one slides in from the side the chosen button points at.
-        let out = ease_out(x / 0.26);
-        let inn = ease_out((x - 0.20) / 0.80);
-        let old_dx = if switching && !reduce { -dir * 8. * out } else { 0. };
-        let new_dx = if switching && !reduce { dir * 16. * (1. - inn) } else { 0. };
-        let old_alpha = if switching && !reduce { 1. - out } else { 0. };
-        let new_alpha = if switching && !reduce { inn } else { 1. };
+        // The new body slides in from the side the chosen button points at.
+        let (out, inn) = if switching { self.swap(ui.ctx, self.v.home_at) } else { (1., 1.) };
+        let (old_dx, new_dx) = (-dir * 8. * out, dir * 16. * (1. - inn));
+        let (old_alpha, new_alpha) = (1. - out, inn);
         let entered = self.v.entered;
         if switching {
             self.v.entered = f64::NEG_INFINITY;
@@ -963,7 +984,7 @@ impl Desk {
         let new_h = self.home_layer(ui, h, vec2(new_dx, 0.), new_alpha, top, w, 1);
         self.v.entered = entered;
         ui.allocate(vec2(w, new_h.max(old_h)));
-        if x >= 1. {
+        if inn >= 1. {
             self.v.home_prev = None;
         }
     }
@@ -1001,26 +1022,21 @@ impl Desk {
         );
         dui.clip = clip;
         dui.mask = mask;
-        dui.opacity = opacity * alpha;
         dui.surface = surface;
         dui.spacing = 0.;
         dui.enabled = tag == 1;
+        dui.opacity = opacity * alpha / if dui.enabled { 1. } else { OFF };
         self.home_body(&mut dui, h);
         dui.used().height()
     }
     /// A line of choices, one of them taken. Returns another one when it is pressed.
-    fn choices(&mut self, ui: &mut Ui, key: &'static str, labels: &[&str], on: usize) -> Option<usize> {
+    fn choices(&self, ui: &mut Ui, key: &'static str, labels: &[&str], on: usize) -> Option<usize> {
         let widths: Vec<f32> = labels.iter().map(|l| ui.ctx.measure(l, 13.5, Weight::Semibold).x + 28.).collect();
         let at = flow(&widths, 8., ui.available_width());
         let a = row(ui, 32. + 40. * at.last().map_or(0, |p| p.1) as f32);
-        let mut picked = None;
-        for (n, label) in labels.iter().enumerate() {
-            let b = sub(a, at[n].0, at[n].1 as f32 * 40., widths[n], 32.);
-            if chip(ui, (key, label), b, label, 13.5, n == on) && n != on {
-                picked = Some(n)
-            }
-        }
-        picked
+        let items: Vec<_> = labels.iter().enumerate().map(|(n, l)| (sub(a, at[n].0, at[n].1 as f32 * 40., widths[n], 32.), *l)).collect();
+        let twin = self.v.rendering_old && matches!(self.route, Route::Home(_));
+        choose(&mut steady(ui, Id::new((key, twin)), a), Choices::Chips, &items, 13.5, Some(on)).filter(|n| *n != on)
     }
     /// What was played, day by day.
     fn recents(&mut self, ui: &mut Ui, from: u64, r: &RecentsPage) {

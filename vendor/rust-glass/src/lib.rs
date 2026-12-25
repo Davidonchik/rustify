@@ -85,7 +85,7 @@ pub mod prelude {
     pub use crate::widgets::list::{SettingsRow, nav_list, section, table};
     pub use crate::widgets::menu::{ComboBox, MenuButton, MenuItem, context_menu};
     pub use crate::widgets::panel::{Panel, region};
-    pub use crate::widgets::popup::{popup, tooltip};
+    pub use crate::widgets::popup::{PopupFrom, popup, popup_cover, popup_shown, tooltip};
     pub use crate::widgets::progress::{Gauge, ProgressBar, Spinner};
     pub use crate::widgets::scroll::ScrollArea;
     pub use crate::widgets::segmented::Segmented;

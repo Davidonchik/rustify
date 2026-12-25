@@ -3,13 +3,13 @@
 use crate::accessibility::Role;
 use crate::animation::Tuning;
 use crate::color::Color;
-use crate::context::{Context, Cursor, Id, Response, Sense};
+use crate::context::{Context, Cursor, Id, Order, Response, Sense};
 use crate::geometry::{Rect, Vec2, vec2};
 use crate::icon::Icon;
 use crate::material::Glass;
 use crate::text::{TextStyle, Weight};
 use crate::ui::{Ui, Widget};
-use crate::widgets::popup::{popup, popup_presence, popup_progress};
+use crate::widgets::popup::{PopupFrom, popup, popup_cover, popup_presence, popup_progress, popup_shown};
 use crate::widgets::press::PressEffect;
 use crate::widgets::scroll::ScrollArea;
 
@@ -170,20 +170,37 @@ impl<'a> MenuButton<'a> {
             n.label(if has_text { self.label } else { self.icon.map_or("Menu", Icon::name) }).expanded(open);
         }
         let t = popup_progress(ui.ctx, r.id);
+        let shown = popup_shown(ui.ctx, r.id);
         let gel = PressEffect::update(ui.ctx, &r, 1.0);
         let fade = 1.0 - popup_presence(t);
         let mut s = ui.surface;
         let corner = ui.ctx.theme.control_corner;
-        if ui.surface.is_glass() {
+        // The glass of the button becomes the menu: while the menu is shown
+        // the popup draws it, starting from the shape and look of the button.
+        // A button drawn as a fill on glass is lifted into the glass of the
+        // menu as it sets off, and comes back as the menu lands.
+        let from = if ui.surface.is_glass() {
             let c = s.fill_color();
-            ui.painter().fill(gel.rect, corner, c.fade(fade * (1.0 + 0.5 * gel.hover)));
+            let lifted = 1.0 - popup_cover(ui.ctx, r.id);
+            ui.painter().fill(gel.rect, corner, c.fade(lifted * (1.0 + 0.5 * gel.hover)));
+            PopupFrom::Fill { rect: gel.rect, corner }
         } else {
             let mut g = Glass::new(gel.rect, corner, ui.ctx.theme.regular);
-            s = ui.ctx.prepare_glass(r.id, &mut g, true).surface();
+            let a = ui.ctx.prepare_glass(r.id, &mut g, true);
+            s = a.surface();
             gel.apply(&mut g);
-            g.presence = fade;
-            ui.painter().glass(&g);
-        }
+            if !shown {
+                ui.painter().glass(&g);
+            }
+            PopupFrom::Glass { rect: gel.rect, corner, material: g.material, darkness: a.darkness, glow: g.glow }
+        };
+        ui.focus_ring(r.id, gel.rect, corner);
+        let width = self.width.max(gel.rect.width());
+        popup(ui.ctx, r.id, from, width, f);
+
+        // The label sits on the glass. While the menu has the glass, the
+        // label is drawn on top of it, so it stays sharp as the menu flows
+        // back into the button, as on iOS.
         let c = s.text_color().fade(fade);
         let content = l.size.x + iw + gap + cw;
         let k = gel.scale;
@@ -194,7 +211,16 @@ impl<'a> MenuButton<'a> {
         };
         let cy = gel.rect.center().y;
         let sec = s.secondary_color().fade(fade);
-        let mut p = ui.painter();
+        let mut p = if shown {
+            let (clip, mask, opacity) = (ui.clip, ui.mask, ui.opacity);
+            let layer = ui.ctx.layer(r.id.with("popup"), Order::Popup);
+            let mut p = ui.ctx.painter(layer, clip);
+            p.mask = mask;
+            p.opacity = opacity;
+            p
+        } else {
+            ui.painter()
+        };
         if let Some(i) = self.icon {
             p.icon(vec2(x + iw * k * 0.5, cy), 17.0 * k, i, c);
             x += (iw + gap) * k;
@@ -205,10 +231,6 @@ impl<'a> MenuButton<'a> {
         if self.chevron {
             p.icon(vec2(gel.rect.max.x - 18.0, cy), 15.0, Icon::ChevronsUpDown, sec);
         }
-        ui.focus_ring(r.id, gel.rect, corner);
-        let anchor = gel.rect;
-        let width = self.width.max(anchor.width());
-        popup(ui.ctx, r.id, anchor, width, f);
         r
     }
 }
@@ -282,7 +304,7 @@ pub fn context_menu(ctx: &mut Context, target: &Response, width: f32, f: impl Fn
         ctx.set_popup(id, true);
     }
     let at: Vec2 = ctx.get(id);
-    popup(ctx, id, Rect::from_center_size(at, Vec2::splat(18.0)), width, f);
+    popup(ctx, id, PopupFrom::Point(at), width, f);
 }
 
 #[cfg(test)]
@@ -327,6 +349,37 @@ mod tests {
         frames(&mut ctx, &rest);
         let slide = [Event::PointerMoved(first.center()), Event::PointerDown, Event::PointerMoved(third.center()), Event::PointerUp];
         assert_eq!(frames(&mut ctx, &slide), 2);
+    }
+
+    #[test]
+    fn a_combo_box_and_its_menu_are_one_piece_of_glass() {
+        let (mut ctx, mut selected) = (Context::new(), 0);
+        let mut frame = |ctx: &mut Context, ev: &[Event]| {
+            ctx.begin_frame(vec2(400.0, 400.0), 1.0, ctx.time + 1.0 / 120.0, ev);
+            region(ctx, "page", crate::geometry::rect(0.0, 0.0, 400.0, 400.0), |ui| {
+                ComboBox::new(&mut selected, &["One", "Two", "Three"]).show(ui);
+            });
+            ctx.end_frame();
+            // What only blurs an overlay that forms is painted as glass too.
+            let glass = ctx.paint.data.glasses.iter().filter(|g| g.inner_amount > 0.0);
+            glass.map(|g| (ctx.paint.data.gshapes[g.shape_start as usize].half, g.opacity)).collect::<Vec<_>>()
+        };
+        let rest = frame(&mut ctx, &[]);
+        assert_eq!(rest.len(), 1);
+        let shut = rest[0].0;
+        for ev in [Event::PointerMoved(vec2(60.0, 15.0)), Event::PointerDown, Event::PointerUp] {
+            frame(&mut ctx, &[ev]);
+        }
+        let mut tallest: f32 = 0.0;
+        for n in 0..240 {
+            let press = if n == 120 { vec![Event::Key(Key::Escape)] } else { vec![] };
+            let glass = frame(&mut ctx, &press);
+            assert!(glass.len() == 1 && glass[0].1 > 0.99, "frame {n}: {glass:?}");
+            tallest = tallest.max(glass[0].0[1] * 2.0);
+        }
+        assert!(tallest > 110.0, "it opens");
+        assert_eq!(frame(&mut ctx, &[])[0].0, shut, "and is the same button again");
+        assert!(!ctx.wants_repaint());
     }
 
     #[test]

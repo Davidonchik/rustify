@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use bytemuck::{Pod, Zeroable};
 
@@ -45,6 +45,7 @@ pub struct Gpu {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    lost: Arc<AtomicBool>,
 }
 
 impl Gpu {
@@ -111,7 +112,26 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics device: {e}"))?;
-        Ok(Self { instance, adapter, device, queue })
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = lost.clone();
+        device.set_device_lost_callback(move |reason, message| {
+            log::warn!("the graphics device is gone ({reason:?}): {message}");
+            flag.store(true, Ordering::Release);
+        });
+        // Everything made with a lost device fails until it is replaced. Any
+        // other error is a mistake in the renderer.
+        let flag = lost.clone();
+        device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+            assert!(flag.load(Ordering::Acquire), "wgpu error: {e}");
+            log::debug!("on a lost device: {e}");
+        }));
+        Ok(Self { instance, adapter, device, queue, lost })
+    }
+
+    /// Whether the device is gone, after a driver update, a crash of the
+    /// driver or an unplugged GPU. Nothing made with it works any more.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
     }
 
     pub fn describe(&self) -> String {
@@ -178,9 +198,17 @@ impl Quality {
 }
 
 /// Frames in a row over the budget before [`Quality::Auto`] steps down.
-const AUTO_OVER: u32 = 3;
+const AUTO_OVER: u32 = 6;
 /// Frames in a row with room to spare before it steps back up.
 const AUTO_UNDER: u32 = 120;
+/// Timed frames after the window was idle that do not count: the GPU is
+/// still clocking up, and a frame that takes twice its time then says
+/// nothing about the content. Without it, nearly every animation that
+/// starts from rest would step down partway through and change the look
+/// of every edge.
+const AUTO_WARM: u32 = 15;
+/// Time between frames after which the GPU is taken to have clocked down.
+const AUTO_IDLE: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The automatic quality step: follows the GPU time of frames that redraw a
 /// large part of the window.
@@ -189,12 +217,29 @@ struct AutoQuality {
     step: u32,
     over: u32,
     under: u32,
+    /// Timed frames still to be skipped after the window was idle.
+    warm: u32,
+    last: Option<std::time::Instant>,
 }
 
 impl AutoQuality {
+    /// Notes that a frame is drawn at `now`. After a pause the next timed
+    /// frames are left out while the GPU clocks up.
+    fn frame(&mut self, now: std::time::Instant) {
+        if self.last.is_none_or(|t| now.duration_since(t) > AUTO_IDLE) {
+            self.warm = AUTO_WARM;
+            self.over = 0;
+        }
+        self.last = Some(now);
+    }
+
     /// Takes the time of one frame. Returns true when the step changed.
     fn feed(&mut self, ms: f32) -> bool {
         let budget = Quality::AUTO_BUDGET_MS;
+        if self.warm > 0 {
+            self.warm -= 1;
+            return false;
+        }
         if ms > budget {
             self.under = 0;
             self.over += 1;
@@ -292,6 +337,30 @@ fn add_capture(list: &mut Vec<Capture>, c: Capture) {
     list.push(c);
 }
 
+/// The texels of blur level `lod` that a capture from `lo` to `hi` (full size
+/// pixels, end excluded) along an axis of `size` pixels fills, end excluded.
+///
+/// The tent filter of a level reads one texel of the level before past each
+/// side of its 2 by 2 block. A texel whose filter reaches past the capture
+/// would take in what lies there: in a frame drawn in part, the finished
+/// picture of the last frame, glass and all. Such texels are left as they
+/// are, so every texel a capture writes depends only on what it captured and
+/// comes out the same in a frame drawn in part as in one drawn in full. The
+/// glass of the capture never reads them, since its reads reach four texels
+/// further than it samples. At the edge of the texture the sampler clamps,
+/// which is the same in both, so the level runs up to the edge there.
+fn level_span(lo: u32, hi: u32, size: u32, lod: u32) -> (u32, u32) {
+    let (mut lo, mut hi, mut size) = (lo, hi.min(size), size);
+    for _ in 0..lod {
+        let next = (size / 2).max(1);
+        // Texel x reads texels 2x - 1 to 2x + 2 of the level before.
+        lo = if lo == 0 { 0 } else { (lo + 1).div_ceil(2) };
+        hi = if hi >= size { next } else { hi.saturating_sub(1) / 2 };
+        size = next;
+    }
+    (lo, hi.max(lo))
+}
+
 /// The first level of the blur chain a glass element reads: 1 for glass
 /// blurred by enough that the shader never reads the sharp backdrop, and 0
 /// for clear glass. `probe` is the rectangle its backdrop is measured in, if
@@ -313,7 +382,16 @@ fn first_level(g: &GlassInst, probe: Option<[f32; 4]>) -> u32 {
 /// body it reads the backdrop.
 fn glass_reach(g: &GlassInst, b: &Px, probe: bool, ppp: f32) -> (u32, f32) {
     let half = (b.x1 - b.x0).min(b.y1 - b.y0) * 0.5;
+    // How far the lens moves a sample away from the pixel: the outward bend,
+    // the inner bend where its side flips, and the pinch, all spread by the
+    // rainbow of dispersion.
+    let bend = (g.outer_amount + g.inner_amount + 1.6 * g.pinch) * (1.0 + g.dispersion.abs());
     let mut r = g.blur;
+    if bend > 0.0 {
+        // Where the lens bends steeply the shader blurs by up to 6 pixels
+        // more, so the rim of clear glass does not alias.
+        r = r.max(6.0);
+    }
     if g.light_spill > 0.0 {
         r = r.max(14.0 * ppp);
     }
@@ -328,13 +406,11 @@ fn glass_reach(g: &GlassInst, b: &Px, probe: bool, ppp: f32) -> (u32, f32) {
         lod = lod.max(((b.x1 - b.x0).max(b.y1 - b.y0) / 8.0).log2().ceil().min(4.0));
     }
     let lod = lod.clamp(0.0, (MIPS - 1) as f32) as u32;
-    // How far the lens moves a sample away from the pixel: the outward bend,
-    // the inner bend where its side flips, and the pinch, all spread by the
-    // rainbow of dispersion.
-    let bend = (g.outer_amount + g.inner_amount + 1.6 * g.pinch) * (1.0 + g.dispersion.abs());
     // Four texels of the blur level: the blur chain reads a little past the
     // edge of a capture, and glass must not see what lies beyond it.
-    let reach = 4.0 * (1u32 << lod) as f32 + g.inner_height * 0.8 + bend + 6.0 * ppp;
+    // Glass that shrinks what it shows reads further out than its body.
+    let shrink = (b.x1 - b.x0).max(b.y1 - b.y0) * 0.5 * (1.0 / g.magnify.max(0.05) - 1.0).max(0.0);
+    let reach = 4.0 * (1u32 << lod) as f32 + g.inner_height * 0.8 + bend + shrink + 6.0 * ppp;
     (lod, reach)
 }
 
@@ -395,6 +471,78 @@ fn hash_bytes(h: u64, bytes: &[u8]) -> u64 {
 }
 
 const DAMAGE_TILE: f32 = 32.0;
+/// Most areas a frame is drawn again in.
+const MAX_AREAS: usize = 4;
+/// Two areas become one when that draws at most this much more than both.
+const JOIN: f32 = 1.25;
+
+/// The parts of the window to draw again, so two things that move far apart
+/// do not redraw everything between them. The areas are whole capture blocks
+/// and at least one block apart, so what is captured in one never reaches
+/// into another.
+#[derive(Clone, Copy, Debug, Default)]
+struct Areas {
+    list: [Option<Px>; MAX_AREAS],
+}
+
+impl Areas {
+    fn one(area: Px) -> Self {
+        let mut areas = Self::default();
+        areas.add(area);
+        areas
+    }
+    fn iter(&self) -> impl Iterator<Item = &Px> {
+        self.list.iter().flatten()
+    }
+    fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+    fn area(&self) -> f32 {
+        self.iter().map(Px::area).sum()
+    }
+    /// The rectangle around all of them.
+    fn bounds(&self) -> Px {
+        self.iter().fold(Px::NONE, |a, b| a.union(b))
+    }
+
+    /// Adds `r`, which is not empty, grown to whole blocks.
+    fn add(&mut self, r: Px) {
+        let mut r = r.align(PAD as f32);
+        loop {
+            // What it touches or nearly fills up together with it.
+            let near = |o: &Px| {
+                o.grow(PAD as f32).intersects(&r) || o.union(&r).area() <= JOIN * (o.area() + r.area())
+            };
+            if let Some(slot) = self.list.iter_mut().find(|s| s.as_ref().is_some_and(near)) {
+                r = r.union(&slot.take().unwrap());
+                continue;
+            }
+            if let Some(free) = self.list.iter_mut().find(|s| s.is_none()) {
+                *free = Some(r);
+                return;
+            }
+            // No room: join the one that wastes the least.
+            let waste = |o: &Px| o.union(&r).area() - o.area() - r.area();
+            let least = (0..MAX_AREAS)
+                .min_by(|&a, &b| {
+                    let of = |i: usize| self.list[i].as_ref().map_or(f32::MAX, waste);
+                    of(a).total_cmp(&of(b))
+                })
+                .unwrap_or(0);
+            if let Some(o) = self.list[least].take() {
+                r = r.union(&o);
+            }
+        }
+    }
+
+    /// Cuts the areas off at the edges of the window.
+    fn within(mut self, screen: &Px) -> Self {
+        for a in &mut self.list {
+            *a = a.map(|a| a.intersect(screen)).filter(|a| !a.empty());
+        }
+        self
+    }
+}
 
 /// Finds the part of the window that changed since the last frame, and the
 /// glass that has to read its backdrop again.
@@ -423,12 +571,6 @@ struct Damage {
     dirty: Vec<bool>,
     looks: Vec<u64>,
     moved: Vec<Px>,
-}
-
-/// The result of [`Damage::find`].
-struct Found {
-    /// The area to draw again, aligned to whole capture blocks.
-    area: Px,
 }
 
 impl Damage {
@@ -460,8 +602,8 @@ impl Damage {
         h
     }
 
-    /// Returns what to draw again, or `None` when nothing changed. The first
-    /// frame, and any after [`Self::valid`] was cleared, is drawn in full.
+    /// Returns what to draw again, which is empty when nothing changed. The
+    /// first frame, and any after [`Self::valid`] was cleared, is drawn in full.
     /// An image that is not `there` any more shows nothing.
     fn find(
         &mut self,
@@ -469,7 +611,7 @@ impl Damage {
         plan: &Plan,
         screen: Px,
         there: impl Fn(ImageId) -> bool,
-    ) -> Option<Found> {
+    ) -> Areas {
         let (w, h) = ((screen.x1 / DAMAGE_TILE).ceil() as usize, (screen.y1 / DAMAGE_TILE).ceil() as usize);
         if (w, h) != (self.w, self.h) {
             (self.w, self.h) = (w, h);
@@ -552,32 +694,38 @@ impl Damage {
         if !self.valid {
             self.valid = true;
             self.dirty = dirty;
-            return Some(Found { area: screen });
+            return Areas::one(screen).within(&screen);
         }
-        let mut area = Px::NONE;
-        for y in 0..h {
-            for x in 0..w {
-                if self.tiles[y * w + x] != self.prev[y * w + x] {
-                    let (fx, fy) = (x as f32 * DAMAGE_TILE, y as f32 * DAMAGE_TILE);
-                    area = area.union(&Px { x0: fx, y0: fy, x1: fx + DAMAGE_TILE, y1: fy + DAMAGE_TILE });
-                }
-            }
-        }
-        // Glass that reads again needs everything it reads drawn this frame.
+        let mut areas = Areas::default();
+        // Glass that reads again needs everything it reads drawn this frame,
+        // in one area.
         let mut i = 0;
         for pass in &plan.passes {
             for u in &pass.glass {
                 if dirty[i] {
-                    area = area.union(&u.reads).union(&u.drawn);
+                    areas.add(u.reads.union(&u.drawn));
                 }
                 i += 1;
             }
         }
         self.dirty = dirty;
-        if area.empty() {
-            return None;
+        // The changed tiles, a run in a row at a time.
+        for y in 0..h {
+            let changed = |x: usize| self.tiles[y * w + x] != self.prev[y * w + x];
+            let mut x = 0;
+            while x < w {
+                let start = x;
+                while x < w && changed(x) {
+                    x += 1;
+                }
+                if x > start {
+                    let (y0, y1) = (y as f32 * DAMAGE_TILE, (y + 1) as f32 * DAMAGE_TILE);
+                    areas.add(Px { x0: start as f32 * DAMAGE_TILE, y0, x1: x as f32 * DAMAGE_TILE, y1 });
+                }
+                x += 1;
+            }
         }
-        Some(Found { area: area.align(PAD as f32).intersect(&screen) })
+        areas.within(&screen)
     }
 }
 
@@ -828,7 +976,7 @@ pub struct Renderer {
     /// Draws the inside of large blurred glass at half resolution.
     half: bool,
     /// What [`Self::changed`] found for the next frame.
-    found: Option<Px>,
+    found: Option<Areas>,
     /// The quality asked for, and the automatic step.
     quality: Quality,
     auto: AutoQuality,
@@ -1720,13 +1868,10 @@ impl Renderer {
         if self.full_redraw {
             self.damage.valid = false;
         }
-        let area = match self.damage.find(data, &plan, screen, |i| self.images.contains_key(&i.0)) {
-            Some(f) => f.area,
-            None => Px { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 },
-        };
+        let areas = self.damage.find(data, &plan, screen, |i| self.images.contains_key(&i.0));
         self.plan = plan;
-        self.found = Some(area);
-        if area.empty() {
+        self.found = Some(areas);
+        if areas.is_empty() {
             let last = self.frame_stats;
             self.frame_stats = FrameStats {
                 gpu_ms: last.gpu_ms,
@@ -1736,7 +1881,7 @@ impl Renderer {
                 ..Default::default()
             };
         }
-        !area.empty()
+        !areas.is_empty()
     }
 
     /// The frame that [`Self::changed`] looked at was not drawn, so the next one is drawn in full.
@@ -1749,16 +1894,19 @@ impl Renderer {
         if self.found.is_none() {
             self.changed(data, w, h);
         }
-        let area = self.found.take().unwrap_or(Px::NONE);
+        // Everything drawn is cut to each area in turn.
+        let areas = self.found.take().unwrap_or_default();
+        let area = areas.bounds();
+        self.auto.frame(std::time::Instant::now());
         let mut plan = std::mem::take(&mut self.plan);
         let (dev, q) = (self.device.clone(), self.queue.clone());
         let tex = self.targets.as_ref().unwrap().tex;
         let screen = Px { x0: 0.0, y0: 0.0, x1: tex.0 as f32, y1: tex.1 as f32 };
         let dirty = std::mem::take(&mut self.damage.dirty);
         let mut sc = std::mem::take(&mut self.scratch);
-        let nothing = area.empty();
+        let nothing = areas.is_empty();
         let whole =
-            !nothing && area.x0 <= 0.0 && area.y0 <= 0.0 && area.x1 >= screen.x1 && area.y1 >= screen.y1;
+            areas.iter().any(|a| a.x0 <= 0.0 && a.y0 <= 0.0 && a.x1 >= screen.x1 && a.y1 >= screen.y1);
         // A part of the window is cleared by a rectangle in the clear color,
         // drawn first in the first pass.
         let clear = (!whole && !nothing).then(|| {
@@ -1847,7 +1995,8 @@ impl Renderer {
                 if !again || nothing {
                     continue;
                 }
-                add_capture(caps, Capture { rect: u.reads.intersect(&area), first: u.first.min(u.lod) });
+                // All it reads is in one of the areas.
+                add_capture(caps, Capture { rect: u.reads, first: u.first.min(u.lod) });
                 lod = lod.max(u.lod);
                 if u.probe != u32::MAX && probe_list.len() < MAX_PROBES as usize {
                     probe_list.push(u.probe);
@@ -1925,15 +2074,15 @@ impl Renderer {
             gpu_ms: self.frame_stats.gpu_ms,
             gpu_ms_last: self.frame_stats.gpu_ms_last,
             captured_px: 0,
-            redrawn_px: if nothing { 0 } else { area.area() as u64 },
+            redrawn_px: areas.area() as u64,
             quality: Quality::from_step(self.quality_step()),
         };
-        // Everything is drawn inside the changed area only.
-        let scissor = {
-            let x0 = (area.x0.max(0.0) as u32).min(t.tex.0);
-            let y0 = (area.y0.max(0.0) as u32).min(t.tex.1);
-            let x1 = (area.x1.max(0.0).ceil() as u32).min(t.tex.0);
-            let y1 = (area.y1.max(0.0).ceil() as u32).min(t.tex.1);
+        // Everything is drawn inside the changed areas only.
+        let scissor = |a: &Px| {
+            let x0 = (a.x0.max(0.0) as u32).min(t.tex.0);
+            let y0 = (a.y0.max(0.0) as u32).min(t.tex.1);
+            let x1 = (a.x1.max(0.0).ceil() as u32).min(t.tex.0);
+            let y1 = (a.y1.max(0.0).ceil() as u32).min(t.tex.1);
             (x0, y0, x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1))
         };
 
@@ -1996,13 +2145,12 @@ impl Renderer {
                                     if scene { &t.present_group } else { &lv.mip_groups[lod as usize - 1] };
                                 rp.set_bind_group(0, src, &[]);
                             }
-                            rp.set_scissor_rect(
-                                x0 >> lod,
-                                y0 >> lod,
-                                ((x1 - x0) >> lod).max(1),
-                                ((y1 - y0) >> lod).max(1),
-                            );
-                            rp.draw(0..3, 0..1);
+                            let (sx0, sx1) = level_span(x0, x1, t.tex.0, lod);
+                            let (sy0, sy1) = level_span(y0, y1, t.tex.1, lod);
+                            if sx1 > sx0 && sy1 > sy0 {
+                                rp.set_scissor_rect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+                                rp.draw(0..3, 0..1);
+                            }
                         }
                     }
                     let probes = probe_ranges[pi].clone();
@@ -2019,11 +2167,7 @@ impl Renderer {
             let halves = level.is_some() && p.glass.iter().any(|u| half_shapes[u.index as usize] != u32::MAX);
             if halves {
                 let (hw, hh) = (t.tex.0 / 2, t.tex.1 / 2);
-                let x0 = ((area.x0 - 6.0).max(0.0) as u32 / 2).min(hw);
-                let y0 = ((area.y0 - 6.0).max(0.0) as u32 / 2).min(hh);
-                let x1 = ((area.x1 + 6.0).max(0.0) as u32).div_ceil(2).min(hw);
-                let y1 = ((area.y1 + 6.0).max(0.0) as u32).div_ceil(2).min(hh);
-                if x1 > x0 && y1 > y0 {
+                if hw > 0 && hh > 0 {
                     let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("half"),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2034,15 +2178,24 @@ impl Renderer {
                         })],
                         ..Default::default()
                     });
-                    rp.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
                     rp.set_pipeline(&self.half_pipe);
                     rp.set_bind_group(0, &self.glass_group, &[]);
                     if let Some(lv) = level {
                         rp.set_bind_group(1, &lv.glass_group, &[]);
                     }
-                    for u in &p.glass {
-                        if half_shapes[u.index as usize] != u32::MAX {
-                            rp.draw(0..4, u.index..u.index + 1);
+                    for a in areas.iter() {
+                        let x0 = ((a.x0 - 6.0).max(0.0) as u32 / 2).min(hw);
+                        let y0 = ((a.y0 - 6.0).max(0.0) as u32 / 2).min(hh);
+                        let x1 = ((a.x1 + 6.0).max(0.0) as u32).div_ceil(2).min(hw);
+                        let y1 = ((a.y1 + 6.0).max(0.0) as u32).div_ceil(2).min(hh);
+                        if x1 <= x0 || y1 <= y0 {
+                            continue;
+                        }
+                        rp.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+                        for u in &p.glass {
+                            if half_shapes[u.index as usize] != u32::MAX && u.drawn.intersects(a) {
+                                rp.draw(0..4, u.index..u.index + 1);
+                            }
                         }
                     }
                 }
@@ -2071,58 +2224,61 @@ impl Renderer {
                 },
                 ..Default::default()
             });
-            rp.set_scissor_rect(scissor.0, scissor.1, scissor.2, scissor.3);
             let mut mode = 0;
-            if let (0, Some(c)) = (pi, clear)
-                && let Some((_, g)) = self.images.get(&0)
-            {
-                mode = 1;
-                rp.set_pipeline(&self.shape_pipe);
-                rp.set_bind_group(0, &self.shape_group, &[]);
-                rp.set_bind_group(1, &self.atlas_group, &[]);
-                rp.set_bind_group(2, g, &[]);
-                rp.draw(0..4, c..c + 1);
-            }
-            for item in &p.items {
-                match *item {
-                    Item::Shapes { start, end, image } => {
-                        if mode != 1 {
-                            mode = 1;
-                            rp.set_pipeline(&self.shape_pipe);
-                            rp.set_bind_group(0, &self.shape_group, &[]);
-                            rp.set_bind_group(1, &self.atlas_group, &[]);
-                        }
-                        let img = self.images.get(&image.0).or_else(|| self.images.get(&ANY_IMAGE.0));
-                        if let Some((_, g)) = img {
-                            rp.set_bind_group(2, g, &[]);
-                            rp.draw(0..4, start..end);
-                        }
-                    }
-                    Item::Glass(index) => {
-                        let g = &data.glasses[index as usize];
-                        let vis = Px::new(g.bounds).intersect(&Px::new(g.clip)).intersect(&area);
-                        let Some(lv) = level else { continue };
-                        if vis.empty() {
-                            continue;
-                        }
-                        let half = half_shapes[index as usize];
-                        if half != u32::MAX {
+            for area in areas.iter() {
+                let (sx, sy, sw, sh) = scissor(area);
+                rp.set_scissor_rect(sx, sy, sw, sh);
+                if let (0, Some(c)) = (pi, clear)
+                    && let Some((_, g)) = self.images.get(&0)
+                {
+                    mode = 1;
+                    rp.set_pipeline(&self.shape_pipe);
+                    rp.set_bind_group(0, &self.shape_group, &[]);
+                    rp.set_bind_group(1, &self.atlas_group, &[]);
+                    rp.set_bind_group(2, g, &[]);
+                    rp.draw(0..4, c..c + 1);
+                }
+                for item in &p.items {
+                    match *item {
+                        Item::Shapes { start, end, image } => {
                             if mode != 1 {
+                                mode = 1;
                                 rp.set_pipeline(&self.shape_pipe);
                                 rp.set_bind_group(0, &self.shape_group, &[]);
                                 rp.set_bind_group(1, &self.atlas_group, &[]);
                             }
-                            rp.set_bind_group(2, &t.half.as_ref().expect("made for this frame").1, &[]);
-                            rp.draw(0..4, half..half + 1);
-                            mode = 1;
+                            let img = self.images.get(&image.0).or_else(|| self.images.get(&ANY_IMAGE.0));
+                            if let Some((_, g)) = img {
+                                rp.set_bind_group(2, g, &[]);
+                                rp.draw(0..4, start..end);
+                            }
                         }
-                        if mode != 2 {
-                            mode = 2;
-                            rp.set_pipeline(&self.glass_pipe);
-                            rp.set_bind_group(0, &self.glass_group, &[]);
-                            rp.set_bind_group(1, &lv.glass_group, &[]);
+                        Item::Glass(index) => {
+                            let g = &data.glasses[index as usize];
+                            let vis = Px::new(g.bounds).intersect(&Px::new(g.clip)).intersect(area);
+                            let Some(lv) = level else { continue };
+                            if vis.empty() {
+                                continue;
+                            }
+                            let half = half_shapes[index as usize];
+                            if half != u32::MAX {
+                                if mode != 1 {
+                                    rp.set_pipeline(&self.shape_pipe);
+                                    rp.set_bind_group(0, &self.shape_group, &[]);
+                                    rp.set_bind_group(1, &self.atlas_group, &[]);
+                                }
+                                rp.set_bind_group(2, &t.half.as_ref().expect("made for this frame").1, &[]);
+                                rp.draw(0..4, half..half + 1);
+                                mode = 1;
+                            }
+                            if mode != 2 {
+                                mode = 2;
+                                rp.set_pipeline(&self.glass_pipe);
+                                rp.set_bind_group(0, &self.glass_group, &[]);
+                                rp.set_bind_group(1, &lv.glass_group, &[]);
+                            }
+                            rp.draw(0..10, index..index + 1);
                         }
-                        rp.draw(0..10, index..index + 1);
                     }
                 }
             }
@@ -2182,7 +2338,7 @@ impl Renderer {
             arm(&r.buffer, &r.state);
         }
         if timed && let Some(tm) = &mut self.timing {
-            tm.large = area.area() >= screen.area() * 0.25;
+            tm.large = areas.area() >= screen.area() * 0.25;
             arm(&tm.read, &tm.state);
         }
         self.frame_stats = fs;
@@ -2238,9 +2394,20 @@ fn halve(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn a_gone_device_is_noticed() {
+        let gpu = Gpu::new(Gpu::instance(), None, false).expect("a GPU");
+        assert!(!gpu.lost());
+        gpu.device.destroy();
+        let _ = gpu.device.poll(wgpu::PollType::Poll);
+        assert!(gpu.lost());
+    }
+
     fn glass_at(data: &mut DrawData, x: f32, probe: bool) {
         let mut g: GlassInst = Zeroable::zeroed();
         g.clip = [-1e6, -1e6, 1e6, 1e6];
+        g.magnify = 1.0;
         g.shape_start = data.gshapes.len() as u32;
         g.shape_count = 1;
         let mut s: GShapeInst = Zeroable::zeroed();
@@ -2289,13 +2456,16 @@ mod tests {
     fn automatic_quality_steps_down_on_slow_frames_and_back_up_with_room() {
         let mut q = AutoQuality::default();
         let over = Quality::AUTO_BUDGET_MS + 4.0;
-        // One slow frame is not enough.
-        assert!(!q.feed(over) && !q.feed(over));
+        // A few slow frames are not enough.
+        for _ in 1..AUTO_OVER {
+            assert!(!q.feed(over));
+        }
         assert!(q.feed(over));
         assert_eq!(q.step, 1);
         // A frame within the budget restarts the count.
-        q.feed(over);
-        q.feed(over);
+        for _ in 1..AUTO_OVER {
+            q.feed(over);
+        }
         q.feed(Quality::AUTO_BUDGET_MS - 1.0);
         assert!(!q.feed(over));
         // Frames with little room keep the step; plenty of room brings it back.
@@ -2306,6 +2476,25 @@ mod tests {
         let fast = Quality::AUTO_BUDGET_MS * 0.3;
         let ups = (0..AUTO_UNDER).filter(|_| q.feed(fast)).count();
         assert_eq!((ups, q.step), (1, 0));
+    }
+
+    #[test]
+    fn slow_frames_while_the_gpu_wakes_up_keep_full_quality() {
+        // The first frames after a pause take twice as long while the GPU
+        // clocks up. They must not step down, but slow frames after them do.
+        let mut q = AutoQuality::default();
+        let start = std::time::Instant::now();
+        let slow = Quality::AUTO_BUDGET_MS * 1.8;
+        for i in 0..AUTO_WARM {
+            q.frame(start + std::time::Duration::from_millis(16 * i as u64));
+            assert!(!q.feed(slow));
+        }
+        assert_eq!(q.step, 0);
+        let changed = (0..AUTO_OVER).filter(|_| q.feed(slow)).count();
+        assert_eq!((changed, q.step), (1, 1));
+        // A pause starts the warm up again.
+        q.frame(start + std::time::Duration::from_secs(5));
+        assert!(!(0..AUTO_WARM).any(|_| q.feed(slow)));
     }
 
     fn plan(d: &DrawData) -> Plan {
@@ -2353,7 +2542,7 @@ mod tests {
         shape_at(&mut d, 100.0, 50.0);
         d.cmds = vec![Cmd::Shapes { start: 0, end: 1, image: ImageId(7) }];
         let mut damage = Damage::default();
-        let mut found = |there: bool| damage.find(&d, &plan(&d), SCREEN, |_| there).is_some();
+        let mut found = |there: bool| !damage.find(&d, &plan(&d), SCREEN, |_| there).is_empty();
         assert_eq!([true, true, false, false].map(&mut found), [true, false, true, false]);
     }
 
@@ -2439,7 +2628,7 @@ mod tests {
         let mut damage = Damage::default();
         let mut find = |d: &DrawData| {
             let found = damage.find(d, &Renderer::plan(d, screen, &mut Grid::default()), screen, |_| true);
-            found.map(|f| Seen { area: f.area, dirty: damage.dirty.clone() })
+            (!found.is_empty()).then(|| Seen { area: found.bounds(), dirty: damage.dirty.clone() })
         };
         // The first frame is drawn in full.
         let first = find(&frame(100.0)).unwrap();
@@ -2460,6 +2649,54 @@ mod tests {
     }
 
     #[test]
+    fn changes_far_apart_are_drawn_on_their_own() {
+        let screen = Px { x0: 0.0, y0: 0.0, x1: 2048.0, y1: 512.0 };
+        let frame = |by: f32| {
+            let mut d = DrawData { ppp: 1.0, ..Default::default() };
+            shape_at(&mut d, 100.0 + by, 10.0);
+            shape_at(&mut d, 1800.0 + by, 10.0);
+            d
+        };
+        let mut damage = Damage::default();
+        let mut find =
+            |d: &DrawData| damage.find(d, &Renderer::plan(d, screen, &mut Grid::default()), screen, |_| true);
+        find(&frame(0.0));
+        let areas = find(&frame(5.0));
+        assert_eq!(areas.iter().count(), 2, "{areas:?}");
+        assert!(areas.area() < areas.bounds().area() * 0.2);
+    }
+
+    #[test]
+    fn areas_stay_apart_and_cover_everything() {
+        // A fixed run of numbers that looks random.
+        let mut seed = 7u32;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            ((seed >> 16) % n) as f32
+        };
+        let screen = Px { x0: 0.0, y0: 0.0, x1: 1984.0, y1: 1216.0 };
+        for _ in 0..300 {
+            let mut areas = Areas::default();
+            let mut added = Vec::new();
+            for _ in 0..12 {
+                let (x0, y0) = (next(1900), next(1100));
+                let r = Px { x0, y0, x1: x0 + 1.0 + next(300), y1: y0 + 1.0 + next(200) }.intersect(&screen);
+                areas.add(r);
+                added.push(r);
+            }
+            let areas = areas.within(&screen);
+            for r in &added {
+                let holds = |a: &Px| a.union(r).area() == a.area();
+                assert!(areas.iter().any(holds), "{r:?} is in none of {areas:?}");
+            }
+            let list: Vec<&Px> = areas.iter().collect();
+            for (i, a) in list.iter().enumerate() {
+                assert!(list[i + 1..].iter().all(|b| !a.grow(PAD as f32).intersects(b)), "{areas:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_label_on_glass_does_not_make_it_read_again() {
         let screen = Px { x0: 0.0, y0: 0.0, x1: 1024.0, y1: 512.0 };
         // Glass with a label drawn over it, in a later pass.
@@ -2473,7 +2710,7 @@ mod tests {
         let mut damage = Damage::default();
         let mut find = |d: &DrawData| {
             let found = damage.find(d, &Renderer::plan(d, screen, &mut Grid::default()), screen, |_| true);
-            found.map(|f| Seen { area: f.area, dirty: damage.dirty.clone() })
+            (!found.is_empty()).then(|| Seen { area: found.bounds(), dirty: damage.dirty.clone() })
         };
         find(&frame(0.0));
         let changed = find(&frame(1.0)).unwrap();

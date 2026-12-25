@@ -25,6 +25,14 @@ pub enum Corner {
     },
     /// Circular corners of this radius, without the continuous curve.
     Circular(f32),
+    /// Corner radii along each axis and the exponent of the corner curve, as
+    /// [`Corner::resolve`] returns them. [`Corner::blend`] makes these.
+    Exact {
+        /// Extent of the corner curve along each axis, in points.
+        radius: Vec2,
+        /// Exponent of the corner curve. 2 is a circle.
+        power: f32,
+    },
 }
 
 impl From<f32> for Corner {
@@ -60,7 +68,17 @@ impl Corner {
                 (Vec2::splat(lerp(r.min(half.x), want, k).max(0.01)), lerp(2.0, 2.83, k))
             }
             Corner::Circular(r) => (Vec2::splat(r.min(half.x)), 2.0),
+            Corner::Exact { radius, power } => (radius.min(size * 0.5).max(Vec2::splat(0.0)), power),
         }
+    }
+
+    /// Returns the corners part of the way, `t`, from `self` to `other` on a
+    /// rectangle of `size`, so one shape can turn into another without a
+    /// jump. At `t` 0 it draws exactly like `self`.
+    pub fn blend(self, other: Corner, t: f32, size: Vec2) -> Corner {
+        let (ra, pa) = self.resolve(size);
+        let (rb, pb) = other.resolve(size);
+        Corner::Exact { radius: ra.lerp(rb, t), power: lerp(pa, pb, t) }
     }
 }
 

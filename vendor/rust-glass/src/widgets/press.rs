@@ -1,7 +1,7 @@
 //! Press response shared by buttons and other controls: the surface swells and
 //! stretches towards the pointer.
 
-use crate::animation::{Spring, Spring2d, Tuning};
+use crate::animation::{Spring, Spring2d, Tuning, follow};
 use crate::context::{Context, Response};
 use crate::geometry::{Rect, Vec2, vec2};
 use crate::material::Glass;
@@ -11,6 +11,11 @@ use crate::material::Glass;
 pub fn rubber_band(distance: f32, limit: f32) -> f32 {
     let a = distance.abs() * 0.55;
     distance.signum() * (1.0 - 1.0 / (a / limit + 1.0)) * limit
+}
+
+/// The light of a press as it rises and fades, measured on iOS 27 Weather.
+fn glow_tuning(held: bool) -> Tuning {
+    if held { Tuning::new(0.16, 1.0) } else { Tuning::new(0.34, 0.9) }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -57,7 +62,7 @@ impl PressEffect {
     /// Updates the press state of the widget behind `response`. `strength`
     /// scales the effect, 0 turns it off.
     pub fn update(response: &mut Context, r: &Response, strength: f32) -> PressEffect {
-        let mut s: PressState = response.get(r.id);
+        let mut s: PressState = response.motion(r.id);
         let dt = response.dt;
         let held = r.held;
         let rest = r.rect;
@@ -84,14 +89,10 @@ impl PressEffect {
                 // Follows the finger a little, staying on the control.
                 let half = rest.size() * 0.5;
                 let to = (p - rest.center()).max(-half).min(half);
-                s.glow_at = s.glow_at.lerp(to, 0.25);
+                s.glow_at = s.glow_at.lerp(to, follow(0.25, dt));
             }
         }
-        let glowing = s.glow.step(
-            held as u32 as f32,
-            if held { Tuning::new(0.16, 1.0) } else { Tuning::new(0.55, 1.0) },
-            dt,
-        );
+        let glowing = s.glow.step(held as u32 as f32, glow_tuning(held), dt);
         let moving = s.hover.step(r.hovered as u32 as f32, Tuning::SNAP, dt) | shaped | glowing;
         if moving {
             response.request_repaint();

@@ -914,14 +914,11 @@ pub fn bezel(ui: &mut Ui, r: &Response, tone: Tone, on: f32) -> (PressEffect, Co
             (top, theme.button_active_bg_bottom.unwrap_or(top), theme.button_active_color.unwrap_or(WHITE))
         }
     };
-    let own = theme.button_bg.is_some();
     let corner = button_corner(gel.rect.height());
-    if !own && !ui.surface.is_glass() {
+    if theme.button_bg.is_none() && !ui.surface.is_glass() {
         let mut m = ui.ctx.theme.regular;
-        if on > 0.01 {
-            m = rust_glass::widgets::button::tinted(m, top);
-            // A color over a dark page stays the color it is.
-            (m.tint, m.tint_follow) = (Some(top.alpha(0.92 * on * op)), 0.25)
+        if on > 0. {
+            m = m.lerp(&tinted(m, top, op), on)
         }
         let mut glass = Glass::new(gel.rect, corner, m);
         let back = ui.ctx.prepare_glass(r.id, &mut glass, true);
@@ -929,12 +926,8 @@ pub fn bezel(ui: &mut Ui, r: &Response, tone: Tone, on: f32) -> (PressEffect, Co
         ui.painter().glass(&glass);
         return (gel, back.surface().text_color().lerp(words, on).fade(op));
     }
-    let lit = 0.35 * gel.hover + 0.55 * gel.amount.clamp(0., 1.);
-    let hover = |c: Color| theme.button_hover_bg.map_or(c.lerp(Color::white(c.a), 0.12 * lit), |to| c.lerp(to, lit.min(1.)));
-    let rest = theme.button_bg.unwrap_or(Color::white(0.13 + 0.09 * lit));
-    let below = theme.button_bg_bottom.or(theme.button_bg).unwrap_or(rest);
-    let (rest, below) = if own { (hover(rest), hover(below)) } else { (rest, below) };
-    let color = |c: Color| c.lerp(WHITE, 0.14 * lit);
+    let (rest, below) = plain(&gel);
+    let color = |c: Color| c.lerp(WHITE, 0.14 * lit(&gel));
     let mut p = ui.painter();
     p.gradient(gel.rect, corner, rest.lerp(color(top), on).fade(op), below.lerp(color(bottom), on).fade(op), vec2(0., 1.));
     if let Some(line) = theme.button_border.filter(|c| c.a > 0.) {
@@ -942,6 +935,21 @@ pub fn bezel(ui: &mut Ui, r: &Response, tone: Tone, on: f32) -> (PressEffect, Co
     }
     touch_light(&mut p, &gel, corner, 0.2);
     (gel, theme.button_color.unwrap_or(text_color()).lerp(words, on).fade(op))
+}
+/// Glass in the color `c`. Over a dark page it stays the color it is.
+fn tinted(m: Material, c: Color, opacity: f32) -> Material {
+    Material { tint: Some(c.alpha(0.92 * opacity)), tint_follow: 0.25, ..rust_glass::widgets::button::tinted(m, c) }
+}
+/// How much brighter a button that is no glass is under the pointer and the finger.
+fn lit(gel: &PressEffect) -> f32 {
+    0.35 * gel.hover + 0.55 * gel.amount.clamp(0., 1.)
+}
+/// The upper and lower color of a button that is neither glass nor chosen.
+fn plain(gel: &PressEffect) -> (Color, Color) {
+    let (theme, lit) = (css::active(), lit(gel));
+    let Some(top) = theme.button_bg else { return (Color::white(0.13 + 0.09 * lit), Color::white(0.13 + 0.09 * lit)) };
+    let hover = |c: Color| theme.button_hover_bg.map_or(c.lerp(Color::white(c.a), 0.12 * lit), |to| c.lerp(to, lit.min(1.)));
+    (hover(top), hover(theme.button_bg_bottom.unwrap_or(top)))
 }
 /// The light under the finger on a button that is not glass.
 pub fn touch_light(p: &mut Painter<'_>, gel: &PressEffect, corner: Corner, strength: f32) {
@@ -1167,6 +1175,170 @@ pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) 
     touch_light(&mut p, &gel, corner, 0.2 * (1. - t));
     button_words(ui, a.expand2(vec2(4., 0.)), &gel, s, None, size, Weight::Semibold, text_color().lerp(ink_color(), t));
     r.clicked()
+}
+
+/// How a line of choices looks.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Choices {
+    /// Like [`pill`].
+    Buttons,
+    /// Like [`chip`].
+    Chips,
+}
+/// The mark of the taken choice. Its ends have springs of their own: the one that goes first is
+/// faster, so the mark stretches on its way. All places are measured from the first choice.
+#[derive(Clone, Copy, Default)]
+struct Mark {
+    on: Option<usize>,
+    seen: u64,
+    moving: bool,
+    rightwards: bool,
+    left: Spring,
+    right: Spring,
+    top: Spring,
+    shown: Spring,
+}
+impl Mark {
+    /// Where the mark is in this frame, how much of it is there, and whether it is on its way.
+    fn step(ctx: &mut Context, id: Id, items: &[(Rect, &str)], on: Option<usize>) -> Option<(Rect, f32, bool)> {
+        let from = items.first()?.0;
+        let (frame, dt) = (ctx.frame, ctx.dt);
+        let old = ctx.try_get::<Mark>(id).filter(|m| frame.saturating_sub(m.seen) <= 1);
+        let there = on.is_some() as u8 as f32;
+        let mut m = old.unwrap_or(Mark { on, shown: Spring::new(there), ..Default::default() });
+        if let Some((a, _)) = on.and_then(|n| items.get(n)) {
+            let (left, right, top) = (a.left() - from.left(), a.right() - from.left(), a.top() - from.top());
+            // Without a place to come from it is just there, and a new layout is no motion.
+            if old.is_none() || m.shown.value < 0.01 || m.on == on && !m.moving {
+                (m.left, m.right, m.top) = (Spring::new(left), Spring::new(right), Spring::new(top))
+            } else if m.on != on {
+                m.rightwards = left + right > m.left.value + m.right.value
+            }
+            let (first, last) = (ctx.tuning(Tuning::new(0.26, 0.86)), ctx.tuning(Tuning::new(0.40, 0.90)));
+            let (l, r) = if m.rightwards { (last, first) } else { (first, last) };
+            m.moving = m.left.step_within(left, l, dt, 0.02)
+                | m.right.step_within(right, r, dt, 0.02)
+                | m.top.step_within(top, ctx.tuning(Tuning::SMOOTH), dt, 0.02);
+        }
+        (m.on, m.seen) = (on, frame);
+        if m.shown.step(there, Tuning::SNAP, dt) | m.moving {
+            ctx.request_repaint()
+        }
+        ctx.set(id, m);
+        let a = rect(from.left() + m.left.value, from.top() + m.top.value, (m.right.value - m.left.value).max(1.), from.height());
+        (m.shown.value > 0.).then_some((a, m.shown.value.min(1.), m.moving))
+    }
+}
+/// How much of `a` lies under `mark`.
+fn covered(mark: Rect, a: Rect) -> f32 {
+    let i = mark.intersect(a);
+    (i.width().max(0.) / a.width().max(1.)) * (i.height().max(0.) / a.height().max(1.))
+}
+/// A line of choices, one or none of them taken. The mark runs from one to the next. Returns the
+/// one that is pressed.
+pub fn choose(ui: &mut Ui, look: Choices, items: &[(Rect, &str)], size: f32, on: Option<usize>) -> Option<usize> {
+    let (theme, chips) = (css::active(), look == Choices::Chips);
+    let glass = !chips && theme.button_bg.is_none() && !ui.surface.is_glass();
+    let op = theme.button_opacity.filter(|_| !chips).unwrap_or(1.);
+    let mut picked = None;
+    let mut parts = Vec::with_capacity(items.len());
+    for (n, (a, s)) in items.iter().enumerate() {
+        let (r, h) = hit(ui, s, *a, s);
+        if let Some(node) = ui.ctx.access_edit(r.id) {
+            node.selected(on == Some(n));
+        }
+        if r.clicked() {
+            picked = Some(n)
+        }
+        parts.push((r.id, PressEffect::update(ui.ctx, &r, ui.enabled as u8 as f32), h))
+    }
+    let id = ui.id.with("mark");
+    let mark = Mark::step(ui.ctx, id, items, on).map(|(b, shown, moving)| {
+        let Some(n) = on.filter(|n| *n < items.len()) else { return (b, shown) };
+        // It swells with the button it lies on.
+        let (a, gel) = (items[n].0, parts[n].1.rect);
+        let k = covered(b, a);
+        (if moving { Rect { min: b.min + (gel.min - a.min) * k, max: b.max + (gel.max - a.max) * k } } else { gel }, shown)
+    });
+    let under: Vec<f32> = items.iter().map(|(a, _)| mark.map_or(0., |(b, shown)| covered(b, *a) * shown)).collect();
+    let (top, bottom, words) = if chips {
+        (text_color(), text_color(), ink_color())
+    } else {
+        let top = theme.button_active_bg.unwrap_or(Color::BLUE);
+        (top, theme.button_active_bg_bottom.unwrap_or(top), theme.button_active_color.unwrap_or(WHITE))
+    };
+    let mut colors = Vec::with_capacity(items.len());
+    for ((id, gel, h), k) in parts.iter().zip(&under) {
+        let (corner, free) = (button_corner(gel.rect.height()), 1. - k);
+        if glass {
+            let mut g = Glass::new(gel.rect, corner, ui.ctx.theme.regular);
+            colors.push(ui.ctx.prepare_glass(*id, &mut g, true).surface().text_color());
+            gel.apply(&mut g);
+            g.presence = free;
+            if free > 0.001 {
+                ui.painter().glass(&g)
+            }
+            continue;
+        }
+        colors.push(theme.button_color.filter(|_| !chips).unwrap_or(text_color()));
+        if free > 0.001 {
+            let (rest, below) = if chips { (Color::white(0.1 + 0.07 * h), Color::white(0.1 + 0.07 * h)) } else { plain(gel) };
+            let mut p = ui.painter();
+            p.gradient(gel.rect, corner, rest.fade(op * free), below.fade(op * free), vec2(0., 1.));
+            if let Some(line) = theme.button_border.filter(|c| c.a > 0. && !chips) {
+                p.stroke(gel.rect, corner, 1., line.fade(op * free))
+            }
+            touch_light(&mut p, gel, corner, 0.2 * free)
+        }
+    }
+    if let Some((b, shown)) = mark {
+        let (corner, gel) = (button_corner(b.height()), on.and_then(|n| parts.get(n)).map(|p| p.1));
+        if glass {
+            let mut g = Glass::new(b, corner, tinted(ui.ctx.theme.regular, top, op));
+            ui.ctx.prepare_glass(id, &mut g, true);
+            if let Some(gel) = gel {
+                gel.apply(&mut g)
+            }
+            g.presence = shown;
+            ui.painter().glass(&g)
+        } else {
+            let color = |c: Color| c.lerp(WHITE, 0.14 * gel.map_or(0., |g| lit(&g))).fade(op * shown);
+            ui.painter().gradient(b, corner, color(top), color(bottom), vec2(0., 1.))
+        }
+    }
+    for (n, (a, s)) in items.iter().enumerate() {
+        let (gel, k) = (&parts[n].1, under[n]);
+        let room = if chips { a.expand2(vec2(4., 0.)) } else { *a };
+        let write = |ui: &mut Ui, c: Color| button_words(ui, room, gel, s, None, size, Weight::Semibold, c.fade(op));
+        match mark {
+            Some((b, shown)) if k > 0.001 => {
+                let (corner, inside) = (button_corner(b.height()), colors[n].lerp(words, shown));
+                if k > 0.999 {
+                    write(ui, inside);
+                    continue;
+                }
+                // The words change their color where the edge of the mark is.
+                for (c, out) in [(colors[n], true), (inside, false)] {
+                    let mask = ui.painter().add_mask(b, corner, out, Default::default());
+                    let old = std::mem::replace(&mut ui.mask, mask);
+                    write(ui, c);
+                    ui.mask = old
+                }
+            }
+            _ => write(ui, colors[n]),
+        }
+    }
+    picked
+}
+/// What is switched off is painted with this share of its opacity. Something on its way out fades
+/// by itself and would jump to it, so its opacity is divided by this.
+pub const OFF: f32 = 0.4;
+/// A place in `a` whose widgets go on where they were when the page around them becomes another.
+pub fn steady<'a>(ui: &'a mut Ui, id: Id, a: Rect) -> Ui<'a> {
+    let (layer, clip, mask, opacity, enabled, surface) = (ui.layer, ui.clip, ui.mask, ui.opacity, ui.enabled, ui.surface);
+    let mut s = Ui::new(ui.ctx, layer, id, a);
+    (s.clip, s.mask, s.opacity, s.enabled, s.surface, s.spacing) = (clip, mask, opacity, enabled, surface, 0.);
+    s
 }
 
 /// A tooltip to the right of `a`. Above it would cover the neighbor in the rail.

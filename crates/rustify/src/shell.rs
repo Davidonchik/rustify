@@ -689,10 +689,9 @@ impl Desk {
         if page.is_none() && !route.is_local() {
             return;
         }
-        // Covers on their way keep their colors, and what is switched off pales.
         let flies = self.v.flight.as_ref().is_some_and(|f| f.back);
         ui.add_enabled(flies, |ui| {
-            ui.opacity = opacity;
+            ui.opacity = opacity / if flies { 1. } else { OFF };
             self.v.rendering_old = true;
             self.page_view(ui, &route, page.as_deref(), body, insets, fade);
             self.v.rendering_old = false;
