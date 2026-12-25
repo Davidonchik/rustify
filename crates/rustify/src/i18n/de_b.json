@@ -775,5 +775,13 @@
  "Blur": "Unschärfe",
  "Refraction": "Lichtbrechung",
  "Edge highlights": "Glanz an den Kanten",
- "Rounded corners": "Eckenrundung"
+ "Rounded corners": "Eckenrundung",
+ "Listening activity": "Höraktivität",
+ "Listening activity isn't available": "Höraktivität ist nicht verfügbar",
+ "Spotify didn't let this account read what friends are playing.": "Spotify hat diesem Konto nicht erlaubt zu lesen, was Freunde gerade hören.",
+ "Couldn't load listening activity": "Höraktivität konnte nicht geladen werden",
+ "Check your connection and try again.": "Prüfe deine Verbindung und versuche es erneut.",
+ "No listening activity": "Keine Höraktivität",
+ "What the people you follow play on Spotify shows here.": "Was die Leute, denen du folgst, auf Spotify hören, erscheint hier.",
+ "now": "jetzt"
 }

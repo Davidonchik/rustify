@@ -327,6 +327,8 @@ impl Desk {
             });
             let mut x = w - 44.;
             self.me(ui, sub(a, x, 16., 32., 32.));
+            x -= 40.;
+            self.friends_button(ui, sub(a, x, 14., 36., 36.));
             for (i, label, route) in [(Icon::Folder, "Local files", Route::Files), (Icon::Clock, "Recents", Route::Recents(0))] {
                 x -= 40.;
                 if icon(ui, label, sub(a, x, 14., 36., 36.), i, tr(label), self.route == route) {

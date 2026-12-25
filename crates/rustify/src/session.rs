@@ -353,6 +353,7 @@ impl Desk {
             art: Art::default(),
             movie: Default::default(),
             mixer: Default::default(),
+            friends: Default::default(),
             updater: Default::default(),
             news: updater::News::startup(),
             v: View::default(),
@@ -1694,6 +1695,7 @@ impl Desk {
         self.touch_library();
         self.remember_played();
         self.dj_tick(ctx);
+        self.friends_tick(ctx);
         self.sleep_poll(Some(ctx));
         ctx.quality = if self.extra.eco {
             Quality::Low
@@ -1712,6 +1714,7 @@ impl Desk {
                         self.jobs.dj_access()
                     }
                 }
+                Event::Friends(request, result) => self.friends_loaded(request, result),
                 Event::DjAccess(value) => {
                     if let Some(allowed) = value {
                         self.set_dj_access(allowed);

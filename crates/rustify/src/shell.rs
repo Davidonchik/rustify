@@ -402,9 +402,10 @@ impl Desk {
         let h = a.height();
         let back = sub(a, 0., 0., 88., h);
         let me = sub(a, a.width() - h, 0., h, h);
-        let room = me.left() - back.right() - 2. * TOOLS;
+        let friends = sub(a, a.width() - 2. * h - TOOLS, 0., h, h);
+        let room = friends.left() - back.right() - 2. * TOOLS;
         let w = room.min(520.);
-        let x = (a.center().x - w * 0.5).clamp(back.right() + TOOLS, (me.left() - TOOLS - w).max(back.right() + TOOLS));
+        let x = (a.center().x - w * 0.5).clamp(back.right() + TOOLS, (friends.left() - TOOLS - w).max(back.right() + TOOLS));
         let field = rect(x, a.top(), w, h);
         self.v.floating[1..].copy_from_slice(&[back, field, me]);
         let pill = |id: &str, a: Rect| Panel::new(id, a).presence(shown).corner(Corner::Capsule);
@@ -419,6 +420,10 @@ impl Desk {
         region(ctx, "me", me, |ui| {
             ui.opacity = shown;
             self.me(ui, me.shrink(3.))
+        });
+        pill("listening-activity", friends).padding(0.).show(ctx, |ui| {
+            ui.opacity = shown;
+            self.friends_button(ui, friends.shrink(4.))
         })
     }
     /// Folds the library where the window has no room for it. `most` is what it may take while no

@@ -774,5 +774,13 @@
  "Blur": "Flou",
  "Refraction": "Réfraction",
  "Edge highlights": "Reflets sur les bords",
- "Rounded corners": "Arrondi des coins"
+ "Rounded corners": "Arrondi des coins",
+ "Listening activity": "Activité d'écoute",
+ "Listening activity isn't available": "L'activité d'écoute n'est pas disponible",
+ "Spotify didn't let this account read what friends are playing.": "Spotify n'a pas autorisé ce compte à voir ce que vos amis écoutent.",
+ "Couldn't load listening activity": "Impossible de charger l'activité d'écoute",
+ "Check your connection and try again.": "Vérifiez votre connexion et réessayez.",
+ "No listening activity": "Aucune activité d'écoute",
+ "What the people you follow play on Spotify shows here.": "Ce que les personnes que vous suivez écoutent sur Spotify s'affiche ici.",
+ "now": "à l'instant"
 }

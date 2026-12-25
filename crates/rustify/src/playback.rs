@@ -833,6 +833,10 @@ impl Desk {
         match self.v.pane {
             Pane::Connect => self.connect.refresh(),
             Pane::AudioOutput if self.v.outputs.is_none() => self.jobs.outputs(),
+            Pane::Friends => {
+                self.friends.fetched_at = None;
+                self.refresh_friends()
+            }
             _ => (),
         }
     }
@@ -969,11 +973,15 @@ impl Desk {
             if n != at && self.v.pane != Pane::None {
                 self.v.pane = tabs[n]
             }
-        } else {
+        } else if pane != Pane::Friends {
             text(ui, sub(a, 4., 0., w, 36.), if pane == Pane::Connect { tr("Devices") } else { tr("Audio output") }, 17., Weight::Bold, WHITE)
         }
-        if icon(ui, "close", sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Close panel"), false) {
+        if pane != Pane::Friends && icon(ui, "close", sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Close panel"), false) {
             self.v.pane = Pane::None
+        }
+        if pane == Pane::Friends {
+            let body = ui.available();
+            return self.friends_panel(ui, a, body);
         }
         match pane {
             Pane::Queue => self.queue(ui),

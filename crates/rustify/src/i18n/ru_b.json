@@ -775,5 +775,13 @@
  "Blur": "Размытие",
  "Refraction": "Преломление",
  "Edge highlights": "Блики по краям",
- "Rounded corners": "Скругление углов"
+ "Rounded corners": "Скругление углов",
+ "Listening activity": "Активность друзей",
+ "Listening activity isn't available": "Активность друзей недоступна",
+ "Spotify didn't let this account read what friends are playing.": "Spotify не разрешил этому аккаунту узнать, что слушают друзья.",
+ "Couldn't load listening activity": "Не удалось загрузить активность друзей",
+ "Check your connection and try again.": "Проверьте подключение и попробуйте ещё раз.",
+ "No listening activity": "Нет активности друзей",
+ "What the people you follow play on Spotify shows here.": "Здесь будет то, что слушают в Spotify люди, на которых вы подписаны.",
+ "now": "сейчас"
 }
