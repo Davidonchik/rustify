@@ -113,7 +113,6 @@
  "Receiver": "Ресивер",
  "Recently played": "Недавно прослушано",
  "Recents": "Недавние",
- "Reconnecting to Connect…": "Переподключение к Connect…",
  "Redo": "Повторить",
  "Reduce motion": "Уменьшение движения",
  "Refresh outputs": "Обновить список выходов",
@@ -269,7 +268,6 @@
  "Try another title or paste a Spotify link.": "Попробуйте другое название или вставьте ссылку Spotify.",
  "Turn it on to control playback from another device.": "Включите, чтобы управлять воспроизведением с другого устройства.",
  "Turn off timer": "Отключить таймер",
- "Turn on Connect": "Включить Connect",
  "UI tests must not start a real installation": "UI-тесты не должны запускать настоящую установку",
  "UNSYNCED": "UNSYNCED",
  "Unavailable track": "Недоступный трек",
@@ -443,7 +441,6 @@
  "Older": "Старее",
  "Open library": "Открыть медиатеку",
  "Play on Rustify to see the spectrum": "Включите воспроизведение в Rustify, чтобы увидеть спектр",
- "Plays here, controlled from anywhere": "Играет здесь, управление — откуда угодно",
  "Preamp": "Предусиление",
  "Press play for Liked Songs": "Нажмите «Воспроизвести», чтобы включить «Мне нравится»",
  "Recent searches": "Недавние запросы",
@@ -848,5 +845,11 @@
  "Space between covers": "Отступ между обложками",
  "Background at the bottom": "Фон снизу",
  "What you change here is saved and shown at once. The file of the theme can do even more.": "Всё, что вы меняете здесь, сразу сохраняется и видно. В файле темы можно сделать ещё больше.",
- "Shortcuts with {key} belong to the system": "Комбинации с {key} занимает система"
+ "Shortcuts with {key} belong to the system": "Комбинации с {key} занимает система",
+ "Other devices": "Другие устройства",
+ "Sync with Connect": "Синхронизация",
+ "One player on all devices": "Один плеер на всех устройствах",
+ "Every device plays its own music": "На каждом устройстве своя музыка",
+ "Rustify plays on its own": "Rustify играет сам по себе",
+ "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "На других устройствах и в приложении Spotify в это время может играть другое. Включите синхронизацию, чтобы видеть их здесь и управлять ими."
 }

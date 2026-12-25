@@ -1050,6 +1050,9 @@ impl Receiver {
     }
 
     pub fn enable(&self, on: bool) {
+        // A made-up profile has nothing to say to Spotify.
+        #[cfg(feature = "lab")]
+        let on = on && !lab::fixture::active();
         self.enabled.send_replace(on);
     }
     /// The next state sent to Spotify carries the change, a moment later.

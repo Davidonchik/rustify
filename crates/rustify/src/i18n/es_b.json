@@ -113,7 +113,6 @@
  "Receiver": "Receptor",
  "Recently played": "Reproducidos recientemente",
  "Recents": "Recientes",
- "Reconnecting to Connect…": "Reconectando con Connect…",
  "Redo": "Rehacer",
  "Reduce motion": "Reducir movimiento",
  "Refresh outputs": "Actualizar salidas",
@@ -269,7 +268,6 @@
  "Try another title or paste a Spotify link.": "Prueba otro título o pega un enlace de Spotify.",
  "Turn it on to control playback from another device.": "Actívalo para controlar la reproducción desde otro dispositivo.",
  "Turn off timer": "Desactivar temporizador",
- "Turn on Connect": "Activar Connect",
  "UI tests must not start a real installation": "Las pruebas de interfaz no deben iniciar una instalación real",
  "UNSYNCED": "SIN SINCRONIZAR",
  "Unavailable track": "Pista no disponible",
@@ -443,7 +441,6 @@
  "Older": "Más antiguos",
  "Open library": "Abrir biblioteca",
  "Play on Rustify to see the spectrum": "Reproduce en Rustify para ver el espectro",
- "Plays here, controlled from anywhere": "Suena aquí, controlado desde cualquier lugar",
  "Preamp": "Preamplificador",
  "Press play for Liked Songs": "Pulsa reproducir para escuchar Me gusta",
  "Recent searches": "Búsquedas recientes",
@@ -848,5 +845,11 @@
  "Space between covers": "Espacio entre portadas",
  "Background at the bottom": "Fondo de abajo",
  "What you change here is saved and shown at once. The file of the theme can do even more.": "Lo que cambias aquí se guarda y se ve al momento. El archivo del tema permite aún más.",
- "Shortcuts with {key} belong to the system": "Los atajos con {key} son del sistema"
+ "Shortcuts with {key} belong to the system": "Los atajos con {key} son del sistema",
+ "Other devices": "Otros dispositivos",
+ "Sync with Connect": "Sincronizar con Connect",
+ "One player on all devices": "Un reproductor en todos",
+ "Every device plays its own music": "Cada uno con su música",
+ "Rustify plays on its own": "Rustify suena por su cuenta",
+ "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "Otros dispositivos y la app de Spotify pueden reproducir otra cosa al mismo tiempo. Activa la sincronización para verlos aquí y controlarlos."
 }

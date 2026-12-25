@@ -113,7 +113,6 @@
  "Receiver": "Odbiornik",
  "Recently played": "Ostatnio odtwarzane",
  "Recents": "Ostatnie",
- "Reconnecting to Connect…": "Ponowne łączenie z Connect…",
  "Redo": "Ponów",
  "Reduce motion": "Ogranicz animacje",
  "Refresh outputs": "Odśwież wyjścia",
@@ -269,7 +268,6 @@
  "Try another title or paste a Spotify link.": "Wypróbuj inny tytuł lub wklej link do Spotify.",
  "Turn it on to control playback from another device.": "Włącz, aby sterować odtwarzaniem z innego urządzenia.",
  "Turn off timer": "Wyłącz czasowy",
- "Turn on Connect": "Włącz Connect",
  "UI tests must not start a real installation": "Testy interfejsu nie mogą rozpoczynać rzeczywistej instalacji",
  "UNSYNCED": "NIEZSYNCHRONIZOWANE",
  "Unavailable track": "Utwór niedostępny",
@@ -443,7 +441,6 @@
  "Older": "Starsze",
  "Open library": "Otwórz bibliotekę",
  "Play on Rustify to see the spectrum": "Odtwórz w Rustify, aby zobaczyć spektrum",
- "Plays here, controlled from anywhere": "Gra tutaj, sterowanie skądkolwiek",
  "Preamp": "Przedwzmacniacz",
  "Press play for Liked Songs": "Naciśnij odtwarzanie, aby uruchomić Polubione",
  "Recent searches": "Ostatnie wyszukiwania",
@@ -848,5 +845,11 @@
  "Space between covers": "Odstęp między okładkami",
  "Background at the bottom": "Tło na dole",
  "What you change here is saved and shown at once. The file of the theme can do even more.": "To, co tu zmienisz, jest od razu zapisywane i widoczne. Plik motywu potrafi jeszcze więcej.",
- "Shortcuts with {key} belong to the system": "Skróty z {key} należą do systemu"
+ "Shortcuts with {key} belong to the system": "Skróty z {key} należą do systemu",
+ "Other devices": "Inne urządzenia",
+ "Sync with Connect": "Synchronizacja Connect",
+ "One player on all devices": "Jeden odtwarzacz wszędzie",
+ "Every device plays its own music": "Każde urządzenie gra swoje",
+ "Rustify plays on its own": "Rustify gra niezależnie",
+ "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "Inne urządzenia i aplikacja Spotify mogą w tym czasie grać coś innego. Włącz synchronizację, aby widzieć je tutaj i nimi sterować."
 }

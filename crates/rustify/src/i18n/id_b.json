@@ -113,7 +113,6 @@
  "Receiver": "Penerima",
  "Recently played": "Baru diputar",
  "Recents": "Terbaru",
- "Reconnecting to Connect…": "Menyambung ulang ke Connect…",
  "Redo": "Ulangi",
  "Reduce motion": "Kurangi gerakan",
  "Refresh outputs": "Segarkan output",
@@ -265,7 +264,6 @@
  "Try another title or paste a Spotify link.": "Coba judul lain atau tempel tautan Spotify.",
  "Turn it on to control playback from another device.": "Nyalakan untuk mengendalikan pemutaran dari perangkat lain.",
  "Turn off timer": "Matikan timer",
- "Turn on Connect": "Nyalakan Connect",
  "UI tests must not start a real installation": "UI tests must not start a real installation",
  "UNSYNCED": "TANPA SINKRON",
  "Unavailable track": "Trek tidak tersedia",
@@ -443,7 +441,6 @@
  "Older": "Lebih lama",
  "Open library": "Buka pustaka",
  "Play on Rustify to see the spectrum": "Putar di Rustify untuk melihat spektrum",
- "Plays here, controlled from anywhere": "Diputar di sini, dikendalikan dari mana saja",
  "Preamp": "Preamp",
  "Press play for Liked Songs": "Tekan putar untuk Lagu yang Disukai",
  "Recent searches": "Pencarian terbaru",
@@ -855,5 +852,11 @@
  "Space between covers": "Jarak antarsampul",
  "Background at the bottom": "Latar bagian bawah",
  "What you change here is saved and shown at once. The file of the theme can do even more.": "Yang kamu ubah di sini langsung disimpan dan terlihat. File temanya bisa lebih dari itu.",
- "Shortcuts with {key} belong to the system": "Pintasan dengan {key} milik sistem"
+ "Shortcuts with {key} belong to the system": "Pintasan dengan {key} milik sistem",
+ "Other devices": "Perangkat lain",
+ "Sync with Connect": "Sinkron dengan Connect",
+ "One player on all devices": "Satu pemutar di semua perangkat",
+ "Every device plays its own music": "Tiap perangkat punya musiknya",
+ "Rustify plays on its own": "Rustify memutar sendiri",
+ "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "Perangkat lain dan aplikasi Spotify bisa memutar hal lain pada saat yang sama. Nyalakan sinkronisasi untuk melihat dan mengontrolnya di sini."
 }
