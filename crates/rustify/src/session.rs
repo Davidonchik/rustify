@@ -3,6 +3,33 @@ fn extras_path() -> PathBuf {
     user_data::data_dir().join("interface.json")
 }
 
+type SettingsSnapshot = (user_data::Preferences, Extras);
+
+pub(crate) struct SettingsWriter {
+    send: std::sync::mpsc::Sender<SettingsSnapshot>,
+    thread: std::thread::JoinHandle<bool>,
+}
+
+impl SettingsWriter {
+    fn start() -> Self {
+        let (send, receive) = std::sync::mpsc::channel::<SettingsSnapshot>();
+        let thread = std::thread::spawn(move || {
+            let mut ok = true;
+            while let Ok(mut snapshot) = receive.recv() {
+                while let Ok(newer) = receive.try_recv() {
+                    snapshot = newer;
+                }
+                let (prefs, extra) = snapshot;
+                ok = user_data::save_preferences(&prefs).is_ok();
+                ok &= serde_json::to_vec(&extra)
+                    .is_ok_and(|bytes| user_data::write_settings(&extras_path(), &bytes).is_ok());
+            }
+            ok
+        });
+        Self { send, thread }
+    }
+}
+
 /// How long after a change of the Discord settings another one belongs to the same row of them.
 const DISCORD_SETTLES: Duration = Duration::from_secs(2);
 
@@ -537,15 +564,22 @@ impl Desk {
                 a.position_ms
             };
         }
-        self.v.unsaved = user_data::save_preferences(p).is_err();
-        if let Ok(bytes) = serde_json::to_vec(&self.extra) {
-            let _ = user_data::write_settings(&extras_path(), &bytes);
-        }
+        let writer = self.v.settings_writer.get_or_insert_with(SettingsWriter::start);
+        let _ = writer.send.send((p.clone(), self.extra.clone()));
     }
+
+    pub fn flush_settings(&mut self) -> bool {
+        self.v.settings_writer.take().is_none_or(|SettingsWriter { send, thread }| {
+            drop(send);
+            thread.join().unwrap_or(false)
+        })
+    }
+
     pub fn shutdown(&mut self, ctx: &mut Context) {
         // Signing out stops playback but keeps the listening position for the
         // same account, just like closing and reopening the app.
         self.save();
+        self.flush_settings();
         self.connect.close();
         self.player.stop();
         // It would go on with the old login and the old proxy, and nobody would save its result.
@@ -1952,7 +1986,8 @@ impl Desk {
                         list.retain(|p| !gone.contains(p))
                     }
                     self.save();
-                    self.jobs.send(Event::Scanned(!self.v.unsaved))
+                    let saved = self.flush_settings();
+                    self.jobs.send(Event::Scanned(saved))
                 }
                 Event::Scanned(ok) => {
                     self.v.scanning = false;

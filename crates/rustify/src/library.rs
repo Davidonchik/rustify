@@ -161,22 +161,29 @@ fn creator(i: &LibraryItem) -> (u8, String, String) {
 /// Entries of one kind that match `q`, sorted, pinned ones first.
 fn filter<'a>(all: impl Iterator<Item = &'a LibraryItem>, kind: Option<usize>, q: &str, sort: LibrarySort) -> Vec<LibraryItem> {
     let q = q.trim().to_lowercase();
+    let mut lowercase = String::new();
+    let query_is_ascii = q.is_ascii();
+    let mut matches = |text: &str| {
+        if text.is_ascii() {
+            if !query_is_ascii {
+                return false;
+            }
+            lowercase.clear();
+            lowercase.push_str(text);
+            lowercase.make_ascii_lowercase();
+            lowercase.contains(&q)
+        } else {
+            text.to_lowercase().contains(&q)
+        }
+    };
     let mut seen = HashSet::new();
     let mut out: Vec<_> = all
         .filter(|i| {
             // Every artist has the subtitle "Artist", so it says nothing about a match.
-            kind.is_none_or(|k| fits(i, k)) && (q.is_empty() || i.name.to_lowercase().contains(&q) || i.kind != LibraryKind::Artist && i.subtitle.to_lowercase().contains(&q))
+            kind.is_none_or(|k| fits(i, k)) && (q.is_empty() || matches(&i.name) || i.kind != LibraryKind::Artist && matches(&i.subtitle))
         })
         .filter(|i| q.is_empty() || seen.insert(&i.uri))
-        .cloned()
         .collect();
-    // All of these are stable: what has no date keeps the order Spotify sent.
-    match sort {
-        LibrarySort::Recents => out.sort_by(|a, b| used(b).cmp(used(a))),
-        LibrarySort::Added => out.sort_by(|a, b| b.added_at.cmp(&a.added_at)),
-        LibrarySort::Name => out.sort_by_cached_key(|i| i.name.to_lowercase()),
-        LibrarySort::Creator => out.sort_by_cached_key(creator),
-    }
     // Liked Songs and Your Episodes were never saved on a day, and would end up last for it.
     let undated = |i: &LibraryItem| {
         matches!(i.kind, LibraryKind::LikedSongs | LibraryKind::YourEpisodes)
@@ -186,8 +193,15 @@ fn filter<'a>(all: impl Iterator<Item = &'a LibraryItem>, kind: Option<usize>, q
                 _ => false,
             }
     };
-    out.sort_by_key(|i| (!i.pinned, !undated(i)));
-    out
+    let priority = |i: &LibraryItem| (!i.pinned, !undated(i));
+    // Stable sorting keeps the original order when both keys match.
+    match sort {
+        LibrarySort::Recents => out.sort_by_key(|i| (priority(i), std::cmp::Reverse(used(i)))),
+        LibrarySort::Added => out.sort_by_key(|i| (priority(i), std::cmp::Reverse(&i.added_at))),
+        LibrarySort::Name => out.sort_by_cached_key(|i| (priority(i), i.name.to_lowercase())),
+        LibrarySort::Creator => out.sort_by_cached_key(|i| (priority(i), creator(i))),
+    }
+    out.into_iter().cloned().collect()
 }
 
 impl Desk {

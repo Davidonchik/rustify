@@ -525,7 +525,8 @@ impl App for Rustify {
         }
     }
     fn closed(&mut self) {
-        if let Some(d) = &self.desk {
+        if let Some(d) = &mut self.desk {
+            d.flush_settings();
             d.connect.close()
         }
     }
