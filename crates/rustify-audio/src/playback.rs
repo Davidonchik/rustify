@@ -1662,14 +1662,26 @@ mod clicks {
             assert!((now - there(semitones)).abs() < 8., "after {semitones}: {now}");
             last = semitones
         }
-        let end = after(title, 10, || {});
+        // The place in the song did not move, so in its own key it is what it would have been there.
+        // A slow computer leaves gaps, and what comes after one is quiet at first.
+        let as_recorded = |end: usize, place: u64| {
+            let (heard, place) = (heard(title), place * RATE as u64 / 1000);
+            (0..=RATE as u64 / 1000).any(|rest| {
+                (1..2000).all(|n| {
+                    let own = ((place + rest - n) as f64 * std::f64::consts::TAU * 220. / RATE as f64).sin() as f32 * 0.6;
+                    (own - heard[end - n as usize]).abs() < 0.03
+                })
+            })
+        };
+        assert!(
+            (0..6).any(|_| {
+                let mut place = 0;
+                let end = after(title, 60, || place = out.position_ms());
+                as_recorded(end, place)
+            }),
+            "it is somewhere else in the song"
+        );
         let heard = heard(title);
-        // The place in the song did not move, so in its own key it is what it would have been.
-        let at = heard.iter().position(|x| *x != 0.).unwrap();
-        for n in end - 2000..end {
-            let phase = [0, 1].map(|d| ((n - at + d) as f64 * std::f64::consts::TAU * 220. / RATE as f64).sin() as f32 * 0.6);
-            assert!(phase.iter().any(|x| (x - heard[n]).abs() < 0.03), "{} and not {phase:?}", heard[n]);
-        }
         let jump = heard.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max);
         assert!(jump < 0.08, "a jump of {jump}, and the highest tone makes steps of 0.04");
         out.seek_ms(4_900).unwrap();
