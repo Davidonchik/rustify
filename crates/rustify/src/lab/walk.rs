@@ -3521,10 +3521,99 @@ async fn menus_grow_and_flow_back() {
         w.save(&format!("menu-5-{tag}-again"));
         w.wait().await;
         assert!(w.desk().v.menu.is_some() && !w.desk().menu_leaves() && w.desk().v.menu_anchor.is_none(), "{tag}: a second menu");
+        assert!(w.desk().v.submenu.is_none(), "{tag}: lines that grew past the pointer open nothing");
         assert_eq!(queued(&mut w), before + 1, "{tag}: one press adds one song");
         w.tap(Key::Escape);
         w.wait().await;
         assert!(w.desk().v.menu.is_none() && w.desk().v.menu_exit.is_none(), "{tag}: nothing is left");
+    }
+}
+/// Only what changed is drawn again, and it looks as if everything was.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn partial_frames_match_full_ones() {
+    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify)] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        for (n, route) in [Route::home(), list("m_rain"), Route::item("spotify:artist:juno"), Route::library(), Route::Themes].into_iter().enumerate() {
+            w.go(route).await;
+            for p in [vec2(420., 240.), vec2(90., 420.), vec2(700., 400.)] {
+                w.at(p);
+                w.frames(9);
+            }
+            w.host.step(&mut w.app, 0., &[]);
+            let part = w.host.pixels();
+            w.host.set_full_redraw(true);
+            w.host.step(&mut w.app, 0., &[]);
+            let full = w.host.pixels();
+            w.host.set_full_redraw(false);
+            let worst = part.iter().zip(&full).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            let many = part.iter().zip(&full).filter(|(a, b)| a != b).count();
+            assert!(worst <= 1, "{tag}, page {n}: {many} values differ by up to {worst}");
+        }
+        // While music plays only the seek line and the marks of the song move.
+        w.go(list("m_rain")).await;
+        w.desk().player.send(PlayerCommand::SetPaused(false));
+        w.wait().await;
+        let mut px = 0;
+        for _ in 0..60 {
+            w.frames(1);
+            px += w.host.info.gpu.redrawn_px;
+        }
+        let share = px as f32 / 60. / (w.size.0 * w.size.1) as f32;
+        assert!(share < 0.3, "{tag}: {share}");
+    }
+}
+/// The glass of a field turns into its choices and back into the field, as one piece all the way.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn select_fields_flow_back() {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp")] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(Route::Settings).await;
+        let fields = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.role == Role::ComboBox).map(|n| n.rect).collect::<Vec<_>>();
+        // Below the language is the quality of the stream.
+        let at = w.page().left() + 2.;
+        w.at(vec2(at, 200.));
+        w.events(&[E::Scroll(vec2(0., -300.))]);
+        w.wait().await;
+        let field = fields(&w)[1];
+        w.press(field.center());
+        for n in 0..10 {
+            w.save(&format!("field-{tag}-open-{n}"));
+            w.frames(2);
+        }
+        w.wait().await;
+        w.save(&format!("field-{tag}-open"));
+        let rows = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.role == Role::MenuItem).map(|n| n.rect.center()).collect::<Vec<_>>();
+        let choice = rows(&w)[1];
+        w.press(choice);
+        for n in 0..14 {
+            w.save(&format!("field-{tag}-shut-{n}"));
+            w.frames(2);
+        }
+        assert!(rows(&w).is_empty(), "{tag}: nothing can be picked on the way back");
+        w.wait().await;
+        assert!(!w.host.ctx.wants_repaint(), "{tag}: it comes to rest");
+        w.save(&format!("field-{tag}-shut"));
+        // It opens again from the middle of its way back.
+        w.press(field.center());
+        w.wait().await;
+        w.tap(Key::Escape);
+        w.frames(4);
+        w.press(field.center());
+        w.wait().await;
+        assert!(!rows(&w).is_empty(), "{tag}: a second press opens it");
+        let first = rows(&w)[0];
+        w.press(first);
+        w.wait().await;
+        w.press(field.center());
+        w.wait().await;
+        // A page that is left takes its menu along.
+        w.go(list("m_rain")).await;
+        w.go(Route::Settings).await;
+        assert!(rows(&w).is_empty(), "{tag}: it does not wait on the page");
     }
 }
 /// The editor of a transition next to the page, over it in a small window, and expanded.

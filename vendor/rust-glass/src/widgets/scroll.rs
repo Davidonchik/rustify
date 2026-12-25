@@ -32,6 +32,10 @@ pub struct ScrollArea {
     id: &'static str,
 }
 
+/// How fast content pulled past an end returns, as the rate of its decay per
+/// second.
+const RETURN: f32 = 47.0;
+
 #[derive(Clone, Copy, Default)]
 struct Axis {
     offset: Spring,
@@ -228,13 +232,14 @@ impl ScrollArea {
                 s.last_move = ui.ctx.time;
                 ui.ctx.add_scroll_energy(wheel[a] * 0.004);
             }
-            // Past the ends the target is pulled back, so it gives and returns.
-            let over = ax.target - ax.target.clamp(0.0, max[a]);
+            // Past the ends the target gives like rubber while the wheel
+            // turns, and returns at the same speed at any frame rate.
+            let end = ax.target.clamp(0.0, max[a]);
+            let over = ax.target - end;
             if over != 0.0 {
-                ax.target = ax.target.clamp(0.0, max[a]) + rubber_band(over, limit);
-                let back = (-dt * 11.0).exp();
-                let o = ax.target - ax.target.clamp(0.0, max[a]);
-                ax.target = ax.target.clamp(0.0, max[a]) + if o.abs() < 0.4 { 0.0 } else { o * back };
+                let over =
+                    if wheel[a] != 0.0 { rubber_band(over, limit) } else { over * (-dt * RETURN).exp() };
+                ax.target = end + if over.abs() < 0.4 { 0.0 } else { over };
                 ui.ctx.request_repaint();
             }
             if ax.offset.step_within(ax.target, Tuning::new(0.17, 1.0), dt, POINTS) {
@@ -467,6 +472,28 @@ mod tests {
             });
             ctx.end_frame();
         }
+    }
+
+    #[test]
+    fn content_pulled_past_its_end_returns_as_fast_at_any_frame_rate() {
+        let gives = [60.0, 540.0].map(|rate: f64| {
+            let mut ctx = Context::new();
+            let mut most: f32 = 0.0;
+            let mut at = [0.0; 2];
+            for t in 0..(rate as usize / 2) {
+                let pull = [Event::PointerMoved(vec2(50.0, 50.0)), Event::Scroll(vec2(0.0, 80.0))];
+                ctx.begin_frame(vec2(400.0, 300.0), 1.0, t as f64 / rate, if t == 2 { &pull } else { &[] });
+                region(&mut ctx, "page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                    ScrollArea::new().show(ui, |ui| ui.space(2000.0));
+                    at[0] = scroll_position(ui, "scroll").y;
+                });
+                ctx.end_frame();
+                most = most.max(-at[0]);
+            }
+            assert_eq!(at[0], 0.0, "it is back");
+            most
+        });
+        assert!(gives[0] > 2.0 && (gives[0] - gives[1]).abs() < gives[0] * 0.35, "{gives:?}");
     }
 
     #[test]

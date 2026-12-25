@@ -48,7 +48,7 @@ impl<'a> TabBar<'a> {
         let at = |i: usize| pad + pill.x * 0.5 + pitch * i as f32;
         let before = *self.selected;
         *self.selected = before.min(n - 1);
-        let mut d = load_thumb(ctx, id);
+        let mut d = load_thumb(ctx, id, (at(0), at(n - 1)), n);
         let drag = d.drag(ctx, &r, ox, at(0)..=at(n - 1), 10.0, 0.30 / 0.405);
         let nearest = |x: f32| (((x - at(0)) / pitch).round().max(0.0) as usize).min(n - 1);
         if r.released && !ctx.input.canceled {

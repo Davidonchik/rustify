@@ -9,9 +9,10 @@ use crate::context::{Cursor, Response, Sense};
 use crate::geometry::{Rect, smoothstep, vec2};
 use crate::input::Key;
 use crate::material::Corner;
+use crate::paint::Feather;
 use crate::text::{TextStyle, Weight};
 use crate::ui::{Ui, Widget};
-use crate::widgets::thumb::{load_thumb, store_thumb, thumb_glass, thumb_rect};
+use crate::widgets::thumb::{TRAVEL, load_thumb, store_thumb, thumb_glass, thumb_rect};
 
 /// Slider with a droplet thumb. While held the thumb is a clear lens, so the
 /// end of the filled track stays visible under the finger.
@@ -83,11 +84,11 @@ impl Widget for Slider<'_> {
         ui.focusable(r.id);
         let (lo, hi) = (*self.range.start(), *self.range.end());
         let span = (hi - lo).max(1e-6);
-        let mut d = load_thumb(ui.ctx, r.id);
         // The thumb travels inside the track. All x values are relative to it.
         let ox = r.rect.min.x;
         let x0 = rest.x * 0.5;
         let x1 = (r.rect.width() - rest.x * 0.5).max(x0);
+        let mut d = load_thumb(ui.ctx, r.id, (x0, x1), 0);
         let to_x = |v: f32| x0 + (x1 - x0) * ((v - lo) / span).clamp(0.0, 1.0);
 
         let drag = d.drag(ui.ctx, &r, ox, x0..=x1, 10.0 * k, 1.0);
@@ -130,7 +131,7 @@ impl Widget for Slider<'_> {
         let follow = if r.held && self.step.is_none() {
             Tuning::new(0.085 + 0.16 * smoothstep(0.4, 1.6, gap), 0.92)
         } else {
-            Tuning::new(0.30, 0.82)
+            TRAVEL
         };
         let f = d.step(ui.ctx, target, follow, r.held, rest, lifted);
         store_thumb(ui.ctx, r.id, d);
@@ -148,9 +149,22 @@ impl Widget for Slider<'_> {
         let step = self.step;
         let mut p = ui.painter();
         p.fill(track, Corner::Circular(track_h), track_c);
-        let end = if flat { track.min.x + w * ((*self.value - lo) / span).clamp(0.0, 1.0) } else { px.max(track.min.x + track_h) };
-        let fill = Rect { min: track.min, max: vec2(end, track.max.y) };
-        p.fill(fill, Corner::Circular(track_h), accent);
+        // The fill ends under the middle of the thumb. Near the ends it eases to
+        // that end of the track, so it is empty with the thumb at the start and
+        // full with the thumb at the end.
+        let end = if flat {
+            track.min.x + w * ((*self.value - lo) / span).clamp(0.0, 1.0)
+        } else {
+            fill_end(px, track, ox + x0, ox + x1)
+        };
+        if end - track.min.x >= track_h {
+            p.fill(Rect { min: track.min, max: vec2(end, track.max.y) }, Corner::Circular(track_h), accent);
+        } else if end > track.min.x + 0.01 {
+            let cut = Rect { min: track.min - vec2(1.0, 1.0), max: vec2(end, track.max.y + 1.0) };
+            let m = p.add_mask(cut, 0.0, false, Feather::default());
+            let cap = Rect { min: track.min, max: vec2(track.min.x + track_h, track.max.y) };
+            p.with_mask(m, |p| p.fill(cap, Corner::Circular(track_h), accent));
+        }
         if let Some(s) = step {
             let n = (span / s).round() as i32;
             if (1..=12).contains(&n) {
@@ -171,6 +185,23 @@ impl Widget for Slider<'_> {
         ui.focus_ring(r.id, thumb, Corner::Capsule);
         r
     }
+}
+
+/// Where the fill of a slider ends with the thumb centered at `c`, which
+/// travels from `x0` to `x1` inside the ends of `track`. In the middle that is
+/// the center of the thumb. Near the ends it eases away from there to the end
+/// of the track, with no kink where it leaves the center.
+fn fill_end(c: f32, track: Rect, x0: f32, x1: f32) -> f32 {
+    let ease = |c: f32, x: f32, end: f32| {
+        // How far the center is from the end of the track at the end of its
+        // travel. It is back in the center after a little more than twice that.
+        let gap = x - end;
+        let u = (c - x) / (gap * 2.4);
+        if gap.abs() < 0.01 || u >= 1.0 { c } else { c - gap * (1.0 - u.max(0.0)).powi(2) }
+    };
+    // A slider that is hardly wider than its thumb has no middle.
+    let e = if c - x0 < x1 - c { ease(c, x0, track.min.x) } else { ease(c, x1, track.max.x) };
+    e.max(track.min.x).min(track.max.x)
 }
 
 /// Drag left and right, or use the arrows, to change a number.
@@ -353,6 +384,24 @@ mod tests {
         ctx.begin_frame(vec2(200.0, 100.0), 1.0, ctx.time + 1.0 / 60.0, ev);
         region(ctx, "page", crate::geometry::rect(0.0, 0.0, 200.0, 100.0), |ui| ui.add(w));
         ctx.end_frame();
+    }
+
+    #[test]
+    fn the_fill_ends_under_the_middle_of_the_thumb_until_the_ends() {
+        let track = Rect::from_min_size(vec2(0.0, 0.0), vec2(300.0, 7.2));
+        let at = |c: f32| fill_end(c, track, 18.5, 281.5);
+        assert_eq!((at(18.5), at(281.5), at(0.0), at(300.0)), (0.0, 300.0, 0.0, 300.0));
+        for c in [64.0, 150.0, 236.0] {
+            assert_eq!(at(c), c);
+        }
+        // It moves on without going back or jumping, and stays under the thumb.
+        let mut last = at(18.5);
+        for i in 1..=2630 {
+            let c = 18.5 + i as f32 * 0.1;
+            let e = at(c);
+            assert!(e >= last && e - last < 0.2 && (e - c).abs() <= 18.51, "{c}: {last} then {e}");
+            last = e;
+        }
     }
 
     #[test]

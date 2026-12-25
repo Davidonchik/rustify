@@ -8,6 +8,11 @@ use crate::geometry::{Rect, Vec2, lerp, vec2};
 use crate::material::{Corner, Glass};
 use crate::widgets::press::rubber_band;
 
+/// A thumb on its way to a value it was not dragged to.
+pub(crate) const TRAVEL: Tuning = Tuning::new(0.30, 0.82);
+/// A thumb under the finger.
+pub(crate) const FOLLOW: Tuning = Tuning::new(0.13, 0.90);
+
 /// Coordinates are relative to the track, not the window. Keep the centre
 /// under the original grab point, even when the lens grows or lags by a frame.
 #[derive(Clone, Copy, Debug, Default)]
@@ -79,9 +84,14 @@ pub struct Thumb {
     /// Center along the axis of travel, from the left edge of the control.
     pub pos: Spring,
     pub lift: Spring,
-    /// Follows the velocity; its own rate of change is the smoothed
-    /// acceleration that shapes the drop.
+    /// Follows the speed; its own rate of change is the smoothed change of
+    /// speed that shapes the drop. Speed has no direction, so a drop that
+    /// speeds up stretches along its path and one that stops squeezes against
+    /// it the same way whichever way it travels.
     chase: Spring,
+    /// The ends of its travel and the number of stops in the last frame.
+    span: (f32, f32),
+    stops: usize,
     half_width: f32,
     grab: Option<Grab>,
     tap: Option<(f64, f32)>,
@@ -101,8 +111,8 @@ pub struct ThumbFrame {
 /// How a droplet gives way to acceleration.
 #[derive(Clone, Copy, Debug)]
 pub struct ThumbFlex {
-    /// A tab lens deforms with speed, independent of travel direction.
-    speed_only: bool,
+    /// The blob of a tab bar hardly squeezes as it stops, and lifts less for a tap.
+    blob: bool,
     /// Smooths the acceleration.
     pub chase: Tuning,
     /// Change of the height at the limit.
@@ -119,7 +129,7 @@ pub struct ThumbFlex {
 impl ThumbFlex {
     /// Thumbs, fitted to the reference footage.
     pub const THUMB: ThumbFlex = ThumbFlex {
-        speed_only: false,
+        blob: false,
         chase: Tuning::new(0.628, 0.5),
         amount: 0.159,
         at: 2.4,
@@ -129,7 +139,7 @@ impl ThumbFlex {
     /// The blob of a tab bar, fitted to the iOS 27 clips: it stretches wide
     /// as it lands and settles without a wobble.
     pub const BLOB: ThumbFlex = ThumbFlex {
-        speed_only: true,
+        blob: true,
         chase: Tuning::new(0.42, 0.90),
         amount: 0.16,
         at: 2.3,
@@ -199,25 +209,26 @@ impl Thumb {
         // lens on a hold, without discontinuities when the tap clock expires.
         let lifted = if ctx.theme.flat.is_some() { rest } else { lifted };
         let mut base = rest.lerp(lifted, lift);
-        if flex.speed_only && let Some((start, _)) = self.tap {
+        if flex.blob && let Some((start, _)) = self.tap {
             let hold = crate::geometry::smoothstep(0.13, 0.32, (ctx.time - start) as f32);
             base = rest.lerp(base, lerp(0.68, 1.0, hold));
         }
         // The chase is a speed in points per second and shows only through
-        // its rate of change, as a stretch. It stops once what is left of it
-        // changes the size by less than its precision in points.
+        // its rate of change: speeding up stretches the drop along its path,
+        // slowing down squeezes it, as if it ran into a wall. It stops once
+        // what is left of it changes the size by less than its precision in
+        // points.
         let stretch = base.x.max(base.y) * flex.amount / (flex.at * 1000.0) * (0.2 + 0.8 * lift.min(1.0));
         let rate = std::f32::consts::TAU / flex.chase.response.max(0.01);
         let precision = POINTS / (stretch * rate).max(1e-6);
-        let speed = if flex.speed_only { self.pos.velocity.abs() } else { self.pos.velocity };
-        moving |= self.chase.step_within(speed, flex.chase, dt, precision);
+        moving |= self.chase.step_within(self.pos.velocity.abs(), flex.chase, dt, precision);
         if moving {
             ctx.request_repaint();
         }
         let u = self.chase.velocity / 1000.0;
         let s = if ctx.theme.reduce_motion { 0.0 } else { flex.amount * (u / flex.at).tanh() };
         // Ease out of the stretch without a vertical kick on arrival.
-        let s = if flex.speed_only && s < 0.0 { s * 0.28 } else { s };
+        let s = if flex.blob && s < 0.0 { s * 0.28 } else { s };
         let w = 1.0 + s * (0.2 + 0.8 * lift.min(1.0));
         let size = vec2(base.x * w.powf(flex.width), base.y / w);
         self.half_width = size.x * 0.5;
@@ -277,8 +288,17 @@ pub fn thumb_glass(ctx: &Context, rect: Rect, f: &ThumbFrame, knob: Color, k: f3
     g
 }
 
-pub fn load_thumb(ctx: &mut Context, id: Id) -> Thumb {
-    ctx.get(id.with("droplet"))
+/// The thumb of the control `id`, which travels from `lo` to `hi` over
+/// `stops` places, 0 for any place between them. When the control changed
+/// its width, the thumb keeps its place in it: a layout is not a motion.
+pub fn load_thumb(ctx: &mut Context, id: Id, (lo, hi): (f32, f32), stops: usize) -> Thumb {
+    let mut d: Thumb = ctx.motion(id.with("droplet"));
+    let (from, to) = d.span;
+    if to > from && hi > lo && d.stops == stops && d.span != (lo, hi) {
+        d.pos.value = lo + (d.pos.value - from) * (hi - lo) / (to - from);
+    }
+    (d.span, d.stops) = ((lo, hi), stops);
+    d
 }
 pub fn store_thumb(ctx: &mut Context, id: Id, d: Thumb) {
     ctx.set(id.with("droplet"), d);
@@ -368,6 +388,45 @@ mod tests {
         assert!(hi.x < lifted.x * 1.25 && lo.y > lifted.y * 0.8, "{lo:?} {hi:?}");
         let settled = settled_at.unwrap_or(0);
         assert!(settled < 24, "settled after {settled} frames");
+    }
+
+    #[test]
+    fn mirrored_paths_give_the_same_shape() {
+        // A quick throw to the right and the same throw to the left.
+        let throw = |t: f32| 200.0 + 150.0 * (1.0 - (-t * 9.0).exp()) - 60.0 * (t * 4.0).sin();
+        let right = run(throw, 150);
+        let left = run(|t| 400.0 - throw(t), 150);
+        for (i, (a, b)) in right.iter().zip(&left).enumerate() {
+            assert!((*a - *b).length() < 1e-3, "frame {i}: {a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_stop_squeezes_at_either_end() {
+        // Thrown at a wall on the right, then at a wall on the left: each stop
+        // makes the drop narrower and taller, never wider.
+        for to in [600.0, -200.0] {
+            let sizes = run(|t| if t < 0.25 { 200.0 + (to - 200.0) * t / 0.25 } else { to }, 90);
+            let after: Vec<Vec2> = sizes[16..40].to_vec();
+            let narrowest = after.iter().map(|s| s.x).fold(1e9, f32::min);
+            let widest = after.iter().map(|s| s.x).fold(0.0, f32::max);
+            assert!(narrowest < 50.0 * 0.95, "to {to}: {narrowest}");
+            assert!(widest - 50.0 < 50.0 - narrowest, "to {to}: {narrowest} {widest}");
+        }
+    }
+
+    #[test]
+    fn a_thumb_stays_in_place_when_its_control_changes_its_width() {
+        let (mut ctx, id) = (Context::new(), Id::new("a"));
+        for (n, end) in [(0, 100.0), (1, 300.0), (2, 40.0)] {
+            ctx.begin_frame(vec2(800.0, 200.0), 1.0, n as f64 / 60.0, &[] as &[Event]);
+            let target = end * 0.25;
+            let mut d = load_thumb(&mut ctx, id, (0.0, end), 0);
+            let f = d.step(&mut ctx, target, TRAVEL, false, vec2(37.0, 24.0), vec2(50.0, 34.0));
+            store_thumb(&mut ctx, id, d);
+            ctx.end_frame();
+            assert!((d.pos.value - target).abs() < 1e-3 && f.at_rest, "{end}: {}", d.pos.value);
+        }
     }
 
     #[test]

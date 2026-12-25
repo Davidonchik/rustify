@@ -83,14 +83,16 @@ impl Promo {
 pub(super) fn select(
     ui: &mut Ui,
     id: Id,
-    anchor: Rect,
+    a: Rect,
+    radius: f32,
     options: &[&str],
     selected: usize,
 ) -> Option<usize> {
     let mut picked = None;
-    let width = (anchor.width().clamp(170., 380.)).min(ui.ctx.screen.width() - 20.);
+    let width = (a.width().clamp(170., 380.)).min(ui.ctx.screen.width() - 20.);
     let height = (options.len() as f32 * 38. - 2.).min(ui.ctx.screen.height() - 60.);
-    popup(ui.ctx, id, anchor, width, |ui| {
+    let from = PopupFrom::Fill { rect: a, corner: Corner::Radius(corner(radius)) };
+    popup(ui.ctx, id, from, width, |ui| {
         ScrollArea::new()
             .id("mix-choices")
             .height(height)
@@ -138,7 +140,8 @@ fn control<T: Copy + PartialEq>(
         0.
     };
     let op = if enabled { 1. } else { 0.5 };
-    ui.painter().fill(a, corner(8.), field_color(hover).fade(op));
+    let lifted = 1. - popup_cover(ui.ctx, id);
+    ui.painter().fill(a, corner(8.), field_color(hover).fade(op * lifted));
     ui.painter().fill(
         rect(a.left() + 16., a.center().y - 7., 3., 14.),
         1.5,
@@ -185,7 +188,7 @@ fn control<T: Copy + PartialEq>(
         );
     }
     if enabled {
-        if let Some(i) = select(ui, id, a, labels, selected) {
+        if let Some(i) = select(ui, id, a, 8., labels, selected) {
             *value = values[i];
             return true;
         }

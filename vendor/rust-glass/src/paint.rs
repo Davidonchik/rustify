@@ -234,6 +234,9 @@ impl Paint {
 /// Marks a shape that does not care which image is bound.
 pub(crate) const ANY_IMAGE: ImageId = ImageId(u32::MAX);
 
+/// The largest corner radius of glass drawn as a plain surface.
+pub(crate) const FLAT_RADIUS: f32 = 8.0;
+
 /// Draws shapes, text, images and glass into one layer. Get one from
 /// [`Ui::painter`](crate::Ui::painter) or
 /// [`Context::painter`](crate::Context::painter). All positions are in points.
@@ -637,7 +640,7 @@ impl Painter<'_> {
 
     /// Glass as a plain surface, see [`Theme::flat`](crate::Theme::flat).
     fn flat_glass(&mut self, g: &Glass, face: Color) {
-        const RADIUS: f32 = 8.0;
+        const RADIUS: f32 = FLAT_RADIUS;
         let m = &g.material;
         // A lens only bends what is painted already. Without a color of its own nothing is left of it.
         let lens = m.glass_tint_response < 0.1;

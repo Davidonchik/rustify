@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use crate::accessibility::{Access, Action, LayerInfo, Node, Role};
-use crate::animation::{Spring, Spring2d, SpringRect, Tuning};
+use crate::animation::{Flow, Spring, Spring2d, SpringRect, Tuning};
 use crate::color::Color;
 use crate::geometry::{Rect, Vec2, vec2};
 use crate::input::{Event, Input, Key};
@@ -709,6 +709,14 @@ impl Context {
         (*used, *at) = (f, now);
         b.downcast_ref::<T>().cloned()
     }
+    /// Like [`Self::get`], for what is in motion. A widget that was not shown
+    /// in the last frame starts from the default, at rest, so a value that
+    /// changed out of sight shows in place instead of travelling there.
+    pub(crate) fn motion<T: Clone + Default + 'static>(&mut self, id: Id) -> T {
+        let last = self.frame.saturating_sub(1);
+        let seen = self.states.get(&(id, TypeId::of::<T>())).is_some_and(|s| s.1 >= last);
+        if seen { self.get(id) } else { T::default() }
+    }
     /// Moves the state out, leaving nothing stored. Cheaper than [`Self::get`] for
     /// large state. Put it back with [`Self::set`].
     pub fn take<T: Default + 'static>(&mut self, id: Id) -> T {
@@ -767,6 +775,17 @@ impl Context {
     /// overshoot when [`Theme::reduce_motion`] is on.
     pub fn tuning(&self, tuning: Tuning) -> Tuning {
         if self.theme.reduce_motion { Tuning::new(tuning.response.min(0.25), 1.0) } else { tuning }
+    }
+
+    /// Returns `flow` as it should be used: unchanged, or without bulges,
+    /// pushes and overshoot when [`Theme::reduce_motion`] is on.
+    pub fn flow(&self, flow: Flow) -> Flow {
+        if self.theme.reduce_motion {
+            let t = self.tuning(flow.stretch);
+            Flow { stretch: t, volume: t, drain: 0.0, kick: 0.0 }
+        } else {
+            flow
+        }
     }
 
     // ----- layers -----
@@ -1429,7 +1448,11 @@ impl Context {
     }
     /// Opens or closes the popup `id`.
     pub fn set_popup(&mut self, id: Id, open: bool) {
-        self.open_popups.insert(id, open);
+        if open {
+            self.open_popups.insert(id, true);
+        } else {
+            self.open_popups.remove(&id);
+        }
         self.repaint = true;
     }
     /// Closes every open popup. Returns whether any popup was open.
@@ -1452,9 +1475,23 @@ impl Context {
         self.set_popup(id, o);
     }
 
-    /// Returns `true` if the pointer was pressed this frame outside `rect`.
+    /// Returns `true` if nothing drew the popup `id` since the frame `seen`
+    /// names, as when the app showed another page. It starts over then, and
+    /// closes unless the app opened it again meanwhile. `seen` also says
+    /// whether it was open in that frame.
+    pub(crate) fn popup_left(&mut self, id: Id, seen: (u64, bool)) -> bool {
+        let left = seen.0 + 1 < self.frame;
+        if left && seen.1 {
+            self.set_popup(id, false);
+        }
+        left
+    }
+
+    /// Returns `true` if the pointer was pressed this frame outside `rect`,
+    /// with either button.
     pub fn pressed_outside(&self, rect: Rect) -> bool {
-        self.input.pressed && self.input.pointer.is_some_and(|p| !rect.contains(p))
+        (self.input.pressed || self.input.secondary_clicked)
+            && self.input.pointer.is_some_and(|p| !rect.contains(p))
     }
 
     /// Returns the pointer position, or `fallback` while the pointer is outside

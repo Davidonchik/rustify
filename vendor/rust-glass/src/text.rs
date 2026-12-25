@@ -617,9 +617,12 @@ impl TextEngine {
     /// Rasterize (or fetch) a glyph drawn at pixel position `pos`. Returns the
     /// entry plus the integer pixel origin.
     pub(crate) fn glyph(&mut self, g: &Glyph, px: f32, pos: Vec2) -> Option<(AtlasEntry, Vec2)> {
-        let (key, x, y) = CacheKey::new(g.font, g.glyph, px, (pos.x, pos.y), g.weight, g.flags);
+        // The part of a pixel is applied to the outline, whose y axis points
+        // up. Given with y down, text that sinks slowly would rise within each
+        // pixel and jump back at the next one.
+        let (key, x, up) = CacheKey::new(g.font, g.glyph, px, (pos.x, -pos.y), g.weight, g.flags);
         let k = Key::Glyph(key);
-        let origin = vec2(x as f32, y as f32);
+        let origin = vec2(x as f32, -up as f32);
         if let Some(e) = self.atlas.get(&k) {
             return e.map(|e| (e, origin));
         }
@@ -659,7 +662,9 @@ impl TextEngine {
         }
         let size = if color { SPRITE_ATLAS_SIZE } else { self.atlas_size } as f32;
         let Some((x, y)) = place else {
-            self.full = true;
+            // Starting over makes room, except for a glyph larger than the
+            // whole atlas, which would start it over in every frame.
+            self.full |= w + 2 <= size as u32 && h + 2 <= size as u32;
             return None;
         };
         // Shelf leaves a one-texel gutter. On a repack the GPU texture still

@@ -954,7 +954,7 @@ impl Desk {
                         ui.ctx.toggle_popup(r.id);
                     }
                     let labels: Vec<_> = labels.iter().map(String::as_str).collect();
-                    if let Some(idx) = controls::select(ui, r.id, bar_area, &labels, selected) {
+                    if let Some(idx) = controls::select(ui, r.id, bar_area, 15., &labels, selected) {
                         let mut t = e.draft.unwrap_or_else(|| self.automatic(b));
                         t.bars = bars[idx];
                         t.preset = None;

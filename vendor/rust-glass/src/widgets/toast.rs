@@ -43,7 +43,7 @@ pub(crate) fn show_toasts(ctx: &mut Context) {
         }
         let age = now - t.born.unwrap_or(now);
         let show = age < 2.6 && i + 4 > n;
-        let tune = ctx.tuning(if show { Tuning::new(0.46, 0.70) } else { Tuning::new(0.30, 1.0) });
+        let tune = ctx.tuning(if show { Tuning::APPEAR } else { Tuning::LEAVE });
         moving |= t.t.step(show as u32 as f32, tune, ctx.dt);
         moving |= t.y.step_within(y, ctx.tuning(Tuning::SMOOTH), ctx.dt, POINTS);
         if show {
