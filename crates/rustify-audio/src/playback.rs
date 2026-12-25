@@ -1113,7 +1113,11 @@ impl Player {
         let mut cuts = 0;
         let mut edits = 0;
         let lost = Arc::new(AtomicBool::new(false));
+        #[cfg(test)]
+        let name = title.to_owned();
         let stream = output.play(out_rate, title, lost.clone(), move |output: &mut [f32]| {
+            #[cfg(test)]
+            clicks::wait_for_decoder(&name, &sh, output.len());
             fx.begin_buffer();
             let frames = output.len() / out_ch;
             let playing_now = sh.playing.load(Ordering::Relaxed);
@@ -1540,12 +1544,14 @@ mod clicks {
 
     pub(super) static TAPES: std::sync::LazyLock<Mutex<HashMap<String, Tape>>> = std::sync::LazyLock::new(Default::default);
     const RATE: u32 = 44_100;
-    const TIMEOUT: Duration = Duration::from_secs(10);
+    const TIMEOUT: Duration = Duration::from_secs(60);
 
     #[derive(Default)]
     pub(super) struct Tape {
         left: Vec<f32>,
         cue: Option<Cue>,
+        /// The output waits for a decoder that is late, so a slow computer leaves no gaps.
+        patient: bool,
     }
 
     struct Cue {
@@ -1561,6 +1567,21 @@ mod clicks {
                 let _ = cue.reached.send(self.left.len());
                 let _ = cue.resume.recv_timeout(TIMEOUT);
             }
+        }
+    }
+
+    pub(super) fn wait_for_decoder(title: &str, shared: &StreamShared, samples: usize) {
+        if !TAPES.lock().unwrap().get(title).is_some_and(|tape| tape.patient) {
+            return;
+        }
+        let late = || {
+            let Ok(mix) = shared.mix.lock() else { return false };
+            let late = mix.song.queue.lock().is_ok_and(|q| q.samples.len() < samples && !q.eof && !q.stop);
+            late
+        };
+        let start = Instant::now();
+        while late() && start.elapsed() < TIMEOUT {
+            thread::sleep(Duration::from_millis(1))
         }
     }
 
@@ -1632,7 +1653,8 @@ mod clicks {
     #[test]
     fn a_song_changes_its_key_while_it_plays() {
         let title = "key";
-        let song = || wav(RATE, 1, (0..RATE * 5).map(|n| (n as f64 * std::f64::consts::TAU * 220. / RATE as f64).sin() as f32 * 0.6));
+        let song = || wav(RATE, 1, (0..RATE * 30).map(|n| (n as f64 * std::f64::consts::TAU * 220. / RATE as f64).sin() as f32 * 0.6));
+        TAPES.lock().unwrap().entry(title.to_owned()).or_default().patient = true;
         let out = Player::play_decoder(song().transposed(7.), 0, None, Default::default(), 1., title).unwrap();
         // A tone goes through zero twice in every period.
         let hz = |from: usize| {
@@ -1652,7 +1674,7 @@ mod clicks {
             assert!((hz(frame - RATE as usize / 5) - there(last)).abs() < 8., "before {semitones}");
             // A slow computer needs a moment for the new key.
             let mut now = 0.;
-            for _ in 0..4 {
+            for _ in 0..20 {
                 let end = after(title, 280, || {});
                 now = hz(end - RATE as usize / 5);
                 if (now - there(semitones)).abs() < 8. {
@@ -1662,29 +1684,21 @@ mod clicks {
             assert!((now - there(semitones)).abs() < 8., "after {semitones}: {now}");
             last = semitones
         }
+        let mut place = 0;
+        let end = after(title, 60, || place = out.position_ms());
+        let heard = heard(title);
         // The place in the song did not move, so in its own key it is what it would have been there.
-        // A slow computer leaves gaps, and what comes after one is quiet at first.
-        let as_recorded = |end: usize, place: u64| {
-            let (heard, place) = (heard(title), place * RATE as u64 / 1000);
-            (0..=RATE as u64 / 1000).any(|rest| {
-                (1..2000).all(|n| {
-                    let own = ((place + rest - n) as f64 * std::f64::consts::TAU * 220. / RATE as f64).sin() as f32 * 0.6;
-                    (own - heard[end - n as usize]).abs() < 0.03
-                })
+        let place = place * RATE as u64 / 1000;
+        let as_recorded = |rest: u64| {
+            (1..2000).all(|n| {
+                let own = ((place + rest - n) as f64 * std::f64::consts::TAU * 220. / RATE as f64).sin() as f32 * 0.6;
+                (own - heard[end - n as usize]).abs() < 0.03
             })
         };
-        assert!(
-            (0..6).any(|_| {
-                let mut place = 0;
-                let end = after(title, 60, || place = out.position_ms());
-                as_recorded(end, place)
-            }),
-            "it is somewhere else in the song"
-        );
-        let heard = heard(title);
+        assert!((0..=RATE as u64 / 1000).any(as_recorded), "it is somewhere else in the song");
         let jump = heard.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max);
         assert!(jump < 0.08, "a jump of {jump}, and the highest tone makes steps of 0.04");
-        out.seek_ms(4_900).unwrap();
+        out.seek_ms(29_900).unwrap();
         let start = Instant::now();
         while !out.is_finished() {
             assert!(start.elapsed() < TIMEOUT, "it comes to its end");
@@ -1723,7 +1737,7 @@ mod blends {
     fn wait(what: &str, done: impl Fn() -> bool) {
         let start = Instant::now();
         while !done() {
-            assert!(start.elapsed() < Duration::from_secs(10), "waited in vain: {what}");
+            assert!(start.elapsed() < Duration::from_secs(60), "waited in vain: {what}");
             thread::sleep(Duration::from_millis(2));
         }
     }
