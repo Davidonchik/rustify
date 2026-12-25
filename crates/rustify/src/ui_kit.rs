@@ -1049,10 +1049,11 @@ pub fn right(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color)
 
 /// The five bars of the logo mark the current track; they move while it plays.
 pub fn bars(ui: &mut Ui, mid: Vec2, size: f32, playing: bool) {
-    // Low quality is the energy saver.
-    let moving = playing && !ui.ctx.theme.reduce_motion && ui.ctx.quality != Quality::Low;
+    let moving = playing && !ui.ctx.theme.reduce_motion;
     if moving {
-        ui.ctx.request_repaint_after(Duration::from_millis(66));
+        // The time of the song is drawn as often in any case.
+        let ms = if ui.ctx.quality == Quality::Low { 125 } else { 66 };
+        ui.ctx.request_repaint_after(Duration::from_millis(ms));
     }
     let time = (ui.ctx.time % 3600.) as f32;
     let mut p = ui.painter();
@@ -1463,6 +1464,10 @@ pub struct Art {
     glow: Option<(Color, Color, f64)>,
     bytes: usize,
     pending: HashSet<String>,
+    /// Those of them that nothing has asked for since the window was away.
+    stale: HashSet<String>,
+    /// Nobody sees the window, and what arrives would only take up memory.
+    pub away: bool,
     /// URLs already shown (or loaded from disk) in this session: their
     /// re-insertion must not fade from a placeholder again.
     known: HashSet<u64>,
@@ -1521,6 +1526,7 @@ impl Art {
     }
 
     fn request(&mut self, ctx: &Context, jobs: &Jobs, url: String) {
+        self.stale.remove(&url);
         if self.reserve(&url, ctx.time, false) {
             let full = self.full.contains(&url);
             jobs.image(url, false, full);
@@ -1578,6 +1584,10 @@ impl Art {
     pub fn idle(&self) -> bool {
         self.pending.is_empty()
     }
+    /// Whether everything is there that was asked for since the window was away.
+    pub fn settled(&self) -> bool {
+        self.pending.is_subset(&self.stale)
+    }
     pub fn clear(&mut self, ctx: &mut Context) {
         for (_, e) in self.images.drain() {
             ctx.remove_image(e.id);
@@ -1591,15 +1601,24 @@ impl Art {
     /// For when all images are gone with what drew them. What is shown next comes back from the disk.
     pub fn sleep(&mut self) {
         self.images = HashMap::new();
-        self.full.clear();
+        self.full.retain(|url| self.pending.contains(url));
+        self.stale = self.pending.clone();
+        self.away = true;
         self.bytes = 0;
         (self.wall, self.previous) = (None, None)
+    }
+    /// Lets go of a picture that arrived while nobody sees it. It comes back from the disk.
+    pub fn forget(&mut self, url: &str) {
+        self.pending.remove(url);
+        self.stale.remove(url);
+        self.full.remove(url);
     }
     /// Keeps only what the last frame showed.
     pub fn rest(&mut self, ctx: &mut Context) {
         for e in self.images.values_mut() {
             e.old |= ctx.frame.saturating_sub(e.seen) > 1
         }
+        self.away = true;
         self.trim(ctx)
     }
     pub fn trim(&mut self, ctx: &mut Context) {
@@ -1628,7 +1647,9 @@ impl Art {
             };
             let e = self.images.remove(&key).unwrap();
             // It may come back in a small place, where the small copy does.
-            self.full.remove(&key);
+            if !self.pending.contains(&key) {
+                self.full.remove(&key);
+            }
             self.bytes -= e.bytes;
             for id in [Some(e.id), Some(e.blur), e.before].into_iter().flatten() {
                 ctx.remove_image(id)
@@ -1652,6 +1673,7 @@ impl Art {
         cached: bool,
     ) {
         self.pending.remove(&u);
+        self.stale.remove(&u);
         let (w, h, bytes, avg, backdrop) = match data {
             Ok(data) => data,
             Err(gone) => {
@@ -2287,6 +2309,23 @@ mod tests {
         art.rest(&mut ctx);
         assert!(art.images.len() == 2 && !art.images.contains_key("gone"));
         assert!(art.full.is_empty(), "it comes back in the size it is needed in");
+    }
+
+    #[tokio::test]
+    async fn a_closed_window_does_not_wait_for_what_it_no_longer_shows() {
+        let (mut ctx, mut art) = (Context::new(), Art::default());
+        let jobs = Jobs { api: ApiClient::new(""), user: String::new(), tx: mpsc::channel().0, limit: Arc::new(tokio::sync::Semaphore::new(0)), tracks: Default::default(), show_sort: Default::default() };
+        let set = |url: &str| ImageSet { sources: vec![ImageSource { url: url.into(), width: None, height: None }] };
+        let ask = |art: &mut Art, ctx: &Context, url| art.picture(ctx, &jobs, &set(url), 700., ArtworkQuality::Default).is_none();
+        assert!(ask(&mut art, &ctx, "large") && ask(&mut art, &ctx, "other") && !art.settled());
+        art.sleep();
+        assert!(art.away && art.settled() && !art.idle(), "nobody asked for them again");
+        assert!(ask(&mut art, &ctx, "large") && !art.settled(), "this one is shown again");
+        assert!(art.full.contains("large"), "it is on its way in full already");
+        art.insert(&mut ctx, "large".into(), Ok(pixels()));
+        assert!(art.settled());
+        art.forget("other");
+        assert!(art.idle() && art.stale.is_empty() && !art.full.contains("other"));
     }
 
     #[test]
