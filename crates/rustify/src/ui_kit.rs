@@ -53,7 +53,7 @@ pub struct Look {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { blur: 28., tint: 0.22, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 155., space: 18. }
+        Self { blur: 28., tint: 0.22, light: 54., radius: 20., gap: 12., side: 304., row: 48., card: 155., space: 18. }
     }
 }
 impl Look {
@@ -127,7 +127,7 @@ pub fn welcome_panel(id: impl Hash, screen: Rect, t: f32, offset: f32) -> Panel 
         screen.center() + vec2(0., offset + 15. * (1. - t)),
         vec2(534., 422.),
     );
-    Panel::new(id, area).corner(36.).padding(29.).presence(t)
+    Panel::new(id, area).corner(24.).padding(29.).presence(t)
 }
 
 pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bool) {
@@ -1379,7 +1379,7 @@ pub fn cover_radius(width: f32) -> f32 {
     if css::spotify() {
         return if width > 90. { 6. } else { 4. };
     }
-    (width * 0.05).clamp(6., 20.)
+    (width * 0.08).clamp(8., 16.)
 }
 /// Colors of a cover that is not there yet.
 fn placeholder(fallback: Icon) -> (u32, u32) {
