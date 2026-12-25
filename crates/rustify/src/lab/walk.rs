@@ -2093,11 +2093,24 @@ async fn devices_get_names() {
         w.desk().v.pane = Pane::Connect;
         w.wait().await;
         w.save(&format!("25-names-{tag}"));
+        // The keyboard gets to every pencil, and shows it.
         let line = w.node("9f3c51d2e8a94b7c9f3c51d2e8a94b7c9f3c51d2").unwrap().rect;
+        let pencil = |w: &Walk, line: Rect| {
+            let all = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Rename");
+            all.map(|n| n.rect.center()).find(|p| p.y > line.top() && p.y < line.bottom()).expect("a pencil")
+        };
+        let id = w.node("9f3c51d2e8a94b7c9f3c51d2e8a94b7c9f3c51d2").unwrap().id;
+        w.host.ctx.set_focus(Some(id));
+        w.tap(Key::Tab);
+        w.frames(40);
+        assert_eq!(w.on(), "Rename", "right after the line");
+        w.save(&format!("25-names-{tag}-keyboard"));
+        w.host.ctx.set_focus(None);
         w.at(line.center());
         w.frames(40);
         w.save(&format!("25-names-{tag}-pencil"));
-        w.click("Rename");
+        let at = pencil(&w, line);
+        w.press(at);
         for n in 1..=4 {
             w.frames(9);
             w.save(&format!("25-names-{tag}-opens-{n}"));
@@ -2119,7 +2132,8 @@ async fn devices_get_names() {
         let line = w.node("Kitchen").unwrap().rect;
         w.at(line.center());
         w.frames(40);
-        w.click("Rename");
+        let at = pencil(&w, line);
+        w.press(at);
         w.wait().await;
         w.host.step(&mut w.app, 0.016, &[E::Text("!".into())]);
         w.tap(Key::Escape);
@@ -2127,7 +2141,8 @@ async fn devices_get_names() {
         assert!(w.desk().v.pane == Pane::Connect && label(&w, "Kitchen") && !label(&w, "Save"));
         w.at(line.center());
         w.frames(40);
-        w.click("Rename");
+        let at = pencil(&w, line);
+        w.press(at);
         w.wait().await;
         w.tap(Key::Backspace);
         w.wait().await;
@@ -2662,16 +2677,22 @@ async fn keys_for_other_windows() {
     w.events(&[E::Modifiers(Modifiers::default())]);
     w.wait().await;
     assert!(w.node("Mute, Ctrl+Shift+1").is_some() && w.desk().v.recording.is_none() && w.desk().hotkeys.is_some());
-    // The same keys in the window stay as they are.
+    // The same keys in the window would not get there any more, so they are given up.
+    let count = |w: &Walk, s: &str| w.host.ctx.access_nodes().iter().filter(|n| n.label == s).count();
+    assert_eq!(count(&w, "Next track, Ctrl+→"), 1);
     w.click("Next track, Ctrl+Alt+Shift+→");
     w.key(Key::Right, true, false);
     w.wait().await;
     w.save("94-other-changed");
-    assert_eq!(w.host.ctx.access_nodes().iter().filter(|n| n.label == "Next track, Ctrl+→").count(), 2);
-    w.scroll_to("Default keys", 500.).await;
-    w.click("Default keys");
-    w.wait().await;
-    assert!(w.node("Default keys").is_none() && w.node("Mute, No keys").is_some());
+    assert_eq!((count(&w, "Next track, Ctrl+→"), count(&w, "Next track, No keys")), (1, 1));
+    // Both lists go back to what they were.
+    for left in [1, 0] {
+        w.scroll_to("Default keys", 500.).await;
+        w.click("Default keys");
+        w.wait().await;
+        assert_eq!(count(&w, "Default keys"), left);
+    }
+    assert!(w.node("Mute, No keys").is_some() && count(&w, "Next track, Ctrl+→") == 1);
 
     let bound = vec![(Action::GlobalPlay, "Ctrl+Alt+Shift+Space".to_owned()), (Action::GlobalMute, "Meta+M".to_owned())];
     let lines = |w: &Walk| w.node("Mute, No keys").is_some() || w.node("Mute, Meta+M").is_some();
@@ -3066,6 +3087,26 @@ async fn themes_are_a_page() {
     for _ in 0..3 {
         w.wait().await;
     }
+    // So does the file of the color theme it names. An empty one is still being written.
+    let nord_file = folder.join("nord.css");
+    let nord_text = std::fs::read_to_string(&nord_file).unwrap();
+    std::fs::write(&nord_file, format!("{nord_text}\n:root {{ --accent: #ff8800; }}\n")).unwrap();
+    for _ in 0..3 {
+        w.wait().await;
+    }
+    assert_eq!(css::active().accent, Some(Color::hex(0xff8800)));
+    for file in [&mine, &nord_file] {
+        std::fs::write(file, "").unwrap();
+        for _ in 0..3 {
+            w.wait().await;
+        }
+        assert!(css::active().accent == Some(Color::hex(0xff8800)) && w.desk().look.radius == 4., "{file:?}");
+        std::fs::write(file, if file == &mine { &sharp } else { &nord_text }).unwrap();
+        for _ in 0..3 {
+            w.wait().await;
+        }
+    }
+    assert_eq!(css::active().accent, nord.accent);
     w.scroll_up().await;
     w.save("63-themes-own");
     w.click("My theme");
@@ -3112,9 +3153,42 @@ async fn themes_are_a_page() {
         let Walk { app, host, .. } = &mut w;
         app.0.add_theme(&mut host.ctx, &file);
     }
-    let _ = std::fs::remove_dir_all(&dropped);
     w.wait().await;
     assert!(css::active().accent == Some(Color::hex(0x88aaff)) && w.desk().extra.theme.as_deref() == Some("spotify-2"));
+    // One for a newer Rustify changes nothing. The same file with a byte order mark is still the same.
+    let file = dropped.join("ivy.css");
+    let mut drop = |w: &mut Walk, css: &str| {
+        std::fs::write(&file, css).unwrap();
+        let Walk { app, host, .. } = w;
+        app.0.add_theme(&mut host.ctx, &file);
+    };
+    drop(&mut w, "/** @name Ivy\n * @needs 99.0.0 */\n:root { --accent: #22ff44 }");
+    w.wait().await;
+    assert!(css::active().accent == Some(Color::hex(0x88aaff)) && !folder.join("ivy.css").exists());
+    w.save("63-themes-too-new");
+    for _ in 0..2 {
+        drop(&mut w, "\u{feff}/** @name Ivy */\r\n:root { --accent: #22ff44 }");
+        w.wait().await;
+        assert!(css::active().accent == Some(Color::hex(0x22ff44)) && w.desk().extra.theme.as_deref() == Some("ivy"));
+    }
+    assert!(!folder.join("ivy-2.css").exists());
+    // A theme may leave everything to its version and a color theme.
+    drop(&mut w, "/** @name Ivy\n * @base spotify\n * @colors nord */\n:root {}");
+    w.wait().await;
+    assert!(w.desk().extra.custom.as_deref() == Some("ivy-2") && css::active().accent == nord.accent);
+    let _ = std::fs::remove_dir_all(&dropped);
+    // A new color theme changes nothing by itself.
+    let shown = css::active();
+    w.desk().v.pane = Pane::None;
+    w.go(Route::Themes).await;
+    w.scroll_to("New color theme", 700.).await;
+    w.click("New color theme");
+    w.wait().await;
+    assert!(w.desk().route == Route::Theme("my-colors".into()) && css::active() == shown, "{}", std::fs::read_to_string(folder.join("my-colors.css")).unwrap());
+    w.desk().extra.custom = None;
+    w.app.0.use_theme_named(&mut w.host.ctx, "spotify-2");
+    w.wait().await;
+    assert_eq!(css::active().accent, Some(Color::hex(0x88aaff)));
     w.go(Route::home()).await;
     w.click("Themes");
     w.wait().await;

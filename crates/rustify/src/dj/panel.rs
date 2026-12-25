@@ -362,9 +362,17 @@ impl Desk {
             let turned = if strip { ui.scroll_wheel(ui.make_id("wheel"), line, false, true).y } else { 0. };
             let at = ui.row_in_rect("strip", view, |ui| {
                 ui.spacing = 0.;
-                let at = scroll_offset(ui, "line").x.min(end);
+                let mut at = scroll_offset(ui, "line").x.min(end);
                 if turned != 0. {
                     scroll_to(ui, "line", vec2((at - turned).clamp(0., end), 0.))
+                }
+                // The line folds up around the idea that the keyboard is on.
+                let kept = (0..ideas.line.len()).find(|n| ui.ctx.key_focus() == Some(id.with(("idea", *n))));
+                if let Some(n) = kept.filter(|_| !strip && !self.dj.more) {
+                    let left = ideas.line[..n].iter().map(|w| w + GAP).sum::<f32>();
+                    let most = left - 26.;
+                    at = at.clamp((left + ideas.line[n] + 26. - view.width()).min(most), most).clamp(0., end);
+                    set_scroll_offset(ui, "line", vec2(at, 0.))
                 }
                 if strip {
                     ScrollArea::horizontal().id("line").width(view.width()).height(IDEAS).fade_sides(26., 26.).show(ui, |ui| {
@@ -566,6 +574,10 @@ fn dj_idea(ui: &mut Ui, id: Id, ideas: &Ideas, n: usize, b: Rect, busy: bool, ti
     let ui = &mut steady(ui, id, b);
     let skip = ideas.skip && n == 0;
     let (r, h) = hit(ui, ("idea", n), b, ideas.words[n]);
+    // One that cannot be pressed on its way still keeps the keyboard.
+    if !ui.enabled && ui.ctx.shows_focus(r.id) {
+        ui.ctx.focusable(r.id)
+    }
     let gel = PressEffect::update(ui.ctx, &r, !busy as u8 as f32);
     let quiet = if busy && !skip { 0.45 } else { 1. };
     let mut p = ui.painter();
