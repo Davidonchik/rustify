@@ -3509,8 +3509,10 @@ async fn menus_grow_and_flow_back() {
         w.wait().await;
         let dots = w.host.ctx.access_nodes().iter().find(|n| n.label == "Song options" && (n.rect.center().y - row.y).abs() < 40.).expect("three dots in the line").rect;
         w.press(dots.center());
-        w.frames(5);
-        w.save(&format!("menu-0-{tag}-row"));
+        for n in 0..8 {
+            w.frames(3);
+            w.save(&format!("menu-0-{tag}-row-{n}"));
+        }
         w.wait().await;
         assert_eq!(w.desk().v.menu_anchor, Some(dots), "{tag}");
         w.save(&format!("menu-1-{tag}-row"));
@@ -3530,9 +3532,11 @@ async fn menus_grow_and_flow_back() {
         let queued = |w: &mut Walk| w.desk().audio.upcoming.iter().filter(|u| matches!(u.source, rustify_player::UpcomingSource::UserQueue(_))).count();
         let before = queued(&mut w);
         w.click("Add to queue");
-        w.frames(4);
-        w.save(&format!("menu-4-{tag}-chosen"));
-        assert!(w.desk().menu_leaves(), "{tag}: it flows back after a choice");
+        for n in 0..4 {
+            w.frames(2);
+            w.save(&format!("menu-4-{tag}-chosen-{n}"));
+            assert!(w.desk().menu_leaves(), "{tag}: it flows back after a choice");
+        }
         // On its way out it is in nobody's way: another menu opens at once.
         w.right_press(row);
         w.frames(6);

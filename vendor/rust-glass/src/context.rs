@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use crate::accessibility::{Access, Action, LayerInfo, Node, Role};
-use crate::animation::{Flow, Spring, Spring2d, SpringRect, Tuning};
+use crate::animation::{Spring, Spring2d, SpringRect, Tuning};
 use crate::color::Color;
 use crate::geometry::{Rect, Vec2, vec2};
 use crate::input::{Event, Input, Key};
@@ -775,17 +775,6 @@ impl Context {
     /// overshoot when [`Theme::reduce_motion`] is on.
     pub fn tuning(&self, tuning: Tuning) -> Tuning {
         if self.theme.reduce_motion { Tuning::new(tuning.response.min(0.25), 1.0) } else { tuning }
-    }
-
-    /// Returns `flow` as it should be used: unchanged, or without bulges,
-    /// pushes and overshoot when [`Theme::reduce_motion`] is on.
-    pub fn flow(&self, flow: Flow) -> Flow {
-        if self.theme.reduce_motion {
-            let t = self.tuning(flow.stretch);
-            Flow { stretch: t, volume: t, drain: 0.0, kick: 0.0 }
-        } else {
-            flow
-        }
     }
 
     // ----- layers -----
