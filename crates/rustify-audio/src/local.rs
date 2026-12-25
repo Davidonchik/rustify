@@ -124,6 +124,9 @@ impl AsRef<[u8]> for AudioBytes {
     }
 }
 
+/// The furthest a song can be moved into another key, in semitones.
+pub const MAX_SHIFT: f32 = 12.;
+
 /// Keeps only the current decoded packet. The first is decoded synchronously
 /// so the output starts with a known rate, channel count and valid audio.
 pub struct StreamDecoder {
@@ -140,9 +143,17 @@ pub struct StreamDecoder {
     pub(crate) duration_ms: u64,
     /// The download being played, and whether the open reader can seek in it.
     growing: Option<(Arc<GrowingAudio>, bool)>,
+    /// How many semitones higher it is played.
+    pub(crate) shift: f32,
 }
 
 impl StreamDecoder {
+    /// Plays in another key, as fast as before.
+    pub fn transposed(mut self, semitones: f32) -> Self {
+        self.shift = if semitones.is_finite() { semitones.clamp(-MAX_SHIFT, MAX_SHIFT) } else { 0. };
+        self
+    }
+
     pub fn file(path: &Path) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
         Self::open(Box::new(file), &extension_of(path))
@@ -252,6 +263,7 @@ impl StreamDecoder {
             channels: 0,
             duration_ms: 0,
             growing: None,
+            shift: 0.,
         };
         if !stream.advance()? {
             return Err("decoded zero audio samples".into());

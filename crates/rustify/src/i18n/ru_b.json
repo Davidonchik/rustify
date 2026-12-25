@@ -825,5 +825,17 @@
  "Colors|theme": "Цвета",
  "This file is no theme for Rustify": "Этот файл не похож на тему для Rustify",
  "Automatic performance": "Автонастройка производительности",
- "Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the finest light in the glass.": "Измеряет, насколько движение на экране загружает видеокарту и процессор, и убирает то, чего не видно: сначала кадры сверх 60 в секунду, потом тончайшие блики стекла."
+ "Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the finest light in the glass.": "Измеряет, насколько движение на экране загружает видеокарту и процессор, и убирает то, чего не видно: сначала кадры сверх 60 в секунду, потом тончайшие блики стекла.",
+ "{note} minor": "{note} минор",
+ "{note} major": "{note} мажор",
+ "Change the key": "Сменить тональность",
+ "A semitone lower": "На полутон ниже",
+ "A semitone higher": "На полутон выше",
+ "Recorded in {key}": "В оригинале {key}",
+ "As recorded": "Как в оригинале",
+ "The key of this song is not known": "Тональность этой песни неизвестна",
+ "For all songs": "Для всех песен",
+ "Transpose all songs": "Транспонировать все песни",
+ "In semitones, the tempo stays the same. Press the key next to a song on the player to change only that one.": "В полутонах, темп не меняется. Чтобы сменить тональность одной песни, нажмите на её тональность в плеере.",
+ "Songs with a key of their own": "Песни со своей тональностью"
 }

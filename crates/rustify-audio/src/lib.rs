@@ -6,6 +6,7 @@ pub mod growing;
 pub mod local;
 mod mix;
 pub mod ogg;
+mod pitch;
 pub mod playback;
 #[cfg(target_os = "linux")]
 mod pulse;
@@ -16,7 +17,7 @@ pub use spectrum::Spectrum;
 pub use eq::{EqShared, EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 pub use flac::decode_flac;
 pub use growing::GrowingAudio;
-pub use local::{decode_file, decode_file_bytes, probe_info, AudioInfo, StreamDecoder};
+pub use local::{decode_file, decode_file_bytes, probe_info, AudioInfo, StreamDecoder, MAX_SHIFT};
 pub use mix::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use ogg::{decode_ogg_vorbis, vorbis_info, DecodedAudio};
 pub use playback::Player;

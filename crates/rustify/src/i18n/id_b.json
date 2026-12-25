@@ -832,5 +832,17 @@
  "Colors|theme": "Warna",
  "This file is no theme for Rustify": "File ini bukan tema untuk Rustify",
  "Automatic performance": "Performa otomatis",
- "Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the finest light in the glass.": "Mengukur seberapa sibuk kartu grafis dan prosesor saat ada gerakan, lalu menghilangkan yang tidak terlihat: pertama frame di atas 60 per detik, lalu cahaya paling halus pada kaca."
+ "Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the finest light in the glass.": "Mengukur seberapa sibuk kartu grafis dan prosesor saat ada gerakan, lalu menghilangkan yang tidak terlihat: pertama frame di atas 60 per detik, lalu cahaya paling halus pada kaca.",
+ "{note} minor": "{note} minor",
+ "{note} major": "{note} mayor",
+ "Change the key": "Ubah nada dasar",
+ "A semitone lower": "Turun setengah nada",
+ "A semitone higher": "Naik setengah nada",
+ "Recorded in {key}": "Aslinya {key}",
+ "As recorded": "Seperti aslinya",
+ "The key of this song is not known": "Nada dasar lagu ini tidak diketahui",
+ "For all songs": "Untuk semua lagu",
+ "Transpose all songs": "Transposisi semua lagu",
+ "In semitones, the tempo stays the same. Press the key next to a song on the player to change only that one.": "Dalam setengah nada, temponya tetap. Untuk mengubah satu lagu saja, klik nada dasarnya di pemutar.",
+ "Songs with a key of their own": "Lagu dengan nada dasar sendiri"
 }

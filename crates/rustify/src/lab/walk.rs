@@ -3528,6 +3528,79 @@ async fn menus_grow_and_flow_back() {
         assert!(w.desk().v.menu.is_none() && w.desk().v.menu_exit.is_none(), "{tag}: nothing is left");
     }
 }
+/// The key on the player opens a menu that moves the song, or all songs, into another key.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_goes_into_another_key() {
+    use crate::transpose::MusicKey;
+    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify)] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.wait().await;
+        let song = w.desk().audio.now_playing.clone().expect("a song");
+        let tempo = w.desk().tempo(&song.uri).cloned().expect("the bar asked for the tempo");
+        let own = MusicKey::camelot(&tempo.key).expect("a key");
+        let on_bar = |key: MusicKey| format!("{:.0} BPM, {} {}", tempo.bpm, tr("Key"), key.place());
+        let shift = |w: &mut Walk| w.desk().extra.transpose.of(&song.uri);
+        w.click(&on_bar(own));
+        for f in 0..6 {
+            w.save(&format!("key-{tag}-open-{f}"));
+            w.frames(4);
+        }
+        w.wait().await;
+        w.save(&format!("key-{tag}-0"));
+        assert!(w.node(&own.name()).is_some(), "the piano names its keys");
+
+        w.click(&own.moved(2).name());
+        w.wait().await;
+        assert_eq!(shift(&mut w), 2);
+        assert!(w.node(&on_bar(own.moved(2))).is_some(), "the player shows the new key");
+        w.save(&format!("key-{tag}-1"));
+        w.click(tr("A semitone lower"));
+        w.click(tr("A semitone lower"));
+        w.click(tr("A semitone lower"));
+        w.wait().await;
+        assert_eq!(shift(&mut w), -1);
+        assert_eq!(w.desk().extra.transpose.all, 0);
+        w.click(tr("For all songs"));
+        w.wait().await;
+        assert_eq!((w.desk().extra.transpose.all, w.desk().extra.transpose.songs.len()), (-1, 0));
+        w.save(&format!("key-{tag}-2"));
+        w.click(tr("A semitone higher"));
+        assert_eq!((w.desk().extra.transpose.all, shift(&mut w)), (0, 0));
+        w.click(&own.moved(-5).name());
+        w.click(tr("Auto"));
+        w.wait().await;
+        assert_eq!((shift(&mut w), w.desk().extra.transpose.songs.len()), (0, 0));
+        for _ in 0..14 {
+            w.click(tr("A semitone higher"));
+        }
+        assert_eq!(shift(&mut w), 12, "an octave is the end");
+        w.wait().await;
+        w.save(&format!("key-{tag}-3"));
+        w.tap(Key::Escape);
+        for f in 0..6 {
+            w.save(&format!("key-{tag}-close-{f}"));
+            w.frames(4);
+        }
+        w.wait().await;
+        assert!(w.node(tr("For all songs")).is_none());
+
+        // The other way in, for songs whose key nobody knows.
+        w.desk().mixer.tempos.clear();
+        w.click(tr("More controls"));
+        w.wait().await;
+        w.click(tr("Key"));
+        w.wait().await;
+        assert!(w.node(tr("A semitone lower")).is_some() && w.node(&own.name()).is_none(), "no piano without a key");
+        w.save(&format!("key-{tag}-4"));
+        w.click(tr("Auto"));
+        w.tap(Key::Escape);
+        w.go(Route::Settings).await;
+        w.scroll_to(tr("A semitone higher"), 400.).await;
+        w.save(&format!("key-{tag}-5"));
+    }
+}
 /// The mark of the chosen filter runs to the next one, and nothing else in the line lights up.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

@@ -238,6 +238,9 @@ pub fn transition_name(t: Option<&Transition>) -> &'static str {
         },
     }
 }
+pub fn key_chip_width(ui: &mut Ui, key: &str) -> f32 {
+    ui.ctx.measure(key, 11., Weight::Bold).x + 10.
+}
 /// The key of a song on the Camelot wheel, in the color of its place there.
 pub fn key_chip(ui: &mut Ui, a: Rect, t: &Tempo) {
     if t.key.is_empty() {
@@ -245,7 +248,7 @@ pub fn key_chip(ui: &mut Ui, a: Rect, t: &Tempo) {
     }
     let place = t.key.trim_end_matches(['A', 'B']).parse::<f32>().unwrap_or(0.);
     let color = t.color.map_or_else(|| Color::from_hsv(place / 12., 0.45, 1.), Color::hex);
-    let b = sub(a, 0., (a.height() - 17.) * 0.5, ui.ctx.measure(&t.key, 11., Weight::Bold).x + 10., 17.);
+    let b = sub(a, 0., (a.height() - 17.) * 0.5, key_chip_width(ui, &t.key), 17.);
     ui.painter().fill(b, 4., color);
     let l = ui.layout_text(&t.key, &TextStyle::new(11.).weight(Weight::Bold));
     ui.painter().text(b.center() - l.size * 0.5, &l, Color::BLACK)

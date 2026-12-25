@@ -193,6 +193,7 @@ impl Desk {
         self.recent_searches(ctx);
         self.library_menu(ctx);
         self.more_menu(ctx, f32::MAX);
+        self.key_menu(ctx);
         self.leave_mix(ctx)
     }
     /// The color Spotify picked for a cover, or its average, dark enough for white text.

@@ -825,5 +825,17 @@
  "Colors|theme": "Colores",
  "This file is no theme for Rustify": "Este archivo no es un tema para Rustify",
  "Automatic performance": "Rendimiento automático",
- "Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the finest light in the glass.": "Mide cuánto ocupa el movimiento la tarjeta gráfica y el procesador, y quita lo que no se ve: primero los fotogramas por encima de 60 por segundo, después los brillos más finos del cristal."
+ "Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the finest light in the glass.": "Mide cuánto ocupa el movimiento la tarjeta gráfica y el procesador, y quita lo que no se ve: primero los fotogramas por encima de 60 por segundo, después los brillos más finos del cristal.",
+ "{note} minor": "{note} menor",
+ "{note} major": "{note} mayor",
+ "Change the key": "Cambiar la tonalidad",
+ "A semitone lower": "Un semitono más bajo",
+ "A semitone higher": "Un semitono más alto",
+ "Recorded in {key}": "En el original, {key}",
+ "As recorded": "Como en el original",
+ "The key of this song is not known": "No se conoce la tonalidad de esta canción",
+ "For all songs": "Para todas las canciones",
+ "Transpose all songs": "Transponer todas las canciones",
+ "In semitones, the tempo stays the same. Press the key next to a song on the player to change only that one.": "En semitonos, el tempo no cambia. Para cambiar solo una canción, pulsa su tonalidad en el reproductor.",
+ "Songs with a key of their own": "Canciones con tonalidad propia"
 }

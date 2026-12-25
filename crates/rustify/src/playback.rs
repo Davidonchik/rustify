@@ -1,5 +1,6 @@
 use super::*;
 use menus::Menu;
+use rust_glass::widgets::popup::{popup_cover, popup_progress, PopupFrom};
 use rustify_player::{UpcomingItem, UpcomingSource};
 use std::hash::{Hash, Hasher};
 struct QueueEntry {
@@ -217,24 +218,32 @@ fn bpm_text(bpm: f32) -> Option<String> {
 fn tempo_fits(width: f32, tempo_w: f32) -> bool {
     width >= MIN_TRACK_TEXT + TEMPO_GAP + tempo_w
 }
+#[derive(Default)]
 struct TempoBlock {
     bpm: Option<String>,
     bpm_w: f32,
     key: Option<rustify_core::mix::Tempo>,
     chip_w: f32,
+    /// How far the song is moved from its own key, left of the key.
+    shift: Option<String>,
+    shift_w: f32,
     width: f32,
 }
 impl TempoBlock {
-    fn new(ui: &mut Ui, t: &rustify_core::mix::Tempo) -> Option<Self> {
+    fn new(ui: &mut Ui, t: &rustify_core::mix::Tempo, shift: i8) -> Option<Self> {
         let bpm = bpm_text(t.bpm);
         let bpm_w = bpm.as_ref().map_or(0., |s| ui.ctx.measure(s, BPM_SIZE, Weight::Regular).x);
-        let chip_w = (!t.key.is_empty()).then(|| ui.ctx.measure(&t.key, 11., Weight::Bold).x + 10.);
-        let width = bpm_w.max(chip_w.unwrap_or(0.));
+        let chip_w = (!t.key.is_empty()).then(|| mixer::key_chip_width(ui, &t.key));
+        let shift = (shift != 0).then(|| transpose::signed(shift));
+        let shift_w = shift.as_ref().map_or(0., |s| ui.ctx.measure(s, BPM_SIZE, Weight::Semibold).x + 5.);
+        let width = bpm_w.max(chip_w.unwrap_or(0.) + shift_w);
         (width > 0.).then(|| Self {
             bpm,
             bpm_w,
             key: chip_w.map(|_| t.clone()),
             chip_w: chip_w.unwrap_or(0.),
+            shift,
+            shift_w,
             width,
         })
     }
@@ -252,9 +261,10 @@ impl TempoBlock {
             (false, false) => (None, None),
         }
     }
-    fn draw(&self, ui: &mut Ui, key: impl Hash, right: f32, outer: Rect) {
+    /// With `live` it can be pressed. Returns whether it was.
+    fn draw(&self, ui: &mut Ui, key: impl Hash, right: f32, outer: Rect, live: bool) -> bool {
         let (bpm_a, key_a) = self.rects(outer, right);
-        let Some(first) = bpm_a.or(key_a) else { return };
+        let Some(first) = bpm_a.or(key_a) else { return false };
         let block = bpm_a.zip(key_a).map_or(first, |(a, b)| Rect {
             min: vec2(a.left().min(b.left()), a.top().min(b.top())),
             max: vec2(a.right().max(b.right()), a.bottom().max(b.bottom())),
@@ -266,16 +276,36 @@ impl TempoBlock {
         if let Some(t) = &self.key {
             parts.push(format!("{} {}", tr("Key"), t.key));
         }
-        let id = ui.make_id(key);
-        if let Some(n) = ui.access(id, rust_glass::accessibility::Role::Label, block) {
-            n.label(parts.join(", "));
+        let (label, mut pressed, mut hover, mut lifted) = (parts.join(", "), false, 0., 0.);
+        if live {
+            let (r, h) = hit(ui, key, block, &label);
+            // The menu takes the glass of the key along and leaves the key where it was.
+            let id = Desk::key_menu_id();
+            if r.hovered && !ui.ctx.popup_open(id) {
+                tooltip(ui.ctx, r.id, block, tr("Change the key"))
+            }
+            (hover, lifted) = (h, popup_cover(ui.ctx, id) * (1. - popup_progress(ui.ctx, id)));
+            pressed = r.clicked()
+        } else {
+            let id = ui.make_id(key);
+            if let Some(n) = ui.access(id, rust_glass::accessibility::Role::Label, block) {
+                n.label(label);
+            }
         }
+        let quiet = MUTED.lerp(WHITE, hover);
         if let (Some(a), Some(bpm)) = (bpm_a, &self.bpm) {
-            text(ui, a, bpm, BPM_SIZE, Weight::Regular, MUTED);
+            text(ui, a, bpm, BPM_SIZE, Weight::Regular, quiet);
         }
         if let (Some(a), Some(t)) = (key_a, &self.key) {
-            mixer::key_chip(ui, a, t)
+            if let Some(shift) = &self.shift {
+                text(ui, sub(a, -self.shift_w, 0., self.shift_w, a.height()), shift, BPM_SIZE, Weight::Semibold, accent_color())
+            }
+            let opacity = ui.opacity;
+            ui.opacity *= 1. - lifted;
+            mixer::key_chip(ui, a.translate(vec2(0., -hover)), t);
+            ui.opacity = opacity
         }
+        pressed
     }
 }
 /// A narrower player puts the seek line on a row of its own.
@@ -562,7 +592,8 @@ impl Desk {
         const GAP: f32 = 8.;
         const HEART: f32 = 34.;
         let outer = a;
-        let block = if with_tempo { tempo.and_then(|t| TempoBlock::new(ui, t)) } else { None };
+        let shift = self.transposed(&t.uri);
+        let block = if with_tempo { tempo.and_then(|t| TempoBlock::new(ui, &self.key_color(transpose::moved(t, shift)), shift)) } else { None };
         let show_tempo = block.as_ref().filter(|b| tempo_fits(a.width(), b.width));
         let natural = |ui: &mut Ui, t: &Track| {
             let title = ui.ctx.measure(name(t), size, Weight::Semibold).x;
@@ -629,18 +660,18 @@ impl Desk {
                 ui.clip = clip.intersect(outer);
                 if let Some((b, at)) = tempo_at {
                     ui.opacity = base * x;
-                    b.draw(ui, "tempo", at + 26. * (1. - x) * self.v.bar_sign, outer);
+                    b.draw(ui, "tempo", at + 26. * (1. - x) * self.v.bar_sign, outer, false);
                 }
                 let old_tempo = old.as_ref().and_then(|s| self.tempo(&s.uri).cloned());
                 let old_at = old.as_ref().zip(old_tempo).and_then(|(s, t)| {
-                    let b = TempoBlock::new(ui, &t)?;
+                    let b = TempoBlock::new(ui, &t, 0)?;
                     let room = (outer.width() - TEMPO_GAP - b.width).max(0.);
                     let at = outer.left() + natural(ui, s).min(room) + TEMPO_GAP + b.width - 26. * x * self.v.bar_sign;
                     Some((b, at))
                 });
                 if let Some((b, at)) = old_at {
                     ui.opacity = base * (1. - x);
-                    b.draw(ui, ("tempo", "old"), at, outer);
+                    b.draw(ui, ("tempo", "old"), at, outer, false);
                 }
             }
             (ui.clip, ui.opacity) = (clip, base);
@@ -676,7 +707,20 @@ impl Desk {
         }
         ui.clip = clip.intersect(outer);
         if let Some((b, at)) = tempo_at {
-            b.draw(ui, "tempo", at, outer);
+            let live = b.key.is_some() && self.movable().is_some();
+            let pressed = b.draw(ui, "tempo", at, outer, live);
+            let (_, chip) = b.rects(outer, at);
+            if let Some(rect) = chip.filter(|_| live) {
+                let from = PopupFrom::Fill { rect, corner: Corner::Radius(4.) };
+                if pressed {
+                    self.v.key_from_more = false;
+                    ui.ctx.toggle_popup(Self::key_menu_id())
+                }
+                // It goes with the chip, whose place depends on the name of the song.
+                if !self.v.key_from_more {
+                    self.v.key_from = Some(from)
+                }
+            }
         }
         ui.clip = clip;
         if show_heart {
@@ -856,7 +900,7 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song) = (false, false);
+        let (mut close, mut song, mut key) = (false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen].map(|a| self.extra.shortcuts.label(a));
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
@@ -881,6 +925,13 @@ impl Desk {
             }
             if audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) && ui.add(MenuItem::new(tr("Song options")).icon(Icon::Music)).clicked() {
                 (close, song) = (true, true)
+            }
+            if let Some(t) = self.movable() {
+                let shift = self.extra.transpose.of(&t.uri);
+                let shown = if shift == 0 { String::new() } else { transpose::signed(shift) };
+                if ui.add(MenuItem::new(tr("Key")).icon(Icon::Sliders).shortcut(&shown)).clicked() {
+                    (close, key) = (true, true)
+                }
             }
             if width < SMALL_BAR {
                 for (i, label, pane) in [(Icon::Lyrics, "Lyrics", Pane::Lyrics), (Icon::MusicQueue, "Queue", Pane::Queue)] {
@@ -922,6 +973,10 @@ impl Desk {
         if song {
             self.song_menu(ctx);
             self.v.menu_anchor = Some(self.v.more)
+        }
+        if key {
+            (self.v.key_from, self.v.key_from_more) = (Some(self.v.more.into()), true);
+            ctx.set_popup(Self::key_menu_id(), true)
         }
     }
     pub fn full_screen(&mut self) {
@@ -1290,6 +1345,7 @@ mod tests {
             key: Some(Default::default()),
             chip_w: 24.,
             width: 46.,
+            ..Default::default()
         };
         let right = 80. + 120. + TEMPO_GAP + block.width;
         let (bpm, key) = block.rects(outer, right);
@@ -1301,21 +1357,21 @@ mod tests {
         assert!(key.top() >= outer.top() && bpm.top() >= outer.top());
         assert!(key.bottom() <= outer.bottom() && bpm.bottom() <= outer.bottom());
 
-        let bpm_only = TempoBlock { bpm: Some("150 BPM".into()), bpm_w: 46., key: None, chip_w: 0., width: 46. };
+        let bpm_only = TempoBlock { bpm: Some("150 BPM".into()), bpm_w: 46., width: 46., ..Default::default() };
         let (bpm, key) = bpm_only.rects(outer, right);
         assert!(key.is_none());
         let bpm = bpm.unwrap();
         assert_eq!(bpm.right(), right);
         assert!((bpm.center().y - outer.center().y).abs() < 0.01);
 
-        let key_only = TempoBlock { bpm: None, bpm_w: 0., key: Some(Default::default()), chip_w: 22., width: 22. };
+        let key_only = TempoBlock { key: Some(Default::default()), chip_w: 22., width: 22., ..Default::default() };
         let (bpm, key) = key_only.rects(outer, right);
         assert!(bpm.is_none());
         let key = key.unwrap();
         assert_eq!(key.right(), right);
         assert!((key.center().y - outer.center().y).abs() < 0.01);
 
-        let empty = TempoBlock { bpm: None, bpm_w: 0., key: None, chip_w: 0., width: 0. };
+        let empty = TempoBlock::default();
         assert_eq!(empty.rects(outer, right), (None, None));
     }
     #[test]

@@ -643,6 +643,8 @@ pub struct Extras {
     pub show_sort: HashMap<String, EpisodeSort>,
     /// Playlists whose songs go over into each other, by URI.
     pub mixes: HashMap<String, mixer::Mix>,
+    /// Semitones songs are moved by. Change it with [`Desk::change_transpose`].
+    pub transpose: rustify_player::Transpose,
     /// Whether the new Mix effects and looping controls were opted into.
     #[serde(default)]
     pub mix_effects: bool,
@@ -871,6 +873,11 @@ pub struct View {
     /// The button the player menu grows from, and whether volume is in reach without it.
     pub more: Rect,
     pub more_has_volume: bool,
+    /// What the menu of the key grows out of, and whether that is the button for more controls.
+    pub key_from: Option<rust_glass::widgets::popup::PopupFrom>,
+    pub key_from_more: bool,
+    /// Where that menu begins from the left. It keeps to it.
+    pub key_at: Option<f32>,
     pub local_filter: String,
     pub files_tab: u8,
     pub pane: Pane,
