@@ -868,7 +868,6 @@ struct Desk {
     serial: u64,
     likes: HashSet<String>,
     pending: Option<changes::Undo>,
-    checking_add: Option<(LibraryItem, Track)>,
     art: Art,
     movie: playback::Movie,
     mixer: mixer::Mixer,

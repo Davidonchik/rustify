@@ -36,7 +36,7 @@ pub enum Event {
     Movie(String, u64, Vec<Arc<Vec<u8>>>),
     History(Option<Vec<RecentItem>>),
     Changed(Result<Option<String>, &'static str>),
-    PlaylistChecked(Option<bool>),
+    PlaylistChecked(u64, Option<bool>),
     Picked(Option<String>),
     Scanned(bool),
     /// The songs of these folders and files are off the list.

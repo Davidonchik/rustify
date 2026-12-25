@@ -236,18 +236,16 @@ fn playlist_contains(page: &serde_json::Value, uri: &str) -> Option<bool> {
 
 impl Desk {
     pub fn request_add(&mut self, ctx: &mut Context, item: LibraryItem, track: Track) {
-        if self.pending.is_some() || self.checking_add.is_some() {
+        if self.pending.is_some() {
             ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"));
             return;
         }
-        let cached = self.pages.get(&Route::item(&item.uri)).map(AsRef::as_ref);
-        if matches!(cached, Some(Page::List(l)) if l.tracks.iter().any(|t| t.uri == track.uri)) {
-            self.popup(ctx, menus::Menu::ConfirmAdd(item, Box::new(track), true));
-            return;
-        }
+        // Another device may have edited even a fully loaded playlist.
+        self.serial += 1;
+        let id = self.serial;
         let playlist = item.uri.clone();
         let uri = track.uri.clone();
-        self.checking_add = Some((item, track));
+        self.popup(ctx, menus::Menu::ConfirmAdd(item, Box::new(track), menus::AddState::Checking(id)));
         let j = self.jobs.clone();
         tokio::spawn(async move {
             let sp = SpClient::new(j.api.clone());
@@ -257,20 +255,12 @@ impl Desk {
                 Ok(Ok(page)) => playlist_contains(&page, &uri),
                 _ => None,
             };
-            j.send(Event::PlaylistChecked(found));
+            j.send(Event::PlaylistChecked(id, found));
         });
     }
 
-    pub fn finish_playlist_check(&mut self, ctx: &mut Context, found: Option<bool>) {
-        let Some((item, track)) = self.checking_add.take() else { return };
-        match found {
-            Some(false) => self.change(ctx, Add(item.uri, track)),
-            _ => self.popup(ctx, menus::Menu::ConfirmAdd(item, Box::new(track), found.is_some())),
-        }
-    }
-
     pub fn change(&mut self, ctx: &mut Context, c: Change) {
-        if self.pending.is_some() || self.checking_add.is_some() {
+        if self.pending.is_some() {
             ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"));
             return;
         }

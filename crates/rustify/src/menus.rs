@@ -10,6 +10,118 @@ pub struct MenuExit {
     entries: Vec<Entry>,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum AddState {
+    Checking(u64),
+    Duplicate,
+    Unknown,
+}
+
+enum AddAction {
+    Checked(u64, Option<bool>),
+    Confirm,
+    Cancel,
+}
+
+// Only the dialog that started a check may act on its reply. Consuming it
+// also makes a repeated confirmation or a late reply harmless.
+fn playlist_action(menu: &mut Option<Menu>, action: AddAction) -> Option<Change> {
+    let Some(ConfirmAdd(_, _, state)) = menu else { return None };
+    match action {
+        AddAction::Checked(id, result) => {
+            if *state != AddState::Checking(id) {
+                return None;
+            }
+            match result {
+                Some(false) => (),
+                Some(true) => {
+                    *state = AddState::Duplicate;
+                    return None;
+                }
+                None => {
+                    *state = AddState::Unknown;
+                    return None;
+                }
+            }
+        }
+        AddAction::Confirm if matches!(state, AddState::Checking(_)) => return None,
+        AddAction::Confirm => (),
+        AddAction::Cancel => {
+            *menu = None;
+            return None;
+        }
+    }
+    let ConfirmAdd(item, track, _) = menu.take()? else { return None };
+    Some(Change::Add(item.uri, *track))
+}
+
+#[cfg(test)]
+mod playlist_tests {
+    use super::*;
+    use AddAction::*;
+
+    fn checking(id: u64) -> Option<Menu> {
+        let item = LibraryItem { uri: "playlist".into(), ..Default::default() };
+        let track = Track { uri: "song".into(), ..Default::default() };
+        Some(ConfirmAdd(item, Box::new(track), AddState::Checking(id)))
+    }
+
+    #[test]
+    fn duplicate_or_failed_check_requires_explicit_confirmation_once() {
+        for (result, expected) in [(Some(true), AddState::Duplicate), (None, AddState::Unknown)] {
+            let mut menu = checking(1);
+            assert!(playlist_action(&mut menu, Confirm).is_none());
+            assert!(playlist_action(&mut menu, Checked(1, result)).is_none());
+            assert!(matches!(&menu, Some(ConfirmAdd(_, _, state)) if *state == expected));
+            assert!(playlist_action(&mut menu, Checked(1, Some(false))).is_none());
+            assert!(matches!(playlist_action(&mut menu, Confirm),
+                Some(Change::Add(p, t)) if p == "playlist" && t.uri == "song"));
+            assert!(playlist_action(&mut menu, Confirm).is_none());
+        }
+    }
+
+    #[test]
+    fn cancelling_before_or_after_check_never_adds() {
+        for waiting in [true, false] {
+            let mut menu = checking(1);
+            if !waiting {
+                assert!(playlist_action(&mut menu, Checked(1, Some(true))).is_none());
+            }
+            assert!(playlist_action(&mut menu, Cancel).is_none());
+            assert!(menu.is_none());
+            assert!(playlist_action(&mut menu, Checked(1, Some(false))).is_none());
+            assert!(playlist_action(&mut menu, Confirm).is_none());
+        }
+    }
+
+    #[test]
+    fn late_reply_preserves_an_open_editor() {
+        let mut menu = Some(Edit {
+            uri: String::new(),
+            name: "Draft".into(),
+            desc: String::new(),
+            folder: false,
+        });
+        for result in [Some(true), Some(false), None] {
+            assert!(playlist_action(&mut menu, Checked(1, result)).is_none());
+            assert!(matches!(&menu, Some(Edit { name, .. }) if name == "Draft"));
+        }
+    }
+
+    #[test]
+    fn only_current_check_can_add_after_removal_on_another_device() {
+        let mut menu = checking(2);
+        for result in [Some(true), Some(false), None] {
+            assert!(playlist_action(&mut menu, Checked(1, result)).is_none());
+        }
+        assert!(matches!(menu, Some(ConfirmAdd(_, _, AddState::Checking(2)))));
+        assert!(matches!(playlist_action(&mut menu, Checked(2, Some(false))),
+            Some(Change::Add(p, t)) if p == "playlist" && t.uri == "song"));
+        assert!(menu.is_none());
+        assert!(playlist_action(&mut menu, Checked(2, Some(false))).is_none());
+    }
+}
+
 #[derive(Clone)]
 pub enum Menu {
     Create,
@@ -20,7 +132,7 @@ pub enum Menu {
         folder: bool,
     },
     Delete(String, String),
-    ConfirmAdd(LibraryItem, Box<Track>, bool),
+    ConfirmAdd(LibraryItem, Box<Track>, AddState),
     Logout,
     Clear,
     Song(Box<Track>, Option<(String, String)>),
@@ -971,6 +1083,17 @@ impl Desk {
         }
     }
 
+    pub fn finish_playlist_check(&mut self, ctx: &mut Context, id: u64, found: Option<bool>) {
+        if self.v.menu_exit.is_some() {
+            return;
+        }
+        if let Some(change) = playlist_action(&mut self.v.menu, AddAction::Checked(id, found)) {
+            self.leave_menu(ctx);
+            self.change(ctx, change);
+        }
+        ctx.request_repaint();
+    }
+
     pub fn menu(&mut self, ctx: &mut Context) {
         let Some(mut m) = self.v.menu.take() else {
             return;
@@ -1097,6 +1220,7 @@ impl Desk {
             Rect::from_min_size(self.v.submenu_pos, size).clamp_inside(ctx.screen.shrink(8.))
         });
         let mut close = escape;
+        let mut confirm_add = false;
         if ctx.input.pressed && !gone {
             if let Some(p) = ctx.input.pointer {
                 if !area.contains(p) && !sub_rect_now.is_some_and(|r| r.contains(p)) {
@@ -1161,21 +1285,26 @@ impl Desk {
                             }))
                         }
                     }
-                    ConfirmAdd(item, track, duplicate) => {
-                        heading(ui, if *duplicate {
-                            tr("Already in playlist")
-                        } else {
-                            tr("Couldn’t check playlist")
+                    ConfirmAdd(item, track, state) => {
+                        heading(ui, match state {
+                            AddState::Checking(_) => tr("Checking playlist…"),
+                            AddState::Duplicate => tr("Already in playlist"),
+                            AddState::Unknown => tr("Couldn’t check playlist"),
                         });
+                        let checking = matches!(state, AddState::Checking(_));
                         let title = ellipsize(&track.title, 36);
                         let name = ellipsize(&item.name, 36);
-                        para(ui, &tf("Add “{track}” to “{playlist}” anyway?", &[
-                            ("track", &title), ("playlist", &name),
-                        ]));
-                        if choice_buttons(ui, a, tr("Add anyway"), tr("Don’t add"), Tone::Main, &mut close) {
-                            selected = Some(Do::Change(Change::Add(item.uri.clone(), (**track).clone())));
-                            close = true;
+                        if checking {
+                            para(ui, &name);
+                        } else {
+                            para(ui, &tf("Add “{track}” to “{playlist}” anyway?", &[
+                                ("track", &title), ("playlist", &name),
+                            ]));
                         }
+                        // Keep the rejection target stationary when the reply arrives.
+                        let ok = tr("Add anyway");
+                        let b = dialog_buttons(ui, a, ok, tr("Don’t add"), &mut close);
+                        confirm_add = !checking && button(ui, "confirm", b, ok, None, 14., Tone::Main, true);
                     }
                     Delete(..) | Clear => {
                         let (label, body, ok) = match &m {
@@ -1470,6 +1599,14 @@ impl Desk {
         }
         if closing {
             self.v.menu = Some(m);
+        } else if matches!(m, ConfirmAdd(..)) && (close || confirm_add) {
+            self.v.menu = Some(m);
+            let action = if close { AddAction::Cancel } else { AddAction::Confirm };
+            let change = playlist_action(&mut self.v.menu, action);
+            self.leave_menu(ctx);
+            if let Some(change) = change {
+                self.change(ctx, change);
+            }
         } else if let Some(action) = pick_action {
             match action {
                 PickAction::Back => {
@@ -2035,10 +2172,11 @@ fn sign_out_dialog(
 }
 
 fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool {
-    choice_buttons(ui, a, ok, tr("Cancel"), tone, close)
+    let b = dialog_buttons(ui, a, ok, tr("Cancel"), close);
+    button(ui, "confirm", b, ok, None, 14., tone, true)
 }
 
-fn choice_buttons(ui: &mut Ui, a: Rect, ok: &str, cancel: &str, tone: Tone, close: &mut bool) -> bool {
+fn dialog_buttons(ui: &mut Ui, a: Rect, ok: &str, cancel: &str, close: &mut bool) -> Rect {
     let w = button_width(ui, ok, 14., 32., 114.);
     let cw = button_width(ui, cancel, 14., 32., 114.);
     let b = rect(a.right() - w, a.bottom() - 39., w, 39.);
@@ -2052,5 +2190,5 @@ fn choice_buttons(ui: &mut Ui, a: Rect, ok: &str, cancel: &str, tone: Tone, clos
     ) {
         *close = true
     }
-    button(ui, "confirm", b, ok, None, 14., tone, true)
+    b
 }
