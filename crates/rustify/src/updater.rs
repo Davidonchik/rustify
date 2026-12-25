@@ -107,7 +107,7 @@ fn asset_name(version: &str) -> String {
     format!("Rustify-{version}-linux-x86_64")
 }
 
-fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
+pub(super) fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::ClientBuilder::from(rustify_core::proxy::client_builder())
         .user_agent(format!("Rustify/{CURRENT_VERSION}"))
         .connect_timeout(Duration::from_secs(8))
@@ -1202,12 +1202,6 @@ pub(super) fn update_primary(
     if response.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
     }
-    let hover = ui
-        .ctx
-        .animate_bool(id.with("hover"), response.hovered, Tuning::SNAP);
-    let press = ui
-        .ctx
-        .animate_bool(id.with("down"), response.held, Tuning::PRESS);
     let f = ui
         .ctx
         .animate(id.with("progress"), progress, Tuning::new(0.18, 1.0))
@@ -1221,43 +1215,15 @@ pub(super) fn update_primary(
     if downloading && !paused && progress == 0. && !ui.ctx.theme.reduce_motion {
         ui.ctx.request_repaint();
     }
-    let body = r.shrink(press * 1.5);
-    let theme = css::active();
-    let glass = !css::spotify();
-    let op = theme.button_opacity.unwrap_or(1.0);
-    let fill = Color::hex(0x1a1a1a).lerp(WHITE, hover * (1. - t));
-    let border = Color::hex(0x727272).lerp(WHITE, hover);
-    let ink = ink_color();
-    let fg = if glass { text_color() } else { WHITE.lerp(ink, hover) }.fade(op);
+    // The surface goes while the button closes around the progress.
+    let opacity = ui.opacity;
+    ui.opacity = opacity * (1. - t);
+    let (gel, words) = bezel(ui, &response, Tone::Main, 1.);
+    ui.opacity = opacity;
     {
         let mut p = ui.painter();
-        if t < 0.98 {
-            if glass {
-                let accent = accent_color();
-                let top = accent
-                    .lerp(WHITE, 0.25 + 0.35 * hover)
-                    .fade(0.34 + 0.10 * hover);
-                let bottom = accent
-                    .lerp(WHITE, 0.10 + 0.25 * hover)
-                    .fade(0.16 + 0.06 * hover);
-                let rim = accent
-                    .lerp(WHITE, 0.35 + 0.45 * hover)
-                    .fade(0.50 + 0.20 * hover);
-                p.gradient(body, Corner::Capsule, top.fade(op), bottom.fade(op), vec2(0.2, 1.));
-                p.stroke(body, Corner::Capsule, 1.2, rim.fade(op));
-                p.stroke(body.shrink(1.2), Corner::Capsule, 0.8, Color::white(0.10 + 0.10 * hover).fade(op));
-            } else {
-                p.fill(body, Corner::Capsule, fill.fade(op));
-                p.stroke(body, Corner::Capsule, 1.2, border.fade(op));
-            }
-        }
         if t > 0.01 {
-            let c = if glass {
-                text_color()
-            } else {
-                WHITE.lerp(ink, hover * (1. - t))
-            }
-            .fade(op * t);
+            let c = text_color().fade(t);
             let track = c.fade(0.24);
             p.arc(a, 18., 3.4, 0., std::f32::consts::TAU, track, track);
             if downloading && progress == 0. && !paused {
@@ -1279,7 +1245,7 @@ pub(super) fn update_primary(
     }
     if t < 0.6 {
         let alpha = ((0.6 - t) / 0.6).clamp(0., 1.);
-        center(ui, body, label, 18., Weight::Bold, fg.fade(alpha));
+        button_words(ui, r, &gel, label, None, 17., Weight::Semibold, words.fade(alpha));
     }
     ui.focus_ring(id, r, Corner::Capsule);
     response.clicked()
@@ -1295,32 +1261,8 @@ pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
     if response.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
     }
-    let hover = ui
-        .ctx
-        .animate_bool(id.with("hover"), response.hovered, Tuning::SNAP);
-    let press = ui
-        .ctx
-        .animate_bool(id.with("down"), response.held, Tuning::PRESS);
-    let body = slot.shrink(press * 1.5);
-    let theme = css::active();
-    let op = theme.button_opacity.unwrap_or(1.0);
-    let mut p = ui.painter();
-    if css::spotify() {
-        let fill = Color::hex(0x1a1a1a).lerp(WHITE, hover);
-        let border = Color::hex(0x727272).lerp(WHITE, hover);
-        p.fill(body, Corner::Capsule, fill.fade(op));
-        p.stroke(body, Corner::Capsule, 1.2, border.fade(op));
-        drop(p);
-        center(ui, body, label, 17., Weight::Bold, WHITE.lerp(ink_color(), hover).fade(op));
-    } else {
-        let top = Color::white(0.10 + 0.10 * hover).fade(op);
-        let bottom = Color::white(0.04 + 0.06 * hover).fade(op);
-        let border = Color::white(0.20 + 0.22 * hover).fade(op);
-        p.gradient(body, Corner::Capsule, top, bottom, vec2(0.2, 1.));
-        p.stroke(body, Corner::Capsule, 1.2, border);
-        drop(p);
-        center(ui, body, label, 17., Weight::Bold, text_color().fade(op));
-    }
+    let (gel, words) = bezel(ui, &response, Tone::Main, 0.);
+    button_words(ui, slot, &gel, label, None, 17., Weight::Semibold, words);
     ui.focus_ring(id, slot, Corner::Capsule);
     response.clicked()
 }

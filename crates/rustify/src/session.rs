@@ -354,6 +354,7 @@ impl Desk {
             movie: Default::default(),
             mixer: Default::default(),
             friends: Default::default(),
+            themes: Default::default(),
             updater: Default::default(),
             news: updater::News::startup(),
             v: View::default(),
@@ -563,6 +564,9 @@ impl Desk {
         }
     }
     pub fn reload(&mut self, r: Route) {
+        if r == Route::Themes {
+            return;
+        }
         if r == Route::Settings {
             self.jobs.cache(false);
             if self.extra.output.is_some() && self.v.outputs.is_none() {
@@ -577,7 +581,7 @@ impl Desk {
         self.jobs.load(r, self.serial)
     }
     pub fn ensure(&mut self, r: &Route) {
-        if *r != Route::Settings
+        if !r.is_local()
             && !self.pages.contains_key(r)
             && !self.loading.contains_key(r)
             && !self.errors.contains_key(r)
@@ -652,6 +656,7 @@ impl Desk {
         self.v.loading_out_from = 0.;
         self.v.page_in_at = 0.;
         self.v.hero_current = None;
+        self.v.hero_stand = None;
         self.v.rendering_old = false;
         if matches!(
             transition,
@@ -1561,7 +1566,7 @@ impl Desk {
             self.reload(Route::library());
         }
         let current = self.route.clone();
-        if current != Route::Settings {
+        if !current.is_local() {
             self.ensure(&current);
         }
         self.save();
@@ -1677,6 +1682,7 @@ impl Desk {
         }
     }
     pub fn tick(&mut self, ctx: &mut Context) {
+        self.themes_tick(ctx);
         #[cfg(windows)]
         setup::handoff(ctx, &mut self.setup_child);
         if self.v.loading_since.is_none() && self.loading.contains_key(&self.route) {

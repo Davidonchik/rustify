@@ -1145,7 +1145,7 @@ impl Desk {
                             );
                         }
                         let valid = !name.trim().is_empty();
-                        if buttons(ui, a, if create { tr("Create") } else { tr("Save") }, &mut close)
+                        if buttons(ui, a, if create { tr("Create") } else { tr("Save") }, Tone::Main, &mut close)
                             && valid
                         {
                             selected = Some(Do::Change(if create {
@@ -1182,7 +1182,7 @@ impl Desk {
                         };
                         heading(ui, label);
                         para(ui, &ellipsize(&body, 120));
-                        if buttons(ui, a, ok, &mut close) {
+                        if buttons(ui, a, ok, Tone::Danger, &mut close) {
                             match &m {
                                 Delete(u, _) => {
                                     selected = Some(Do::Change(Change::Delete(u.clone())))
@@ -2005,25 +2005,10 @@ fn sign_out_dialog(
                 ui.ctx.set_focus(Some(ui.make_id("update-secondary")));
             }
             let cancelled = updater::update_secondary(ui, cancel, tr("Cancel"));
-            let (r, hover) = hit(ui, "sign-out", confirm, tr("Sign out"));
-            let body = confirm.shrink(press(ui, &r) * 1.5);
-            let red = Color::hex(0xff485c);
-            {
-                let mut p = ui.painter();
-                p.shadow(body, Corner::Capsule, 15., red.fade(0.2 + 0.12 * hover));
-                p.gradient(
-                    body,
-                    Corner::Capsule,
-                    Color::hex(0xf74458).lerp(Color::hex(0xff5869), hover),
-                    Color::hex(0xcc1d3d).lerp(Color::hex(0xe82948), hover),
-                    vec2(0.12, 1.),
-                );
-                p.stroke(body, Corner::Capsule, 1., Color::white(0.22));
-            }
-            center(ui, body, tr("Sign out"), 17., Weight::Bold, Color::WHITE);
+            let sure = button(ui, "sign-out", confirm, tr("Sign out"), None, 17., Tone::Danger, true);
             if dismiss || cancelled {
                 Some(false)
-            } else if r.clicked() {
+            } else if sure {
                 Some(true)
             } else {
                 None
@@ -2031,7 +2016,7 @@ fn sign_out_dialog(
         })
 }
 
-fn buttons(ui: &mut Ui, a: Rect, ok: &str, close: &mut bool) -> bool {
+fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool {
     let w = button_width(ui, ok, 14., 32., 114.);
     let b = rect(a.right() - w, a.bottom() - 39., w, 39.);
     if pill(
@@ -2044,5 +2029,5 @@ fn buttons(ui: &mut Ui, a: Rect, ok: &str, close: &mut bool) -> bool {
     ) {
         *close = true
     }
-    pill(ui, "confirm", b, ok, None, true)
+    button(ui, "confirm", b, ok, None, 14., tone, true)
 }

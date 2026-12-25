@@ -1,6 +1,7 @@
 //! The library: the column that is always there, its cover grid, track tables, local files and settings.
 use super::*;
 use menus::Menu;
+use rust_glass::geometry::{lerp, smoothstep};
 use rust_glass::widgets::scroll::{scroll_offset, scroll_to, set_scroll_offset};
 use std::{cell::Cell, rc::Rc};
 
@@ -9,7 +10,7 @@ thread_local! {
     static SETTINGS_FOUND: Cell<usize> = const { Cell::new(0) };
 }
 
-fn settings_hit_any(query: &str, labels: &[&str]) -> bool {
+pub fn settings_hit_any(query: &str, labels: &[&str]) -> bool {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return true;
@@ -33,7 +34,7 @@ fn settings_hit(query: &str, label: &str) -> bool {
     settings_hit_any(query, &[label])
 }
 
-fn settings_mark() {
+pub fn settings_mark() {
     SETTINGS_FOUND.set(SETTINGS_FOUND.get() + 1);
 }
 
@@ -249,14 +250,15 @@ impl Desk {
         self.v.found[slot] = Some(Found { page, pages, kind, sort, q, apart, items: items.clone() });
         Some(items)
     }
-    /// Where [`sidebar_index`] says they are.
-    fn places(&self) -> [(Icon, &'static str, Route); 6] {
+    /// Where [`sidebar_index`] says they are. Home is above the page, next to the search.
+    fn places(&self) -> [(Icon, &'static str, Route); 7] {
         [
             (Icon::Home, "Home", Route::home()),
             (Icon::Search, "Search", Route::Search(String::new())),
             (Icon::Heart, "Liked Songs", Route::item(LIKED)),
             (Icon::Clock, "Recents", Route::Recents(0)),
             (Icon::Folder, "Local files", Route::Files),
+            (Icon::Palette, "Themes", Route::Themes),
             (Icon::Books, "Library", Route::library()),
         ]
     }
@@ -305,7 +307,7 @@ impl Desk {
                 self.visit(Route::Settings)
             }
         } else {
-            let places = [0, 1, 3, 4].map(|n| self.places()[n].clone());
+            let places = [1, 3, 4, 5].map(|n| self.places()[n].clone());
             let at = sidebar_index(&self.route);
             let cell = (w - 12.) / 4.;
             for (n, (i, label, route)) in places.into_iter().enumerate() {
@@ -331,52 +333,88 @@ impl Desk {
             let t = ui.ctx.animate_bool(ui.make_id("library-on"), whole, Tuning::SNAP).clamp(0., 1.);
             ui.painter().fill(b, 12., accent_color().fade(0.16 * t));
         }
-        if place(ui, b, Icon::Books, "Library", whole) {
+        self.library_line(ui, b, whole);
+        y += PLACE + 6.;
+        let kinds = self.kinds(ui, sub(a, 16., y, w, 28.));
+        let bottom = a.bottom() - if tall { PLACE + 12. } else { 0. };
+        self.items(ui, Rect { min: vec2(a.left(), a.top() + y + 8. + kinds), max: vec2(a.right(), bottom) }, false)
+    }
+    /// The name of the library, its search, order and the plus. The search opens in this line: the
+    /// name leaves to the left, the magnifier goes after it and becomes the cross that ends the
+    /// search, and the field grows in the room behind it.
+    fn library_line(&mut self, ui: &mut Ui, a: Rect, whole: bool) {
+        let on = self.v.library_search;
+        let t = ui.ctx.animate_bool(ui.make_id("search-open"), on, Tuning::new(0.36, 1.)).clamp(0., 1.);
+        let b = sub(a, 8., (PLACE - 28.) * 0.5, a.width() - 16., 28.);
+        let w = b.width();
+        // Whole pixels, so that all that moves keeps its distance.
+        let ppp = ui.ctx.pixels_per_point;
+        let gone = ((w - 92.) * t * ppp).round() / ppp;
+        let name = place_moved(ui, a, Icon::Books, "Library", whole, (!on, gone, 1. - smoothstep(0.1, 0.75, t)));
+        // The second click of a double click on the cross is not meant for the name that comes back.
+        if name && t < 0.5 {
             self.visit(Route::library())
         }
-        let b = sub(a, 16., y + (PLACE - 28.) * 0.5, w, 28.);
-        if icon(ui, "search", sub(b, w - 92., 0., 28., 28.), Icon::Search, tr("Search in Library"), self.v.library_search) {
-            self.search_library(ui.ctx, !self.v.library_search)
+        let find = sub(b, w - 92. - gone, 0., 28., 28.);
+        let field = Rect { min: vec2(find.right() + 6., b.top() - 1.), max: vec2(b.left() + w - 66., b.bottom() + 1.) };
+        self.library_field(ui, field, w - 100., t);
+        if search_cross(ui, find, t, on) {
+            self.search_library(ui.ctx, !on)
         }
         self.sort_button(ui, sub(b, w - 60., 0., 28., 28.), tr("Sort and view"));
         if icon(ui, "create", sub(b, w - 28., 0., 28., 28.), Icon::Plus, tr("Create playlist or folder"), false) {
             self.popup(ui.ctx, Menu::Create)
         }
-        y += PLACE + 6.;
-        if self.v.library_search {
-            self.library_field(ui, sub(a, 16., y, w, 36.));
-            y += 46.
-        }
-        let kinds = self.kinds(ui, sub(a, 16., y, w, 28.));
-        let bottom = a.bottom() - if tall { PLACE + 12. } else { 0. };
-        self.items(ui, Rect { min: vec2(a.left(), a.top() + y + 8. + kinds), max: vec2(a.right(), bottom) }, false)
     }
     /// The places as lines. The mark of the open one slides from line to line, and to the library
     /// below them.
     fn place_rows(&mut self, ui: &mut Ui, a: Rect) {
         // A folder has a line of its own in the list.
-        let at = sidebar_index(&self.route).filter(|n| *n < 5 || self.route == Route::library());
+        let at = sidebar_index(&self.route).filter(|n| (1..6).contains(n) || self.route == Route::library());
         let last = ui.make_id("place-last");
         if let Some(n) = at {
-            ui.ctx.set(last, n as f32 * PLACE + if n == 5 { LIBRARY_GAP } else { 0. })
+            ui.ctx.set(last, (n - 1) as f32 * PLACE + if n == 6 { LIBRARY_GAP } else { 0. })
         }
         let to: f32 = ui.ctx.get(last);
         let y = ui.ctx.animate(ui.make_id("place-at"), to, Tuning::SNAP);
         let shown = ui.ctx.animate_bool(ui.make_id("place-shown"), at.is_some(), Tuning::SNAP).clamp(0., 1.);
         let mark = sub(a, 0., y, a.width(), PLACE);
         ui.painter().fill(mark, 12., accent_color().fade(0.16 * shown));
-        for (n, (i, label, route)) in self.places().into_iter().enumerate().take(5) {
-            if place(ui, sub(a, 0., n as f32 * PLACE, a.width(), PLACE), i, label, at == Some(n)) {
+        for (n, (i, label, route)) in self.places().into_iter().enumerate().take(6).skip(1) {
+            if place(ui, sub(a, 0., (n - 1) as f32 * PLACE, a.width(), PLACE), i, label, at == Some(n)) {
                 self.visit(route)
             }
         }
     }
-    /// The search field of the library alone.
-    pub fn library_field(&mut self, ui: &mut Ui, a: Rect) {
-        let r = ui.in_rect("library-find", a, |ui| ui.add(TextEdit::new(&mut self.v.library_query).search().hint(tr("Name or creator")).width(a.width())));
+    /// The search field of the library alone, which is `whole` points wide once `t` is 1.
+    pub fn library_field(&mut self, ui: &mut Ui, a: Rect, whole: f32, t: f32) {
+        if !self.v.library_search && t <= 0.001 {
+            if !self.v.library_query.is_empty() {
+                self.v.library_query.clear()
+            }
+            return;
+        }
+        let opacity = ui.opacity;
+        ui.opacity = opacity * smoothstep(0.2, 0.7, t);
+        // What fits once it is open, so that the hint stays the same while it grows.
+        let hint = tr("Name or creator");
+        let hint = if ui.ctx.measure(hint, 14., Weight::Regular).x <= whole - 28. { hint } else { tr("Search") };
+        let theme = &mut ui.ctx.theme;
+        let usual = (std::mem::replace(&mut theme.control_height, a.height()), std::mem::replace(&mut theme.body_size, 14.));
+        let a = sub(a, 0., 0., a.width().max(30.), a.height());
+        let r = ui.in_rect("library-find", a, |ui| ui.add(TextEdit::new(&mut self.v.library_query).hint(hint).width(a.width())));
+        (ui.ctx.theme.control_height, ui.ctx.theme.body_size) = usual;
+        ui.opacity = opacity;
         ui.ctx.access_label(r.id, tr("Library search"));
         if std::mem::take(&mut self.v.library_focus) {
             ui.ctx.set_focus(Some(r.id))
+        }
+        // On its way out it takes nothing in.
+        if !self.v.library_search {
+            if r.focused {
+                ui.ctx.set_focus(None)
+            }
+            return;
         }
         self.v.library_typing = r.focused;
         self.v.editing |= r.focused
@@ -387,7 +425,10 @@ impl Desk {
         self.v.library_focus = on;
         // It looks into folders, and gets another chance with those that did not load.
         self.errors.retain(|r, _| !matches!(r, Route::Library(u) if !u.is_empty()));
-        self.v.library_query.clear();
+        // The words leave together with the field.
+        if on {
+            self.v.library_query.clear()
+        }
         self.v.found = Default::default();
         if !on && std::mem::take(&mut self.v.library_typing) {
             ctx.set_focus(None)
@@ -510,7 +551,7 @@ impl Desk {
             ui.spacing = 0.;
             let grid = !rail && view == LibraryView::Grid;
             let key = ui.make_id("filter");
-            let now = if rail { Id::new(sort) } else { Id::new((self.v.kind, &self.v.library_query, sort, view)) };
+            let now = if rail { Id::new(sort) } else { Id::new((self.v.kind, self.library_filter(), sort, view)) };
             if ui.ctx.try_get::<Id>(key) != Some(now) {
                 ui.ctx.set(key, now);
                 set_scroll_offset(ui, if grid { "covers" } else { "items" }, Vec2::ZERO);
@@ -615,7 +656,7 @@ impl Desk {
         if r.clicked() {
             self.v.shelf_row = n;
             match route {
-                Some(route) => self.navigate_side(route, 6 + n),
+                Some(route) => self.navigate_side(route, 7 + n),
                 None => self.open(ui.ctx, &i.uri),
             }
         } else if r.secondary_clicked {
@@ -654,7 +695,7 @@ impl Desk {
             r.clicked()
         };
         let mut y = 12.;
-        for (n, (i, label, route)) in self.places().into_iter().enumerate() {
+        for (n, (i, label, route)) in self.places().into_iter().enumerate().skip(1) {
             if line(ui, y, i, label, at == Some(n)) {
                 self.visit(route)
             }
@@ -1585,19 +1626,24 @@ impl Desk {
             }
         }
         if !searching { group(ui, tr("Appearance")); }
-        if !searching || settings_hit_any(&q, &["Appearance", "skin", "Spotify", "Liquid Glass", "interface"]) {
+        if settings_hit_any(&q, &["Appearance", "Themes", "skin", "Spotify", "Liquid Glass", "interface", "Color themes"]) {
             if searching {
                 settings_mark();
             }
-            let a = row(ui, skin::cards_height(ui.available_width()));
-            if let Some(skin) = skin::cards(ui, a, self.extra.skin.or(Some(Skin::Glass))) {
-                self.set_skin(ui.ctx, skin)
+            let size = control_width(ui);
+            let b = setting_row(ui, tr("Version of the interface and themes"), size);
+            if pill(ui, "themes", b, tr("Themes"), Some(Icon::Palette), false) {
+                self.visit(Route::Themes)
             }
         }
         if !css::spotify() {
             self.glass_settings(ui)
         }
-        self.color_settings(ui, &q);
+        // These two are on the page with the themes.
+        if searching {
+            self.color_settings(ui, &q);
+            self.own_style(ui, &q)
+        }
         if !searching || settings_hit_any(&q, &["Zoom level", "zoom", "scale"]) {
             if searching {
                 settings_mark();
@@ -1656,31 +1702,6 @@ impl Desk {
         if self.setting_switch(ui, tr("Library as covers only"), self.extra.compact) {
             let next = !self.extra.compact;
             self.fold_library(next)
-        }
-        if self.setting_switch(ui, tr("Custom CSS (hot-reload)"), self.extra.custom_css) {
-            self.extra.custom_css ^= true;
-            self.save();
-        }
-        if self.extra.custom_css && (!searching || settings_hit_any(&q, &["Custom CSS", "CSS", "custom"])) {
-            if searching {
-                settings_mark();
-            }
-            let css_path = css::default_css_path();
-            note(
-                ui,
-                &tf(
-                    "CSS file: {path}",
-                    &[("path", &css_path.display().to_string())],
-                ),
-            );
-            ui.horizontal(|ui| {
-                if action(ui, tr("Open folder"), Icon::Folder, false) {
-                    css::open_folder(&css_path);
-                }
-                if action(ui, tr("Open file"), Icon::Pencil, false) {
-                    css::open_file(&css_path);
-                }
-            });
         }
         #[cfg(windows)]
         {
@@ -2091,7 +2112,7 @@ impl Desk {
             self.save()
         }
     }
-    fn color_settings(&mut self, ui: &mut Ui, query: &str) {
+    pub fn color_settings(&mut self, ui: &mut Ui, query: &str) {
         let searching = !query.trim().is_empty();
         let base = css::base_active();
         let spotify = css::spotify();
@@ -2106,8 +2127,8 @@ impl Desk {
             .button_bg
             .unwrap_or(if spotify { Color::hex(0x2a2a2a) } else { Color::hex(0x4a4163) });
         let button_text = base.button_color.unwrap_or(text);
-        let active_buttons = base.button_active_bg.unwrap_or(WHITE);
-        let active_button_text = base.button_active_color.unwrap_or(ink);
+        let active_buttons = base.button_active_bg.unwrap_or(Color::BLUE);
+        let active_button_text = base.button_active_color.unwrap_or(WHITE);
         let play_button = base.play_bg.unwrap_or(if spotify { Color::hex(0x1ed760) } else { text });
         let play_icon = base.play_color.unwrap_or(ink);
         let names = [
@@ -2166,7 +2187,7 @@ impl Desk {
             ui.ctx.request_repaint();
         }
     }
-    fn setting_switch(&self, ui: &mut Ui, label: &str, mut value: bool) -> bool {
+    pub fn setting_switch(&self, ui: &mut Ui, label: &str, mut value: bool) -> bool {
         let Some(a) = self.setting_with(ui, label, 52.) else { return false };
         let r = ui.in_rect(label, sub(a, 0., 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
         ui.ctx.access_label(r.id, label);
@@ -2175,12 +2196,72 @@ impl Desk {
 }
 /// One line of the places. `label` is not translated yet.
 fn place(ui: &mut Ui, a: Rect, i: Icon, label: &'static str, on: bool) -> bool {
-    let (r, h) = hit(ui, label, a, tr(label));
-    let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
-    let down = press(ui, &r);
+    place_moved(ui, a, i, label, on, (true, 0., 1.))
+}
+/// [`place`], with whether it can be pressed, how far its name has gone to the left, and how much of
+/// that can still be seen.
+fn place_moved(ui: &mut Ui, a: Rect, i: Icon, label: &'static str, on: bool, (live, gone, shown): (bool, f32, f32)) -> bool {
+    let id = ui.make_id(label);
+    let (clicked, h, down) = if live {
+        let (r, h) = hit(ui, label, a, tr(label));
+        (r.clicked(), h, press(ui, &r))
+    } else {
+        // The light of the pointer goes out, it does not vanish.
+        let [h, down] = [("hover", Tuning::SNAP), ("down", Tuning::PRESS)].map(|(key, tuning)| ui.ctx.animate_bool(id.with(key), false, tuning));
+        (false, h, down)
+    };
+    let t = ui.ctx.animate_bool(id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
     ui.painter().fill(a.shrink(down * 2.), 12., Color::white(0.07 * h * (1. - t)));
-    ui.painter().icon(vec2(a.left() + 22., a.center().y), 19. - down * 2., i, place_color(i, h, t));
-    text(ui, sub(a, 44., 0., a.width() - 52., a.height()), tr(label), 14.5, Weight::Semibold, muted_color().lerp(WHITE, h.max(t)));
+    if shown > 0.001 {
+        let (opacity, mask) = (ui.opacity, ui.mask);
+        if gone > 0. {
+            ui.opacity = opacity * shown;
+            ui.mask = ui.painter().add_mask(a, 12., false, rust_glass::paint::Feather { left: 12., ..Default::default() })
+        }
+        let b = a.translate(vec2(-gone, 0.));
+        ui.painter().icon(vec2(b.left() + 22., b.center().y), 19. - down * 2., i, place_color(i, h, t));
+        text(ui, sub(b, 44., 0., b.width() - 52., b.height()), tr(label), 14.5, Weight::Semibold, muted_color().lerp(WHITE, h.max(t)));
+        (ui.opacity, ui.mask) = (opacity, mask)
+    }
+    clicked
+}
+/// A magnifier that becomes a cross as `t` goes from 0 to 1: its handle grows into one stroke, and
+/// its ring is pressed flat into the other. `on` tells which of the two it is for a press.
+pub fn search_cross(ui: &mut Ui, a: Rect, t: f32, on: bool) -> bool {
+    let label = tr(if on { "Cancel search" } else { "Search in Library" });
+    let (r, h) = hit(ui, "search", a, label);
+    let down = press(ui, &r);
+    let theme = css::active();
+    let ground = theme.icon_hover_bg.map_or(Color::white(h * 0.115), |c| c.fade((h * 0.6).min(1.)));
+    let color = theme.icon_color.unwrap_or(muted_color()).lerp(text_color(), h);
+    let mut p = ui.painter();
+    p.fill(a.shrink(down * 2.), Corner::Capsule, ground);
+    // Both are drawn on the grid of the icons, 24 wide.
+    let scale = a.width() * 0.56 / 24.;
+    let at = |x: f32, y: f32| a.center() + vec2(x - 12., y - 12.) * scale;
+    let (m, width) = (smoothstep(0.08, 0.92, t), 1.9 * scale);
+    let (from, to) = (lerp(15.3, 6., m), lerp(20., 18., m));
+    p.line(at(from, from), at(to, to), width, color);
+    let (mid, long, short) = (lerp(10.5, 12., m), lerp(6.5, 6. * std::f32::consts::SQRT_2, m), 6.5 * (1. - m));
+    if m <= 0. {
+        p.arc(at(mid, mid), long * scale, width, 0., std::f32::consts::TAU, color, color)
+    } else if short < 0.05 {
+        p.line(at(18., 6.), at(6., 18.), width, color)
+    } else {
+        let point = |n: usize| {
+            let (sin, cos) = (n as f32 / 32. * std::f32::consts::TAU).sin_cos();
+            let (x, y) = (cos * long * std::f32::consts::FRAC_1_SQRT_2, sin * short * std::f32::consts::FRAC_1_SQRT_2);
+            at(mid + x + y, mid - x + y)
+        };
+        for n in 0..32 {
+            p.line(point(n), point(n + 1), width, color)
+        }
+    }
+    drop(p);
+    // Not while it is on its way, the pointer is somewhere else by then.
+    if r.hovered && !(0.01..0.99).contains(&t) {
+        tooltip(ui.ctx, r.id, r.rect, label)
+    }
     r.clicked()
 }
 fn place_color(i: Icon, hover: f32, on: f32) -> Color {

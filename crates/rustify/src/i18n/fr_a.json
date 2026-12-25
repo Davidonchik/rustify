@@ -65,7 +65,7 @@
  "Auto picks the best quality available. Lossless prefers FLAC and falls back to 320 kbps; requires Spotify Premium.": "Auto choisit la meilleure qualité disponible. Sans perte privilégie le FLAC et passe à 320 kbps à défaut ; nécessite Spotify Premium.",
  "Auto preamp": "Préampli automatique",
  "Auto-advance": "Enchaînement automatique",
- "Auto-skip voice": "Passer la voix automatiquement",
+ "Auto-skip voice": "Passer la voix",
  "Automatic gain compensation": "Compensation automatique du gain",
  "Automatic updates aren't supported on this platform": "Les mises à jour automatiques ne sont pas prises en charge sur ce système",
  "Autoplay": "Lecture automatique",

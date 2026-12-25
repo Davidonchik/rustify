@@ -14,9 +14,8 @@ const GUTTER: f32 = 12.;
 /// Narrower windows fold the library by themselves, and with the inspector open already these.
 const NARROW: f32 = 940.;
 const NARROW_WITH_PANE: f32 = 1100.;
-/// Height of the line above the page, and the space between what is in it.
+/// Height of the line above the page.
 const TOOLBAR: f32 = 44.;
-const TOOLS: f32 = 10.;
 pub const SLIDE: Tuning = Tuning::new(0.28, 1.);
 const ZOOM_NEEDS_ROOM: &str = "Make the window larger to zoom in further.";
 
@@ -160,7 +159,11 @@ impl Desk {
     }
     /// Blurred artwork behind everything.
     fn backdrop(&mut self, ctx: &mut Context, g: ImageId) {
-        let p = self.pages.get(&self.route).cloned();
+        // While a page loads there is no telling what it looks like, so all stays as it was.
+        if self.pages.contains_key(&self.route) && self.v.wall_route.as_ref() != Some(&self.route) {
+            self.v.wall_route = Some(self.route.clone())
+        }
+        let p = self.v.wall_route.as_ref().and_then(|r| self.pages.get(r)).cloned();
         let color = self
             .audio
             .now_playing
@@ -299,7 +302,7 @@ impl Desk {
             self.content(ctx, body, chrome, insets, insets, (28., 72.), lang_alpha, lang_slide);
         }
         self.v.page_targets = self.v.right_targets.len();
-        self.dj_button(rect(-99., -99., 32., 32.));
+        self.dj.anchor = dj::NOWHERE;
         if expand < 0.999 {
             // Denser than other glass: bright covers scroll right below the times.
             let dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
@@ -311,7 +314,11 @@ impl Desk {
             });
         }
         if expand > 0.001 {
-            self.stage(ctx, Rect { min: vec2(page.left(), top), max: vec2(page.right(), s.bottom() - gap) }, expand)
+            let area = |left: f32, right: f32| Rect { min: vec2(left, top), max: vec2(right, s.bottom() - gap) };
+            // The same once the library and the panel have come to rest.
+            let left = if self.v.fullscreen { 0. } else { gap + if self.v.rail { RAIL } else { self.library_width(room) } };
+            let right = s.right() - if side_open { t.side + gap } else { 0. };
+            self.stage(ctx, area(page.left(), page.right()), area(left + gap + GUTTER, right - gap - GUTTER), expand)
         }
         if editing && mix_t > 0.001 && expand < 0.999 {
             if mix_full < 0.001 && mix_t >= 0.999 {
@@ -336,35 +343,6 @@ impl Desk {
         self.library_menu(ctx);
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar.width() });
         self.leave_mix(ctx)
-    }
-    /// Above the page: back and forward, the search in the middle, and the listener.
-    fn toolbar(&mut self, ctx: &mut Context, a: Rect, shown: f32, lang_alpha: f32) {
-        let h = a.height();
-        let back = sub(a, 0., 0., 88., h);
-        let me = sub(a, a.width() - h, 0., h, h);
-        let friends = sub(a, a.width() - 2. * h - TOOLS, 0., h, h);
-        let room = friends.left() - back.right() - 2. * TOOLS;
-        let w = room.min(520.);
-        let x = (a.center().x - w * 0.5).clamp(back.right() + TOOLS, (friends.left() - TOOLS - w).max(back.right() + TOOLS));
-        let field = rect(x, a.top(), w, h);
-        self.v.floating[1..4].copy_from_slice(&[back, field, me]);
-        let pill = |id: &str, a: Rect| Panel::new(id, a).presence(shown).corner(Corner::Capsule);
-        pill("history", back).padding(0.).show(ctx, |ui| self.history_buttons(ui, back.shrink2(vec2(6., 3.))));
-        pill("search", field).padding(4.).show(ctx, |ui| {
-            let opacity = ui.opacity;
-            ui.opacity = opacity * lang_alpha;
-            let hint = if w < 380. { tr("Search or paste a link") } else { tr("Search songs, artists, podcasts or paste a link") };
-            self.search_box(ui, w - 8., hint);
-            ui.opacity = opacity;
-        });
-        region(ctx, "me", me, |ui| {
-            ui.opacity = shown;
-            self.me(ui, me.shrink(3.))
-        });
-        pill("listening-activity", friends).padding(0.).show(ctx, |ui| {
-            ui.opacity = shown;
-            self.friends_button(ui, friends.shrink(4.))
-        })
     }
     /// Folds the library where the window has no room for it. `most` is what it may take while no
     /// side panel is open, and `side` what an open one takes away from that. Returns its edge,
@@ -489,6 +467,11 @@ impl Desk {
         lang_alpha: f32,
         lang_slide: f32,
     ) {
+        // Everything on the page moves by whole pixels, or each part of it would round its own way
+        // and tremble against the others.
+        let ppp = ctx.pixels_per_point;
+        let whole = |v: f32| (v * ppp).round() / ppp;
+        let body = body.snap(ppp);
         let p = self.pages.get(&self.route).cloned();
         if let Some(m) = self.v.cover_morph.clone() {
             let ready = p.is_some();
@@ -613,6 +596,8 @@ impl Desk {
             return;
         }
         let hero = Self::hero_slot(body, insets.0);
+        let hero = Rect::from_min_size(hero.snap(ppp).min, hero.size());
+        let (old_by, new_by) = (vec2(whole(old_dx), whole(old_dy)), vec2(whole(new_dx), whole(new_dy + lang_slide)));
         let mut page_scroll = 0.;
         // Between the library and the page a cover flies over the glass, not under it.
         let over = self.v.cover_morph.as_ref().is_some_and(|m| [m.from, m.to].iter().any(|r| r.width() > 1. && r.left() < body.left() - GUTTER));
@@ -630,7 +615,7 @@ impl Desk {
                 self.v.prev_page = None;
                 self.v.prev_route = None;
             }
-            let old = (body.translate(vec2(old_dx, old_dy)), ((1. - t) * chrome * old_a).clamp(0., 1.));
+            let old = (body.translate(old_by), ((1. - t) * chrome * old_a).clamp(0., 1.));
             if slide.is_some() && !landing {
                 self.old_page(ui, old, old_insets, fade)
             }
@@ -640,7 +625,7 @@ impl Desk {
                 ui,
                 &route,
                 p.as_deref(),
-                body.translate(vec2(new_dx, new_dy + lang_slide)),
+                body.translate(new_by),
                 insets,
                 fade,
             );
@@ -650,13 +635,13 @@ impl Desk {
             }
             ui.opacity = 1.;
             if !over {
-                self.draw_cover_morph(ui, Some(body), hero, p.is_some(), page_scroll)
+                self.draw_cover_morph(ui, Some(body), hero, p.is_some(), page_scroll, new_by)
             }
         });
         if over {
             let id = Id::new("flying-cover");
             let (layer, all) = (ctx.layer(id, Order::Window), ctx.screen);
-            self.draw_cover_morph(&mut Ui::new(ctx, layer, id, all), None, hero, p.is_some(), page_scroll)
+            self.draw_cover_morph(&mut Ui::new(ctx, layer, id, all), None, hero, p.is_some(), page_scroll, new_by)
         }
         let spinner_alpha = if let Some(done) = self.v.loading_done {
             let v = ((ctx.time - done) / SPINNER_FADE).clamp(0., 1.) as f32;
@@ -691,7 +676,7 @@ impl Desk {
     fn old_page(&mut self, ui: &mut Ui, (body, opacity): (Rect, f32), insets: (f32, f32), fade: (f32, f32)) {
         let Some(route) = self.v.prev_route.clone().filter(|_| opacity > 0.001) else { return };
         let page = self.v.prev_page.clone();
-        if page.is_none() && route != Route::Settings {
+        if page.is_none() && !route.is_local() {
             return;
         }
         // Covers on their way keep their colors, and what is switched off pales.
@@ -719,6 +704,10 @@ impl Desk {
         // Enter takes the focus from the field, so look at the frame before as well.
         let had = std::mem::replace(&mut self.v.searching, r.focused);
         self.v.editing |= r.focused;
+        if r.focused && !had {
+            // The keys can bring one here while the DJ is open, which would lie above the results.
+            self.dj_close()
+        }
         if r.focused && !had && self.v.query.trim().is_empty() {
             self.v.search_history_open = true;
             self.refresh_history(ui.ctx.time, false)

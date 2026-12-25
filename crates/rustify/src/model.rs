@@ -12,6 +12,7 @@ pub enum Route {
     Item(String, u64),
     Recents(u64),
     Files,
+    Themes,
     Settings,
     Profile,
     Lyrics(String),
@@ -28,6 +29,10 @@ impl Route {
     }
     pub fn item(u: &str) -> Self {
         Self::Item(if u == LIKED_SONGS_URI { LIKED } else { u }.into(), 0)
+    }
+    /// Whether it needs nothing from Spotify, so that there is no page to load.
+    pub fn is_local(&self) -> bool {
+        matches!(self, Self::Settings | Self::Themes)
     }
     pub fn uri(&self) -> &str {
         match self {
@@ -571,6 +576,9 @@ pub struct Extras {
     pub hotkeys: bool,
     pub no_connect: bool,
     pub custom_css: bool,
+    /// The file name of the chosen theme.
+    #[serde(default)]
+    pub theme: Option<String>,
     /// Element color overrides shared by both interface versions.
     #[serde(default)]
     pub colors: crate::css::ThemeColors,
@@ -910,12 +918,17 @@ pub struct View {
     pub loading_out_from: f32,
     pub loading_since: Option<f64>,
     pub page_in_at: f64,
+    /// The last page that was there, which the background goes by.
+    pub wall_route: Option<Route>,
     pub cover_morph: Option<CoverMorph>,
     pub morph_back: Option<MorphBack>,
     pub flight: Option<Flight>,
     /// The action that waits for its new keys.
     pub recording: Option<shortcuts::Action>,
     pub hero_current: Option<(Route, Rect)>,
+    /// The picture that flew to the head of a page, and until when. It stays there until the page
+    /// has loaded its own, which may be another file.
+    pub hero_stand: Option<(Route, ImageId, f64)>,
     pub rendering_old: bool,
     pub search_history_open: bool,
     pub search_rect: Rect,
@@ -1190,7 +1203,8 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
         Route::Item(u, _) if u == LIKED => Some(2),
         Route::Recents(_) => Some(3),
         Route::Files => Some(4),
-        Route::Library(_) => Some(5),
+        Route::Themes => Some(5),
+        Route::Library(_) => Some(6),
         _ => None,
     }
 }

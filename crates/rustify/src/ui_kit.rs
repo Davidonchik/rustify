@@ -1,5 +1,5 @@
 use super::*;
-use rust_glass::paint::Painter;
+use rust_glass::{paint::Painter, widgets::press::PressEffect};
 use std::{borrow::Cow, hash::Hash};
 pub const WHITE: Color = Color::hex(0xfaf9ff);
 pub const MUTED: Color = Color::hex(0xb9b7cb);
@@ -8,6 +8,8 @@ pub const ACCENT: Color = Color::hex(0xc0adff);
 pub const INK: Color = Color::hex(0x1b1033);
 pub const PINK: Color = Color::hex(0xff83ac);
 pub const SPOTIFY_GREEN: Color = Color::hex(0x1ed760);
+/// Buttons that delete or end something.
+pub const DANGER: Color = Color::hex(0xff3b48);
 pub const UV: Rect = rect(0., 0., 1., 1.);
 pub fn accent_color() -> Color {
     css::active().accent.unwrap_or(ACCENT)
@@ -82,13 +84,16 @@ pub fn glow(ctx: &mut Context) -> ImageId {
     ctx.add_image(256, 256, pixels)
 }
 pub fn background(ctx: &mut Context, g: ImageId, color: u32) {
-    background_bleed(ctx, g, color, 0.);
+    background_bleed(ctx, g, glow_color(color), 0.);
 }
-pub fn background_bleed(ctx: &mut Context, g: ImageId, color: u32, bleed: f32) {
+/// The glow of a background for a color of a cover, which may be dull.
+pub fn glow_color(color: u32) -> Color {
+    let (hue, sat, _) = Color::hex(color).to_hsv();
+    Color::from_hsv(hue, sat.max(0.52), 0.84)
+}
+pub fn background_bleed(ctx: &mut Context, g: ImageId, c: Color, bleed: f32) {
     let s = ctx.screen;
     let (w, h) = (s.width(), s.height());
-    let (hue, sat, _) = Color::hex(color).to_hsv();
-    let c = Color::from_hsv(hue, sat.max(0.52), 0.84);
     let theme = css::active();
     let top = theme.bg_top.unwrap_or(Color::hex(0x211c38));
     let bottom = theme.bg_bottom.unwrap_or(Color::hex(0x090911));
@@ -756,9 +761,9 @@ pub fn download_button(ui: &mut Ui, key: impl Hash, a: Rect, state: DownloadButt
 }
 pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
-    let d = press(ui, &r);
+    let gel = PressEffect::update(ui.ctx, &r, ui.enabled as u8 as f32);
     let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SMOOTH);
-    let b = a.shrink(d * 2.);
+    let b = gel.rect;
     let acc = accent_color();
     let txt = text_color();
     let mut muted = muted_color();
@@ -807,7 +812,8 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
         _ if mode => side.min(40.) * 0.63,
         _ => side * 0.56,
     };
-    p.icon(a.center(), size, i, muted.lerp(txt, h).lerp(c, t));
+    touch_light(&mut p, &gel, 0.16);
+    p.icon(b.center(), size * gel.scale, i, muted.lerp(txt, h).lerp(c, t));
     if r.hovered && !label.is_empty() {
         tooltip(ui.ctx, r.id, r.rect, label)
     }
@@ -819,9 +825,9 @@ pub fn play(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool) -> bo
 /// The play button. `plain` is the one of the player, which Spotify keeps white.
 pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, plain: bool) -> bool {
     let (r, h) = hit(ui, key, a, if on { tr("Pause") } else { tr("Play") });
-    let d = press(ui, &r);
+    let gel = PressEffect::update(ui.ctx, &r, ui.enabled as u8 as f32);
     let t = ui.ctx.animate_bool(r.id.with("play"), on, Tuning::PRESS);
-    let b = a.expand(1.45 * h - 2.8 * d);
+    let b = gel.rect.expand(1.2 * h);
     let theme = css::active();
     let op = theme.button_opacity.unwrap_or(1.0);
     let top = theme
@@ -846,11 +852,11 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
     p.shadow(b, Corner::Capsule, 12., Color::black(0.28 * op));
     p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
     if !loading {
-        let icon = a.width().min(a.height()) * 0.55;
+        let icon = a.width().min(a.height()) * 0.55 * gel.scale;
         for (i, k) in [(Icon::Pause, t), (Icon::Play, 1. - t)] {
             if k > 0.01 {
                 p.icon(
-                    a.center(),
+                    b.center(),
                     icon * (0.6 + k * 0.4),
                     i,
                     fg.fade(k.min(1.)),
@@ -869,70 +875,97 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
 pub fn button_width(ui: &mut Ui, s: &str, size: f32, pad: f32, least: f32) -> f32 {
     (ui.ctx.measure(s, size, Weight::Semibold).x + pad).max(least)
 }
-pub fn pill(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, i: Option<Icon>, on: bool) -> bool {
-    let (r, h) = hit(ui, key, a, s);
-    let d = press(ui, &r);
-    let t = ui.ctx.animate_bool(r.id.with("sel"), on, Tuning::SNAP);
-    let b = a.shrink(1.7 * d - 0.7 * h);
-    let theme = css::active();
-    let op = theme.button_opacity.unwrap_or(1.0);
-    let fg_normal = theme.button_color.unwrap_or_else(text_color);
-    let fg_active = theme.button_active_color.unwrap_or_else(ink_color);
-    let c = fg_normal.lerp(fg_active, t).fade(op);
-    let base_top = theme
-        .button_bg
-        .unwrap_or_else(|| Color::white(0.13 + h * 0.1));
-    let base_bottom = theme
-        .button_bg_bottom
-        .or(theme.button_bg)
-        .unwrap_or_else(|| Color::white(0.065 + h * 0.08));
-    let (norm_top, norm_bottom) = if let Some(hov) = theme.button_hover_bg {
-        (base_top.lerp(hov, h), base_bottom.lerp(hov, h))
-    } else if theme.button_bg.is_some() {
-        (
-            base_top.lerp(Color::white(base_top.a), h * 0.18),
-            base_bottom.lerp(Color::white(base_bottom.a), h * 0.18),
-        )
-    } else {
-        (base_top, base_bottom)
+/// What a button is for, which decides its color.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tone {
+    /// What a page or a dialog is there for.
+    Main,
+    /// Something that cannot be taken back.
+    Danger,
+}
+/// The surface of a button: glass over the page, a fill where it lies on glass already. It swells
+/// under the finger, stretches after it and lights up where it is touched. `on` is how much of its
+/// color it has. Returns where it is now and the color of its words.
+pub fn bezel(ui: &mut Ui, r: &Response, tone: Tone, on: f32) -> (PressEffect, Color) {
+    let gel = PressEffect::update(ui.ctx, r, ui.enabled as u8 as f32);
+    let (theme, on) = (css::active(), on.clamp(0., 1.));
+    let op = theme.button_opacity.unwrap_or(1.);
+    let (top, bottom, words) = match tone {
+        Tone::Danger => (DANGER, DANGER, WHITE),
+        Tone::Main => {
+            let top = theme.button_active_bg.unwrap_or(Color::BLUE);
+            (top, theme.button_active_bg_bottom.unwrap_or(top), theme.button_active_color.unwrap_or(WHITE))
+        }
     };
-    let act_top = theme.button_active_bg.unwrap_or_else(text_color);
-    let act_bottom = theme
-        .button_active_bg_bottom
-        .or(theme.button_active_bg)
-        .unwrap_or(Color::hex(0xd8ceff));
-    let border = theme
-        .button_border
-        .unwrap_or_else(|| Color::white(0.13 + h * 0.09))
-        .fade(op);
-    let mut p = ui.painter();
-    p.gradient(
-        b,
-        Corner::Capsule,
-        norm_top.lerp(act_top, t).fade(op),
-        norm_bottom.lerp(act_bottom, t).fade(op),
-        vec2(0.1, 1.),
-    );
-    p.stroke(b, Corner::Capsule, 1., border);
-    let mut label = b.shrink2(vec2(8., 0.));
-    if let Some(i) = i {
-        let width = ui
-            .ctx
-            .measure(s, 14., Weight::Semibold)
-            .x
-            .min(b.width() - 43.);
-        ui.painter().icon(
-            vec2(b.center().x - width * 0.5 - 5., b.center().y),
-            18.,
-            i,
-            c,
-        );
-        label.min.x += 23.;
+    let own = theme.button_bg.is_some();
+    if !own && !ui.surface.is_glass() {
+        let mut m = ui.ctx.theme.regular;
+        if on > 0.01 {
+            m = rust_glass::widgets::button::tinted(m, top);
+            // A color over a dark page stays the color it is.
+            (m.tint, m.tint_follow) = (Some(top.alpha(0.92 * on * op)), 0.25)
+        }
+        let mut glass = Glass::new(gel.rect, Corner::Capsule, m);
+        let back = ui.ctx.prepare_glass(r.id, &mut glass, true);
+        gel.apply(&mut glass);
+        ui.painter().glass(&glass);
+        return (gel, back.surface().text_color().lerp(words, on).fade(op));
     }
-    // Not `center`: a color that a style sheet gives the button is final, even if it is the usual
-    // white of the text around it.
-    draw_text(ui, label, s, 14., Weight::Semibold, c, true);
+    let lit = 0.35 * gel.hover + 0.55 * gel.amount.clamp(0., 1.);
+    let hover = |c: Color| theme.button_hover_bg.map_or(c.lerp(Color::white(c.a), 0.12 * lit), |to| c.lerp(to, lit.min(1.)));
+    let rest = theme.button_bg.unwrap_or(Color::white(0.13 + 0.09 * lit));
+    let below = theme.button_bg_bottom.or(theme.button_bg).unwrap_or(rest);
+    let (rest, below) = if own { (hover(rest), hover(below)) } else { (rest, below) };
+    let color = |c: Color| c.lerp(WHITE, 0.14 * lit);
+    let mut p = ui.painter();
+    p.gradient(gel.rect, Corner::Capsule, rest.lerp(color(top), on).fade(op), below.lerp(color(bottom), on).fade(op), vec2(0., 1.));
+    if let Some(line) = theme.button_border.filter(|c| c.a > 0.) {
+        p.stroke(gel.rect, Corner::Capsule, 1., line.fade(op * (1. - on)))
+    }
+    touch_light(&mut p, &gel, 0.2);
+    (gel, theme.button_color.unwrap_or(text_color()).lerp(words, on).fade(op))
+}
+/// The light under the finger on a button that is not glass.
+pub fn touch_light(p: &mut Painter<'_>, gel: &PressEffect, strength: f32) {
+    if let Some((at, k)) = gel.glow {
+        let h = gel.rect.height();
+        let inside = p.add_mask(gel.rect, Corner::Capsule, false, Default::default());
+        p.with_mask(inside, |p| p.shadow(Rect::from_center_size(at, Vec2::splat(h * 0.7)), Corner::Capsule, h * 0.42, Color::white(strength * k)))
+    }
+}
+/// The words of a button, with an icon in front of them. They grow together with its surface, and
+/// are cut to the size it has at rest.
+pub fn button_words(ui: &mut Ui, a: Rect, gel: &PressEffect, s: &str, i: Option<Icon>, size: f32, weight: Weight, c: Color) {
+    let style = TextStyle::new(size).weight(weight);
+    let (side, gap) = if i.is_some() { (18., 6.) } else { (0., 0.) };
+    let short = fitted(ui, s, &style, a.width() - 16. - side - gap);
+    let l = ui.layout_text(short.as_ref().map_or(s, |t| t.as_str()), &style);
+    let (mid, k) = (gel.rect.center(), gel.scale);
+    let left = mid.x - (l.size.x + side + gap) * k * 0.5;
+    let mut p = ui.painter();
+    if let Some(i) = i {
+        p.icon(vec2(left + side * k * 0.5, mid.y), side * k, i, c)
+    }
+    let words = vec2(left + (side + gap + l.size.x * 0.5) * k, mid.y);
+    p.text_centered(Rect::from_center_size(words, l.size), &l, c, k)
+}
+/// How far `on` has come in. What is there from the start does not fade in.
+fn turned(ui: &mut Ui, id: Id, on: bool) -> f32 {
+    if ui.ctx.try_get::<Spring>(id).is_none() {
+        ui.ctx.set(id, Spring::new(on as u8 as f32))
+    }
+    ui.ctx.animate_bool(id, on, Tuning::SNAP).clamp(0., 1.)
+}
+/// A button with words of `size` in the color of its `tone`.
+pub fn button(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, i: Option<Icon>, size: f32, tone: Tone, on: bool) -> bool {
+    let (r, _) = hit(ui, key, a, s);
+    let t = turned(ui, r.id.with("sel"), on);
+    let (gel, c) = bezel(ui, &r, tone, t);
+    button_words(ui, a, &gel, s, i, size, Weight::Semibold, c);
     r.clicked()
+}
+pub fn pill(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, i: Option<Icon>, on: bool) -> bool {
+    button(ui, key, a, s, i, 14., Tone::Main, on)
 }
 /// Height of the button that follows, and the size of its words.
 const FOLLOW: (f32, f32) = (28.8, 12.6);
@@ -949,24 +982,32 @@ pub fn follow_button(ui: &mut Ui, key: impl Hash, at: Vec2, ends: bool, on: bool
     let w = no + (yes - no) * t;
     let a = rect(if ends { at.x - w } else { at.x }, at.y - FOLLOW.0 * 0.5, w, FOLLOW.0);
     let (r, h) = hit(ui, key, a, if on { tr("Following|done") } else { tr("Follow") });
-    let d = press(ui, &r);
-    let b = a.expand(0.6 * h - 0.9 * d);
-    ui.painter().stroke(b, Corner::Capsule, 1., muted_color().fade(0.66).lerp(text_color(), h));
+    let (gel, color) = if css::spotify() {
+        let gel = PressEffect::update(ui.ctx, &r, 1.);
+        ui.painter().stroke(gel.rect, Corner::Capsule, 1., muted_color().fade(0.66).lerp(text_color(), h));
+        (gel, text_color())
+    } else {
+        bezel(ui, &r, Tone::Main, 0.)
+    };
     // Wider than the button, so that the words are not cut while it grows.
-    let words = Rect::from_center_size(b.center(), vec2(no.max(yes), FOLLOW.0));
+    let words = Rect::from_center_size(a.center(), vec2(no.max(yes) + 16., FOLLOW.0));
     // One goes before the other comes.
     for (s, k) in [(tr("Follow"), 1. - 2. * t), (tr("Following|done"), 2. * t - 1.)] {
         if k > 0.01 {
-            center(ui, words, s, FOLLOW.1, Weight::Bold, text_color().fade(k * (1. - 0.3 * d.clamp(0., 1.))))
+            button_words(ui, words, &gel, s, None, FOLLOW.1, Weight::Bold, color.fade(k))
         }
     }
     (w, r.clicked())
 }
 /// A button that is only an outline.
 pub fn outline(ui: &mut Ui, key: impl Hash, a: Rect, s: &str) -> bool {
+    if !css::spotify() {
+        return pill(ui, key, a, s, None, false);
+    }
     let (r, h) = hit(ui, key, a, s);
-    ui.painter().stroke(a.expand(h), Corner::Capsule, 1., muted_color().lerp(text_color(), h));
-    center(ui, a, s, 14., Weight::Bold, WHITE);
+    let gel = PressEffect::update(ui.ctx, &r, 1.);
+    ui.painter().stroke(gel.rect, Corner::Capsule, 1., muted_color().lerp(text_color(), h));
+    button_words(ui, a, &gel, s, None, 14., Weight::Bold, text_color());
     r.clicked()
 }
 pub fn action(ui: &mut Ui, label: &str, i: Icon, primary: bool) -> bool {
@@ -1100,10 +1141,12 @@ pub fn section_title(ui: &mut Ui, s: &str) {
 /// A small choice in a line of choices. The chosen one is filled.
 pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) -> bool {
     let (r, h) = hit(ui, key, a, s);
-    let d = press(ui, &r);
-    let t = ui.ctx.animate_bool(r.id.with("sel"), on, Tuning::SNAP);
-    ui.painter().fill(a.shrink(d), Corner::Capsule, Color::white(0.09 + 0.07 * h).lerp(text_color(), t));
-    center(ui, a, s, size, Weight::Semibold, text_color().lerp(ink_color(), t));
+    let gel = PressEffect::update(ui.ctx, &r, ui.enabled as u8 as f32);
+    let t = turned(ui, r.id.with("sel"), on);
+    let mut p = ui.painter();
+    p.fill(gel.rect, Corner::Capsule, Color::white(0.1 + 0.07 * h).lerp(text_color(), t));
+    touch_light(&mut p, &gel, 0.2 * (1. - t));
+    button_words(ui, a.expand2(vec2(4., 0.)), &gel, s, None, size, Weight::Semibold, text_color().lerp(ink_color(), t));
     r.clicked()
 }
 
@@ -1172,9 +1215,12 @@ fn brightest(rgba: &[u8]) -> f32 {
 }
 struct ImageEntry {
     id: ImageId,
+    /// The smaller copy that `id` took the place of, until the next picture arrives.
+    before: Option<ImageId>,
     bytes: usize,
     avg: u32,
     born: f64,
+    loaded: f64,
     seen: u64,
     aspect: f32,
     blur: ImageId,
@@ -1191,9 +1237,35 @@ const MAX_PENDING_ART: usize = 16;
 /// GPUs round textures with mipmaps up to one: 640 pixels take as much memory as 1024.
 pub const COVER_PX: u32 = 512;
 
+/// Image, when it appeared, its aspect, and what it comes in over with its aspect.
+pub type Picture = (ImageId, f64, f32, Option<(ImageId, f32)>);
+/// Covers fade in within one second divided by this.
+const COVER_FADE: f64 = 5.5;
+/// How long one file of a cover takes to replace another.
+const COVER_SWAP: f64 = 1.5 / COVER_FADE;
+/// How much there is of the old and the new file after `age` seconds. The old one goes once the new
+/// one covers it, and not at once: two smooth edges are harder than one, and would jump back.
+fn swap_fade(age: f64) -> (f32, f32) {
+    let t = age * COVER_FADE;
+    (((1.5 - t) * 2.).clamp(0., 1.) as f32, t.clamp(0., 1.) as f32)
+}
+/// The part of a picture that fills a cover.
+fn fill_uv(aspect: f32, a: Rect) -> Rect {
+    let (aspect, target) = (aspect.max(0.01), (a.width() / a.height().max(1.)).max(0.01));
+    if aspect > target {
+        let w = target / aspect;
+        rect((1. - w) * 0.5, 0., w, 1.)
+    } else {
+        let h = aspect / target;
+        rect(0., (1. - h) * 0.5, 1., h)
+    }
+}
+
 #[derive(Default)]
 pub struct Art {
     images: HashMap<String, ImageEntry>,
+    /// The glow of the background: from which color to which, and since when.
+    glow: Option<(Color, Color, f64)>,
     bytes: usize,
     pending: HashSet<String>,
     /// URLs already shown (or loaded from disk) in this session: their
@@ -1261,9 +1333,9 @@ impl Art {
     }
 
     /// Image, time it appeared and aspect of a cover whose longer side is `side` points. Until the
-    /// right file is there, the largest loaded one stands in. A cover that was already visible in
-    /// another size appeared at minus infinity, so it does not fade in again.
-    fn picture(&mut self, ctx: &Context, jobs: &Jobs, art: &ImageSet, side: f32, quality: ArtworkQuality) -> Option<(ImageId, f64, f32)> {
+    /// right file is there, the largest loaded one stands in. Then the right one comes in over it,
+    /// and that is the last of what this returns. What was never gone appeared at minus infinity.
+    pub fn picture(&mut self, ctx: &Context, jobs: &Jobs, art: &ImageSet, side: f32, quality: ArtworkQuality) -> Option<Picture> {
         let url = self.source(art, side, ctx.pixels_per_point, quality, ctx.time)?;
         // As in `source`, a picture has to be a bit larger than it is drawn.
         let failed = self.failed.get(&url).is_some_and(|(t, _)| ctx.time - t <= 60.);
@@ -1275,12 +1347,17 @@ impl Art {
         }
         let other = urls(art).filter(|u| *u != url).filter_map(|u| Some((self.images.get(&*u)?.bytes, u))).max_by_key(|x| x.0).map(|x| x.1);
         let shown = other.is_some();
+        let fresh = self.images.get(&url).is_some_and(|e| ctx.time - e.loaded < COVER_SWAP);
+        let before = self.images.get(&url).and_then(|e| Some((e.before?, e.aspect)));
+        let under = before.filter(|_| fresh).or_else(|| {
+            let e = self.images.get_mut(&**other.as_ref().filter(|_| fresh)?)?;
+            e.seen = ctx.frame;
+            Some((e.id, e.aspect))
+        });
         let e = if let Some(e) = self.images.get_mut(&url) {
             e.old = false;
-            // Another source was already on screen (or the morph overlay):
-            // swap to the requested one instantly instead of flashing a placeholder.
-            if shown {
-                e.born = f64::NEG_INFINITY;
+            if shown || before.is_some() {
+                e.born = if fresh { e.loaded } else { f64::NEG_INFINITY };
             }
             e
         } else {
@@ -1294,7 +1371,13 @@ impl Art {
             e
         };
         e.seen = ctx.frame;
-        Some((e.id, e.born, e.aspect))
+        Some((e.id, e.born, e.aspect, under))
+    }
+    /// A picture that was drawn before, if it is still there, with its aspect.
+    fn at_hand(&mut self, ctx: &Context, id: ImageId) -> Option<(ImageId, f32)> {
+        let e = self.images.values_mut().find(|e| e.id == id)?;
+        e.seen = ctx.frame;
+        Some((e.id, e.aspect))
     }
 
     pub fn idle(&self) -> bool {
@@ -1303,11 +1386,21 @@ impl Art {
     pub fn clear(&mut self, ctx: &mut Context) {
         for (_, e) in self.images.drain() {
             ctx.remove_image(e.id);
-            ctx.remove_image(e.blur)
+            ctx.remove_image(e.blur);
+            if let Some(id) = e.before {
+                ctx.remove_image(id)
+            }
         }
         *self = Self::default();
     }
     pub fn trim(&mut self, ctx: &mut Context) {
+        let now = ctx.time;
+        for e in self.images.values_mut().filter(|e| now - e.loaded >= COVER_SWAP) {
+            if let Some(id) = e.before.take() {
+                e.born = f64::NEG_INFINITY;
+                ctx.remove_image(id)
+            }
+        }
         loop {
             let full = self.bytes > ART_BUDGET || self.images.len() > MAX_ART_IMAGES;
             let Some(key) = self
@@ -1326,8 +1419,9 @@ impl Art {
             };
             let e = self.images.remove(&key).unwrap();
             self.bytes -= e.bytes;
-            ctx.remove_image(e.id);
-            ctx.remove_image(e.blur);
+            for id in [Some(e.id), Some(e.blur), e.before].into_iter().flatten() {
+                ctx.remove_image(id)
+            }
         }
     }
     pub fn insert(
@@ -1364,9 +1458,12 @@ impl Art {
             // The same picture in full. Its backdrop may be the wallpaper right now, and stays.
             if size > e.bytes {
                 let full = ctx.add_image(w, h, bytes);
-                ctx.remove_image(std::mem::replace(&mut e.id, full));
+                if let Some(id) = e.before.replace(std::mem::replace(&mut e.id, full)) {
+                    ctx.remove_image(id)
+                }
                 self.bytes += size - e.bytes;
                 e.bytes = size;
+                e.loaded = ctx.time;
                 e.born = f64::NEG_INFINITY;
                 self.trim(ctx);
                 ctx.request_repaint()
@@ -1391,8 +1488,10 @@ impl Art {
                 bytes: size,
                 blur: ctx.add_image(edge, edge, backdrop),
                 id: ctx.add_image(w, h, bytes),
+                before: None,
                 avg,
                 born,
+                loaded: ctx.time,
                 seen: ctx.frame,
                 aspect: w as f32 / h as f32,
                 light,
@@ -1432,6 +1531,22 @@ impl Art {
         } else {
             self.previous = None
         }
+        // The glow changes its color as slowly as the picture changes.
+        let to = glow_color(color);
+        let (now, still) = (ctx.time, ctx.theme.reduce_motion);
+        let shown = |(from, to, since): (Color, Color, f64)| {
+            let t = if still { 1. } else { ((now - since) * 2.1).clamp(0., 1.) as f32 };
+            (from.lerp(to, t * t * (3. - 2. * t)), t < 1.)
+        };
+        let mut change = self.glow.unwrap_or((to, to, f64::NEG_INFINITY));
+        if change.1 != to {
+            change = (shown(change).0, to, now)
+        }
+        self.glow = Some(change);
+        let (glow, moves) = shown(change);
+        if moves {
+            ctx.request_repaint()
+        }
         let theme = css::active();
         let wall_alpha = theme.wallpaper_alpha();
         if theme.has_custom_bg()
@@ -1439,7 +1554,7 @@ impl Art {
             || (self.previous.is_none() && t < 1.)
             || wall_alpha < 0.999
         {
-            background(ctx, g, color)
+            background_bleed(ctx, g, glow, 0.)
         }
         let s = ctx.screen;
         let mut p = ctx.background();
@@ -1530,7 +1645,11 @@ impl Desk {
     }
 
     pub fn cover(&mut self, ui: &mut Ui, a: Rect, art: &ImageSet, round: bool, fallback: Icon) {
-        self.cover_ex(ui, a, art, round, fallback, false, 1., 0.)
+        self.cover_ex(ui, a, art, round, fallback, false, 1., 0., None)
+    }
+    /// [`Self::cover`] over a picture that was there before, until the time next to it.
+    pub fn cover_over(&mut self, ui: &mut Ui, a: Rect, art: &ImageSet, round: bool, fallback: Icon, stand: Option<(ImageId, f64)>) {
+        self.cover_ex(ui, a, art, round, fallback, false, 1., 0., stand)
     }
 
     /// Cover art drawn without UV cropping (used for flip/squash transitions)
@@ -1545,7 +1664,7 @@ impl Desk {
         alpha_mul: f32,
         shade: f32,
     ) {
-        self.cover_ex(ui, a, art, round, fallback, true, alpha_mul, shade)
+        self.cover_ex(ui, a, art, round, fallback, true, alpha_mul, shade, None)
     }
 
     /// Fits the whole image inside `area` preserving its real aspect ratio,
@@ -1559,16 +1678,17 @@ impl Desk {
         let alpha = if ui.ctx.theme.reduce_motion {
             1.
         } else {
-            loaded.map_or(0., |(_, born, _)| {
-                ((ui.ctx.time - born) * 5.5).clamp(0., 1.) as f32
+            loaded.map_or(0., |(_, born, ..)| {
+                ((ui.ctx.time - born) * COVER_FADE).clamp(0., 1.) as f32
             })
         };
-        if loaded.is_some() && alpha < 1. {
+        if loaded.is_some_and(|l| alpha < 1. || l.3.is_some()) {
             ui.ctx.request_repaint();
         }
+        let now = ui.ctx.time;
         let mut p = ui.painter();
         match loaded {
-            Some((id, _, aspect)) => {
+            Some((id, born, aspect, under)) => {
                 let aspect = aspect.max(0.01);
                 let target = area.width() / area.height();
                 let size = if aspect > target {
@@ -1577,7 +1697,11 @@ impl Desk {
                     vec2(area.height() * aspect, area.height())
                 };
                 let r = Rect::from_center_size(area.center(), size);
-                p.image(r, 0., id, rect(0., 0., 1., 1.), WHITE.fade(alpha));
+                let whole = rect(0., 0., 1., 1.);
+                if let Some((under, _)) = under {
+                    p.image(r, 0., under, whole, WHITE.fade(swap_fade(now - born).0))
+                }
+                p.image(r, 0., id, whole, WHITE.fade(alpha))
             }
             None => {
                 p.icon(
@@ -1600,6 +1724,7 @@ impl Desk {
         full_uv: bool,
         alpha_mul: f32,
         shade: f32,
+        stand: Option<(ImageId, f64)>,
     ) {
         if !ui.clip.intersects(&a) || a.width() < 0.5 || a.height() < 0.5 {
             return;
@@ -1611,22 +1736,35 @@ impl Desk {
         };
         let big = a.width() > 90.;
         let loaded = self.art.picture(ui.ctx, &self.jobs, art, a.width().max(a.height()), self.extra.artwork);
-        let instant = loaded.is_some_and(|(_, born, _)| born == f64::NEG_INFINITY);
+        let (mut born, mut under) = (loaded.map(|l| l.1), loaded.and_then(|l| l.3));
+        // Until a page has its own picture, the one that flew there stays.
+        let stand = stand.filter(|s| born.is_none_or(|b| ui.ctx.time - b.max(s.1) < COVER_SWAP));
+        match stand.and_then(|s| Some((self.art.at_hand(ui.ctx, s.0)?, s.1))) {
+            Some((old, until)) if loaded.is_none_or(|l| l.0 != old.0) => {
+                under = Some(old);
+                born = born.map(|b| b.max(until))
+            }
+            Some(_) if under.is_none() => born = Some(f64::NEG_INFINITY),
+            _ => {}
+        }
+        let instant = born.is_some_and(|b| b == f64::NEG_INFINITY);
         let alpha = (if ui.ctx.theme.reduce_motion || instant {
             1.
         } else {
-            loaded.map_or(0., |(_, born, _)| {
-                ((ui.ctx.time - born) * 5.5).clamp(0., 1.) as f32
-            })
+            born.map_or(0., |b| ((ui.ctx.time - b) * COVER_FADE).clamp(0., 1.) as f32)
         }) * alpha_mul;
-        if loaded.is_some() && alpha < 1. && alpha_mul >= 1. && !instant {
+        let old = born.map_or(1., |b| swap_fade(ui.ctx.time - b).0) * alpha_mul.min(1.);
+        if loaded.is_some() && alpha_mul >= 1. && !instant && (alpha < 1. || under.is_some()) {
             ui.ctx.request_repaint()
         }
         let mut p = ui.painter();
         if big && shade < 0.05 {
             p.shadow(a, corner, 19., Color::black(0.38))
         }
-        if loaded.is_none() || (!instant && alpha < 1.) {
+        let uv = |aspect: f32| if full_uv { rect(0., 0., 1., 1.) } else { fill_uv(aspect, a) };
+        if let Some((id, aspect)) = under {
+            p.image(a, corner, id, uv(aspect), WHITE.fade(old))
+        } else if loaded.is_none() || (!instant && alpha < 1.) {
             let (hi, lo) = placeholder(fallback);
             p.gradient(a, corner, Color::hex(hi), Color::hex(lo), vec2(0.65, 1.));
             p.icon(
@@ -1636,25 +1774,8 @@ impl Desk {
                 WHITE.fade((1. - alpha).max(0.)),
             )
         }
-        if let Some((id, _, aspect)) = loaded {
-            let aspect = aspect.max(0.01);
-            let target = (a.width() / a.height().max(1.)).max(0.01);
-            let (ux, uy, uw, uh) = if full_uv {
-                (0., 0., 1., 1.)
-            } else if aspect > target {
-                let w = target / aspect;
-                ((1. - w) * 0.5, 0., w, 1.)
-            } else {
-                let h = aspect / target;
-                (0., (1. - h) * 0.5, 1., h)
-            };
-            p.image(
-                a,
-                corner,
-                id,
-                rect(ux, uy, uw, uh),
-                WHITE.fade(alpha.min(1.)),
-            )
+        if let Some((id, _, aspect, _)) = loaded {
+            p.image(a, corner, id, uv(aspect), WHITE.fade(alpha.min(1.)))
         }
         if shade > 0.001 {
             p.fill(a, corner, Color::black(shade));
@@ -1666,37 +1787,32 @@ impl Desk {
 
     /// Floating artwork used by shared-element page transitions. Prefers the
     /// largest already loaded source so the card never flashes its fallback.
-    /// `round` goes from 0, a square cover, to 1, a circle.
-    pub fn morph_cover(
-        &mut self,
-        ui: &mut Ui,
-        a: Rect,
-        art: &ImageSet,
-        round: f32,
-        fallback: Icon,
-        alpha: f32,
-    ) {
+    /// `side` is how large it gets, and `round` goes from 0, a square cover, to 1, a circle.
+    /// Returns the picture it shows.
+    pub fn morph_cover(&mut self, ui: &mut Ui, a: Rect, side: f32, art: &ImageSet, round: f32, fallback: Icon) -> Option<ImageId> {
         if !ui.clip.intersects(&a) || a.width() < 0.5 {
-            return;
+            return None;
         }
         let square = cover_radius(a.width());
-        let corner = Corner::Circular(square + (a.width() * 0.5 - square) * round);
-        let loaded = self.art.picture(ui.ctx, &self.jobs, art, a.width().max(a.height()), self.extra.artwork);
+        // A square one has the corners that covers have at rest.
+        let corner = if round < 0.001 { Corner::Radius(square) } else { Corner::Circular(square + (a.width() * 0.5 - square) * round) };
+        let loaded = self.art.picture(ui.ctx, &self.jobs, art, side, self.extra.artwork);
+        let now = ui.ctx.time;
+        if loaded.is_some_and(|l| l.3.is_some()) {
+            ui.ctx.request_repaint()
+        }
         let mut p = ui.painter();
         if a.width() > 90. {
-            p.shadow(a, corner, 19., Color::black(0.38 * alpha));
+            p.shadow(a, corner, 19., Color::black(0.38));
         }
-        if let Some((id, _, aspect)) = loaded {
-            let aspect = aspect.max(0.01);
-            let target = (a.width() / a.height().max(1.)).max(0.01);
-            let (ux, uy, uw, uh) = if aspect > target {
-                let w = target / aspect;
-                ((1. - w) * 0.5, 0., w, 1.)
-            } else {
-                let h = aspect / target;
-                (0., (1. - h) * 0.5, 1., h)
-            };
-            p.image(a, corner, id, rect(ux, uy, uw, uh), WHITE.fade(alpha.min(1.)));
+        if let Some((id, born, aspect, under)) = loaded {
+            let mut alpha = 1.;
+            if let Some((id, aspect)) = under {
+                let (old, new) = swap_fade(now - born);
+                p.image(a, corner, id, fill_uv(aspect, a), WHITE.fade(old));
+                alpha = new
+            }
+            p.image(a, corner, id, fill_uv(aspect, a), WHITE.fade(alpha))
         } else {
             let (hi, lo) = placeholder(fallback);
             p.gradient(a, corner, Color::hex(hi), Color::hex(lo), vec2(0.65, 1.));
@@ -1704,12 +1820,13 @@ impl Desk {
                 a.center(),
                 (a.width().min(a.height()) * 0.44).max(4.),
                 fallback,
-                WHITE.fade(alpha),
+                WHITE,
             );
         }
         if !css::spotify() {
-            p.stroke(a, corner, 1., Color::white(0.12 * alpha));
+            p.stroke(a, corner, 1., Color::white(0.12));
         }
+        loaded.map(|l| l.0)
     }
 }
 
@@ -1837,12 +1954,15 @@ mod tests {
         assert_eq!(art.pending, HashSet::from([small.clone()]));
         assert!(art.picture(&ctx, &jobs, &set, 460., highest).is_none());
         assert_eq!(art.pending, HashSet::from([small.clone(), large.clone(), best.clone()]));
-        // The first one there fades in, the next takes its place without fading.
+        // The first one there fades in, the next comes in over it.
         art.insert(&mut ctx, large.clone(), Ok(pixels()));
         assert_eq!(art.picture(&ctx, &jobs, &set, 460., highest).unwrap().0, art.images[&large].id);
         art.insert(&mut ctx, best.clone(), Ok(pixels()));
-        let (id, born, _) = art.picture(&ctx, &jobs, &set, 460., highest).unwrap();
-        assert_eq!((id, born), (art.images[&best].id, f64::NEG_INFINITY));
+        let (id, born, _, under) = art.picture(&ctx, &jobs, &set, 460., highest).unwrap();
+        assert_eq!((id, born, under), (art.images[&best].id, ctx.time, Some((art.images[&large].id, 1.))));
+        ctx.time += 1.;
+        let (id, born, _, under) = art.picture(&ctx, &jobs, &set, 460., highest).unwrap();
+        assert_eq!((id, born, under), (art.images[&best].id, f64::NEG_INFINITY, None));
         // After a change to Low the old picture stays until the small one is there.
         art.images.values_mut().for_each(|e| e.old = true);
         for _ in 0..3 {
@@ -1852,6 +1972,7 @@ mod tests {
         }
         let low = set.pick(1).unwrap();
         art.insert(&mut ctx, low.clone(), Ok(pixels()));
+        ctx.time += 1.;
         for _ in 0..3 {
             ctx.frame += 1;
             art.trim(&mut ctx);
@@ -1889,8 +2010,13 @@ mod tests {
         let small = art.picture(&ctx, &jobs, &set, side, quality).unwrap().0;
         assert_eq!(art.pending, HashSet::from([url.clone()]), "the small one is shown while the large one loads");
         art.insert(&mut ctx, url.clone(), Ok(picture(16)));
-        let (large, born, _) = art.picture(&ctx, &jobs, &set, side, quality).unwrap();
-        assert!(large != small && born == f64::NEG_INFINITY && art.pending.is_empty(), "it takes over without fading, and only once");
+        let (large, born, _, under) = art.picture(&ctx, &jobs, &set, side, quality).unwrap();
+        assert!(large != small && art.pending.is_empty(), "asked for only once");
+        assert_eq!((born, under), (ctx.time, Some((small, 1.))), "it comes in over the small one");
+        ctx.time += 1.;
+        art.trim(&mut ctx);
+        let (id, born, _, under) = art.picture(&ctx, &jobs, &set, side, quality).unwrap();
+        assert_eq!((id, born, under, art.images[&url].before), (large, f64::NEG_INFINITY, None, None));
         assert_eq!((art.images.len(), art.bytes), (1, 16 * 16 * 4 + 80 * 80 * 4));
         // Shown large while the small one was still on its way: asked for again once that is there.
         let mut art = Art::default();

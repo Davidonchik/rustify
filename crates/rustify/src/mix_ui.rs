@@ -50,11 +50,7 @@ pub(crate) struct Place {
 
 fn green_button(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, enabled: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
-    let b = if enabled {
-        a.shrink(press(ui, &r) - h)
-    } else {
-        a
-    };
+    let gel = PressEffect::update(ui.ctx, &r, enabled as u8 as f32);
     let bg = if !css::spotify() {
         accent_color().lerp(WHITE, 0.2 * h).fade(if enabled { 1. } else { 0.3 })
     } else if enabled {
@@ -62,8 +58,8 @@ fn green_button(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, enabled: bool
     } else {
         Color::hex(0x174c2c)
     };
-    ui.painter().fill(b, Corner::Capsule, bg);
-    center(ui, b, label, 14., Weight::Bold, Color::BLACK);
+    ui.painter().fill(gel.rect, Corner::Capsule, bg);
+    button_words(ui, a, &gel, label, None, 14., Weight::Bold, Color::BLACK);
     if r.hovered && !enabled {
         ui.ctx.cursor = Cursor::NotAllowed;
     }
@@ -76,8 +72,9 @@ fn tool(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, enabled: boo
         return false;
     }
     let (r, h) = hit(ui, key, a, label);
-    ui.painter().fill(a, Corner::Capsule, Color::white(0.1 * h));
-    ui.painter().icon(a.center(), 18., i, MUTED.lerp(WHITE, h));
+    let gel = PressEffect::update(ui.ctx, &r, 1.);
+    ui.painter().fill(gel.rect, Corner::Capsule, Color::white(0.1 * h));
+    ui.painter().icon(gel.rect.center(), 18. * gel.scale, i, MUTED.lerp(WHITE, h));
     if r.hovered {
         tooltip(ui.ctx, r.id, a, label);
     }

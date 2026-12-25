@@ -738,7 +738,7 @@ fn remote_lyrics_route(uri: &str) -> Option<Route> {
 /// Shared normal/local/remote adapter renderer. A remote command is emitted
 /// only from an enabled widget; the adapter rechecks the current restrictions.
 fn mini_background(ctx: &mut Context, glow: ImageId, wall: Option<ImageId>, tint: u32) {
-    background_bleed(ctx, glow, tint, 64.);
+    background_bleed(ctx, glow, glow_color(tint), 64.);
     if css::spotify() {
         return;
     }

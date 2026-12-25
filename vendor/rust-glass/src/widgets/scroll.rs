@@ -266,7 +266,9 @@ impl ScrollArea {
             Some(cw) if !self.x => cw.min(view.width()),
             _ => view.width(),
         };
-        let indent = ((view.width() - column) * 0.5).max(0.0);
+        // Whole pixels, a hair up: rounding must not send it another way for every width.
+        let ppp = ui.ctx.pixels_per_point;
+        let indent = (((view.width() - column) * 0.5).max(0.0) * ppp + 0.01).round() / ppp;
         let min = vec2(view.min.x - shown[0] + indent, view.min.y - shown[1] + self.inset_top);
         let visible = Rect::from_min_size(vec2(off[0], off[1]), view.size());
         let revealing = ui.ctx.reveal.is_some() && ui.ctx.reveal_rect.is_none();

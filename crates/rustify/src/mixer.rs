@@ -253,7 +253,7 @@ pub fn key_chip(ui: &mut Ui, a: Rect, t: &Tempo) {
 /// The record-shaped transport on mixed playlists in the Spotify skin.
 pub fn mix_play(ui: &mut Ui, a: Rect, playing: bool, loading: bool) -> bool {
     let (r, h) = hit(ui, "context", a, if playing { tr("Pause") } else { tr("Play") });
-    let b = a.expand(1.45 * h - 2.8 * press(ui, &r));
+    let b = PressEffect::update(ui.ctx, &r, 1.).rect.expand(1.2 * h);
     let mut p = ui.painter();
     p.shadow(b, Corner::Capsule, 12., Color::black(0.35));
     p.fill(b, Corner::Capsule, accent_color());
@@ -272,7 +272,7 @@ pub fn mix_play(ui: &mut Ui, a: Rect, playing: bool, loading: bool) -> bool {
 
 fn mix_button(ui: &mut Ui, a: Rect, on: bool) -> bool {
     let (r, h) = hit(ui, "mix", a, tr("Mix"));
-    let b = a.expand(0.7 * h - 1.7 * press(ui, &r));
+    let b = PressEffect::update(ui.ctx, &r, 1.).rect;
     let mut p = ui.painter();
     p.fill(b, Corner::Capsule, Color::white(0.1 + 0.08 * h));
     if on {

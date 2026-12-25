@@ -14,6 +14,28 @@ pub struct Stage {
     pub mode: usize,
     /// Direction the listener skipped in, until the next track arrives.
     requested: i8,
+    /// Where the player is once nothing around it moves, and the size of the window at that time.
+    rest: (Rect, Vec2),
+    /// The song of the lyrics, whether they are there, where, in which window, and since when.
+    words: Option<(String, bool, Rect, Vec2, f64)>,
+}
+/// The big player below its first line, the room between its columns, and whether there is only one.
+fn columns(a: Rect) -> (Rect, f32, bool) {
+    let b = Rect { min: a.min + vec2(0., 52.), max: a.max - vec2(0., 12.) };
+    (b, if b.width() < 760. { 28. } else { 48. }, b.width() < 560.)
+}
+/// Width of the column with the cover next to the lyrics.
+fn cover_column(w: f32) -> f32 {
+    (w * 0.36).clamp(256., 400.)
+}
+/// Where the lyrics are. Without room for both they take the place of the cover.
+fn lyrics_place(a: Rect) -> Rect {
+    let (b, gap, narrow) = columns(a);
+    if narrow {
+        return sub(b, 0., 0., b.width(), b.height() - DECK - 16.);
+    }
+    let x = cover_column(b.width()) + gap;
+    sub(b, x, 0., b.width() - x, b.height())
 }
 pub(crate) fn phase(time: f64, start: f64, duration: f64) -> f32 {
     let x = ((time - start) / duration).clamp(0., 1.) as f32;
@@ -494,7 +516,8 @@ impl Desk {
         }
     }
     /// The big player: cover with its title and controls right beside it. Mode 1 adds the lyrics.
-    pub fn stage(&mut self, ctx: &mut Context, area: Rect, t: f32) {
+    /// `rest` is `area` once nothing around it moves any more.
+    pub fn stage(&mut self, ctx: &mut Context, area: Rect, rest: Rect, t: f32) {
         let playing = self.audio.now_playing.clone();
         let words = self.v.stage.mode == 1 && playing.is_some();
         // What nobody has seen yet has nowhere to come from.
@@ -503,7 +526,18 @@ impl Desk {
             ctx.set(id, Spring::new(words as u8 as f32))
         }
         let sung = ctx.animate_bool(id, words, ROOM).clamp(0., 1.);
-        region(ctx, "stage", area.translate(vec2(0., 12. * (1. - t))), |ui| {
+        // While it closes, the lyrics stay where they were, unless the window changes too.
+        if self.v.expanded || self.v.stage.rest.1 != ctx.screen.size() {
+            self.v.stage.rest = (rest, ctx.screen.size())
+        }
+        match &playing {
+            Some(song) if sung > 0. => self.stage_words(ctx, song, t * smoothstep(0.45, 1., sung)),
+            _ => self.v.stage.words = None,
+        }
+        // By whole pixels, or icons and letters would tremble against each other.
+        let ppp = ctx.pixels_per_point;
+        let whole = move |v: Vec2| vec2((v.x * ppp).round(), (v.y * ppp).round()) / ppp;
+        region(ctx, "stage", area.translate(whole(vec2(0., 12. * (1. - t)))), |ui| {
             ui.opacity = t;
             let a = ui.available();
             if icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
@@ -512,24 +546,22 @@ impl Desk {
             }
             // The bar that has it otherwise is gone by now.
             if t > 0.5 && !css::spotify() && !self.v.fullscreen {
-                self.dj_button(sub(a, a.width() - 40., 0., 40., 40.))
+                self.dj_button(ui, sub(a, a.width() - 40., 0., 40., 40.))
             }
             let (label, uri) = (self.audio.context_label.clone(), self.audio.context_uri.clone());
             if !label.is_empty() && link_text_ex(ui, "from", sub(a, 48., 0., a.width() - 96., 40.), &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
                 self.v.expanded = false;
                 self.open(ui.ctx, &uri)
             }
-            let b = Rect { min: a.min + vec2(0., 52.), max: a.max - vec2(0., 12.) };
+            let (b, gap, narrow) = columns(a);
             let (w, h) = (b.width(), b.height());
-            let gap = if w < 760. { 28. } else { 48. };
-            let narrow = w < 560.;
             // The cover above the controls, in a column of this width.
             let column = |col: f32, x: f32| {
                 let z = col.min(h - DECK - 24.).max(80.);
                 let top = (h - z - 24. - DECK) * 0.5;
                 (sub(b, x * (col - z), top, z, z), sub(b, 0., top + z + 8., col, DECK))
             };
-            let col = (w * 0.36).clamp(256., 400.);
+            let col = cover_column(w);
             let (art, deck) = if narrow {
                 column(w, 0.5)
             } else {
@@ -539,32 +571,55 @@ impl Desk {
                 // Most titles take one of the two lines, so the middle of the deck lies lower.
                 (sub(b, x, (h - z) * 0.5, z, z), sub(b, x + z + gap, (h - DECK) * 0.5 - 16., deck, DECK))
             };
-            // Without room for both the words take the place of the cover.
-            let (small, low, verse) = if narrow {
+            let (small, low) = if narrow {
                 let deck = w.min(480.);
-                (art, sub(b, (w - deck) * 0.5, h - DECK, deck, DECK), sub(b, 0., 0., w, h - DECK - 16.))
+                (art, sub(b, (w - deck) * 0.5, h - DECK, deck, DECK))
             } else {
-                let (art, deck) = column(col, 0.);
-                (art, deck, sub(b, col + gap, 0., w - col - gap, h))
+                column(col, 0.)
             };
             // The controls go down first and then below the cover, so they never cross it.
             let (first, then) = (smoothstep(0., 0.6, sung), smoothstep(0.3, 1., sung));
             let art = art.lerp(&small, first);
-            let deck = sub(b, lerp(deck.left(), low.left(), then) - b.left(), lerp(deck.top(), low.top(), first) - b.top(), lerp(deck.width(), low.width(), then), DECK);
+            let at = whole(vec2(lerp(deck.left(), low.left(), then), lerp(deck.top(), low.top(), first)));
+            let deck = Rect::from_min_size(at, vec2(lerp(deck.width(), low.width(), then), DECK));
             let gone = if narrow { first } else { 0. };
             if gone < 0.999 {
                 ui.opacity = t * (1. - gone);
                 self.stage_art(ui, art)
             }
-            let seen = smoothstep(0.45, 1., sung);
-            if let Some(song) = playing.as_ref().filter(|_| seen > 0.001) {
-                ui.opacity = t * seen;
-                let verse = verse.translate(if narrow { vec2(0., 24. * (1. - seen)) } else { vec2(48. * (1. - seen), 0.) });
-                self.verse(ui, verse, song, self.audio.position_ms, w >= 760.)
-            }
             ui.opacity = t;
             self.deck(ui, deck)
         });
+    }
+    /// The lyrics of the big player. They have nothing to do with how the rest of it moves: they are
+    /// in their place from the start, and only come into sight.
+    fn stage_words(&mut self, ctx: &mut Context, song: &Track, shown: f32) {
+        let rest = self.v.stage.rest.0;
+        let place = lyrics_place(rest).snap(ctx.pixels_per_point);
+        let there = self.pages.contains_key(&Route::Lyrics(song.uri.clone()));
+        let (time, window) = (ctx.time, ctx.screen.size());
+        let since = match &self.v.stage.words {
+            // Another song or another place. They follow a window that is being resized.
+            Some((uri, was, at, size, since)) => if *uri != song.uri || *was != there || *at != place && *size == window { time } else { *since },
+            None => f64::NEG_INFINITY,
+        };
+        self.v.stage.words = Some((song.uri.clone(), there, place, window, since));
+        let fresh = if self.extra.reduce { 1. } else { ((time - since) / 0.26).clamp(0., 1.) as f32 };
+        if fresh < 1. {
+            ctx.request_repaint()
+        }
+        let shown = shown * smoothstep(0., 1., fresh);
+        let big = columns(rest).0.width() >= 760.;
+        let pos = self.audio.position_ms;
+        region(ctx, "stage-words", place, |ui| {
+            if shown > 0.001 {
+                ui.opacity = shown;
+                self.verse(ui, place, song, pos, big)
+            } else {
+                // Loaded and laid out before they are needed.
+                ui.hidden(|ui| self.verse(ui, place, song, pos, big))
+            }
+        })
     }
     /// The Canvas of the current track when it has one and it is wanted, otherwise its cover.
     pub fn now_art(&mut self, ui: &mut Ui, a: Rect) {

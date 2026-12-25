@@ -1,0 +1,40 @@
+name: Themes
+
+# Puts the themes of the repository into the file that the app loads its gallery from. The Test
+# workflow has checked them before they got here.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - themes/**
+      - scripts/build-theme-gallery.py
+      - .github/workflows/themes.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: themes
+
+jobs:
+  publish:
+    name: Publish the gallery
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the gallery
+        run: python3 scripts/build-theme-gallery.py gallery/themes.json
+      - name: Publish it on its own branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd gallery
+          git init -q -b theme-gallery
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add themes.json
+          git commit -q -m "Gallery of ${GITHUB_SHA::7}"
+          git push -q --force \
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" theme-gallery

@@ -23,6 +23,7 @@ pub struct TextEdit<'a> {
     rows: usize,
     width: Option<f32>,
     clear_button: bool,
+    plain: bool,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -147,7 +148,7 @@ fn word_at(s: &str, i: usize) -> (usize, usize) {
 impl<'a> TextEdit<'a> {
     /// Creates a one line field that edits `text`.
     pub fn new(text: &'a mut String) -> Self {
-        Self { text, hint: "", icon: None, password: false, rows: 1, width: None, clear_button: false }
+        Self { text, hint: "", icon: None, password: false, rows: 1, width: None, clear_button: false, plain: false }
     }
     /// Shows `hint` while the field is empty.
     pub fn hint(mut self, hint: &'a str) -> Self {
@@ -173,6 +174,11 @@ impl<'a> TextEdit<'a> {
     /// Sets the width. The default is the width left in the layout.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+    /// Draws no surface of its own, for a field that is part of a larger one.
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
         self
     }
     /// Magnifier icon and a clear button.
@@ -447,7 +453,8 @@ impl Widget for TextEdit<'_> {
         let hov = ui.ctx.animate_bool(id.with("h"), r.hovered, Tuning::SNAP);
         let accent = ui.ctx.theme.accent;
         let mut s = ui.surface;
-        if ui.surface.is_glass() {
+        if self.plain {
+        } else if ui.surface.is_glass() {
             let c = s.fill_color();
             ui.painter().fill(r.rect, corner, c.fade(1.0 + 0.4 * hov));
         } else {

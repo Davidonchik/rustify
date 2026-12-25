@@ -1,4 +1,7 @@
-use crate::model::Skin;
+use crate::{
+    model::Skin,
+    ui_kit::{ACCENT, FAINT, INK, MUTED, WHITE},
+};
 use rust_glass::{prelude::*, winit::window::Window};
 use rustify_core::user_data;
 use std::{
@@ -149,6 +152,30 @@ impl CustomTheme {
             ..Default::default()
         }
     }
+    /// On the way to another theme. What neither of them names stays as the usual glass has it.
+    fn toward(self, to: Self, t: f32) -> Self {
+        let usual = Self {
+            bg_top: Some(Color::hex(0x211c38)),
+            bg_bottom: Some(Color::hex(0x090911)),
+            accent: Some(ACCENT),
+            text: Some(WHITE),
+            muted: Some(MUTED),
+            faint: Some(FAINT),
+            ink: Some(INK),
+            ..Default::default()
+        };
+        let (a, b) = (self.over(usual), to.over(usual));
+        macro_rules! blend {
+            ($($field:ident)*) => { Self {
+                $($field: match (a.$field, b.$field) { (Some(a), Some(b)) => Some(a.lerp(b, t)), (_, b) => b },)*
+                wallpaper_opacity: Some(self.wallpaper_alpha() * (1. - t) + to.wallpaper_alpha() * t),
+                ..b
+            } };
+        }
+        blend!(bg_top bg_bottom bg_glow accent text muted faint ink button_bg button_bg_bottom button_hover_bg
+            button_color button_border button_active_bg button_active_bg_bottom button_active_color play_bg
+            play_bg_bottom play_color icon_color icon_hover_bg panel surface_bg surface_bg_bottom surface_border)
+    }
     /// These colors, and those of `base` where there are none.
     fn over(self, base: Self) -> Self {
         macro_rules! merge {
@@ -166,6 +193,10 @@ thread_local! {
     static ACTIVE_THEME: RefCell<CustomTheme> = RefCell::new(CustomTheme::default());
     /// What the listener's own file says, without the colors of the version below it.
     static OWN: Cell<CustomTheme> = Cell::new(CustomTheme::default());
+    /// The chosen theme, below that file.
+    static THEME: Cell<CustomTheme> = Cell::new(CustomTheme::default());
+    /// What was shown when the theme changed, and how much of the way to the new one is done.
+    static FADE: Cell<Option<(CustomTheme, f32)>> = const { Cell::new(None) };
     static COLORS: RefCell<ThemeColors> = RefCell::new(ThemeColors::default());
     static SKIN: Cell<Skin> = const { Cell::new(Skin::Glass) };
 }
@@ -174,15 +205,20 @@ pub fn active() -> CustomTheme {
     ACTIVE_THEME.with(|cell| *cell.borrow())
 }
 
-/// The listener's `own` colors over those of the version.
-fn resolve(own: CustomTheme) -> CustomTheme {
-    let base = if spotify() {
+/// `own` colors over those of the version that is shown.
+pub fn resolve(own: CustomTheme) -> CustomTheme {
+    resolve_in(own, SKIN.get())
+}
+
+pub fn resolve_in(own: CustomTheme, skin: Skin) -> CustomTheme {
+    let flat = skin == Skin::Spotify;
+    let base = if flat {
         CustomTheme::spotify()
     } else {
         CustomTheme::default()
     };
     let mut theme = own.over(base);
-    if let Some(color) = own.surface_bg.filter(|_| spotify()) {
+    if let Some(color) = own.surface_bg.filter(|_| flat) {
         // The color is that of the panels. Cards on them stay as much apart from it as usual.
         let below = theme.bg_top.unwrap_or(Color::BLACK);
         let panel = below.lerp(Color { a: 1., ..color }, color.a);
@@ -192,20 +228,44 @@ fn resolve(own: CustomTheme) -> CustomTheme {
         if own.surface_bg_bottom == own.surface_bg {
             theme.surface_bg_bottom = Some(card);
         }
+        let side = |t: f32| Some(panel.lerp(if light { Color::BLACK } else { Color::WHITE }, t));
+        theme.button_bg = own.button_bg.or(side(0.1));
+        theme.button_hover_bg = own.button_hover_bg.or(side(0.17));
     }
     theme
 }
 
 fn refresh_active() {
     let palette = COLORS.with(|cell| cell.borrow().to_theme());
-    let theme = resolve(palette.over(OWN.get()));
-    ACTIVE_THEME.with(|cell| *cell.borrow_mut() = theme);
+    let theme = resolve(palette.over(OWN.get()).over(THEME.get()));
+    let shown = match FADE.get() {
+        Some((from, t)) => from.toward(theme, t * t * (3. - 2. * t)),
+        None => theme,
+    };
+    ACTIVE_THEME.with(|cell| *cell.borrow_mut() = shown);
+}
+
+/// Sets the colors of a theme. With `fade` they come in slowly.
+pub fn set_theme(theme: CustomTheme, fade: bool) {
+    if THEME.replace(theme) != theme {
+        FADE.set(fade.then(|| (active(), 0.)));
+        refresh_active()
+    }
+}
+
+/// Moves on from the theme before.
+pub fn tick(ctx: &mut Context) {
+    let Some((from, t)) = FADE.get() else { return };
+    let t = t + ctx.dt / 0.45;
+    FADE.set((t < 1. && !ctx.theme.reduce_motion).then_some((from, t)));
+    refresh_active();
+    ctx.request_repaint()
 }
 
 /// The active skin and custom CSS without the element-color overrides, for
 /// showing the fallback color in the color settings.
 pub fn base_active() -> CustomTheme {
-    resolve(OWN.get())
+    resolve(OWN.get().over(THEME.get()))
 }
 
 pub fn set_active(theme: CustomTheme) {
@@ -234,6 +294,10 @@ pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
     if let Some(tint) = t.glass_tint.or(t.glass_opacity) {
         ctx.theme.glass_tint = tint.clamp(0.0, 1.0);
+    }
+    // Menus and dialogs of the Spotify version go with the panels of a theme.
+    if t.panel.is_some_and(|c| c != PANEL) && ctx.theme.flat.is_some() {
+        ctx.theme.flat = t.surface_bg.map(|c| Color { a: 1., ..c }.lerp(Color::WHITE, 0.03))
     }
     if let Some(blur) = t.blur {
         let thick = blur.max(0.0);
@@ -304,11 +368,18 @@ pub fn ensure_template(path: &Path) {
     }
 }
 
+/// Shows the folder of the listener's own style, which is made if it is not there yet.
 pub fn open_folder(path: &Path) {
+    ensure_template(path);
+    show_folder(path)
+}
+
+/// Shows a folder, or the one that a file is in.
+pub fn show_folder(path: &Path) {
     use std::process::Command;
 
-    ensure_template(path);
-    let Some(parent) = path.parent() else { return };
+    let parent = if path.is_dir() { Some(path) } else { path.parent() };
+    let Some(parent) = parent else { return };
     #[cfg(windows)]
     {
         let mut explorer = Command::new("explorer.exe");
@@ -542,14 +613,49 @@ impl Drop for CssWatcher {
     }
 }
 
-pub fn parse_css_with_stats(input: &str) -> (CustomTheme, usize) {
-    let cleaned = strip_comments(input);
-    let mut vars: HashMap<String, String> = HashMap::new();
-    let mut rules: Vec<(Vec<String>, Vec<(String, String)>)> = Vec::new();
+type Rule = (Vec<String>, Vec<(String, String)>);
 
-    for (selectors_raw, body_raw) in split_blocks(&cleaned) {
+fn rules_of(cleaned: &str) -> (HashMap<String, String>, Vec<Rule>) {
+    let (mut vars, mut rules) = (HashMap::new(), Vec::new());
+    for (selectors_raw, body_raw) in split_blocks(cleaned) {
         parse_css_block(selectors_raw, body_raw, &mut vars, &mut rules);
     }
+    (vars, rules)
+}
+
+/// What a style says that has no effect here, for the people who write one.
+pub fn unknown(input: &str) -> Vec<String> {
+    let cleaned = strip_comments(input);
+    let (vars, rules) = rules_of(&cleaned);
+    let used: Vec<String> = cleaned
+        .split("var(")
+        .skip(1)
+        .map(|rest| rest.split([',', ')']).next().unwrap_or("").trim().to_ascii_lowercase())
+        .collect();
+    let mut nothing = CustomTheme::default();
+    let mut out = Vec::new();
+    for (selectors, decls) in &rules {
+        for (prop, raw) in decls {
+            let val = resolve_vars(raw, &vars, 0);
+            if prop.starts_with("--") {
+                // A name of the author's own is fine when something takes its value.
+                if !apply_var(&mut nothing, prop, &val) && !used.contains(prop) {
+                    out.push(format!("{prop}: {raw}"))
+                }
+            } else if !selectors.iter().any(|sel| apply_selector_prop(&mut nothing, sel, prop, &val)) {
+                out.push(format!("{} {{ {prop}: {raw} }}", selectors.join(", ")))
+            }
+        }
+    }
+    let count = |c: char| cleaned.matches(c).count();
+    if count('{') != count('}') {
+        out.push("{ }".into())
+    }
+    out
+}
+
+pub fn parse_css_with_stats(input: &str) -> (CustomTheme, usize) {
+    let (vars, rules) = rules_of(&strip_comments(input));
 
     let mut theme = CustomTheme::default();
     let mut count = 0usize;
@@ -578,7 +684,7 @@ fn parse_css_block(
     selectors_raw: &str,
     body_raw: &str,
     vars: &mut HashMap<String, String>,
-    rules: &mut Vec<(Vec<String>, Vec<(String, String)>)>,
+    rules: &mut Vec<Rule>,
 ) {
     let raw = selectors_raw.trim();
     if raw.starts_with('@') {
@@ -1708,6 +1814,45 @@ mod tests {
         assert_eq!((active().panel, active().surface_bg), (None, Some(Color::hex(0x203040))));
         set_colors(ThemeColors::default());
         set_skin(skin);
+    }
+
+    #[test]
+    fn a_theme_lies_below_the_listeners_own_style_and_comes_in_slowly() {
+        let _active = ACTIVE_THEME_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let skin = SKIN.get();
+        set_skin(Skin::Glass);
+        let (red, blue) = (Color::hex(0xff0000), Color::hex(0x0000ff));
+        let theme = CustomTheme { accent: Some(blue), text: Some(blue), bg_top: Some(red), ..Default::default() };
+        set_active(CustomTheme { accent: Some(red), ..Default::default() });
+        set_theme(theme, false);
+        assert_eq!((active().accent, active().text), (Some(red), Some(blue)));
+
+        set_theme(CustomTheme::default(), true);
+        assert_eq!(active().text, Some(blue), "nothing jumps");
+        assert_eq!(active().wallpaper_alpha(), 0.);
+        let mut ctx = Context::default();
+        ctx.dt = 0.1;
+        tick(&mut ctx);
+        let between = active().text.unwrap();
+        assert!(between != blue && between != WHITE);
+        for _ in 0..5 {
+            tick(&mut ctx)
+        }
+        assert_eq!((active().text, active().bg_top), (None, None));
+        set_active(CustomTheme::default());
+        set_skin(skin);
+    }
+
+    #[test]
+    fn what_has_no_effect_is_named() {
+        let css = ":root { --mine: #fff; --text: var(--mine); --shadow: 3px; --accent: soft; }\n\
+            button { color: #000; margin: 4px; } .cover { opacity: 0.5 }";
+        let all = unknown(css);
+        assert_eq!(all, ["--shadow: 3px", "--accent: soft", "button { margin: 4px }", ".cover { opacity: 0.5 }"]);
+        assert_eq!(unknown(":root { --text: #fff; "), ["{ }"]);
+        assert!(unknown(TEMPLATE_CSS).is_empty());
     }
 
     #[test]

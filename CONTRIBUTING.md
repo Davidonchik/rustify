@@ -21,6 +21,7 @@ request.
 | `crates/rustify-core` | Sign-in, Spotify requests, and the audio cache |
 | `crates/rustify-proto` | Spotify message definitions |
 | `vendor/rust-glass` | UI library |
+| `themes` | Color themes of the gallery, see its [README](themes/README.md) |
 
 Please add a test for a bug you fix, and keep tokens, account names, and device
 IDs out of issues and logs.

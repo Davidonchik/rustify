@@ -1,5 +1,5 @@
 use super::*;
-use rust_glass::context::HostCommand;
+use rust_glass::{context::HostCommand, widgets::press::PressEffect};
 
 impl Desk {
     pub fn open_artist_modal(&mut self, uri: &str, now: f64) {
@@ -523,10 +523,9 @@ impl Desk {
                                 center,
                                 Vec2::splat(42. * (0.72 + 0.28 * vis)),
                             );
-                            let mut r = None;
-                            let mut h = 0f32;
+                            let (mut r, mut gel) = (None, None);
                             if live {
-                                let (resp, hv) = hit(
+                                let (resp, _) = hit(
                                     ui,
                                     ("artist-gallery", i),
                                     b,
@@ -536,24 +535,21 @@ impl Desk {
                                         tr("Next photo")
                                     },
                                 );
+                                gel = Some(PressEffect::update(ui.ctx, &resp, vis));
                                 r = Some(resp);
-                                h = hv;
                             }
                             let base_opacity = ui.opacity;
                             ui.opacity = base_opacity * vis;
-                            let _ = ui.glass(
-                                ui.make_id(("artist-gallery-glass", i)),
-                                b,
-                                Corner::Capsule,
-                                ui.ctx.theme.thick,
-                                false,
-                            );
-                            {
-                                let mut p = ui.painter();
-                                p.fill(b, Corner::Capsule, Color::black(0.16));
-                                p.stroke(b, Corner::Capsule, 1., Color::white(0.20 + h * 0.12));
-                                p.icon(b.center(), 19., ic, WHITE);
+                            let (b, scale) = gel.as_ref().map_or((b, 1.), |g| (g.rect, g.scale));
+                            let mut glass = Glass::new(b, Corner::Capsule, ui.ctx.theme.thick);
+                            ui.ctx.prepare_glass(ui.make_id(("artist-gallery-glass", i)), &mut glass, false);
+                            if let Some(gel) = &gel {
+                                gel.apply(&mut glass)
                             }
+                            let mut p = ui.painter();
+                            p.glass(&glass);
+                            p.icon(b.center(), 19. * scale, ic, WHITE);
+                            drop(p);
                             ui.opacity = base_opacity;
                             if r.is_some_and(|r| r.clicked()) && !closing {
                                 let n = current as i32 + if i == 0 { -1 } else { 1 };

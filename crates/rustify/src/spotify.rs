@@ -93,10 +93,12 @@ impl Desk {
         } else {
             s.right() - reserved
         };
-        let main = Rect { min: vec2(shelf.right() + gap, top), max: vec2(right - gap, bottom) };
+        // On whole pixels, or a panel that opens next to the page moves all that is on it by one.
+        let main = Rect { min: vec2(shelf.right() + gap, top), max: vec2(right - gap, bottom) }.snap(ctx.pixels_per_point);
         let over = if covers && pane_mode && !mix_editor { side } else { Rect::default() };
         self.v.floating = [Rect { min: vec2(0., bottom), max: s.max }, over, Rect::default(), Rect::default(), if mix_editor { place.now } else { Rect::default() }];
 
+        self.dj.anchor = dj::NOWHERE;
         if expand < 0.999 {
             self.top_bar(ctx, rect(0., strip, s.width(), TOP), 1. - expand);
             if !full_page {
@@ -105,11 +107,7 @@ impl Desk {
                     if fold > 0.5 { self.spotify_rail(ui) } else { self.spotify_shelf(ui) }
                 });
                 self.library_edge(ctx, shelf, edge, room);
-            } else {
-                self.dj_button(rect(-99., -99., 32., 32.));
             }
-        } else {
-            self.dj_button(rect(-99., -99., 32., 32.));
         }
         if !full_page {
             let search_body = matches!(&self.route, Route::Search(q) if !q.is_empty());
@@ -149,7 +147,8 @@ impl Desk {
             let color = self.cover_color(song.as_ref().map(|t| (&t.art, t.color)));
             ctx.background().gradient(s, 0., color.lerp(BLACK, 0.35).fade(expand), color.lerp(BLACK, 0.82).fade(expand), vec2(0., 1.));
             let right = if pane_mode { side.left() } else { s.right() };
-            self.stage(ctx, Rect { min: vec2(SIDE, strip + 16.), max: vec2(right - SIDE, s.bottom() - 16.) }, expand)
+            let area = Rect { min: vec2(SIDE, strip + 16.), max: vec2(right - SIDE, s.bottom() - 16.) };
+            self.stage(ctx, area, area, expand)
         }
         if pane_mode {
             slab("inspector", side).show(ctx, |ui| self.side_panel(ui));
@@ -311,13 +310,13 @@ impl Desk {
             self.me(ui, sub(a, x, 16., 32., 32.));
             x -= 40.;
             self.friends_button(ui, sub(a, x, 14., 36., 36.));
-            for (i, label, route) in [(Icon::Folder, "Local files", Route::Files), (Icon::Clock, "Recents", Route::Recents(0))] {
+            for (i, label, route) in [(Icon::Palette, "Themes", Route::Themes), (Icon::Folder, "Local files", Route::Files), (Icon::Clock, "Recents", Route::Recents(0))] {
                 x -= 40.;
                 if icon(ui, label, sub(a, x, 14., 36., 36.), i, tr(label), self.route == route) {
                     self.visit(route)
                 }
             }
-            self.dj_button(sub(a, x - 42., 14., 36., 36.))
+            self.dj_button(ui, sub(a, x - 42., 14., 36., 36.))
         })
     }
     fn spotify_shelf(&mut self, ui: &mut Ui) {
@@ -371,24 +370,25 @@ impl Desk {
         }
         let y = 72. + shift + self.kinds(ui, sub(a, 16., 64. + shift, w, 28.));
         let c = sub(a, 16., y, w, 36.);
-        if self.v.library_search {
-            self.library_field(ui, sub(c, 0., 0., w - 76., 36.));
-            if icon(ui, "close-search", sub(c, w - 68., 2., 32., 32.), Icon::Close, tr("Close"), false) {
-                self.search_library(ui.ctx, false)
-            }
-        } else {
-            if icon(ui, "search", sub(c, -4., 2., 32., 32.), Icon::Search, tr("Search in Library"), false) {
-                self.search_library(ui.ctx, true)
-            }
+        // The magnifier becomes the cross that ends the search, and the field grows out of it to the
+        // order of the list, which keeps its sign alone.
+        let on = self.v.library_search;
+        let t = ui.ctx.animate_bool(ui.make_id("search-open"), on, Tuning::new(0.36, 1.)).clamp(0., 1.);
+        let field = sub(c, 34., 2., lerp(30., w - 66., ease(t)), 32.);
+        self.library_field(ui, field, w - 66., t);
+        if library::search_cross(ui, sub(c, -4., 2., 32., 32.), t, on) {
+            self.search_library(ui.ctx, !on)
         }
         // The order and the look of the list are one button, which says both.
-        let sort = if self.v.library_search { "" } else { tr(LibrarySort::ALL[self.extra.library_sort as usize].1) };
-        let size = 28. + if sort.is_empty() { 0. } else { (ui.ctx.measure(sort, 14., Weight::Regular).x + 9.).min(w - 68.) };
+        let sort = tr(LibrarySort::ALL[self.extra.library_sort as usize].1);
+        let word = (ui.ctx.measure(sort, 14., Weight::Regular).x + 9.).min(w - 68.);
+        let size = 28. + if on { 0. } else { word };
+        let named = 1. - ease(t * 2.2);
         let s = sub(c, w - size + 4., 2., size, 32.);
         let (r, h) = hit(ui, "sort", s, tr("Sort and view"));
         let k = h.max(ui.ctx.popup_open(Self::sort_id()) as u8 as f32);
         let color = muted_color().lerp(text_color(), k);
-        text(ui, sub(s, 0., 0., size - 27., 32.), sort, 14., Weight::Regular, color);
+        text(ui, sub(c, w - 24. - word, 2., word + 1., 32.), sort, 14., Weight::Regular, color.fade(named));
         ui.painter().icon(vec2(s.right() - 12., s.center().y), 16., self.extra.library_view.icon(), color);
         self.v.library_sort = s;
         if r.clicked() {

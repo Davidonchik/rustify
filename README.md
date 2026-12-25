@@ -183,17 +183,26 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - queue, shuffle, repeat, autoplay, and smooth track transitions;
 - Incremental playback of Ogg Vorbis, FLAC, and local files with a small audio buffer and a disk cache;
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
-- Two versions of the interface, Spotify and Liquid Glass, chosen on the first start and in Settings;
+- Two versions of the interface, Spotify and Liquid Glass, chosen on the first start and on the **Themes** page;
+- [Themes](#themes): a gallery of color themes made by people, and live editing of your own;
 - Mix: songs of a playlist blend into each other on the beat, with tempo, key and an editor for every transition;
 - Lyrics from Spotify and LRCLIB, highlighted by word, by line, or as a fill;
 - Furigana above kanji, and Japanese, Korean and Chinese lyrics in Latin letters, worked out offline;
 - Canvas and Discord Rich Presence with a built-in application;
 - system media keys and headphone controls: SMTC on Windows, MPRIS2 on Linux, Now Playing on macOS;
-- Spotify DJ for eligible Premium accounts: open DJ beside the volume slider, then type a request, pick a suggestion, or let DJ choose. DJ's spoken introductions bypass the music equalizer. Use **Skip speech** to skip one introduction or **Auto-skip voice** to skip all of them;
+- Spotify DJ for eligible Premium accounts: open DJ beside the volume slider, then type a request, pick a suggestion, or let DJ choose. The button that sends a request also stops it while DJ is still thinking. DJ's spoken introductions bypass the music equalizer. Use **Skip speech** to skip one introduction or **Auto-skip voice** to skip all of them;
 - [Spotify Connect (beta)](#spotify-connect-beta) for two-way playback control and device switching;
 - GitHub Releases auto-updates in an iOS-style sheet: **Update Now / Not Now**, download progress/pause, and SHA-256 verification;
 - one running copy: launching Rustify again brings the open window forward, and reinstalling closes it automatically;
 - Windows: per-user installer and portable `.exe`; Linux: `.deb`, `.rpm`, `.pkg.tar.zst`, AppImage, `.tar.gz`, Flatpak, Snap, AUR, and NixOS/Nix flake; macOS: universal `.dmg` and `.zip`.
+
+## Themes
+
+**Themes** in the side panel, or the palette in the bar of the Spotify version, shows the gallery. Press a card to install a theme and wear it, and press **Default** to go back. The same theme colors both versions of the interface.
+
+A theme is one small CSS file with colors. **New theme** opens a copy of the colors you have now in your editor, and the app follows every save. **Copy guide for an AI** copies everything an assistant needs to know to write one, in the version that fits your Rustify. To put a theme into the gallery, press the share button on its card. See [themes/README.md](themes/README.md).
+
+The gallery is one file that Rustify loads from this repository when you open the page. Themes only hold colors and cannot run code or load anything.
 
 ## Discord Rich Presence
 

@@ -756,7 +756,7 @@ impl Desk {
             let right = w - 44.;
             let mut mid = right - 62.;
             if dj && w >= 420. {
-                self.dj_button(sub(a, right - 38., 17., 34., 34.));
+                self.dj_button(ui, sub(a, right - 38., 17., 34., 34.));
                 mid -= 40.
             }
             let room = mid - 57. - 8. - 74.;
@@ -796,7 +796,7 @@ impl Desk {
                 Tool::Devices => pane(ui, self, Icon::Connect, "Devices", Pane::Connect),
                 Tool::Queue => pane(ui, self, Icon::MusicQueue, "Queue", Pane::Queue),
                 Tool::Lyrics => pane(ui, self, Icon::Lyrics, "Lyrics", Pane::Lyrics),
-                Tool::Dj => self.dj_button(sub(a, x, 24., 36., 36.)),
+                Tool::Dj => self.dj_button(ui, sub(a, x, 24., 36., 36.)),
             }
         }
     }

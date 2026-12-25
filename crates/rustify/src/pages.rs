@@ -9,7 +9,7 @@ use std::hash::Hash;
 /// Lines of a table get no longer than this on a very wide window.
 const PAGE: f32 = 2200.;
 /// Settings and other pages of text and switches.
-const TEXT: f32 = 880.;
+pub const TEXT: f32 = 880.;
 /// Height of a page head, which is also its cover.
 const HEAD: f32 = 132.;
 const TIGHT_HEAD: f32 = 112.;
@@ -186,6 +186,7 @@ impl Desk {
         let covers = matches!((route, p), (Route::Home(_), _) | (_, Some(Page::Library(_) | Page::Search(..) | Page::Recent(_) | Page::Browse(_) | Page::User(_) | Page::Cards(_))));
         let draw = |ui: &mut Ui| match (route, p) {
             (Route::Settings, _) => self.settings(ui),
+            (Route::Themes, _) => self.themes_page(ui),
             (Route::Home(id), _) => self.home(ui, route, id, p),
             (_, None) => self.pending(ui, route),
             (Route::Recents(from), Some(Page::Recent(r))) => self.recents(ui, *from, r),
@@ -533,9 +534,13 @@ impl Desk {
                 b.hero = Some(a)
             }
         }
-        if !self.morph_hides_hero(ui.ctx.time) {
-            self.cover(ui, a, art, round, fallback)
+        if self.morph_hides_hero(ui.ctx.time) {
+            // On its way already, so that it is there when the cover lands.
+            self.art.picture(ui.ctx, &self.jobs, art, a.width().max(a.height()), self.extra.artwork);
+            return;
         }
+        let stand = self.v.hero_stand.as_ref().filter(|s| s.0 == self.route && !self.v.rendering_old).map(|s| (s.1, s.2));
+        self.cover_over(ui, a, art, round, fallback, stand)
     }
     /// Cover, name, facts and actions within the height of the cover.
     fn head(&mut self, ui: &mut Ui, h: &Head, order: Option<&[usize]>) {
@@ -2041,6 +2046,7 @@ impl Desk {
         hero: Rect,
         page_ready: bool,
         scroll_y: f32,
+        moved: Vec2,
     ) {
         if self.extra.reduce {
             self.v.cover_morph = None;
@@ -2050,18 +2056,14 @@ impl Desk {
             if m.at < 0. {
                 m.at = ui.ctx.time;
             }
-            if !m.reverse && m.to.width() < 1. {
+            // In the frame of the click `hero` is still that of the page before, which may be wider.
+            if !m.reverse {
                 m.to = hero;
             }
         } else {
             return;
         }
         let m = self.v.cover_morph.clone().unwrap();
-        let target = if m.reverse {
-            m.to
-        } else {
-            m.to.translate(vec2(0., -scroll_y))
-        };
         let x = ((ui.ctx.time - m.at).max(0.) / MORPH_DURATION).clamp(0., 1.) as f32;
         let late_page = self.v.page_in_at > 0.0;
         let fade_t = if page_ready {
@@ -2079,14 +2081,25 @@ impl Desk {
         if x < 1. {
             ui.ctx.request_repaint();
         }
-        let e = 1. - (1. - x).powi(3);
+        let ease = |x: f32| 1. - (1. - x).powi(3);
+        let target = if m.reverse {
+            m.to
+        } else {
+            let usual = m.to.translate(vec2(0., -scroll_y));
+            // Where the page has put it is known once that is there, and it lands exactly there.
+            let real = self.v.hero_current.as_ref().filter(|(r, _)| page_ready && *r == self.route);
+            real.map_or(usual, |(_, a)| usual.lerp(&a.translate(-moved), ease(fade_t)))
+        };
+        let e = ease(x);
         let lerp = |a: f32, b: f32| a + (b - a) * e;
+        // One file for the whole way, instead of another one for every size.
+        let side = m.from.width().max(target.width());
         let a = Rect {
             min: vec2(lerp(m.from.min.x, target.min.x), lerp(m.from.min.y, target.min.y)),
             max: vec2(lerp(m.from.max.x, target.max.x), lerp(m.from.max.y, target.max.y)),
         };
         let [from, to] = m.round.map(|r| r as u8 as f32);
-        if let Some(body) = body {
+        let shown = if let Some(body) = body {
             let old_clip = ui.clip;
             let old_mask = ui.mask;
             let view = Rect {
@@ -2103,11 +2116,15 @@ impl Desk {
                     ..Default::default()
                 },
             );
-            self.morph_cover(ui, a, &m.art, lerp(from, to), m.fallback, 1.);
+            let shown = self.morph_cover(ui, a, side, &m.art, lerp(from, to), m.fallback);
             ui.clip = old_clip;
             ui.mask = old_mask;
+            shown
         } else {
-            self.morph_cover(ui, a, &m.art, lerp(from, to), m.fallback, 1.);
+            self.morph_cover(ui, a, side, &m.art, lerp(from, to), m.fallback)
+        };
+        if !m.reverse {
+            self.v.hero_stand = shown.map(|id| (m.dest_route, id, ui.ctx.time))
         }
     }
 

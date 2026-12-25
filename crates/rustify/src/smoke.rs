@@ -473,6 +473,7 @@ fn memory_playback() {
 async fn live_ui_dj() {
     let mut host = Headless::new(1100, 760, 1.).unwrap();
     host.ctx.theme.dark = true;
+    host.ctx.set_accessibility(true);
     let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
     desk.v.restore = None;
     desk.player.set_volume(0.);
@@ -498,9 +499,11 @@ async fn live_ui_dj() {
         let p = app.0.dj.anchor.center();
         click(h, app, p.x, p.y);
     }
-    /// Presses a spot of the open DJ panel, counted from its top left corner.
-    fn panel(h: &mut Headless, app: &mut Demo, x: f32, y: f32) {
-        let p = app.0.dj.bounds.min + vec2(x, y);
+    /// Presses a control of the open DJ panel.
+    fn panel(h: &mut Headless, app: &mut Demo, label: &str) {
+        let inside = app.0.dj.bounds;
+        let p = h.ctx.access_nodes().iter().rev().find(|n| n.label == tr(label) && inside.contains(n.rect.center()));
+        let p = p.unwrap_or_else(|| panic!("no {label:?} in the panel")).rect.center();
         click(h, app, p.x, p.y);
     }
     fn advance(h: &mut Headless, app: &mut Demo, secs: f64) {
@@ -554,7 +557,7 @@ async fn live_ui_dj() {
     button(&mut host, &mut app);
     host.settle(&mut app, 0.55);
     assert!(app.0.dj.open);
-    panel(&mut host, &mut app, 69., 288.);
+    panel(&mut host, &mut app, "Let DJ pick");
     advance(&mut host, &mut app, 0.27);
     assert!(app.0.dj.waiting());
     preview(&host, "thinking.png");
@@ -563,27 +566,27 @@ async fn live_ui_dj() {
     playing(&mut host, &mut app, true).await;
     host.settle(&mut app, 0.4);
     preview(&host, "speech.png");
-    panel(&mut host, &mut app, 69., 288.);
+    panel(&mut host, &mut app, "Skip speech");
     playing(&mut host, &mut app, false).await;
-    panel(&mut host, &mut app, 406., 31.);
+    panel(&mut host, &mut app, "Collapse DJ");
     assert!(!app.0.dj.open);
     advance(&mut host, &mut app, 0.12);
     preview(&host, "closing.png");
     host.settle(&mut app, 0.55);
     button(&mut host, &mut app);
     host.settle(&mut app, 0.55);
-    panel(&mut host, &mut app, 142., 365.);
+    panel(&mut host, &mut app, "Ask DJ for music…");
     assert!(app.0.dj.editing);
     host.step(&mut app, 0.04, &[E::Text("Late night synthwave".into())]);
     host.settle(&mut app, 0.2);
-    panel(&mut host, &mut app, 413., 365.);
+    panel(&mut host, &mut app, "Send request");
     assert!(app.0.dj.waiting());
     advance(&mut host, &mut app, 0.27);
     preview(&host, "sending.png");
     playing(&mut host, &mut app, true).await;
     host.settle(&mut app, 0.4);
     preview(&host, "reply.png");
-    panel(&mut host, &mut app, 358., 32.);
+    panel(&mut host, &mut app, "Auto-skip voice");
     assert!(app.0.extra.skip_dj_speech);
     playing(&mut host, &mut app, false).await;
     assert!(app
@@ -600,12 +603,12 @@ async fn live_ui_dj() {
     button(&mut host, &mut app);
     host.settle(&mut app, 0.55);
     assert!(app.0.dj.open);
-    panel(&mut host, &mut app, 142., 365.);
+    panel(&mut host, &mut app, "Ask DJ for music…");
     assert!(app.0.dj.editing);
     preview(&host, "over-player.png");
-    panel(&mut host, &mut app, 413., 365.);
+    panel(&mut host, &mut app, "Send request");
     assert!(!app.0.dj.waiting(), "an empty request must not be sent");
-    panel(&mut host, &mut app, 142., 365.);
+    panel(&mut host, &mut app, "Ask DJ for music…");
     host.step(&mut app, 0.04, &[E::Text("Chill jazz for cooking".into())]);
     host.step(&mut app, 0.04, &[E::Key(Key::Enter)]);
     assert!(app.0.dj.waiting(), "Enter should submit the request");

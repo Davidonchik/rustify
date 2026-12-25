@@ -2,7 +2,7 @@
 use super::*;
 use rust_glass::{
     text::TextLayout,
-    widgets::scroll::{scroll_to, set_scroll_offset},
+    widgets::scroll::{restore_scroll_offset, scroll_to},
 };
 use rustify_core::readings::{self, LineReading};
 use std::rc::Rc;
@@ -77,8 +77,11 @@ fn dots(ui: &mut Ui, at: Vec2, size: f32, part: f32, shown: f32, dim: Color, sti
 fn chip(ui: &mut Ui, key: &str, a: Rect, label: &str, on: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
     let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
-    ui.painter().fill(a, a.height() * 0.5, Color::white(0.08 + 0.07 * h + 0.17 * t));
-    center(ui, a, label, 12., Weight::Semibold, Color::white(0.62 + 0.38 * h.max(t)));
+    let gel = PressEffect::update(ui.ctx, &r, 1.);
+    let mut p = ui.painter();
+    p.fill(gel.rect, Corner::Capsule, Color::white(0.08 + 0.07 * h + 0.17 * t));
+    touch_light(&mut p, &gel, 0.2);
+    button_words(ui, a.expand2(vec2(4., 0.)), &gel, label, None, 12., Weight::Semibold, Color::white(0.62 + 0.38 * h.max(t)));
     r.clicked()
 }
 
@@ -211,10 +214,25 @@ impl Desk {
             if ui.ctx.input.scroll.y != 0. && ui.ctx.input.pointer.is_some_and(|p| b.contains(p)) {
                 ui.ctx.set(manual, ui.ctx.time + 3.)
             }
+            // Lyrics that come into sight are at their line already and have it lit. Only one that
+            // comes next rolls and lights up.
+            let (drawn, frame) = (id.with("drawn"), ui.ctx.frame);
+            let opens = ui.ctx.try_get::<u64>(drawn).is_none_or(|f| f + 1 < frame);
+            ui.ctx.set(drawn, frame);
+            if opens {
+                ui.ctx.set(manual, 0f64);
+                for n in 0..laid.len() {
+                    ui.ctx.set(id.with(("focus", n)), Spring::new((active == Some(n)) as u8 as f32))
+                }
+            }
             let resume = ui.ctx.try_get::<f64>(manual).unwrap_or(0.);
             let n = active.unwrap_or(0);
-            let last = ui.ctx.try_get::<usize>(id.with("last"));
+            let last = ui.ctx.try_get::<usize>(id.with("last")).filter(|_| !opens);
             let follow = synced && ui.ctx.time >= resume && (last != Some(n) || resume > 0.);
+            let line_y = (lead + (0..n).map(height).sum::<f32>() + (height(n) - b.height()) * 0.5).max(0.);
+            if follow && last.is_none() {
+                restore_scroll_offset(ui, "lines", vec2(0., line_y))
+            }
             let mode = if self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
             let tint = song.color.map(Color::hex).unwrap_or(accent_color()).lerp(WHITE, 0.80);
             let mut next = laid.get(active.map_or(0, |n| n + 1)).map(|r| r.0.from.saturating_sub(now).max(1));
@@ -342,12 +360,8 @@ impl Desk {
                 ui.ctx.request_repaint_after(Duration::from_millis(ms.max(if self.extra.eco { 33 } else { 8 })))
             }
             if follow {
-                let y = (lead + (0..n).map(height).sum::<f32>() + (height(n) - b.height()) * 0.5).max(0.);
-                if last.is_none() {
-                    set_scroll_offset(ui, "lines", vec2(0., y));
-                    ui.ctx.request_repaint()
-                } else {
-                    scroll_to(ui, "lines", vec2(0., y))
+                if last.is_some() {
+                    scroll_to(ui, "lines", vec2(0., line_y))
                 }
                 ui.ctx.set(id.with("last"), n);
                 ui.ctx.set(manual, 0f64)
