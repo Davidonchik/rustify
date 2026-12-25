@@ -229,7 +229,8 @@ Sign in to the same Spotify account on both devices and enable **Settings → Pl
 
 - To control Rustify from your phone, select **Rustify** in Spotify’s device picker.
 - To control another device from Rustify, start playback on that device and use Rustify’s player bar.
-- To move playback, open **Connect** in the player bar and choose a device.
+- To move playback, open **Devices** in the player bar and choose a device.
+- To play something else in Rustify than in the Spotify app, turn off **Sync with Connect** at the bottom of the same panel. It is the same switch as in the settings.
 
 Remote volume control depends on the device. If the slider is disabled, adjust the volume on the device playing the music.
 
@@ -282,7 +283,7 @@ Updates and discussion: [Telegram — @rustify_official](https://t.me/rustify_of
 
 ## Data and privacy
 
-Spotify Connect is enabled by default. It registers this installation with Spotify and shares playback state, including the current Spotify track, position, volume, and upcoming tracks. Local files are excluded. You can turn it off in **Settings → Playback**.
+Spotify Connect is enabled by default. It registers this installation with Spotify and shares playback state, including the current Spotify track, position, volume, and upcoming tracks. Local files are excluded. You can turn it off in **Settings → Playback** or under the devices.
 
 When Connect is enabled, Rustify also reports completed plays to Spotify (recently played / play history, stream summaries, and listening-activity presence) so Recents, Last.fm and stats match the official client. It sends two playback events plus resume-point and presence updates per play, not the full desktop telemetry stream.
 

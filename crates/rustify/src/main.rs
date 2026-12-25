@@ -9,6 +9,7 @@ mod credits;
 mod css;
 mod debug_info;
 mod device_names;
+mod devices;
 mod dj;
 mod equalizer;
 mod glass;

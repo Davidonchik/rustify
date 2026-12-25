@@ -1612,9 +1612,7 @@ impl Desk {
             )
         }
         if self.setting_switch(ui, tr("Spotify Connect (beta)"), !self.extra.no_connect) {
-            self.extra.no_connect ^= true;
-            self.connect.enable(!self.extra.no_connect);
-            self.save();
+            self.sync_devices(self.extra.no_connect)
         }
         if !self.extra.no_connect {
             note(ui, tr(&self.connect.status()));
@@ -1624,6 +1622,8 @@ impl Desk {
                     tr("Connect uses a private Spotify session, so Discord shows only Rustify."),
                 );
             }
+        } else {
+            note(ui, tr("Rustify plays on its own"))
         }
         if !searching { group(ui, tr("Appearance")); }
         if settings_hit_any(&q, &["Appearance", "Themes", "skin", "Spotify", "Liquid Glass", "interface", "Color themes"]) {

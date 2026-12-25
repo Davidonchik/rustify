@@ -1007,6 +1007,8 @@ pub struct View {
     pub connect_active: Option<connect::DeviceView>,
     pub renaming: Option<crate::device_names::Renaming>,
     pub connect_prev_active: Option<connect::DeviceView>,
+    /// The devices that do not play, as they were seen last.
+    pub connect_others: Vec<connect::DeviceView>,
     pub connect_switch_at: f64,
     /// Track export to a folder the listener can open in any player.
     pub export: Option<offline::ActiveExport>,
