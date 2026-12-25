@@ -19,6 +19,7 @@ impl App for Demo {
         zoom(self.0.extra.zoom).min(self.2)
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
+        self.0.pump_hotkeys(ctx);
         self.0.tick(ctx);
         self.0.shell(ctx, self.1);
         self.0.copy_debug_info(ctx, None, info);
@@ -198,6 +199,15 @@ impl Walk {
         self.at(Vec2::ZERO);
         self.wait().await;
     }
+    /// Scrolls the page back to its beginning.
+    async fn scroll_up(&mut self) {
+        let edge = self.page().left() + 2.;
+        self.at(vec2(edge, 200.));
+        self.events(&[E::Scroll(vec2(0., 50_000.))]);
+        self.wait().await;
+        self.at(Vec2::ZERO);
+        self.wait().await;
+    }
     /// Name of what the keyboard is on.
     fn on(&self) -> String {
         let id = self.host.ctx.key_focus();
@@ -366,6 +376,15 @@ async fn songs_are_mixed() {
         let stored = |w: &mut Walk| w.desk().extra.mixes.get("spotify:playlist:m_road").and_then(|m| m.pairs.values().next().copied());
         assert_eq!(stored(&mut w).map(|t| (t.volume, t.eq, t.filter)), Some((VolumeBlend::Overlap, EqBlend::BassSwap, FilterBlend::None)), "{tag}");
         w.save(&format!("mix-43-{tag}-rise"));
+        // A line that is pointed at can be changed, which its control says in the same color.
+        let wave = w.host.ctx.access_nodes().iter().find(|n| n.role == Role::Slider && n.rect.height() > 40. && n.rect.width() > 100.).expect("a waveform").rect;
+        let found = (0..wave.height() as u32).any(|y| {
+            w.at(vec2(wave.center().x, wave.top() + y as f32));
+            w.desk().mixer.editor.as_ref().is_some_and(|e| e.hover_curve.is_some())
+        });
+        assert!(found, "{tag}: no line in {wave:?}");
+        w.frames(30);
+        w.save(&format!("mix-45-{tag}-customise"));
         // The first song leaves four beats earlier, moved by keys instead of the hand.
         let song = match &w.desk().pages[&list("m_road")].playback().unwrap().2[0] {
             t => t.title.clone(),
@@ -2050,6 +2069,74 @@ async fn equalizer_in_small_windows() {
         assert!(w.desk().v.pane == Pane::Connect);
     }
 }
+/// The pencil of a device opens a field in its line, in both versions of the interface.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn devices_get_names() {
+    use crate::connect::{ClusterView, ConnectState, DeviceKind, DeviceView};
+    let label = |w: &Walk, s: &str| w.host.ctx.access_nodes().iter().any(|n| n.label == s);
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "spotify")] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.device_names.clear();
+        w.desk().extra.no_connect = false;
+        let device = |id: &str, name: &str, kind| DeviceView { id: id.into(), name: name.into(), kind, can_play: true, can_transfer: true, can_be_controlled: true, ..Default::default() };
+        let devices = vec![
+            DeviceView { is_active: true, ..device("tv", "Living room", DeviceKind::Tv) },
+            DeviceView { is_self: true, ..device("me", "Rustify", DeviceKind::Computer) },
+            device("id", "9f3c51d2e8a94b7c9f3c51d2e8a94b7c9f3c51d2", DeviceKind::Speaker),
+            DeviceView { is_offline: true, ..device("car", "Car", DeviceKind::Automobile) },
+        ];
+        let cluster = ClusterView { active_device_id: "tv".into(), devices, ..Default::default() };
+        w.desk().v.connect = ConnectState { enabled: true, connected: true, local_id: "me".into(), cluster: Some(cluster), ..Default::default() };
+        w.desk().v.pane = Pane::Connect;
+        w.wait().await;
+        w.save(&format!("25-names-{tag}"));
+        let line = w.node("9f3c51d2e8a94b7c9f3c51d2e8a94b7c9f3c51d2").unwrap().rect;
+        w.at(line.center());
+        w.frames(40);
+        w.save(&format!("25-names-{tag}-pencil"));
+        w.click("Rename");
+        for n in 1..=4 {
+            w.frames(9);
+            w.save(&format!("25-names-{tag}-opens-{n}"));
+        }
+        w.wait().await;
+        assert!(w.desk().v.editing && label(&w, "Save") && label(&w, "Cancel"));
+        // The old name is selected, so typing takes its place.
+        w.host.step(&mut w.app, 0.016, &[E::Text("Kitchen".into())]);
+        w.wait().await;
+        w.save(&format!("25-names-{tag}-typed"));
+        w.click("Save");
+        w.wait().await;
+        assert_eq!(w.desk().extra.device_names.get("id").map(String::as_str), Some("Kitchen"));
+        assert!(label(&w, "Kitchen") && !label(&w, "Save"));
+        w.at(Vec2::ZERO);
+        w.wait().await;
+        w.save(&format!("25-names-{tag}-saved"));
+        // Escape keeps the name and the panel, and Enter saves. An empty name brings back the usual one.
+        let line = w.node("Kitchen").unwrap().rect;
+        w.at(line.center());
+        w.frames(40);
+        w.click("Rename");
+        w.wait().await;
+        w.host.step(&mut w.app, 0.016, &[E::Text("!".into())]);
+        w.tap(Key::Escape);
+        w.wait().await;
+        assert!(w.desk().v.pane == Pane::Connect && label(&w, "Kitchen") && !label(&w, "Save"));
+        w.at(line.center());
+        w.frames(40);
+        w.click("Rename");
+        w.wait().await;
+        w.tap(Key::Backspace);
+        w.wait().await;
+        w.save(&format!("25-names-{tag}-empty"));
+        w.tap(Key::Enter);
+        w.wait().await;
+        assert!(w.desk().extra.device_names.is_empty());
+    }
+    css::set_skin(Skin::Glass);
+}
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn zoom_in_settings() {
@@ -2348,7 +2435,9 @@ async fn glass_layout() {
     let p = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Search" && n.rect.left() < 300.).map(|n| n.rect.center()).next().unwrap_or(p);
     w.press(p);
     w.wait().await;
-    assert!(w.desk().v.searching && matches!(w.desk().route, Route::Search(_)));
+    let v = &w.desk().v;
+    assert!(!v.searching && !v.search_history_open, "it shows what there is to browse, and the field waits for a press");
+    assert_eq!(w.desk().route, Route::Search(String::new()));
     w.save("86-place-search");
 
     w.host.ctx.set_focus(None);
@@ -2541,6 +2630,93 @@ async fn keys_of_the_listener() {
         w.go(Route::Settings).await;
         w.scroll_to(&format!("{}, {}", tr("Play or pause"), tr("Space")), 200.).await;
         w.save(&format!("93-keys-{}", size.0));
+        crate::i18n::set(crate::i18n::Language::English);
+    }
+}
+
+/// Keys for other windows are a list of their own, which says what the system made of them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn keys_for_other_windows() {
+    use crate::hotkeys::{Hotkeys, Status};
+    use crate::shortcuts::Action;
+    let mut w = Walk::playing(NORMAL).await;
+    w.go(Route::Settings).await;
+    w.scroll_to("Shortcuts in other windows", 200.).await;
+    w.save("94-other");
+    assert!(w.node("Play or pause, Ctrl+Alt+Shift+Space").is_none() && w.desk().hotkeys.is_none());
+    w.click("Shortcuts in other windows");
+    w.wait().await;
+    w.save("94-other-on");
+    assert!(w.node("Play or pause, Ctrl+Alt+Shift+Space").is_some() && w.desk().hotkeys.is_some());
+
+    w.click("Mute, No keys");
+    w.frames(2);
+    assert!(w.desk().hotkeys.is_none(), "the old keys come here while new ones are pressed");
+    w.tap(Key::Char('m'));
+    w.frames(3);
+    w.save("94-other-more");
+    assert!(w.desk().v.recording.is_some(), "a letter alone is for typing");
+    w.events(&[E::Modifiers(Modifiers { ctrl: true, command: true, shift: true, ..Default::default() }), E::Place('1'), E::Key(Key::Char('!'))]);
+    w.events(&[E::Modifiers(Modifiers::default())]);
+    w.wait().await;
+    assert!(w.node("Mute, Ctrl+Shift+1").is_some() && w.desk().v.recording.is_none() && w.desk().hotkeys.is_some());
+    // The same keys in the window stay as they are.
+    w.click("Next track, Ctrl+Alt+Shift+→");
+    w.key(Key::Right, true, false);
+    w.wait().await;
+    w.save("94-other-changed");
+    assert_eq!(w.host.ctx.access_nodes().iter().filter(|n| n.label == "Next track, Ctrl+→").count(), 2);
+    w.scroll_to("Default keys", 500.).await;
+    w.click("Default keys");
+    w.wait().await;
+    assert!(w.node("Default keys").is_none() && w.node("Mute, No keys").is_some());
+
+    let bound = vec![(Action::GlobalPlay, "Ctrl+Alt+Shift+Space".to_owned()), (Action::GlobalMute, "Meta+M".to_owned())];
+    let lines = |w: &Walk| w.node("Mute, No keys").is_some() || w.node("Mute, Meta+M").is_some();
+    for (n, (status, shown)) in [
+        (Status::Ready { taken: vec![Action::GlobalPlay, Action::GlobalNext] }, true),
+        (Status::Desktop(bound), true),
+        (Status::Waiting, false),
+        (Status::Refused, false),
+        (Status::Missing, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.desk().hotkeys = Some(Hotkeys::fake(status));
+        w.wait().await;
+        w.scroll_to("Shortcuts in other windows", 200.).await;
+        w.save(&format!("94-other-status-{n}"));
+        assert_eq!(lines(&w), shown, "{n}");
+        if n == 1 {
+            assert!(w.node("Next track, No keys").is_some());
+            w.click("Mute, Meta+M");
+            w.wait().await;
+            assert!(w.desk().v.recording.is_none(), "they are changed at the desktop");
+        }
+    }
+    w.desk().hotkeys = Some(Hotkeys::fake(Status::Ready { taken: vec![] }));
+    for (n, query) in ["mute", "other windows"].into_iter().enumerate() {
+        w.desk().v.settings_query = query.into();
+        w.wait().await;
+        w.save(&format!("94-other-search-{n}"));
+        assert!(w.node("Mute, No keys").is_some());
+        let switch = w.node("Shortcuts in other windows").is_some_and(|n| n.role == Role::Switch);
+        assert_eq!((w.node("Mute, M").is_some(), switch), (n == 0, n == 1));
+    }
+    for (n, size) in [SMALL, WIDE].into_iter().enumerate() {
+        let mut w = Walk::playing(size).await;
+        if n == 1 {
+            w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+        }
+        crate::i18n::set(crate::i18n::Language::Russian);
+        w.desk().extra.hotkeys = true;
+        w.go(Route::Settings).await;
+        w.scroll_to(tr("Shortcuts in other windows"), 200.).await;
+        w.desk().hotkeys = Some(Hotkeys::fake(Status::Ready { taken: vec![Action::GlobalLouder] }));
+        w.wait().await;
+        w.save(&format!("94-other-{}", size.0));
         crate::i18n::set(crate::i18n::Language::English);
     }
 }
@@ -2749,101 +2925,187 @@ async fn themes_are_a_page() {
     let folder = user_data::data_dir().join("themes");
     let _ = std::fs::remove_dir_all(&folder);
     let mut w = Walk::playing((1340, 1100)).await;
-    w.desk().extra.theme = None;
+    (w.desk().extra.theme, w.desk().extra.custom, w.desk().extra.theme_background) = (None, None, false);
+    css::set_backdrop(false, false);
     w.click("Themes");
     w.wait().await;
-    assert!(w.desk().route == Route::Themes && w.node("Nord").is_some(), "the gallery came");
     w.save("63-themes-glass");
+    let label = |w: &Walk, s: &str| w.host.ctx.access_nodes().iter().any(|n| n.label == s);
+    assert!(w.desk().route == Route::Themes && label(&w, "Liquid Glass") && label(&w, "Spotify"));
+    // The page of a theme has pictures, the author and the days.
+    w.click("Liquid Glass");
+    w.wait().await;
+    assert!(w.desk().route == Route::Theme("liquid-glass".into()) && !label(&w, "Edit theme") && !label(&w, "Use theme"));
+    w.save("63-theme-page");
+    if label(&w, "Next picture") {
+        w.click("Next picture");
+        w.wait().await;
+        w.save("63-theme-page-next");
+        w.click("Picture 1");
+        w.wait().await;
+    }
+    w.scroll_to("Davidonchik", 600.).await;
+    w.save("63-theme-page-below");
+    w.scroll_up().await;
+    w.go(Route::Themes).await;
+    // The button on the picture wears a theme at once.
     let usual = css::active();
+    let card = w.node("Spotify").unwrap().rect;
+    w.at(card.center());
+    w.frames(40);
+    w.save("63-themes-over");
+    i18n::set(i18n::Language::Russian);
+    w.frames(40);
+    w.save("63-themes-over-ru");
+    i18n::set(i18n::Language::English);
+    w.frames(40);
+    w.click("Use “Spotify”");
+    w.wait().await;
+    assert!(css::spotify() && w.desk().route == Route::Themes);
+    w.save("63-themes-spotify");
+    assert!(!label(&w, "From the theme"), "there is no cover behind the panels");
+    let card = w.node("Liquid Glass").unwrap().rect;
+    w.at(card.center());
+    w.frames(40);
+    w.click("Use “Liquid Glass”");
+    w.wait().await;
+    assert!(!css::spotify() && css::active() == usual);
+    // A theme without a background of its own shows the usual one instead of the music.
+    w.click("From the theme");
+    w.wait().await;
+    assert!(css::active().wallpaper_alpha() == 0. && css::active().has_custom_bg());
+    w.save("63-themes-glass-own-background");
+    w.go(Route::home()).await;
+    w.save("63-home-own-background");
+    w.go(Route::Themes).await;
+    w.click("From the music");
+    w.wait().await;
+    assert!(css::active() == usual);
+    // A color theme needs one press, and its colors come slowly.
+    w.scroll_to("Nord", 700.).await;
     w.click("Nord");
     w.frames(5);
     let between = css::active();
     w.wait().await;
     let nord = css::active();
-    assert!(nord.accent != usual.accent && between.accent != nord.accent, "the colors come slowly");
+    assert!(w.desk().route == Route::Themes && nord.accent != usual.accent && between.accent != nord.accent);
     assert!(folder.join("nord.css").is_file() && w.desk().extra.theme.as_deref() == Some("nord"));
-    let card = w.node("Nord").unwrap().rect;
-    w.at(card.center());
-    w.frames(40);
+    // The cover lies over its background until the listener wants to see that.
+    assert_eq!(nord.wallpaper_alpha(), 1.);
+    w.save("63-themes-nord-music");
+    w.click("From the theme");
+    w.wait().await;
+    assert!(w.desk().extra.theme_background && css::active().wallpaper_alpha() == 0.);
     w.save("63-themes-nord");
     w.go(list("m_rain")).await;
-    w.save("63-themes-nord-list");
     w.desk().v.pane = Pane::Queue;
     w.wait().await;
     w.save("63-themes-nord-queue");
     w.desk().v.pane = Pane::None;
     w.go(Route::Themes).await;
-    // Only those that are here, then none of them.
+    w.scroll_up().await;
+    // Only those that are here.
     w.click("Installed");
     w.wait().await;
-    assert!(w.node("Dracula").is_none() && w.node("Nord").is_some());
-    let card = w.node("Nord").unwrap().rect;
-    w.at(card.center());
-    w.frames(30);
+    assert!(!label(&w, "Dracula") && label(&w, "Nord") && label(&w, "Spotify"));
+    // Its page is behind the dots.
+    let tile = w.node("Nord").unwrap().rect;
+    w.at(tile.center());
+    w.frames(40);
+    w.save("63-themes-colors-over");
+    w.click("About this theme");
+    w.wait().await;
+    assert!(w.desk().route == Route::Theme("nord".into()));
+    w.save("63-theme-page-colors");
     w.click("Remove theme");
     w.wait().await;
-    assert!(!folder.join("nord.css").exists() && w.desk().extra.theme.is_none() && css::active() == usual);
+    assert!(!folder.join("nord.css").exists() && w.desk().extra.theme.is_none());
+    assert!(label(&w, "Use theme") && !label(&w, "Edit theme"), "it can be had again");
+    w.save("63-theme-page-use");
+    w.click("Use theme");
+    w.wait().await;
+    w.go(Route::Themes).await;
     w.click("All");
     w.wait().await;
-    // One of the listener's own. It follows the file, and says what is wrong with it.
-    w.click("Dracula");
-    w.wait().await;
-    let label = |w: &Walk, s: &str| w.host.ctx.access_nodes().iter().any(|n| n.label == s);
+    // A theme of the listener's own begins with what is shown. It follows the file, and says what is
+    // wrong with it.
     w.scroll_to("New theme", 700.).await;
     w.click("New theme");
     w.wait().await;
     let mine = folder.join("my-theme.css");
     let text = std::fs::read_to_string(&mine).expect("a file to write in");
-    assert!(text.contains("@name My theme") && text.contains("#bd93f9"), "it begins with the colors that were shown");
-    std::fs::write(&mine, text.replace("--accent: #bd93f9", "--accent: #00ff88").replace("--muted: #b4b9d2", "--muted: #444444; --shadow: 3px")).unwrap();
+    assert!(text.contains("@base glass") && text.contains("@colors nord") && text.contains("--radius: 26px"), "{text}");
+    let extra = w.desk().extra.clone();
+    assert_eq!((extra.custom.as_deref(), extra.theme, css::active().accent), (Some("my-theme"), None, nord.accent));
+    let sharp = text.replace("--radius: 26px", "--radius: 4px").replace("--button-radius: 24px", "--button-radius: 5px").replace("--cover-radius: 8px", "--cover-radius: 0px");
+    let sharp = sharp.replace("--gap: 12px", "--gap: 6px").replace("--library-width: 304px", "--library-width: 260px").replace("--row-height: 48px", "--row-height: 60px").replace("--cover-size: 155px", "--cover-size: 210px");
+    std::fs::write(&mine, sharp.replace("--edge-light: 1;", "--edge-light: 1;\n  --shadow: 3px;\n  --muted: #444444;")).unwrap();
     for _ in 0..3 {
         w.wait().await;
     }
-    assert_eq!(css::active().accent, Some(Color::hex(0x00ff88)), "the app follows the file");
-    w.scroll_to("New theme", 700.).await;
+    assert_eq!((w.desk().look.radius, w.desk().look.gap, w.desk().look.row, w.desk().look.card), (4., 6., 60., 210.), "the app follows the file");
+    w.scroll_to("New theme", 560.).await;
     w.save("63-themes-own-faults");
-    let edge = w.page().left() + 2.;
-    w.at(vec2(edge, 200.));
-    w.events(&[E::Scroll(vec2(0., 5000.))]);
-    w.wait().await;
-    let card = w.node("My theme").expect("the listener's own comes first").rect;
-    w.at(card.center());
-    w.frames(30);
-    assert!(label(&w, "Share with everyone") && label(&w, "Edit theme"));
+    std::fs::write(&mine, &sharp).unwrap();
+    for _ in 0..3 {
+        w.wait().await;
+    }
+    w.scroll_up().await;
     w.save("63-themes-own");
+    w.click("My theme");
+    w.wait().await;
+    assert!(label(&w, "Suggest for everyone") && label(&w, "Edit theme"));
+    w.save("63-theme-page-own");
+    for (name, route, pane) in [("list", list("m_rain"), Pane::Queue), ("home", Route::home(), Pane::None), ("settings", Route::Settings, Pane::None)] {
+        w.go(route).await;
+        w.desk().v.pane = pane;
+        w.wait().await;
+        w.save(&format!("63-own-{name}"));
+        w.desk().v.pane = Pane::None;
+    }
+    // Another color theme takes the place of its colors, and the shape stays.
+    w.go(Route::Themes).await;
+    w.scroll_to("Dracula", 700.).await;
+    w.click("Dracula");
+    w.wait().await;
+    assert!(css::active().accent != nord.accent && w.desk().look.radius == 4. && w.desk().extra.custom.is_some());
+    w.click("Default");
+    w.wait().await;
+    assert_eq!(css::active().accent, nord.accent, "the ones it came with");
+    // The author tries the other version.
+    std::fs::write(&mine, sharp.replace("@base glass", "@base spotify")).unwrap();
+    for _ in 0..3 {
+        w.wait().await;
+    }
+    assert!(css::spotify() && w.desk().look.radius == 4.);
+    w.go(list("m_rain")).await;
+    w.save("63-own-spotify");
+    w.go(Route::Theme("my-theme".into())).await;
     w.click("Remove theme");
     w.wait().await;
     assert!(!mine.exists() && folder.join("removed/my-theme.css").is_file(), "work of one's own is kept");
-    // A file from anywhere.
-    let dropped = std::env::temp_dir().join(format!("Rainy Night {}.css", std::process::id()));
-    std::fs::write(&dropped, "/** @name Rainy Night */\n:root { --accent: #88aaff; --bg-top: #101828; --bg-bottom: #080c14 }").unwrap();
+    assert!(w.desk().route == Route::Themes && w.desk().extra.custom.is_none() && w.desk().look == Look::usual(Skin::Spotify));
+    // A file from anywhere. Its name may be that of an official theme.
+    let dropped = std::env::temp_dir().join(format!("rustify-drop-{}", std::process::id()));
+    std::fs::create_dir_all(&dropped).unwrap();
+    let file = dropped.join("Spotify.css");
+    std::fs::write(&file, "/** @name Rainy Night */\n:root { --accent: #88aaff; --bg-top: #101828; --bg-bottom: #080c14 }").unwrap();
     {
         let Walk { app, host, .. } = &mut w;
-        app.0.add_theme(&mut host.ctx, &dropped);
+        app.0.add_theme(&mut host.ctx, &file);
     }
-    let _ = std::fs::remove_file(&dropped);
+    let _ = std::fs::remove_dir_all(&dropped);
     w.wait().await;
-    assert_eq!(css::active().accent, Some(Color::hex(0x88aaff)));
-    // The other version of the interface is one press away, and wears the same colors.
-    w.click("Nord");
-    w.wait().await;
-    let other = w.host.ctx.access_nodes().iter().find(|n| n.label.starts_with("Spotify. ")).expect("a card").rect.center();
-    w.press(other);
-    w.wait().await;
-    assert!(css::spotify() && css::active().accent == nord.accent);
-    w.save("63-themes-spotify");
-    w.go(list("m_rain")).await;
-    w.desk().v.pane = Pane::Queue;
-    w.wait().await;
-    w.save("63-themes-spotify-list");
-    w.desk().v.pane = Pane::None;
+    assert!(css::active().accent == Some(Color::hex(0x88aaff)) && w.desk().extra.theme.as_deref() == Some("spotify-2"));
     w.go(Route::home()).await;
     w.click("Themes");
     w.wait().await;
     assert!(w.desk().route == Route::Themes, "the button of the bar above");
+    w.save("63-themes-spotify-own");
     // The settings know the way.
     w.go(Route::Settings).await;
-    for (query, there) in [("skin", "Themes"), ("css", "Custom CSS (hot-reload)")] {
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Glass);
+    for (query, there) in [("skin", "Themes"), ("css", "Custom CSS (hot-reload)"), ("background of", "From the theme")] {
         w.desk().v.settings_query = query.into();
         w.wait().await;
         let page = w.page();
@@ -2852,7 +3114,7 @@ async fn themes_are_a_page() {
     }
     w.desk().v.settings_query.clear();
     // The file is gone: the usual colors come back.
-    std::fs::remove_file(folder.join("nord.css")).unwrap();
+    std::fs::remove_file(folder.join("spotify-2.css")).unwrap();
     w.host.settle(&mut w.app, 4.);
     assert!(w.desk().extra.theme.is_none());
     let mut w = Walk::playing(SMALL).await;
@@ -2861,27 +3123,73 @@ async fn themes_are_a_page() {
     w.save("63-themes-small");
     w.scroll_to("New theme", 300.).await;
     w.save("63-themes-small-below");
+    w.go(Route::Theme("spotify".into())).await;
+    w.save("63-theme-page-small");
     let _ = std::fs::remove_dir_all(&folder);
     css::set_theme(Default::default(), false);
+    css::set_backdrop(false, false);
 }
-/// Every theme of the gallery on a real page.
+/// The pictures of the gallery: a playlist, Home, an artist and the lyrics in every theme. The Themes
+/// workflow publishes them. `LAB_OUT` gets `pictures/<theme>/<number>.jpg`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn themes_of_the_gallery() {
+async fn pictures_of_the_themes() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
-    let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "css")).collect();
-    files.sort();
-    let mut w = Walk::playing(NORMAL).await;
-    w.go(list("m_rain")).await;
-    for skin in [Skin::Glass, Skin::Spotify] {
-        w.app.0.set_skin(&mut w.host.ctx, skin);
-        for path in &files {
-            css::set_theme(css::parse_css_with_stats(&std::fs::read_to_string(path).unwrap()).0, false);
+    let files = std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "css"));
+    let mut themes: Vec<_> = files.filter(|p| std::fs::read_to_string(p).unwrap().contains("@base")).map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned()).collect();
+    themes.sort();
+    let mut w = Walk::scaled((1280, 800), 1.15).await;
+    w.play("water", 1, 74_000, true).await;
+    w.go(Route::Themes).await;
+    for id in &themes {
+        w.app.0.use_theme_named(&mut w.host.ctx, id);
+        // A background is part of the theme here. Without one the cover is seen as always.
+        css::set_backdrop(css::theme_has_bg(), false);
+        assert!(w.desk().extra.custom.as_deref().is_none_or(|worn| worn == id));
+        let views = [(list("m_rain"), Pane::None), (Route::home(), Pane::None), (Route::item("spotify:artist:juno"), Pane::Queue), (Route::home(), Pane::Lyrics)];
+        for (n, (route, pane)) in views.into_iter().enumerate() {
+            w.go(route).await;
+            w.desk().v.pane = pane;
+            w.at(Vec2::ZERO);
             w.wait().await;
-            w.save(&format!("64-{skin:?}-{}", path.file_stem().unwrap().to_str().unwrap()));
+            w.host.settle(&mut w.app, 1.);
+            let folder = w.out.join("pictures").join(id);
+            std::fs::create_dir_all(&folder).unwrap();
+            let image = image::RgbaImage::from_raw(w.size.0, w.size.1, w.host.pixels()).expect("a full frame");
+            let mut file = std::io::BufWriter::new(std::fs::File::create(folder.join(format!("{}.jpg", n + 1))).unwrap());
+            image::DynamicImage::from(image).to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 88)).unwrap();
+            w.desk().v.pane = Pane::None;
         }
     }
     css::set_theme(Default::default(), false);
+    css::set_backdrop(false, false);
+}
+/// Songs that share a word in their names are no list to listen to: the other results of a search
+/// stay out of the queue, wherever on its page the song was pressed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_from_the_search_comes_alone() {
+    let mut w = Walk::new(NORMAL).await;
+    w.go(Route::Search("vera".into())).await;
+    let page = w.desk().pages[&Route::Search("vera".into())].clone();
+    let Page::Search(found) = page.as_ref() else { panic!("results") };
+    assert!(found.tracks.len() > 3 && page.playback().is_none());
+    for filter in [0, 1] {
+        w.desk().v.search_filter = filter;
+        // The second song has the name of its album, which is on the page too.
+        for song in [&found.tracks[0], &found.tracks[2]] {
+            w.wait().await;
+            let row = w.host.ctx.access_nodes().iter().find(|n| n.label.contains(&song.title) && n.rect.left() > 330. && n.rect.height() > 30.).expect("a row").rect;
+            // The album in the middle of the row is a link.
+            w.press(vec2(row.left() + 300., row.center().y));
+            w.wait().await;
+            let audio = w.desk().audio.clone();
+            assert_eq!(audio.now_playing.as_ref().map(|t| &t.uri), Some(&song.uri), "filter {filter}");
+            let next: Vec<_> = audio.upcoming.iter().map(|i| i.track.title.clone()).collect();
+            assert!(next.is_empty() && audio.context_uri.is_empty(), "{next:?} would follow");
+            assert_eq!(audio.context_label, song.title);
+        }
+    }
 }
 /// Back and forward are two halves of one button, and Home stands next to the search.
 #[tokio::test(flavor = "multi_thread")]
@@ -2979,37 +3287,92 @@ async fn dialogs_have_buttons_of_their_kind() {
         }
     }
 }
-/// What opens above the player covers the DJ button in it, for the eye and for the pointer.
+/// The recent searches end above the player, whose DJ button takes their place with one press.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
-async fn the_dj_button_lies_below_what_is_open() {
-    let mut w = Walk::playing((900, 640)).await;
-    w.desk().extra.local_recent = fixture::all_tracks()[..14].iter().map(recent_item_from_track).collect();
-    w.wait().await;
-    let dj = w.find("Spotify DJ").expect("the DJ button");
-    let bare = w.host.pixels();
-    w.save("58-dj-bare");
-    w.key(Key::Char('k'), true, false);
-    w.wait().await;
-    w.save("58-dj-covered");
-    let list = w.node("Browse categories").expect("the list is open").rect;
-    let at = ((dj.y as u32 * w.size.0 + dj.x as u32) * 4) as usize;
-    assert!(list.top() > w.desk().v.floating[0].top(), "the list reaches over the player: {list:?} {dj:?}");
-    assert!(w.host.pixels()[at..at + 3] != bare[at..at + 3]);
-    w.press(dj);
-    w.frames(4);
-    assert!(!w.desk().dj.open, "the press belongs to the list");
-    w.tap(Key::Escape);
-    w.wait().await;
-    // Everything the DJ can do is in the panel, which lies above the page and below no bar.
-    w.press(dj);
-    w.wait().await;
-    w.save("58-dj-open");
-    let (b, bar) = (w.desk().dj.bounds, w.desk().v.floating[0]);
-    assert!(w.desk().dj.open && b.bottom() <= bar.top() && b.top() >= 0., "{b:?} {bar:?}");
-    w.key(Key::Char('k'), true, false);
-    w.wait().await;
-    assert!(!w.desk().dj.open && w.desk().v.search_history_open, "the search takes its place");
+async fn recent_searches_and_the_dj_share_the_window() {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "spotify")] {
+        for size in [(900, 640), NORMAL, (1900, 1000)] {
+            let mut w = Walk::playing(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            let tag = format!("{tag}-{}", size.0);
+            for count in [2, 14] {
+                w.desk().extra.local_recent = fixture::all_tracks()[..count].iter().map(recent_item_from_track).collect();
+                w.key(Key::Char('k'), true, false);
+                w.wait().await;
+                w.save(&format!("58-{tag}-recent-{count}"));
+                let (end, bar) = (w.node("Browse categories").expect("the list is open").rect, w.desk().v.floating[0]);
+                assert!(end.bottom() + 12. <= bar.top(), "{tag}: {end:?} {bar:?}");
+                assert!(end.bottom() < size.1 as f32 * 0.8, "{tag}: it leaves some of the page in sight, {end:?}");
+                if count == 2 {
+                    w.tap(Key::Escape);
+                    w.wait().await;
+                }
+            }
+            let dj = w.find("Spotify DJ").expect("the DJ button");
+            assert!(w.desk().v.floating[0].contains(dj), "{tag}: it is in the player");
+            w.press(dj);
+            w.wait().await;
+            w.save(&format!("58-{tag}-dj"));
+            let (b, bar) = (w.desk().dj.bounds, w.desk().v.floating[0]);
+            assert!(!w.desk().v.search_history_open);
+            assert!(w.desk().dj.open && b.bottom() <= bar.top() && b.top() >= 0., "{tag}: {b:?} {bar:?}");
+            w.key(Key::Char('k'), true, false);
+            w.wait().await;
+            assert!(!w.desk().dj.open && w.desk().v.search_history_open, "{tag}: the search takes its place");
+        }
+    }
+}
+/// Next to the search of the Spotify version a name slides out over the buttons behind it, and
+/// they are still found below it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn names_slide_out_next_to_the_search() {
+    const PLACES: [&str; 3] = ["Themes", "Recents", "Local files"];
+    for (size, tag) in [((760, 540), "small"), (NORMAL, "normal"), (WIDE, "wide")] {
+        let mut w = Walk::playing(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+        w.wait().await;
+        assert!(w.node("Mini player").is_none() && w.node("Full screen").is_none(), "{tag}: they are in the menu");
+        let places = |w: &Walk| PLACES.map(|name| w.node(name).unwrap_or_else(|| panic!("{tag}: no {name:?}")).rect);
+        let before = places(&w);
+        let field = w.desk().v.search_rect;
+        assert!(field.right() < before[0].left() && before.is_sorted_by(|a, b| (a.right() - b.left()).abs() < 0.01), "{tag}: {field:?} {before:?}");
+        assert!(before.iter().all(|b| b.height() == 64. && b.width() == 58.), "{tag}: {before:?}");
+        assert!(before[2].right() < w.node("Profile and settings").unwrap().rect.left(), "{tag}: {before:?}");
+        w.save(&format!("64-{tag}-rest"));
+        for (n, a) in before.iter().enumerate() {
+            w.at(a.center());
+            w.frames(7);
+            w.save(&format!("64-{tag}-{n}-comes"));
+            w.frames(50);
+            w.save(&format!("64-{tag}-{n}-there"));
+            assert_eq!(places(&w), before, "{tag}: nothing moves");
+            // It goes as softly as it came: no frame takes much of it, least of all the last ones.
+            let spot = (a.center() - vec2(18., 0.)) * w.host.ctx.pixels_per_point;
+            let ground = |w: &Walk| w.host.pixels()[(spot.y as usize * w.size.0 as usize + spot.x as usize) * 4] as i32;
+            let mut seen = vec![ground(&w)];
+            w.at(vec2(before[0].left() - 300., 300.));
+            for frame in 0..60 {
+                seen.push(ground(&w));
+                if frame % 4 == 0 && frame < 28 {
+                    w.save(&format!("64-{tag}-{n}-goes-{:02}", frame));
+                }
+                w.frames(1);
+            }
+            let (from, to) = (seen[0], seen[60]);
+            let most = seen.windows(2).map(|s| (s[0] - s[1]).abs()).max().unwrap();
+            assert!(from - to > 20 && most * 6 <= from - to, "{tag} {n}: {most} at once, {seen:?}");
+        }
+        for (n, route) in [(0, Route::Themes), (1, Route::Recents(0)), (2, Route::Files)] {
+            // From the button before it, whose name lies over this one, and no further than its corner.
+            w.at(before[n.max(1) - 1].center());
+            w.frames(50);
+            w.press(before[n].min + vec2(0.5, 0.5));
+            w.wait().await;
+            assert_eq!(w.desk().route, route, "{tag}");
+        }
+    }
 }
 /// A panel next to the page leaves what is on the page where it is, whatever the scale.
 #[tokio::test(flavor = "multi_thread")]

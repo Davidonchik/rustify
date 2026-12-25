@@ -9,7 +9,10 @@ const PAD: f32 = 16.;
 const HEAD: f32 = 56.;
 const IDEAS: f32 = 34.;
 const FIELD: f32 = 44.;
-/// The ideas, the field and the space around them.
+/// Between two ideas, and the size of their words.
+const GAP: f32 = 8.;
+const IDEA_FONT: f32 = 13.5;
+/// A line of ideas, the field and the space around them.
 const TAIL: f32 = 12. + IDEAS + 12. + FIELD + PAD;
 /// Height of the greeting, which is there until something is said.
 const HELLO: f32 = 148.;
@@ -31,6 +34,72 @@ fn liquid_panel(home: Rect, target: Rect, above: bool, t: f32) -> (Rect, f32) {
     let inset = (home.center().x - body.left()).min(body.right() - home.center().x);
     let radius = lerp(inset.max(diameter * 0.5).min(42.), 30., release).min(cap);
     (body, radius)
+}
+
+/// The ideas with their widths, and where each is when all of them are shown.
+struct Ideas {
+    words: Vec<&'static str>,
+    widths: Vec<f32>,
+    spots: Vec<Vec2>,
+    height: f32,
+    /// The first one skips the speech.
+    skip: bool,
+}
+
+impl Ideas {
+    /// For a panel that is `w` wide inside and has `room` for all of them.
+    fn new(ctx: &mut Context, w: f32, room: f32, skip: bool) -> Self {
+        let first = if skip { tr("Skip speech") } else { tr(PICK) };
+        let words: Vec<_> = std::iter::once(first).chain(SUGGESTIONS.iter().map(|s| tr(s))).collect();
+        // The first one has a mark.
+        let size = |(n, s): (usize, &&str)| (ctx.measure(s, IDEA_FONT, Weight::Medium).x + if n == 0 { 52. } else { 28. }).ceil();
+        let mut widths: Vec<_> = words.iter().enumerate().map(size).collect();
+        // The button is beside the last line, and beside any where they scroll.
+        let beside = w - IDEAS - 6.;
+        let mut spots = spots(&widths, w, beside);
+        let mut height = spots.iter().fold(0f32, |h, s| h.max(s.y)) + IDEAS;
+        if height > room {
+            spots = self::spots(&widths, beside, beside);
+            height = spots.iter().fold(0f32, |h, s| h.max(s.y)) + IDEAS;
+            widths.iter_mut().for_each(|x| *x = x.min(beside))
+        }
+        widths.iter_mut().for_each(|x| *x = x.min(w));
+        Self { words, widths, spots, height, skip }
+    }
+}
+
+/// Puts ideas into lines up to `w` wide, each into the first with a place for it. The last line is
+/// at most `last` wide.
+fn spots(widths: &[f32], w: f32, last: f32) -> Vec<Vec2> {
+    let mut lines: Vec<(f32, Vec<usize>)> = vec![];
+    for (n, &wide) in widths.iter().enumerate() {
+        match lines.iter_mut().find(|l| l.0 + GAP + wide <= w) {
+            Some(l) => {
+                l.0 += GAP + wide;
+                l.1.push(n)
+            }
+            None => lines.push((wide.min(w), vec![n])),
+        }
+    }
+    // What DJ picks stays the first.
+    if lines.last().is_some_and(|l| l.0 > last) {
+        if let Some(short) = (1..lines.len()).min_by(|&a, &b| lines[a].0.total_cmp(&lines[b].0)) {
+            let l = lines.remove(short);
+            lines.push(l)
+        }
+    }
+    if lines.last().is_some_and(|l| l.0 > last) && last < w {
+        return spots(widths, last, last);
+    }
+    let mut at = vec![Vec2::ZERO; widths.len()];
+    for (y, (_, line)) in lines.iter().enumerate() {
+        let mut x = 0.;
+        for &n in line {
+            at[n] = vec2(x, y as f32 * (IDEAS + GAP));
+            x += widths[n] + GAP
+        }
+    }
+    at
 }
 
 impl Desk {
@@ -65,7 +134,7 @@ impl Desk {
             ui.painter().stroke(Rect::from_center_size(mid, Vec2::splat(size + 5.)), Corner::Capsule, 1.6, MINT.fade(0.85 * lit))
         }
         mark::logo(ui, mid, size, time, level);
-        touch_light(&mut ui.painter(), &gel, 0.25);
+        touch_light(&mut ui.painter(), &gel, Corner::Capsule, 0.25);
         if r.hovered && !self.dj.open {
             tooltip(ui.ctx, r.id, home, tr("Spotify DJ"))
         }
@@ -84,11 +153,14 @@ impl Desk {
         }
         let id = Id::new("dj-chat");
         let split = id.with("split");
-        let fresh = ctx.get::<Spring>(split).value <= 0.001;
+        let spring: Spring = ctx.get(split);
+        if spring.value <= 0.001 && !self.dj.open {
+            ctx.set(split, Spring::new(0.));
+            return;
+        }
+        // At 540 Hz its first steps are smaller than any limit, so only one at rest is about to begin.
+        let fresh = spring.value == 0. && spring.velocity == 0.;
         if fresh {
-            if !self.dj.open {
-                return;
-            }
             // A spring that is new jumps to where it is sent.
             ctx.set(split, Spring::new(0.))
         }
@@ -96,7 +168,13 @@ impl Desk {
             ctx.set(split, Spring::new(self.dj.open as u8 as f32));
             self.dj.open as u8 as f32
         } else {
-            let tuning = if self.dj.open { Tuning::new(0.52, 0.86) } else { Tuning::new(0.4, 0.95) };
+            // A card only has to fade in, and glass has a way to go.
+            let tuning = match (css::spotify(), self.dj.open) {
+                (true, true) => Tuning::new(0.3, 1.),
+                (true, false) => Tuning::new(0.22, 1.),
+                (false, true) => Tuning::new(0.52, 0.86),
+                (false, false) => Tuning::new(0.4, 0.95),
+            };
             ctx.animate_bool(split, self.dj.open, tuning).clamp(0., 1.)
         };
         let (screen, flat) = (ctx.screen, css::spotify());
@@ -116,7 +194,8 @@ impl Desk {
         let refill = self.dj.job.as_ref().is_some_and(|job| job.append);
         let laid = self.dj.thread.lay_out(&mut Ui::new(ctx, layer, id, screen), w - 2. * PAD, refill);
         let want = if empty { HELLO } else { laid.height.max(HELLO) };
-        for (key, now) in [("tall", want), ("talk", laid.height), ("hello", empty as u8 as f32)] {
+        let speaking = self.dj_speaks();
+        for (key, now) in [("tall", want), ("talk", laid.height), ("hello", empty as u8 as f32), ("more", self.dj.more as u8 as f32)] {
             if fresh || self.extra.reduce {
                 ctx.set(id.with(key), Spring::new(now))
             }
@@ -126,13 +205,25 @@ impl Desk {
         let tall = ctx.animate(id.with("tall"), want, grow);
         let talk = ctx.animate(id.with("talk"), laid.height, grow);
         let hello = ctx.animate(id.with("hello"), empty as u8 as f32, Tuning::new(0.46, 0.9)).clamp(0., 1.);
+        let more = ctx.animate_bool(id.with("more"), self.dj.more, Tuning::new(0.5, 0.88));
 
         let least = HEAD + HELLO + TAIL;
         let most = (screen.height() - 171.).clamp(least, 540.);
         let above_room = (home.top() - gap - margin).max(0.);
         let below_room = (screen.bottom() - margin - home.bottom() - gap).max(0.);
         let above = above_room >= least || below_room < least && above_room >= below_room;
-        let h = (HEAD + tall + TAIL).min(most).min(if above { above_room } else { below_room }).max(1.);
+        let room = if above { above_room } else { below_room };
+        // All ideas make the panel higher. Where that is not enough the talk gives way, but stays readable.
+        let free = room.min(660.) - (HEAD + TAIL - IDEAS + if empty { HELLO } else { 96. });
+        let ideas = Ideas::new(ctx, w - 2. * PAD, free, speaking && !self.extra.skip_dj_speech);
+        let shown = if ideas.height > free {
+            // Half a line tells that there is more to scroll to.
+            ((free / (IDEAS + GAP) - 0.5).floor() + 0.5) * (IDEAS + GAP)
+        } else {
+            ideas.height
+        };
+        let extra = (shown - IDEAS).max(0.) * more.max(0.);
+        let h = ((HEAD + tall + TAIL).min(most) + extra).min(room.min(most.max(660.))).max(1.);
         let x = (home.center().x - w * 0.5).clamp(margin, (screen.right() - w - margin).max(margin));
         let y = if above { home.top() - gap - h } else { home.bottom() + gap };
         let ppp = ctx.pixels_per_point;
@@ -180,12 +271,11 @@ impl Desk {
         ui.painter().gradient(sky, 0., from.fade(k), from.fade(0.), vec2(0., 1.));
         ui.enabled = self.dj.open;
 
-        let speaking = self.dj_speaks();
         let (time, level) = self.dj_motion(ui.ctx, id, true);
         let corner = vec2(target.left(), target.bottom());
         self.dj_head(&mut ui, sub(target, PAD, 0., w - 2. * PAD, HEAD), hello, speaking);
-        let view = sub(target, PAD, HEAD, w - 2. * PAD, (h - HEAD - TAIL).max(1.));
-        self.dj_ideas(&mut ui, sub(target, PAD, h - TAIL + 12., w - 2. * PAD, IDEAS), speaking, time, corner);
+        let view = sub(target, PAD, HEAD, w - 2. * PAD, (h - HEAD - TAIL - extra).max(1.));
+        self.dj_ideas(&mut ui, sub(target, PAD, h - TAIL + 12. - extra, w - 2. * PAD, IDEAS + extra), &ideas, more, time, corner);
         self.dj_field(&mut ui, sub(target, PAD, h - PAD - FIELD, w - 2. * PAD, FIELD), corner);
         if hello > 0.004 {
             let words = TextStyle::new(17.).weight(Weight::Semibold).align(TextAlign::Center).wrap(view.width() - 40.);
@@ -252,76 +342,116 @@ impl Desk {
             self.save()
         }
     }
-    /// What can be asked for, in a line that scrolls sideways.
-    fn dj_ideas(&mut self, ui: &mut Ui, a: Rect, speaking: bool, time: f32, corner: Vec2) {
-        const FONT: f32 = 13.5;
-        const GAP: f32 = 8.;
-        let skip = speaking && !self.extra.skip_dj_speech;
-        let first = if skip { tr("Skip speech") } else { tr(PICK) };
-        let mut width = |s: &str, mark: bool| (ui.ctx.measure(s, FONT, Weight::Medium).x + 28. + if mark { 24. } else { 0. }).ceil();
-        let widths: Vec<f32> = std::iter::once(width(first, true)).chain(SUGGESTIONS.iter().map(|s| width(tr(s), false))).collect();
-        let whole = widths.iter().sum::<f32>() + GAP * SUGGESTIONS.len() as f32;
-        let view = Rect { max: a.max - vec2(a.height() + 6., 0.), ..a };
+    /// What can be asked for, in a line that scrolls sideways. The button at its end unfolds all of it:
+    /// `more` is how far, and `a` has grown by as much.
+    fn dj_ideas(&mut self, ui: &mut Ui, a: Rect, ideas: &Ideas, more: f32, time: f32, corner: Vec2) {
+        let line = Rect { min: vec2(a.left(), a.bottom() - IDEAS), ..a };
+        let view = Rect { max: line.max - vec2(IDEAS + 6., 0.), ..line };
+        let whole = ideas.widths.iter().sum::<f32>() + GAP * SUGGESTIONS.len() as f32;
         let end = (whole - view.width()).max(0.);
         let busy = self.dj.waiting();
         let mut chosen = None;
         ui.in_rect("ideas", a, |ui| {
-            ui.spacing = GAP;
+            let strip = !self.dj.more && more < 0.002;
             // The wheel turns it too, there is nothing else to scroll here.
-            let turned = ui.scroll_wheel(ui.make_id("wheel"), a, false, true).y;
+            let turned = if strip { ui.scroll_wheel(ui.make_id("wheel"), line, false, true).y } else { 0. };
             let at = ui.row_in_rect("strip", view, |ui| {
                 ui.spacing = 0.;
                 let at = scroll_offset(ui, "line").x.min(end);
                 if turned != 0. {
                     scroll_to(ui, "line", vec2((at - turned).clamp(0., end), 0.))
                 }
-                ScrollArea::horizontal().id("line").width(view.width()).height(a.height()).fade_sides(26., 26.).show(ui, |ui| {
-                    ui.spacing = GAP;
-                    for (n, w) in widths.iter().enumerate() {
-                        let b = ui.allocate(vec2(*w, IDEAS));
-                        let s = if n == 0 { first } else { tr(SUGGESTIONS[n - 1]) };
-                        let (r, h) = hit(ui, ("idea", n), b, s);
-                        let gel = PressEffect::update(ui.ctx, &r, !busy as u8 as f32);
-                        let quiet = if busy && !(skip && n == 0) { 0.45 } else { 1. };
-                        let mut p = ui.painter();
-                        p.fill(gel.rect, Corner::Capsule, Color::white((0.12 + 0.07 * h) * lerp(0.7, 1., quiet)));
-                        touch_light(&mut p, &gel, 0.2);
-                        let l = ui.layout_text(s, &TextStyle::new(FONT).weight(Weight::Medium));
-                        let mid = gel.rect.center() + if n == 0 { vec2(12. * gel.scale, 0.) } else { Vec2::ZERO };
-                        ui.painter().text_centered(Rect::from_center_size(mid, l.size), &l, text_color().fade(quiet), gel.scale);
-                        if n == 0 {
-                            let c = vec2(gel.rect.left() + 19. * gel.scale, mid.y);
-                            if skip {
-                                ui.painter().icon(c, 17. * gel.scale, Icon::Forward, text_color())
-                            } else {
-                                let opacity = ui.opacity;
-                                ui.opacity *= quiet;
-                                mark::logo(ui, c, 21. * gel.scale, time, 0.);
-                                ui.opacity = opacity
+                if strip {
+                    ScrollArea::horizontal().id("line").width(view.width()).height(IDEAS).fade_sides(26., 26.).show(ui, |ui| {
+                        ui.spacing = GAP;
+                        for (n, w) in ideas.widths.iter().enumerate() {
+                            let b = ui.allocate(vec2(*w, IDEAS));
+                            if dj_idea(ui, ideas, n, b, busy, time) {
+                                chosen = Some((n, b))
                             }
                         }
-                        if r.clicked() {
-                            chosen = Some((n, b))
-                        }
-                    }
-                });
+                    });
+                }
                 at
             });
-            // At the end the same button leads back to the beginning.
-            let last = at >= end - 1.;
-            let next = sub(a, a.width() - a.height(), 0., a.height(), a.height());
-            if end > 1. {
-                let sign = if last { Icon::ChevronLeft } else { Icon::ChevronRight };
-                if icon(ui, "more-ideas", next, sign, tr("More requests"), false) {
-                    let to = if last { 0. } else { (at + view.width() * 0.8).min(end) };
-                    ui.row_in_rect("strip", view, |ui| scroll_to(ui, "line", vec2(to, 0.)))
+            if !strip {
+                let k = more.clamp(0., 1.);
+                let wide = lerp(view.right(), a.right(), if ideas.height > a.height() + 1. { 0. } else { smoothstep(0., 0.3, k) });
+                let area = Rect { max: vec2(wide, a.bottom()), ..a };
+                // The ends of the line fade as they did before, and less the further it unfolds.
+                let side = |hidden: f32| 26. * (hidden / 24.).clamp(0., 1.) * (1. - k);
+                let soft = rust_glass::paint::Feather { left: side(at), right: side(end - at), top: 0., bottom: 14. * (1. - k) };
+                let (clip, mask) = (ui.clip, ui.mask);
+                let inside = Rect { min: area.min - vec2(0., 30.), max: area.max + vec2(0., 3. * k) };
+                // Room for a chip that swells under the finger.
+                let inside = Rect { min: inside.min - vec2(30. * k, 0.), max: inside.max + vec2(30. * k, 0.) };
+                ui.clip = clip.intersect(inside);
+                ui.mask = ui.painter().add_mask(inside, 0., false, soft);
+                let mut all = |ui: &mut Ui, top: Vec2| {
+                    let mut x = view.left() - at;
+                    for (n, (&w, &spot)) in ideas.widths.iter().zip(&ideas.spots).enumerate() {
+                        let from = rect(x, view.top(), w, IDEAS);
+                        x += w + GAP;
+                        let to = Rect::from_min_size(top + spot, from.size());
+                        let (b, shown) = if from.right() > view.left() && from.left() < view.right() {
+                            // Those of the line go first, down and then aside, so none runs over another.
+                            let (down, aside) = (smoothstep(0., 0.42, k), smoothstep(0.22, 0.7, k));
+                            (rect(lerp(from.left(), to.left(), aside), top.y + spot.y * down, w, IDEAS), 1.)
+                        } else {
+                            // The others come up line by line.
+                            let late = 0.2 + 0.3 * spot.y / ideas.height;
+                            let e = smoothstep(late, late + 0.5, k);
+                            (to.translate(vec2(0., spot.y.min(30.) * (1. - e))), e)
+                        };
+                        if shown < 0.01 {
+                            continue;
+                        }
+                        let usual = ui.opacity;
+                        ui.opacity *= shown;
+                        if dj_idea(ui, ideas, n, b, busy, time) {
+                            chosen = Some((n, b))
+                        }
+                        ui.opacity = usual
+                    }
+                };
+                if self.dj.more && ideas.height > area.height() + 1. && k > 0.98 {
+                    ui.in_rect("all", area, |ui| {
+                        ScrollArea::new().height(area.height()).fade(18., 18.).show(ui, |ui| {
+                            let whole = ui.allocate(vec2(area.width(), ideas.height));
+                            all(ui, whole.min)
+                        })
+                    });
+                } else {
+                    all(ui, area.min)
+                }
+                (ui.clip, ui.mask) = (clip, mask);
+            }
+            if end > 1. || self.dj.more {
+                let label = if self.dj.more { tr("Show less") } else { tr("More requests") };
+                let (r, h) = hit(ui, "more-ideas", sub(line, line.width() - IDEAS, 0., IDEAS, IDEAS), label);
+                let gel = PressEffect::update(ui.ctx, &r, 1.);
+                let mut p = ui.painter();
+                p.fill(gel.rect, Corner::Capsule, Color::white(0.115 * h + 0.065 * more.clamp(0., 1.)));
+                // It turns to where the ideas go when it is pressed again.
+                let (sin, cos) = (more * std::f32::consts::FRAC_PI_2).sin_cos();
+                let turn = |v: Vec2| gel.rect.center() + vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos) * gel.scale;
+                let c = muted_color().lerp(text_color(), h);
+                let tip = turn(vec2(2.4, 0.));
+                p.line(turn(vec2(-2.4, -4.8)), tip, 1.9, c);
+                p.line(tip, turn(vec2(-2.4, 4.8)), 1.9, c);
+                if r.hovered {
+                    tooltip(ui.ctx, r.id, r.rect, label)
+                }
+                if r.clicked() {
+                    self.dj.more = !self.dj.more
                 }
             }
         });
         match chosen {
-            Some((0, _)) if skip => self.dj_skip_speech(ui.ctx),
+            Some((0, _)) if ideas.skip => self.dj_skip_speech(ui.ctx),
             Some((n, b)) if !busy => {
                 self.dj.origin = Some(b.translate(-corner));
+                self.dj.more = false;
                 match n {
                     0 => self.dj_pick(ui.ctx),
                     n => self.dj_load(ui.ctx, false, Some(SUGGESTIONS[n - 1].into())),
@@ -391,7 +521,7 @@ impl Desk {
             p.shadow(b.translate(vec2(0., 2.)), Corner::Capsule, 7., paint.send.fade(0.42 * on * (1. - go)))
         }
         p.fill(b, Corner::Capsule, ground);
-        touch_light(&mut p, &gel, 0.3);
+        touch_light(&mut p, &gel, Corner::Capsule, 0.3);
         let inside = p.add_mask(b, Corner::Capsule, false, Default::default());
         p.with_mask(inside, |p| {
             let way = b.height();
@@ -414,9 +544,54 @@ impl Desk {
     }
 }
 
+/// One idea. Returns whether it was pressed.
+fn dj_idea(ui: &mut Ui, ideas: &Ideas, n: usize, b: Rect, busy: bool, time: f32) -> bool {
+    let skip = ideas.skip && n == 0;
+    let (r, h) = hit(ui, ("idea", n), b, ideas.words[n]);
+    let gel = PressEffect::update(ui.ctx, &r, !busy as u8 as f32);
+    let quiet = if busy && !skip { 0.45 } else { 1. };
+    let mut p = ui.painter();
+    p.fill(gel.rect, Corner::Capsule, Color::white((0.12 + 0.07 * h) * lerp(0.7, 1., quiet)));
+    touch_light(&mut p, &gel, Corner::Capsule, 0.2);
+    let style = TextStyle::new(IDEA_FONT).weight(Weight::Medium);
+    let short = fitted(ui, ideas.words[n], &style, b.width() - if n == 0 { 51. } else { 27. });
+    let l = ui.layout_text(short.as_ref().map_or(ideas.words[n], |t| t.as_str()), &style);
+    let mid = gel.rect.center() + if n == 0 { vec2(12. * gel.scale, 0.) } else { Vec2::ZERO };
+    ui.painter().text_centered(Rect::from_center_size(mid, l.size), &l, text_color().fade(quiet), gel.scale);
+    if n == 0 {
+        let c = vec2(gel.rect.left() + 19. * gel.scale, mid.y);
+        if skip {
+            ui.painter().icon(c, 17. * gel.scale, Icon::Forward, text_color())
+        } else {
+            let opacity = ui.opacity;
+            ui.opacity *= quiet;
+            mark::logo(ui, c, 21. * gel.scale, time, 0.);
+            ui.opacity = opacity
+        }
+    }
+    r.clicked()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ideas_fit_their_lines() {
+        for widths in [vec![110., 220., 150., 160., 180., 140.], vec![90., 300., 340., 330., 320.], vec![380., 380.], vec![100.]] {
+            let (w, last) = (376., 334.);
+            let at = spots(&widths, w, last);
+            let bottom = at.iter().fold(0f32, |h, s| h.max(s.y));
+            assert_eq!(at[0], Vec2::ZERO);
+            for (n, a) in at.iter().enumerate() {
+                let edge = if a.y == bottom { last } else { w };
+                assert!(a.x + widths[n].min(edge) <= edge, "{widths:?} {at:?}");
+                for (m, b) in at.iter().enumerate().skip(n + 1).filter(|(_, b)| b.y == a.y) {
+                    assert!(b.x >= a.x + widths[n] + GAP || a.x >= b.x + widths[m] + GAP, "{widths:?} {at:?}")
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_glass_flows_out_of_the_button_on_both_sides() {

@@ -4,10 +4,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DISK_BUDGET: u64 = 256 * 1024 * 1024;
 const MAX_ENTRY: u64 = 16 * 1024 * 1024;
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
 fn cache_root() -> PathBuf {
@@ -37,7 +38,12 @@ fn load_at(dir: &Path, url: &str) -> Option<Vec<u8>> {
     if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_ENTRY {
         return None;
     }
-    fs::read(path).ok()
+    let bytes = fs::read(&path).ok()?;
+    // What was used last is the last to go. Once a day is often enough for that.
+    if meta.modified().is_ok_and(|t| t.elapsed().is_ok_and(|age| age > DAY)) {
+        let _ = fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(SystemTime::now()));
+    }
+    Some(bytes)
 }
 
 fn store_at(dir: &Path, url: &str, bytes: &[u8], do_prune: bool) {
@@ -81,12 +87,17 @@ fn entries(dir: &Path) -> Vec<(SystemTime, u64, PathBuf)> {
     let mut out = Vec::new();
     for entry in read.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("img") {
-            continue;
-        }
         let Ok(meta) = entry.metadata() else {
             continue;
         };
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if ext != "img" {
+            // Left behind by a Rustify that was closed while it wrote.
+            if ext.starts_with("tmp-") && meta.modified().is_ok_and(|t| t.elapsed().is_ok_and(|age| age > DAY)) {
+                let _ = fs::remove_file(path);
+            }
+            continue;
+        }
         if meta.is_file() {
             out.push((meta.modified().unwrap_or(UNIX_EPOCH), meta.len(), path));
         }
@@ -171,6 +182,29 @@ mod tests {
         assert!(bytes_in(&dir).unwrap() <= 9);
         clear_in(&dir).unwrap();
         assert_eq!(bytes_in(&dir).unwrap(), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cover_that_is_looked_at_stays() {
+        let dir = std::env::temp_dir().join(format!("rustify-cover-lru-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let age = |name: String, days: u32| {
+            let file = fs::File::options().write(true).open(dir.join(name)).unwrap();
+            file.set_modified(SystemTime::now() - DAY * days).unwrap()
+        };
+        for (url, days) in [("old", 9), ("older", 8), ("new", 7)] {
+            store_at(&dir, url, b"cover", false);
+            age(key(url), days)
+        }
+        for (name, days) in [("a.img.tmp-1", 2), ("b.img.tmp-2", 0)] {
+            fs::write(dir.join(name), b"half").unwrap();
+            age(name.into(), days)
+        }
+        assert!(load_at(&dir, "old").is_some());
+        prune_at(&dir, 12);
+        assert_eq!(["old", "older", "new"].map(|u| load_at(&dir, u).is_some()), [true, false, true]);
+        assert_eq!(["a.img.tmp-1", "b.img.tmp-2"].map(|n| dir.join(n).exists()), [false, true]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

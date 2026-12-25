@@ -135,7 +135,7 @@ impl<'a> Head<'a> {
     }
 }
 /// "2026-12-22T19:00:00Z" as "December 22", or with its `year`. Nothing for a date that is not one.
-fn day(stamp: &str, year: bool) -> String {
+pub fn day(stamp: &str, year: bool) -> String {
     const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     let mut parts = stamp.split('T').next().unwrap_or_default().split('-');
     let y = parts.next().unwrap_or_default();
@@ -187,6 +187,7 @@ impl Desk {
         let draw = |ui: &mut Ui| match (route, p) {
             (Route::Settings, _) => self.settings(ui),
             (Route::Themes, _) => self.themes_page(ui),
+            (Route::Theme(id), _) => self.theme_page(ui, id),
             (Route::Home(id), _) => self.home(ui, route, id, p),
             (_, None) => self.pending(ui, route),
             (Route::Recents(from), Some(Page::Recent(r))) => self.recents(ui, *from, r),

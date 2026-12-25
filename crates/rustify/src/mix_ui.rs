@@ -27,13 +27,21 @@ fn field_color(hover: f32) -> Color {
         Color::white(0.07 + 0.06 * hover)
     }
 }
-/// Buttons between the waves have to stand out from any of them.
-fn wave_button(hover: f32) -> Color {
+/// What a button between the waves is made of: it has to stand out from any of them, so it is glass
+/// over them, or a plain fill in the Spotify version. Returns where it is now, how much larger than
+/// at rest, and the color of what is on it.
+fn wave_bezel(ui: &mut Ui, r: &Response, a: Rect, hover: f32) -> (Rect, f32, Color) {
     if css::spotify() {
-        Color::hex(0x454545).lerp(Color::hex(0x616161), hover)
-    } else {
-        Color::hex(0x2c2836).lerp(Color::hex(0x4a4459), hover)
+        let b = a.shrink(press(ui, r));
+        ui.painter().fill(b, 12., Color::hex(0x454545).lerp(Color::hex(0x616161), hover));
+        ui.painter().stroke(b, 12., 1., Color::white(0.12));
+        return (b, 1., WHITE);
     }
+    // The waves are its page, not the glass of the panel below them.
+    let panel = std::mem::replace(&mut ui.surface, Surface::Content { dark: true });
+    let (gel, ink) = bezel(ui, r, Tone::Main, 0.);
+    ui.surface = panel;
+    (gel.rect, gel.scale, ink)
 }
 /// Corners are rounder in glass.
 fn corner(r: f32) -> f32 {
@@ -58,7 +66,7 @@ fn green_button(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, enabled: bool
     } else {
         Color::hex(0x174c2c)
     };
-    ui.painter().fill(gel.rect, Corner::Capsule, bg);
+    ui.painter().fill(gel.rect, button_corner(gel.rect.height()), bg);
     button_words(ui, a, &gel, label, None, 14., Weight::Bold, Color::BLACK);
     if r.hovered && !enabled {
         ui.ctx.cursor = Cursor::NotAllowed;
@@ -73,7 +81,7 @@ fn tool(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, enabled: boo
     }
     let (r, h) = hit(ui, key, a, label);
     let gel = PressEffect::update(ui.ctx, &r, 1.);
-    ui.painter().fill(gel.rect, Corner::Capsule, Color::white(0.1 * h));
+    ui.painter().fill(gel.rect, button_corner(gel.rect.height()), Color::white(0.1 * h));
     ui.painter().icon(gel.rect.center(), 18. * gel.scale, i, MUTED.lerp(WHITE, h));
     if r.hovered {
         tooltip(ui.ctx, r.id, a, label);

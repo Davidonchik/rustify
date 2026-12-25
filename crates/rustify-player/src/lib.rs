@@ -555,7 +555,7 @@ impl QueueModel {
     }
 
     pub fn set_single(&mut self, track: Track) {
-        self.set_context("Single".into(), String::new(), vec![track], 0);
+        self.set_context(track.title.clone(), String::new(), vec![track], 0);
     }
 
     fn append_dj(&mut self, revision: u64, tracks: Vec<Track>) {
@@ -2626,9 +2626,11 @@ impl Engine {
             }
             // Wait out rapid skips, then warm the next track early enough to
             // cover slower links (especially Linux/WSL) before this one ends.
+            // Its download comes first: two at a time are slower, and need more memory.
+            let arrived = self.active.as_ref().is_none_or(|load| load.is_done());
             if !warmed && self.state.playing && self.queue.auto_advance
                 && self.queue.repeat != RepeatMode::Track
-                && (pos >= 1500 || duration_ms.saturating_sub(pos) <= 12000) {
+                && (pos >= 1500 && arrived || duration_ms.saturating_sub(pos) <= 12000) {
                 warmed = true;
                 self.prefetch_next();
             }

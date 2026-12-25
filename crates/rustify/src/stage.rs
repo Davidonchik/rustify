@@ -57,6 +57,7 @@ fn draw_connect_active(
     ui: &mut Ui,
     card: Rect,
     dev: &connect::DeviceView,
+    name: &str,
     alpha: f32,
     dy: f32,
 ) {
@@ -72,11 +73,12 @@ fn draw_connect_active(
         accent_color(),
     );
     let tx = card.left() + 68.;
-    let tw = (card.right() - tx - 16.).max(60.);
+    // The pencil needs its room.
+    let tw = (card.right() - tx - if dev.is_self { 16. } else { 50. }).max(60.);
     text(
         ui,
         rect(tx, card.top() + 16. + dy, tw, 24.),
-        &ellipsize(&dev.name, 30),
+        name,
         18.,
         Weight::Bold,
         accent_color(),
@@ -84,7 +86,7 @@ fn draw_connect_active(
     text(
         ui,
         rect(tx, card.top() + 41. + dy, tw, 20.),
-        &ellipsize(&dev.subtitle(), 42),
+        &dev.subtitle(),
         13.,
         Weight::Medium,
         accent_color().lerp(MUTED, 0.45),
@@ -217,6 +219,7 @@ impl Desk {
         }
     }
     pub fn connect_pane(&mut self, ui: &mut Ui) {
+        self.renaming_began(ui.ctx);
         let snap = self.v.connect.clone();
         if self.extra.no_connect || !snap.enabled {
             if state(ui, Icon::Devices, tr("Connect is off"), tr("Plays here, controlled from anywhere"), Some((tr("Turn on Connect"), Icon::Devices))) {
@@ -336,10 +339,16 @@ impl Desk {
                         ui.painter().stroke(card, 20., 1., accent_color().fade(0.36));
                         if let Some(prev) = &prev_active {
                             if swap < 1. {
-                                draw_connect_active(ui, card, prev, 1. - swap, -4. * swap);
+                                draw_connect_active(ui, card, prev, self.extra.device_name(prev), 1. - swap, -4. * swap);
                             }
                         }
-                        draw_connect_active(ui, card, dev, swap, (1. - swap) * 6.);
+                        let aside = self.renaming(ui, card, dev, 12.);
+                        aside.draw(ui, card, |ui, card| {
+                            draw_connect_active(ui, card, dev, self.extra.device_name(dev), swap, (1. - swap) * 6.)
+                        });
+                        if !dev.is_self {
+                            self.rename_device(ui, card, dev, 12., aside)
+                        }
                     }
                     let others: Vec<connect::DeviceView> = cluster
                         .devices
@@ -380,8 +389,12 @@ impl Desk {
                                 .ctx
                                 .animate_bool(anim_id.with("spin"), pending, Tuning::SMOOTH)
                                 .clamp(0., 1.);
-                            let (r, h) =
-                                hit(ui, ("connect-device", &dev.id), b, &dev.name);
+                            let name = self.extra.device_name(&dev).to_owned();
+                            let (r, h) = hit(ui, ("connect-device", &dev.id), b, &name);
+                            // Next to what is at the end of the line.
+                            let end = if dev.is_offline { 88. } else { 36. };
+                            let aside = self.renaming(ui, b, &dev, end);
+                            let words = b.width() - 64. - end - if dev.is_self { 0. } else { 36. };
                             let hv = if available { h } else { h * 0.35 };
                             ui.painter().fill(
                                 b,
@@ -401,34 +414,39 @@ impl Desk {
                             } else {
                                 muted_color().lerp(WHITE, hv)
                             };
-                            ui.painter().icon(
-                                vec2(b.left() + 33., b.center().y),
-                                28.,
-                                device_icon(dev.kind),
-                                base_icon.lerp(accent_color(), sel),
-                            );
-                            text(
-                                ui,
-                                sub(b, 64., 5., b.width() - 120., 24.),
-                                &dev.name,
-                                15.5,
-                                Weight::Semibold,
-                                (if dev.is_offline { MUTED } else { WHITE }).lerp(accent_color(), sel),
-                            );
-                            text(
-                                ui,
-                                sub(b, 64., 29., b.width() - 120., 20.),
-                                &dev.subtitle(),
-                                12.5,
-                                Weight::Regular,
-                                muted_color().lerp(accent_color(), sel * 0.75),
-                            );
+                            aside.draw(ui, b, |ui, b| {
+                                ui.painter().icon(
+                                    vec2(b.left() + 33., b.center().y),
+                                    28.,
+                                    device_icon(dev.kind),
+                                    base_icon.lerp(accent_color(), sel),
+                                );
+                                text(
+                                    ui,
+                                    sub(b, 64., 5., words, 24.),
+                                    &name,
+                                    15.5,
+                                    Weight::Semibold,
+                                    (if dev.is_offline { MUTED } else { WHITE }).lerp(accent_color(), sel),
+                                );
+                                text(
+                                    ui,
+                                    sub(b, 64., 29., words, 20.),
+                                    &dev.subtitle(),
+                                    12.5,
+                                    Weight::Regular,
+                                    muted_color().lerp(accent_color(), sel * 0.75),
+                                );
+                            });
+                            if !dev.is_self {
+                                self.rename_device(ui, b, &dev, end, aside)
+                            }
                             if spin > 0.01 {
                                 spinner(ui, vec2(b.right() - 28., b.center().y), 0.9 * spin);
                             }
                             if spin < 0.99 {
                                 let old = ui.opacity;
-                                ui.opacity = old * (1. - spin);
+                                ui.opacity = old * (1. - spin) * aside.shown;
                                 if dev.is_offline {
                                     center(
                                         ui,
@@ -448,7 +466,7 @@ impl Desk {
                                 }
                                 ui.opacity = old;
                             }
-                            if r.clicked() && !pending {
+                            if r.clicked() && !pending && aside.t < 0.01 {
                                 if !connected {
                                     ui.ctx.toast(Some(Icon::Warning), tr("Spotify Connect is offline."));
                                 } else if dev.is_offline || !available {

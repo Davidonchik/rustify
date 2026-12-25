@@ -128,14 +128,14 @@ fn store_to(path: &std::path::Path, skin: Skin) {
 }
 
 impl Desk {
+    /// The version as it comes, without a theme of somebody else.
     pub fn set_skin(&mut self, ctx: &mut Context, skin: Skin) {
-        if css::spotify() != (skin == Skin::Spotify) && self.editing_mix() {
-            self.request_mix_action(mixer::MixAction::ChangeSkin(skin), ctx);
-            return;
-        }
+        self.use_theme_named(ctx, themes::official(skin))
+    }
+    pub fn show_skin(&mut self, ctx: &mut Context, skin: Skin) {
         self.extra.skin = Some(skin);
-        self.look = Look::of(skin, &self.extra.glass);
         css::set_skin(skin);
+        self.look = Look::of(skin, &self.extra.glass);
         self.look.apply(ctx);
         // Only one of the two keeps blurred covers.
         self.art.clear(ctx);
@@ -144,7 +144,6 @@ impl Desk {
         if self.v.pane == Pane::Lyrics {
             self.v.pane = Pane::None
         }
-        self.save();
         ctx.request_repaint()
     }
 }

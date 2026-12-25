@@ -102,6 +102,15 @@ impl Headless {
         self.info.peak = self.peaks.add(self.time, last);
     }
 
+    /// What happens to a window that is closed for a while and then opened again: everything on the
+    /// graphics card goes, and the app loads its images again.
+    pub fn sleep(&mut self, app: &mut dyn App) {
+        self.ctx.forget_drawing();
+        app.sleep(&mut self.ctx);
+        self.renderer = Renderer::new(&self.gpu, wgpu::TextureFormat::Rgba8Unorm);
+        app.awake(&mut self.ctx);
+    }
+
     /// Runs frames of 1/60 second until nothing animates any more, for at most
     /// `max` seconds. Frames asked for later with
     /// [`Context::request_repaint_after`](crate::Context::request_repaint_after)
@@ -171,5 +180,58 @@ impl Headless {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prelude::*;
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn a_window_looks_the_same_after_it_was_closed() {
+        #[derive(Default)]
+        struct Page(Option<crate::ImageId>, u8);
+        impl Page {
+            fn load(&mut self, ctx: &mut Context) {
+                self.0 = Some(ctx.add_image(2, 2, [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]].concat()));
+            }
+        }
+        impl App for Page {
+            fn sleep(&mut self, _: &mut Context) {
+                self.0 = None;
+                self.1 += 1
+            }
+            fn awake(&mut self, ctx: &mut Context) {
+                self.load(ctx)
+            }
+            fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+                let mut p = ctx.background();
+                p.image(Rect::from_min_size(vec2(4., 4.), vec2(60., 60.)), 8., self.0.unwrap(), Rect::from_min_size(Vec2::ZERO, vec2(1., 1.)), Color::WHITE);
+                p.icon(vec2(100., 30.), 24., Icon::Play, Color::WHITE);
+                let l = ctx.text.layout("After a while", &TextStyle::new(16.));
+                ctx.background().text(vec2(80., 60.), &l, Color::WHITE);
+            }
+        }
+        let (mut host, mut page) = (Headless::new(240, 90, 1.).unwrap(), Page::default());
+        host.ctx.clear_color = Color::black(1.);
+        // Numbers of images go on where they were.
+        for _ in 0..3 {
+            let id = host.ctx.add_image(1, 1, vec![0; 4]);
+            host.ctx.remove_image(id)
+        }
+        page.load(&mut host.ctx);
+        host.step(&mut page, 0.016, &[]);
+        let before = host.pixels();
+        assert!(before.iter().filter(|v| **v > 200).count() > 9000);
+        for n in 1..4 {
+            // One that arrives meanwhile has nowhere to go.
+            host.ctx.add_image(1, 1, vec![9; 4]);
+            host.sleep(&mut page);
+            assert_eq!(page.1, n);
+            host.step(&mut page, 0.016, &[]);
+            assert!(host.pixels() == before, "round {n}");
+        }
     }
 }

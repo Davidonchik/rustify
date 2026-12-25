@@ -827,6 +827,8 @@ pub struct Renderer {
     full_redraw: bool,
     /// Draws the inside of large blurred glass at half resolution.
     half: bool,
+    /// What [`Self::changed`] found for the next frame.
+    found: Option<Px>,
     /// The quality asked for, and the automatic step.
     quality: Quality,
     auto: AutoQuality,
@@ -1142,6 +1144,7 @@ impl Renderer {
             plan: Plan::default(),
             scratch: Scratch::default(),
             stats_out: Vec::new(),
+            found: None,
             quality: Quality::Auto,
             auto: AutoQuality::default(),
             frame_stats: FrameStats::default(),
@@ -1201,13 +1204,13 @@ impl Renderer {
 
     pub(crate) fn upload_image(&mut self, u: crate::context::ImageUpload) {
         let Some(data) = u.nv12 else {
-            let id = self.add_image(u.w, u.h, &u.rgba);
-            debug_assert_eq!(id, u.id);
+            // A renderer that takes the place of another goes on with its numbers.
+            self.next_image = u.id.0;
+            self.add_image(u.w, u.h, &u.rgba);
             return;
         };
         let (w,h) = (u.w,u.h);
         let id = u.id.0;
-        if id == self.next_image { self.next_image += 1; }
         if !self.images.get(&id).is_some_and(|(t,_)| t.width() == w && t.height() == h) {
             let t = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("NV12 video"),
@@ -1353,6 +1356,16 @@ impl Renderer {
         self.atlas = atlas;
         self.atlas_size = size;
         log::debug!("glyph atlas grown to {size} x {size}");
+    }
+
+    /// Gives back the textures as large as the window until the next frame, and everything that was
+    /// removed before.
+    pub fn rest(&mut self) {
+        self.targets = None;
+        self.forget();
+        // Textures go once the card is done with them, which is looked up here.
+        self.queue.submit([]);
+        let _ = self.device.poll(wgpu::PollType::Poll);
     }
 
     fn ensure_targets(&mut self, w: u32, h: u32) {
@@ -1686,10 +1699,11 @@ impl Renderer {
         self.readbacks.iter().any(|r| r.state.load(Ordering::Acquire) != 0)
     }
 
-    pub fn render(&mut self, data: &DrawData, target: &wgpu::TextureView, w: u32, h: u32) {
+    /// Compares `data` with the last frame. Returns `false` when it looks the same, so that the
+    /// window can keep what it shows without a [`Self::render`].
+    pub fn changed(&mut self, data: &DrawData, w: u32, h: u32) -> bool {
         self.set_quality(data.quality);
         self.ensure_targets(w, h);
-        let (dev, q) = (self.device.clone(), self.queue.clone());
         let tex = self.targets.as_ref().unwrap().tex;
         let screen = Px { x0: 0.0, y0: 0.0, x1: tex.0 as f32, y1: tex.1 as f32 };
         let mut grid = std::mem::take(&mut self.grid);
@@ -1710,6 +1724,36 @@ impl Renderer {
             Some(f) => f.area,
             None => Px { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 },
         };
+        self.plan = plan;
+        self.found = Some(area);
+        if area.empty() {
+            let last = self.frame_stats;
+            self.frame_stats = FrameStats {
+                gpu_ms: last.gpu_ms,
+                gpu_ms_last: last.gpu_ms_last,
+                quality: last.quality,
+                glasses: last.glasses,
+                ..Default::default()
+            };
+        }
+        !area.empty()
+    }
+
+    /// The frame that [`Self::changed`] looked at was not drawn, so the next one is drawn in full.
+    pub fn forget(&mut self) {
+        self.found = None;
+        self.damage.valid = false;
+    }
+
+    pub fn render(&mut self, data: &DrawData, target: &wgpu::TextureView, w: u32, h: u32) {
+        if self.found.is_none() {
+            self.changed(data, w, h);
+        }
+        let area = self.found.take().unwrap_or(Px::NONE);
+        let mut plan = std::mem::take(&mut self.plan);
+        let (dev, q) = (self.device.clone(), self.queue.clone());
+        let tex = self.targets.as_ref().unwrap().tex;
+        let screen = Px { x0: 0.0, y0: 0.0, x1: tex.0 as f32, y1: tex.1 as f32 };
         let dirty = std::mem::take(&mut self.damage.dirty);
         let mut sc = std::mem::take(&mut self.scratch);
         let nothing = area.empty();

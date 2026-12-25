@@ -35,10 +35,8 @@ Where these guidelines conflict with this repo's rules, the repo wins:
   is `rustify_player::Player`; catalog/auth/`SpClient`/lyrics/DJ live in `rustify-core`;
   decoding/cpal/EQ live in `rustify-audio`; GraphQL/protobuf protocol definitions live in
   `rustify-proto`. Do not replace decoders with ffmpeg/external processes.
-- **UI and languages:** keep user-facing text in the i18n catalogs for English, Russian,
-  Polish, German and Spanish (`crates/rustify/src/i18n/*_a.json`, `*_b.json`). `tr("...")`
-  keys are exact English strings. UI primitives and glass styling come from
-  `vendor/rust-glass`; prefer existing widgets.
+- **UI, languages, tests, pull requests:** the [rustify skill](../rustify/SKILL.md) has the
+  rules. They win over the ones here.
 - **Platform code:** Windows-specific code is gated with `#[cfg(windows)]`; macOS/Linux
   branches must keep compiling. Canvas/video decode is platform-gated.
 - **Style match:** this codebase uses `use super::*` in UI modules and has existing
@@ -56,7 +54,8 @@ Correctness and safety (`references/correctness.md`)
   unwrap/expect override above.
 - **M-PANIC-CONTINUATION** do not catch panics to continue; per-request `catch_unwind` only
   to drain, then restart.
-- **M-UNSAFE / M-UNSAFE-IMPLIES-UB / M-UNSOUND** all code must be sound (here: no `unsafe`).
+- **M-UNSAFE / M-UNSAFE-IMPLIES-UB / M-UNSOUND** all code must be sound (here: `unsafe` only for calls
+  into the system, with the reason it is safe).
 
 Errors and API shape (`references/libs-ux.md`)
 - **M-ERRORS-CANONICAL-STRUCTS** library errors are situation-specific structs (with

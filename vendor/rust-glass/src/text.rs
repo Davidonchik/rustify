@@ -418,6 +418,21 @@ impl TextEngine {
         self.layouts.len()
     }
 
+    /// Drops everything but the fonts themselves. The next renderer starts with an empty atlas.
+    pub(crate) fn forget(&mut self) {
+        let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
+        let (locale, db) = std::mem::replace(&mut self.fonts, empty).into_locale_and_db();
+        self.fonts = FontSystem::new_with_locale_and_db(locale, db);
+        self.buffer = Buffer::new(&mut self.fonts, Metrics::new(16.0, 20.0));
+        self.swash = SwashCache::new();
+        self.layouts = HashMap::new();
+        self.atlas = HashMap::new();
+        self.uploads = Vec::new();
+        self.atlas_size = ATLAS_SIZE;
+        // The next frame empties what is left.
+        self.full = true;
+    }
+
     pub(crate) fn begin_frame(&mut self, ppp: f32, time: f64) {
         self.frame += 1;
         self.time = time;

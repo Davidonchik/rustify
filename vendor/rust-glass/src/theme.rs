@@ -1,7 +1,7 @@
 //! Appearance and accessibility settings shared by every widget.
 
 use crate::color::Color;
-use crate::material::Material;
+use crate::material::{Corner, Material};
 
 /// Appearance and accessibility settings. Change them through
 /// [`Context::theme`](crate::Context::theme) at any time.
@@ -50,6 +50,8 @@ pub struct Theme {
 
     /// Height of buttons and fields, in points.
     pub control_height: f32,
+    /// Corners of fields, menu buttons and segmented controls.
+    pub control_corner: Corner,
     /// Default gap between widgets, in points.
     pub spacing: f32,
     /// Font size of body text.
@@ -81,6 +83,7 @@ impl Default for Theme {
             blob: Material::BLOB,
             blob_labels: Material::BLOB_LABELS,
             control_height: 36.0,
+            control_corner: Corner::Capsule,
             spacing: 10.0,
             body_size: 14.0,
             caption_size: 12.0,

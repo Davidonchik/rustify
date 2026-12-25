@@ -164,7 +164,8 @@ fn control<T: Copy + PartialEq>(
     let (shown, tint) = if customised {
         ("Custom", WHITE)
     } else if customise {
-        ("Customise", accent_color())
+        // Pressing the line does it too, so the word has the color of that line.
+        ("Customise", Color::hex(color))
     } else {
         (labels[selected], MUTED.lerp(WHITE, hover))
     };

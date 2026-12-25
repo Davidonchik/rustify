@@ -180,13 +180,37 @@ mod frames {
             s.frames(60);
             assert!(s.host.ctx.access_nodes().iter().any(|n| n.label == "Request canceled."));
 
-            // The line of ideas goes to its end and back.
+            // The line of ideas unfolds, and is a line again after a second press at the same place.
             let more = s.node("More requests").center();
-            for n in 0..3 {
+            let (tall, line) = (s.app.0.dj.bounds.height(), s.node("Let DJ pick"));
+            for (way, label) in [("open", "Show less"), ("shut", "More requests")] {
                 s.press(more);
-                s.frames(40);
-                s.save(&format!("ideas-{n}"));
+                for n in 0..7 {
+                    s.save(&format!("ideas-{way}-{n}"));
+                    s.frames(4);
+                }
+                s.frames(60);
+                s.host.step(&mut s.app, 1. / 60., &[E::PointerMoved(vec2(4., 4.))]);
+                s.frames(20);
+                s.save(&format!("ideas-{way}-9"));
+                assert!((s.node(label).center() - more).length() < 0.6, "{tag}");
+                let grown = s.app.0.dj.bounds.height() - tall;
+                assert!(if way == "open" { grown > 40. } else { grown.abs() < 0.6 }, "{tag} {way}: {grown}");
             }
+            assert!((s.node("Let DJ pick").min - line.min).length() < 0.6, "{tag}");
+            // One of those the line does not show is asked for like any other.
+            s.press(more);
+            s.frames(60);
+            let idea = s.node("Play my old favorites").center();
+            s.press(idea);
+            assert!(s.app.0.dj.waiting() && !s.app.0.dj.more, "{tag}");
+            s.wait();
+            for n in 0..6 {
+                s.save(&format!("ideas-ask-{n}"));
+                s.frames(5);
+            }
+            s.app.0.dj.cancel();
+            s.frames(60);
             s.press(button);
             assert!(!s.app.0.dj.open);
             for n in 0..4 {
@@ -194,6 +218,30 @@ mod frames {
                 s.save(&format!("close-{n}"));
             }
             s.frames(60);
+        }
+        css::set_skin(Skin::Glass);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+    async fn the_panel_opens_and_closes_at_every_refresh_rate() {
+        for skin in [Skin::Glass, Skin::Spotify] {
+            let mut s = Shot::new("rate", skin, (520, 640), 1.).await;
+            s.frames(3);
+            for rate in [30, 60, 144, 240, 360, 540, 1000] {
+                s.app.0.open_dj();
+                for _ in 0..rate {
+                    s.host.step(&mut s.app, 1. / rate as f64, &[]);
+                }
+                let split = |s: &mut Shot| s.host.ctx.get::<Spring>(Id::new("dj-chat").with("split")).value;
+                let (t, bounds) = (split(&mut s), s.app.0.dj.bounds);
+                assert!(t > 0.99 && bounds.width() > 380., "{skin:?} {rate} Hz: {t} {bounds:?}");
+                s.app.0.dj_close();
+                for _ in 0..rate {
+                    s.host.step(&mut s.app, 1. / rate as f64, &[]);
+                }
+                assert_eq!(split(&mut s), 0., "{skin:?} {rate} Hz");
+            }
         }
         css::set_skin(Skin::Glass);
     }
@@ -229,6 +277,11 @@ mod frames {
             let mut s = Shot::new(&format!("{language:?}"), Skin::Glass, (440, 600), 1.).await;
             i18n::set(language);
             s.app.0.open_dj();
+            s.frames(90);
+            s.app.0.dj.more = true;
+            s.frames(90);
+            s.save("ideas");
+            s.app.0.dj.more = false;
             s.frames(90);
             s.save("hello");
             let now = s.host.ctx.time;

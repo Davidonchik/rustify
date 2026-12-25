@@ -13,6 +13,8 @@ pub enum Route {
     Recents(u64),
     Files,
     Themes,
+    /// One theme, by the name of its file. Without a name it is the usual colors.
+    Theme(String),
     Settings,
     Profile,
     Lyrics(String),
@@ -32,7 +34,7 @@ impl Route {
     }
     /// Whether it needs nothing from Spotify, so that there is no page to load.
     pub fn is_local(&self) -> bool {
-        matches!(self, Self::Settings | Self::Themes)
+        matches!(self, Self::Settings | Self::Themes | Self::Theme(_))
     }
     pub fn uri(&self) -> &str {
         match self {
@@ -167,7 +169,7 @@ impl Page {
             Self::Show(p, ts) => (&p.show.name, &p.show.uri, ts),
             Self::Track(t) => (&t.title, &t.uri, std::slice::from_ref(t)),
             Self::Files(ts) => (tr("Local Files"), LOCAL, ts),
-            Self::Search(s) => (tr("Search"), "", &s.tracks),
+            // The results of a search are no list to listen to.
             _ => return None,
         })
     }
@@ -558,6 +560,10 @@ pub struct Extras {
     pub zoom: i8,
     pub eco: bool,
     pub fps_limit: FpsLimit,
+    /// The listener's own names of Connect devices, by their IDs.
+    pub device_names: std::collections::BTreeMap<String, String>,
+    /// Draws every frame in full, however busy the graphics card is.
+    pub no_tune: bool,
     pub close_behavior: CloseBehavior,
     pub plain: bool,
     pub output: Option<String>,
@@ -569,16 +575,22 @@ pub struct Extras {
     #[serde(default)]
     pub language: Option<Language>,
     pub no_keys: bool,
-    /// Keys the listener gave to actions in the window.
+    /// Keys the listener gave to actions, in the window and in others.
     pub shortcuts: shortcuts::Shortcuts,
     /// Shortcuts that work in other windows too.
     #[serde(default)]
     pub hotkeys: bool,
     pub no_connect: bool,
     pub custom_css: bool,
-    /// The file name of the chosen theme.
+    /// The file name of the theme over the version. Without one the version is as it comes.
+    #[serde(default)]
+    pub custom: Option<String>,
+    /// The file name of the chosen color theme. Without one the theme has its own colors.
     #[serde(default)]
     pub theme: Option<String>,
+    /// Their background instead of the cover of the song, in the glass version.
+    #[serde(default)]
+    pub theme_background: bool,
     /// Element color overrides shared by both interface versions.
     #[serde(default)]
     pub colors: crate::css::ThemeColors,
@@ -693,6 +705,13 @@ impl Extras {
         self.discord_migrated = true;
         self.discord = true;
         true
+    }
+    /// Keeps what was removed from the history out of it. The last 500 are remembered.
+    pub fn hide_recent(&mut self, uris: Vec<String>) {
+        self.hidden_recent.retain(|u| !uris.contains(u));
+        self.hidden_recent.extend(uris);
+        let over = self.hidden_recent.len().saturating_sub(500);
+        self.hidden_recent.drain(..over);
     }
     pub fn toggle_mute(&mut self, current: f32) -> f32 {
         if current > 0.0 {
@@ -910,8 +929,11 @@ pub struct View {
     pub started: bool,
     pub outputs: Option<Vec<(String, String)>>,
     pub fullscreen: bool,
+    /// What `Desk::look` was made from.
+    pub look_from: Option<(Skin, glass::GlassStyle, [Option<f32>; crate::css::SIZES.len()])>,
     pub media_tried: bool,
-    pub hotkeys_tried: bool,
+    /// The keys that other windows were asked for last, or `None` while they are off.
+    pub hotkeys_for: Option<hotkeys::Keys>,
     pub media_error: bool,
     pub stage: stage::Stage,
     pub loading_done: Option<f64>,
@@ -976,6 +998,7 @@ pub struct View {
     pub connect_pending: Option<(String, f64)>,
     pub connect_volume: Option<RemoteVolume>,
     pub connect_active: Option<connect::DeviceView>,
+    pub renaming: Option<crate::device_names::Renaming>,
     pub connect_prev_active: Option<connect::DeviceView>,
     pub connect_switch_at: f64,
     /// Track export to a folder the listener can open in any player.
@@ -1203,7 +1226,7 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
         Route::Item(u, _) if u == LIKED => Some(2),
         Route::Recents(_) => Some(3),
         Route::Files => Some(4),
-        Route::Themes => Some(5),
+        Route::Themes | Route::Theme(_) => Some(5),
         Route::Library(_) => Some(6),
         _ => None,
     }
@@ -1373,6 +1396,15 @@ mod tests {
             Route::link("spotify:user:a:folder:b"),
             Some(Route::Library("spotify:user:a:folder:b".into()))
         );
+    }
+    #[test]
+    fn what_was_removed_last_stays_out_of_the_history() {
+        let mut extras = Extras::default();
+        extras.hide_recent((0..500).map(|n| n.to_string()).collect());
+        extras.hide_recent(vec!["7".into(), "new".into()]);
+        assert_eq!(extras.hidden_recent.len(), 500);
+        assert_eq!(extras.hidden_recent[498..], ["7", "new"]);
+        assert_eq!(extras.hidden_recent[0], "1", "the oldest goes");
     }
     #[test]
     fn frame_rate_limit_defaults_to_adaptive() {

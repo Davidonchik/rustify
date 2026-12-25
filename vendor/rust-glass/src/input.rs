@@ -71,6 +71,9 @@ pub enum Event {
     Key(Key),
     /// The same key again, because it is held.
     Repeat(Key),
+    /// The digit or symbol that a US keyboard has where the key of the next
+    /// [`Event::Key`] is.
+    Place(char),
     /// Text was typed.
     Text(String),
     /// The modifier keys changed.
@@ -138,6 +141,9 @@ pub struct Input {
     pub keys: Vec<(Key, Modifiers)>,
     /// Keys of this frame come from one that is held.
     pub repeat: bool,
+    /// The digit or symbol that a US keyboard has where the last key of this
+    /// frame is, whatever the layout and the modifiers make of it.
+    pub place: Option<char>,
     /// Text typed or pasted this frame.
     pub text: String,
     /// Modifier keys held now.
@@ -172,6 +178,7 @@ impl Input {
         self.scroll = Vec2::ZERO;
         self.keys.clear();
         self.repeat = false;
+        self.place = None;
         self.text.clear();
         self.typed.clear();
         let mut events: VecDeque<Event> = self.waiting.drain(..).chain(events.iter().cloned()).collect();
@@ -210,6 +217,7 @@ impl Input {
                 Event::Back => self.back = true,
                 Event::Forward => self.forward = true,
                 Event::Scroll(d) => self.scroll += d,
+                Event::Place(c) => self.place = Some(c),
                 Event::Key(k) => self.push_key(k, self.modifiers),
                 Event::Repeat(k) => {
                     self.repeat = true;

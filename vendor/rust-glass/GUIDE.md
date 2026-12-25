@@ -79,6 +79,7 @@ Implement `App` for your state and pass it to `run`.
 - `update(&mut self, ctx, info)` runs for every frame. It reads input, changes your state and describes the whole screen. When the size of something had to be guessed, it runs again for the same frame without input.
 - `file_dropped(&mut self, ctx, path)` runs when a file is dropped on the window.
 - `close_requested(&mut self, ctx)` runs when the user closes the window. Return `false` to keep running, for example after `ctx.hide_window()` for an app that lives in the tray. `ctx.show_window()` brings it back.
+- `sleep(&mut self, ctx)` runs when such a window has been hidden for a few seconds. All images are gone by then, so forget their ids. `awake(&mut self, ctx)` runs before the window is back: upload again what `setup` did. Both need `minimized_interval`.
 - `window_created(&mut self, window)` runs once with the `winit` window, for platform calls rust-glass does not make itself. The crate re-exports `winit`.
 
 The API is immediate mode: widgets take a reference to your data, draw it, and return a `Response`. There are no widget objects to keep around and no callbacks.

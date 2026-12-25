@@ -1377,6 +1377,15 @@ impl Context {
         Some(id)
     }
 
+    /// Drops what was made to draw the last frames: laid out text, glyphs, images on their way to the
+    /// renderer and the drawing itself.
+    pub(crate) fn forget_drawing(&mut self) {
+        self.text.forget();
+        self.paint = Paint { software: self.paint.software, ppp: self.paint.ppp, ..Default::default() };
+        self.uploads = Vec::new();
+        self.removed_images = Vec::new();
+    }
+
     /// Frees an image added with [`Self::add_image`]. Drawing it afterwards shows
     /// nothing.
     pub fn remove_image(&mut self, id: ImageId) {

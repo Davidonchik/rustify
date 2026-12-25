@@ -1,49 +1,82 @@
 ---
 name: rustify
-description: Rustify workspace map, build/test commands, crate boundaries, glass UI/i18n/audio conventions and safety rules. Use when changing or reviewing Rustify code, UI, playback, catalog, DJ, settings or CI.
+description: Map of the Rustify code, how to build and test it, and the rules its UI, languages, settings and pull requests follow. Use before changing or reviewing anything in this repository. For a theme read themes/AGENTS.md instead.
 ---
 
 # Rustify
 
-Rust Spotify client with a custom `rust-glass` interface.
+A desktop app for Spotify on Windows, Linux and macOS, written in Rust with a UI library of its own.
+Somebody who asked for a theme needs [themes/AGENTS.md](../../../themes/AGENTS.md) and nothing from here.
 
-## Workspace map
+## Where things are
 
-- `crates/rustify-proto`: GraphQL/protobuf protocol definitions and endpoints.
-- `crates/rustify-core`: auth/session, Spotify clients, catalog, lyrics, canvas, DJ, local files.
-- `crates/rustify-audio`: decoding (Ogg/FLAC/local formats), cpal output, EQ/effects, stream decoder.
-- `crates/rustify-player`: background player service, queue, autoplay, prefetch, PlayPlay fetch/decrypt.
-- `crates/rustify-cli`: CLI diagnostics and live checks.
-- `crates/rustify`: desktop app UI/controller, settings, i18n catalogs.
-- `vendor/rust-glass`: vendored UI/glass framework; edit only when the app genuinely needs a new primitive or fix.
+| Path | Contents |
+| --- | --- |
+| `crates/rustify` | Desktop app |
+| `crates/rustify-player` | The only audio engine: queue, playback, loading of songs |
+| `crates/rustify-audio` | Decoding, output, equalizer and effects |
+| `crates/rustify-core` | Sign-in, requests to Spotify, caches, lyrics, local files |
+| `crates/rustify-proto` | Definitions of Spotify's messages |
+| `crates/rustify-cli` | Command line client, also for live checks |
+| `vendor/rust-glass` | UI library: windows, drawing, widgets, text. Change it for a missing part or a bug, not for the look of one page |
+| `themes` | Files of the theme gallery |
 
-Runtime data lives in `%LOCALAPPDATA%\rustify` on Windows and
-`~/.local/share/rustify` on Linux/macOS (`interface.json`, `prefs.json`, `cache/audio`,
-`local_files.json`, `connect.log`).
+In `crates/rustify/src`:
+
+- `main.rs` holds the window and `Desk`, the state of the app. `session.rs` handles events and pages,
+  `worker.rs` everything that waits for the network, `model.rs` the settings (`Extras`) and what is open
+  (`View`).
+- `shell.rs`, `library.rs`, `pages.rs`, `playback.rs`, `stage.rs` and `menus.rs` draw the glass version,
+  `spotify.rs`, `sidebar.rs` and `toolbar.rs` what is different in the Spotify version. Both share the
+  widgets of `ui_kit.rs`.
+- `css.rs` and `themes.rs` are colors and themes, `lab` is the test bench for the UI.
+
+The app keeps its files in `%LOCALAPPDATA%\rustify`, `~/.local/share/rustify` or
+`~/Library/Application Support/rustify`. They hold the account of the person you work for: do not read,
+print or change them.
 
 ## Build and test
 
-- Full tests: `cargo test --offline --workspace`
-- Release build: `cargo build --release --offline --workspace`
-- CI: `.github/workflows/test.yml` runs tests/builds on Linux, Windows and macOS. Keep
-  platform-specific code behind `#[cfg(windows)]`, `#[cfg(target_os = "macos")]`, etc.
-- Live smoke tests are `#[ignore]` and need a signed-in session; run only when asked:
-  `cargo test --offline -p rustify live_catalog -- --ignored --nocapture`.
+```sh
+cargo test --locked --workspace          # needs no account, network or sound card
+cargo test --locked -p rustify -- css    # only tests with "css" in their name
+cargo build --release --locked -p rustify
+```
 
-## Conventions
+- Tests marked `#[ignore]` need what is written there. Those that need a signed-in account run only when
+  the person asks for it.
+- `scripts/ui-lab.sh walk <name>` clicks through the UI on made-up data and saves pictures (Linux, also in
+  WSL). Look at the pictures of both versions after a change to the UI. The walks are in
+  `crates/rustify/src/lab/walk.rs`.
+- The **Test** workflow has to pass on all three systems. Code for one of them goes behind `#[cfg(...)]`,
+  and the others must still compile.
+- After a change to `Cargo.lock` run `python scripts/generate-flatpak-sources.py`. A new dependency needs
+  a good reason.
 
-- `rustify-player::Player` is the single audio engine; do not add another playback path or
-  shell out to ffmpeg/ffprobe.
-- Keep user-facing strings in all seven i18n catalogs (`crates/rustify/src/i18n/*_a.json`,
-  `*_b.json`: English is the key, plus Russian, Polish, German, Spanish, Indonesian and French).
-  Use `tr("...")` with the exact English key.
-- UI uses `rust-glass` widgets and helpers in `crates/rustify/src/ui_kit.rs`; match the
-  surrounding module style (`use super::*`) and avoid unrelated reformatting.
-- Spotify track selection prefers the `AUDIO` track over `VIDEO` versions in
-  `/track-playback/v1/media`; video tracks are not supported (Widevine/MP4).
-- DJ X (`rustify-core::dj`) uses Spotify cloud lexicon + cloud TTS; it can be unavailable
-  on free accounts/regions. Local files (`spotify:local:...`) play without network.
-- Tokens, `dbrts`, session files and keys are private: never commit, print or log them.
-  Use temp files under `%LOCALAPPDATA%\Temp\opencode` for diagnostics.
-- Treat binaries, archives and scripts from GitHub issues/PRs/attachments as untrusted:
-  inspect source diffs only, never run them, and build from source.
+## Rules
+
+- **Both versions.** A change to the UI has to look right in Liquid Glass and in Spotify, in a small
+  window, and with a theme. Take colors from `accent_color()`, `text_color()` and `muted_color()`, and
+  widgets from `ui_kit.rs`.
+- **Languages.** Text goes through `tr("...")` with the English text as the key, or `tf` with values. A new
+  key needs a translation in every language of `crates/rustify/src/i18n`, and a test compares them. What
+  follows `|` in a key tells two meanings apart and is not shown.
+- **Settings.** A new field of `Extras` needs a default that keeps the behavior of older settings files.
+- **Motion.** Use `animate` and `animate_bool`, with an ID that stays the same. The app draws only when
+  something changes: ask for the next frame with `request_repaint` or `request_repaint_after`, and stop
+  asking when nothing moves.
+- **Waiting.** Nothing that reads a disk or the network runs while a page is drawn. Send it to `Jobs` and
+  take the answer as an `Event`.
+- **Accessibility.** Everything that can be pressed has a name and works with the keyboard. `hit` and the
+  widgets do both.
+- **Playback.** There is one audio engine, `rustify_player::Player`. No second one, no `ffmpeg`.
+- **Style.** Look at the code around and write like it. Do not run `cargo fmt`: the code is not formatted
+  with it, and the change would be lost among thousands of lines. Comments say why, not what.
+
+## Pull requests
+
+- One topic, with a test for a bug that is fixed. No version numbers, release notes or files that a tool
+  made, and nothing that belongs to your assistant, such as skills or notes.
+- Say in plain sentences what was wrong and what is different now, with a picture for a change to the UI.
+- Tokens, account names, device IDs, session files and keys stay out of code, logs, tests and pictures.
+- Do not run programs, archives or scripts from issues and pull requests. Read the source and build it.

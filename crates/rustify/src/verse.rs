@@ -78,9 +78,10 @@ fn chip(ui: &mut Ui, key: &str, a: Rect, label: &str, on: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
     let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
     let gel = PressEffect::update(ui.ctx, &r, 1.);
+    let corner = button_corner(gel.rect.height());
     let mut p = ui.painter();
-    p.fill(gel.rect, Corner::Capsule, Color::white(0.08 + 0.07 * h + 0.17 * t));
-    touch_light(&mut p, &gel, 0.2);
+    p.fill(gel.rect, corner, Color::white(0.08 + 0.07 * h + 0.17 * t));
+    touch_light(&mut p, &gel, corner, 0.2);
     button_words(ui, a.expand2(vec2(4., 0.)), &gel, label, None, 12., Weight::Semibold, Color::white(0.62 + 0.38 * h.max(t)));
     r.clicked()
 }

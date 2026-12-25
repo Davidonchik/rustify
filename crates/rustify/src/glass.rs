@@ -28,9 +28,9 @@ impl GlassStyle {
     pub const SLIDERS: [Slot; 5] = [
         ("Transparency", |g| &mut g.clear, |t| (1. - t.glass_tint) * 100.),
         ("Blur", |g| &mut g.blur, |t| t.thick.blur / MOST_BLUR * 100.),
-        ("Refraction", |g| &mut g.bend, |_| 50.),
-        ("Edge highlights", |g| &mut g.shine, |_| 50.),
-        ("Rounded corners", |g| &mut g.round, |_| (Look::default().radius - ROUND.0) / (ROUND.1 - ROUND.0) * 100.),
+        ("Refraction", |g| &mut g.bend, |_| css::active().refraction.unwrap_or(1.) * 50.),
+        ("Edge highlights", |g| &mut g.shine, |_| css::active().edge_light.unwrap_or(1.) * 50.),
+        ("Rounded corners", |g| &mut g.round, |_| ((css::active().radius.unwrap_or(Look::default().radius) - ROUND.0) / (ROUND.1 - ROUND.0)).max(0.) * 100.),
     ];
     pub fn radius(&self) -> Option<f32> {
         self.round.map(|p| ROUND.0 + part(p) * (ROUND.1 - ROUND.0))
@@ -45,7 +45,8 @@ impl GlassStyle {
             theme.thick.blur = part(p) * MOST_BLUR;
             theme.regular.blur = theme.thick.blur * 0.75
         }
-        let [bend, shine] = [self.bend, self.shine].map(|p| part(p.unwrap_or(50)) * 2.);
+        let own = css::active();
+        let [bend, shine] = [(self.bend, own.refraction), (self.shine, own.edge_light)].map(|(p, own)| p.map(|p| part(p) * 2.).or(own).unwrap_or(1.));
         for (m, usual) in [(&mut theme.thick, Material::THICK), (&mut theme.regular, Material::REGULAR)] {
             m.refraction = usual.refraction * bend;
             m.outer_refraction = usual.outer_refraction * bend;

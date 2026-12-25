@@ -189,6 +189,14 @@ impl<'a> TextEdit<'a> {
     }
 }
 
+/// Selects everything in the field `id` with the next frame, so that typing takes its place.
+pub fn select_all(ctx: &mut crate::Context, id: crate::Id) {
+    let mut e: Edit = ctx.get(id);
+    // Both are brought back to the text before they are used.
+    (e.anchor, e.cursor) = (0, usize::MAX);
+    ctx.set(id, e)
+}
+
 impl Widget for TextEdit<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let multi = self.rows > 1;
@@ -210,7 +218,7 @@ impl Widget for TextEdit<'_> {
         if r.hovered {
             ui.ctx.cursor = Cursor::Text;
         }
-        let corner = if multi { Corner::Radius(16.0) } else { Corner::Capsule };
+        let corner = if multi { Corner::Radius(16.0) } else { ui.ctx.theme.control_corner };
         let mut left = 14.0;
         if self.icon.is_some() {
             left += 22.0;

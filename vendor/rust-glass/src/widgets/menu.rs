@@ -6,7 +6,7 @@ use crate::color::Color;
 use crate::context::{Context, Cursor, Id, Response, Sense};
 use crate::geometry::{Rect, Vec2, vec2};
 use crate::icon::Icon;
-use crate::material::{Corner, Glass};
+use crate::material::Glass;
 use crate::text::{TextStyle, Weight};
 use crate::ui::{Ui, Widget};
 use crate::widgets::popup::{popup, popup_presence, popup_progress};
@@ -173,11 +173,12 @@ impl<'a> MenuButton<'a> {
         let gel = PressEffect::update(ui.ctx, &r, 1.0);
         let fade = 1.0 - popup_presence(t);
         let mut s = ui.surface;
+        let corner = ui.ctx.theme.control_corner;
         if ui.surface.is_glass() {
             let c = s.fill_color();
-            ui.painter().fill(gel.rect, Corner::Capsule, c.fade(fade * (1.0 + 0.5 * gel.hover)));
+            ui.painter().fill(gel.rect, corner, c.fade(fade * (1.0 + 0.5 * gel.hover)));
         } else {
-            let mut g = Glass::new(gel.rect, Corner::Capsule, ui.ctx.theme.regular);
+            let mut g = Glass::new(gel.rect, corner, ui.ctx.theme.regular);
             s = ui.ctx.prepare_glass(r.id, &mut g, true).surface();
             gel.apply(&mut g);
             g.presence = fade;
@@ -204,7 +205,7 @@ impl<'a> MenuButton<'a> {
         if self.chevron {
             p.icon(vec2(gel.rect.max.x - 18.0, cy), 15.0, Icon::ChevronsUpDown, sec);
         }
-        ui.focus_ring(r.id, gel.rect, Corner::Capsule);
+        ui.focus_ring(r.id, gel.rect, corner);
         let anchor = gel.rect;
         let width = self.width.max(anchor.width());
         popup(ui.ctx, r.id, anchor, width, f);

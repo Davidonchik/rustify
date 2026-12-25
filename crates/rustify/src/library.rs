@@ -271,7 +271,6 @@ impl Desk {
         if route == Route::Files {
             self.v.files_tab = 0;
         }
-        self.v.focus_search = matches!(&route, Route::Search(_));
         // Settings are below everything else.
         let index = sidebar_index(&route).unwrap_or(usize::MAX);
         self.navigate_side(route, index)
@@ -789,7 +788,13 @@ impl Desk {
             self.toggle()
         } else {
             self.v.recent_start = Some((ts[idx].uri.clone(), now));
-            self.start(name, u, ts, idx)
+            if u.is_empty() {
+                // Results of a search only share a word in their names. Alone, the song is followed
+                // by music like it.
+                self.single(&ts[idx])
+            } else {
+                self.start(name, u, ts, idx)
+            }
         }
     }
     pub fn selected_tracks_in(&self, list: &Rows) -> Vec<Track> {
@@ -1598,19 +1603,6 @@ impl Desk {
                 },
             )
         }
-        if cfg!(windows) {
-            if self.setting_switch(ui, tr("Shortcuts in other windows"), self.extra.hotkeys) {
-                self.extra.hotkeys ^= true;
-                self.save()
-            }
-            if self.extra.hotkeys {
-                let taken = self.hotkeys.as_ref().map(|h| h.taken.join(", ")).filter(|keys| !keys.is_empty());
-                match taken {
-                    Some(keys) => note(ui, &tf("Used by another program: {keys}", &[("keys", &keys)])),
-                    None => note(ui, tr("Ctrl+Alt+Shift with Space plays or pauses, with ← and → changes the track, with ↑ and ↓ the volume")),
-                }
-            }
-        }
         if self.setting_switch(ui, tr("Spotify Connect (beta)"), !self.extra.no_connect) {
             self.extra.no_connect ^= true;
             self.connect.enable(!self.extra.no_connect);
@@ -1641,6 +1633,7 @@ impl Desk {
         }
         // These two are on the page with the themes.
         if searching {
+            self.theme_backdrop(ui);
             self.color_settings(ui, &q);
             self.own_style(ui, &q)
         }
@@ -1691,6 +1684,12 @@ impl Desk {
             }
         }
         note(ui, tr("Adaptive follows the display refresh rate."));
+        if self.setting_switch(ui, tr("Automatic performance"), !self.extra.no_tune) {
+            self.extra.no_tune ^= true;
+            self.pace = Default::default();
+            self.save()
+        }
+        note(ui, tr("Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the finest light in the glass."));
         if self.setting_switch(ui, tr("Energy saver, 30 fps"), self.extra.eco) {
             self.extra.eco ^= true;
             self.save()
@@ -1873,16 +1872,7 @@ impl Desk {
             }
         }
         if !searching { group(ui, tr("Keyboard")); }
-        let mut actions: Vec<_> = shortcuts::Action::all().collect();
-        if searching {
-            actions.retain(|a| settings_hit_any(&q, &[a.label(), &self.extra.shortcuts.label(*a), "Keyboard", "Keyboard shortcuts"]));
-        }
-        if !actions.is_empty() {
-            if searching {
-                settings_mark();
-            }
-            self.shortcut_lines(ui, &actions)
-        }
+        self.shortcut_settings(ui, &q);
         if !searching { group(ui, tr("About Rustify")); }
         if !searching || settings_hit_any(&q, &["About Rustify", "debug", "update", "license", "version", "bug"]) {
             if searching {
@@ -2050,7 +2040,7 @@ impl Desk {
             self.startup = None;
         }
     }
-    fn setting(&self, ui: &mut Ui, label: &str) -> Option<Rect> {
+    pub fn setting(&self, ui: &mut Ui, label: &str) -> Option<Rect> {
         let size = control_width(ui);
         self.setting_with(ui, label, size)
     }
@@ -2105,7 +2095,6 @@ impl Desk {
             }
         }
         if before != self.extra.glass {
-            self.look = Look::of(Skin::Glass, &self.extra.glass);
             ui.ctx.request_repaint()
         }
         if done {

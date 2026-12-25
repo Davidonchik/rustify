@@ -59,10 +59,10 @@ impl Desk {
                 self.player.send(PlayerCommand::StopMixPreview);
                 self.mixer.editor = Some(Editor::new(list, *songs, saved, ctx.time, expanded));
             }
-            MixAction::ChangeSkin(skin) => {
+            MixAction::UseTheme(id) => {
                 self.player.send(PlayerCommand::StopMixPreview);
                 self.mixer.editor = None;
-                self.set_skin(ctx, skin);
+                self.use_theme_named(ctx, &id);
             }
             MixAction::Close
             | MixAction::Panel(_)

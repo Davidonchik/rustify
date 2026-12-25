@@ -3201,6 +3201,7 @@ dependencies = [
  "windows",
  "windows-registry",
  "winresource",
+ "x11rb",
  "zbus",
 ]
 

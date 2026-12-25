@@ -410,17 +410,27 @@ fn remote_player(p: &RemoteState) -> RemotePlayerView {
     }
 }
 
+/// Some speakers send no name of their own, only aliases, and Spotify then puts
+/// the device ID in `name`. So the selected alias goes first, then the device's
+/// own alias before a group's.
+fn shown_name(d: &DeviceInfo) -> String {
+    d.device_aliases
+        .values()
+        .filter(|a| !a.display_name.trim().is_empty())
+        .min_by_key(|a| (a.id != d.selected_alias_id, a.is_group, a.id))
+        .map(|a| &a.display_name)
+        .or(Some(&d.name).filter(|name| !name.is_empty()))
+        .cloned()
+        .unwrap_or_else(|| tr("Device").into())
+}
+
 fn device_view(id: &str, d: &DeviceInfo, active: &str, local_id: &str) -> DeviceView {
     let caps = &d.capabilities;
     let offline = d.is_offline;
     let controllable = caps.is_controllable && !offline && !caps.connect_disabled;
     DeviceView {
         id: id.into(),
-        name: if d.name.is_empty() {
-            tr("Device").into()
-        } else {
-            d.name.clone()
-        },
+        name: shown_name(d),
         kind: DeviceKind::from_raw(d.device_type.enum_value_or_default() as i32),
         volume_raw: d.volume.min(65535),
         is_active: id == active,
@@ -1451,6 +1461,34 @@ mod tests {
         let request = json!({"payload":{"compressed":STANDARD.encode(gz.finish().unwrap())}});
         assert_eq!(command(&request), Some(body));
         assert!(command(&json!({"payload":{"compressed":"!"}})).is_none());
+    }
+
+    #[test]
+    fn device_name_comes_from_the_alias() {
+        // Encoded by hand, so a wrong tag in wire.proto fails here:
+        // name (3) = "0123abcd", device_aliases (20) = {"1": {id: 1, display_name: "Kitchen"}}.
+        let mut wire = b"\x1a\x080123abcd".to_vec();
+        wire.extend(b"\xa2\x01\x10\x0a\x011\x12\x0b\x08\x01\x12\x07Kitchen");
+        let mut d = DeviceInfo::parse_from_bytes(&wire).unwrap();
+        let name = |d: &DeviceInfo| device_view("0123abcd", d, "", "").name;
+        assert_eq!(name(&d), "Kitchen");
+
+        let alias = |id, display_name: &str, is_group| DeviceAlias {
+            id,
+            display_name: display_name.into(),
+            is_group,
+            ..Default::default()
+        };
+        d.device_aliases.insert("0".into(), alias(0, "", false));
+        d.device_aliases.insert("2".into(), alias(2, "Whole house", true));
+        assert_eq!(name(&d), "Kitchen");
+        d.selected_alias_id = 2;
+        assert_eq!(name(&d), "Whole house");
+
+        d.device_aliases.clear();
+        assert_eq!(name(&d), "0123abcd");
+        d.name.clear();
+        assert_eq!(name(&d), tr("Device"));
     }
 
     /// Serves one SOCKS5 client without a login and returns after it disconnects.

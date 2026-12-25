@@ -945,14 +945,8 @@ mod imp {
         })
     }
 
-    fn show_window(_raw: isize) {
-        let window = WINDOW.with(|slot| slot.borrow().clone());
-        if let Some(window) = window {
-            window.set_visible(true);
-            window.set_minimized(false);
-            window.focus_window();
-            window.request_redraw();
-        }
+    /// Not from here: after a while in the tray a picture has to be drawn first.
+    fn show_window() {
         push(Command::Show);
     }
 
@@ -1025,7 +1019,7 @@ mod imp {
                 if visible {
                     hide_window();
                 } else {
-                    show_window(raw);
+                    show_window();
                 }
             }
             2 => push(Command::Toggle),
@@ -1070,7 +1064,7 @@ mod imp {
         }
         if msg == CALLBACK && wp.0 as u32 == TRAY_ID {
             match lp.0 as u32 {
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK => show_window(window.0 as isize),
+                WM_LBUTTONUP | WM_LBUTTONDBLCLK => show_window(),
                 WM_RBUTTONUP => popup(window.0 as isize),
                 _ => {}
             }
@@ -1082,7 +1076,7 @@ mod imp {
             return LRESULT(0);
         }
         if msg == SHOW && !EXITING.load(Ordering::Relaxed) {
-            show_window(window.0 as isize);
+            show_window();
             return LRESULT(1);
         }
         let taskbar = TASKBAR_CREATED.load(Ordering::Relaxed);

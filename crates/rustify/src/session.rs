@@ -260,6 +260,7 @@ impl Desk {
         }
         extra.validate_eq();
         css::set_colors(extra.colors);
+        css::set_backdrop(extra.theme_background, false);
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
         let cached_access = extra.dj_access;
         let skin = extra.skin.unwrap_or_default();
@@ -333,6 +334,7 @@ impl Desk {
             ),
             media: None,
             hotkeys: None,
+            pace: Default::default(),
             jobs,
             rx,
             player,
@@ -464,14 +466,7 @@ impl Desk {
         self.v.history_searches.retain(|x| !matches(x));
         self.extra.local_recent.retain(|x| !matches(x));
         let was_search = before != self.v.history_searches.len() + self.extra.local_recent.len();
-        for u in &removed {
-            if !self.extra.hidden_recent.iter().any(|h| h == u) {
-                self.extra.hidden_recent.push(u.clone());
-            }
-        }
-        if removed.is_empty() && !self.extra.hidden_recent.iter().any(|u| u == uri) {
-            self.extra.hidden_recent.push(uri.to_string());
-        }
+        self.extra.hide_recent(if removed.is_empty() { vec![uri.to_string()] } else { removed.clone() });
         self.save();
         if was_search {
             self.jobs.remove_recent_searches(if removed.is_empty() {
@@ -491,12 +486,9 @@ impl Desk {
             .collect();
         search_uris.sort();
         search_uris.dedup();
-        for it in self.history_items() {
-            if !self.extra.hidden_recent.iter().any(|u| u == &it.uri) {
-                self.extra.hidden_recent.push(it.uri);
-            }
-        }
-        self.extra.hidden_recent.truncate(500);
+        // The newest comes last, where it stays longest.
+        let all = self.history_items().into_iter().rev().map(|it| it.uri).collect();
+        self.extra.hide_recent(all);
         self.extra.local_recent.clear();
         self.extra.history.clear();
         self.v.history_searches.clear();
@@ -564,7 +556,7 @@ impl Desk {
         }
     }
     pub fn reload(&mut self, r: Route) {
-        if r == Route::Themes {
+        if matches!(r, Route::Themes | Route::Theme(_)) {
             return;
         }
         if r == Route::Settings {
@@ -602,6 +594,9 @@ impl Desk {
         }
         if r != self.route {
             self.v.past.push(self.route.clone());
+            if self.v.past.len() > 100 {
+                self.v.past.remove(0);
+            }
             self.v.forward.clear();
             self.switch(r)
         } else {
@@ -1166,7 +1161,7 @@ impl Desk {
                     if d.is_self {
                         tr("This computer").into()
                     } else {
-                        tf("Playing on {device}", &[("device", &d.name)])
+                        tf("Playing on {device}", &[("device", self.extra.device_name(d))])
                     }
                 })
             })
@@ -1724,7 +1719,7 @@ impl Desk {
         self.dj_tick(ctx);
         self.friends_tick(ctx);
         self.sleep_poll(Some(ctx));
-        ctx.quality = if self.extra.eco {
+        ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
             Quality::Low
         } else {
             Quality::Reduced
@@ -1814,9 +1809,12 @@ impl Desk {
                                     self.likes = l.tracks.iter().map(|t| t.uri.clone()).collect()
                                 }
                             }
-                            if self.pages.len() > 48 {
+                            if self.pages.len() > 32 {
+                                // The way back is short: those are the last to go.
+                                let near = |k: &Route| self.v.past.iter().rev().chain(self.v.forward.iter().rev()).take(12).any(|r| r == k);
                                 self.pages.retain(|k, _| {
                                     *k == self.route
+                                        || near(k)
                                         || *k == Route::Profile
                                         || matches!(k, Route::Home(_) | Route::Library(_))
                                         || k.uri() == LIKED
@@ -2051,7 +2049,9 @@ impl Desk {
                         }
                     }
                     if self.v.remote_tracks.len() > 400 {
-                        self.v.remote_tracks.clear();
+                        let playing = self.v.connect.cluster.as_ref().map(|c| &c.player);
+                        let near: HashSet<_> = playing.into_iter().flat_map(|p| p.next.iter().chain([&p.track])).map(|t| &t.uri).collect();
+                        self.v.remote_tracks.retain(|uri, _| near.contains(uri));
                     }
                 }
                 Event::DownloadProgress(uri, title, done, total) => {
@@ -2205,26 +2205,6 @@ impl Desk {
             if let Some(info) = self.movie.info.clone() {
                 let token = self.movie.next_token();
                 self.movie.task = Some(self.jobs.movie(uri.to_owned(), info, token));
-            }
-        }
-    }
-    /// Runs what was pressed in other windows, and takes or frees the keys when the setting changed.
-    pub fn pump_hotkeys(&mut self, ctx: &mut Context) {
-        if !self.extra.hotkeys {
-            self.hotkeys = None;
-            self.v.hotkeys_tried = false
-        } else if !self.v.hotkeys_tried {
-            self.v.hotkeys_tried = true;
-            self.hotkeys = hotkeys::Hotkeys::start(ctx.waker())
-        }
-        while let Some(hotkey) = self.hotkeys.as_ref().and_then(|h| h.next()) {
-            use hotkeys::Hotkey::*;
-            match hotkey {
-                Toggle => self.toggle(),
-                Next => self.skip(1),
-                Previous => self.skip(-1),
-                Louder => self.set_volume_active((self.audio.volume + 0.05).min(1.)),
-                Quieter => self.set_volume_active((self.audio.volume - 0.05).max(0.)),
             }
         }
     }

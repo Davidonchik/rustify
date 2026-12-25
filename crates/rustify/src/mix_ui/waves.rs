@@ -1,5 +1,5 @@
 use super::*;
-use rust_glass::{accessibility::Role, input::Modifiers};
+use rust_glass::{accessibility::Role, geometry::smoothstep, input::Modifiers};
 use rustify_core::mix::{Grid, Transition};
 
 /// Each colour is a combination of low, mid and high bands. Draw only the
@@ -557,7 +557,10 @@ impl Desk {
                 let area = rect(lane.left(), y, lane.width(), inner.height());
                 waveform(ui, area, grid, song.duration_ms, true, |x| {
                     let mut delta = (x - card.left()) / px;
-                    let faint = !enabled || (i == 0 && delta > length) || (i == 1 && delta < 0.);
+                    // Only the transition is lit. What lies around it steps back and ends before the
+                    // edge of the panel.
+                    let faint = !enabled || !(0. ..=length).contains(&delta);
+                    let edge = smoothstep(2., 34., (x - lane.left()).min(lane.right() - x));
                     if i == 0
                         && (0. ..length).contains(&delta)
                         && b.loop_ms > 0
@@ -565,7 +568,7 @@ impl Desk {
                     {
                         delta = b.loop_position(delta as u64, u64::from(b.loop_ms), b.length_ms) as f32;
                     }
-                    (pos as f32 + delta * speed, if faint { 0.18 } else { 1. })
+                    (pos as f32 + delta * speed, if faint { 0.18 * edge } else { 1. })
                 });
                 if b.bars > 0 && e.dragging.is_some() {
                     let y = if i == 0 { inner.bottom() } else { inner.top() };
@@ -582,11 +585,10 @@ impl Desk {
         }
 
         let show_bars = b.bars > 0 && !bars.is_empty();
-        let btn = Rect::from_center_size(
-            card.center() - vec2(if show_bars { 43. } else { 0. }, 0.),
-            vec2(48., 32.),
-        );
-        let bar_area = rect(btn.right() + 6., btn.top(), 80., 32.);
+        let flat = css::spotify();
+        let (size, bar_size) = if flat { (vec2(48., 32.), vec2(80., 32.)) } else { (Vec2::splat(46.), vec2(88., 36.)) };
+        let btn = Rect::from_center_size(card.center() - vec2(if show_bars { (bar_size.x + 6.) * 0.5 } else { 0. }, 0.), size);
+        let bar_area = rect(btn.right() + 6., btn.center().y - bar_size.y * 0.5, bar_size.x, bar_size.y);
         let over_controls = btn.expand(4.).contains(ui.ctx.pointer_or(vec2(-10000., -10000.)))
             || (show_bars && bar_area.expand(4.).contains(ui.ctx.pointer_or(vec2(-10000., -10000.))));
 
@@ -911,18 +913,22 @@ impl Desk {
                 let active = self.local.mix_preview.is_some() || e.audition.is_some();
                 let label = if active { "Stop transition preview" } else { "Play transition preview" };
                 let (r, h) = hit(ui, "mix-preview", btn, tr(label));
-                let d = press(ui, &r);
-                ui.painter().fill(btn.shrink(d), 12., wave_button(h));
-                ui.painter().stroke(btn.shrink(d), 12., 1., Color::white(0.12));
-                if active {
-                    ui.painter().fill(Rect::from_center_size(btn.center(), Vec2::splat(12.)), 1., WHITE);
-                } else {
-                    ui.painter().icon(btn.center(), 15., Icon::Play, WHITE);
+                let (now, scale, ink) = wave_bezel(ui, &r, btn, h);
+                let stop = ui.ctx.animate_bool(r.id.with("stop"), active, Tuning::new(0.26, 0.8)).clamp(0., 1.);
+                let mut p = ui.painter();
+                if stop < 0.99 {
+                    // A triangle looks centered a little to the right.
+                    let at = now.center() + vec2(if flat { 0. } else { 1. }, 0.);
+                    p.icon(at, if flat { 15. } else { 21. } * scale * (1. - 0.45 * stop), Icon::Play, ink.fade(1. - stop))
+                }
+                if stop > 0.01 {
+                    let (side, round) = if flat { (12., 1.) } else { (15., 4.) };
+                    p.fill(Rect::from_center_size(now.center(), Vec2::splat(side * scale * (0.55 + 0.45 * stop))), round, ink.fade(stop))
                 }
                 if let Some(pending) = &e.pending {
                     if pending.ring {
                         let frac = ((ui.ctx.time - pending.started) / (pending.deadline - pending.started).max(0.001)).clamp(0., 1.) as f32;
-                        outline_progress(ui, btn.expand(1.), 13., frac, 2., Color::white(0.75));
+                        outline_progress(ui, btn.expand(1.), if flat { 13. } else { btn.height() }, frac, 2., Color::white(0.75));
                         ui.ctx.request_repaint_after(Duration::from_millis(25));
                     }
                 }
@@ -938,11 +944,12 @@ impl Desk {
                 }
                 if show_bars {
                     let (r, h) = hit(ui, "bars", bar_area, tr("Length in bars"));
-                    ui.painter().fill(bar_area, 10., wave_button(h));
+                    let (now, _, ink) = wave_bezel(ui, &r, bar_area, h);
                     let labels: Vec<_> = bars.iter().map(|n| tf("{n} bars", &[("n", &n.to_string())])).collect();
                     let selected = bars.iter().position(|&n| n == b.bars).unwrap_or(0);
-                    center(ui, sub(bar_area, 0., 0., 64., 32.), &labels[selected], 12., Weight::Medium, WHITE);
-                    ui.painter().icon(vec2(bar_area.right() - 12., bar_area.center().y), 14., Icon::ChevronDown, WHITE);
+                    let inset = if flat { 0. } else { 4. };
+                    center(ui, sub(now, inset, 0., now.width() - 16. - inset, now.height()), &labels[selected], 12., Weight::Medium, ink);
+                    ui.painter().icon(vec2(now.right() - 12. - inset, now.center().y), 14., Icon::ChevronDown, ink);
                     if r.clicked() {
                         ui.ctx.toggle_popup(r.id);
                     }

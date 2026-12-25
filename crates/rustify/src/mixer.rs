@@ -29,7 +29,8 @@ pub(crate) enum MixAction {
     Panel(Pane),
     ExpandPlayer,
     FullScreen,
-    ChangeSkin(Skin),
+    /// Another theme, for the other version of the interface.
+    UseTheme(String),
     Switch(String, Box<[Track; 2]>),
     Toggle(String),
     Shuffle,

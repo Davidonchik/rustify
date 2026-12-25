@@ -251,8 +251,12 @@ Login uses the in-app OAuth device flow; the Windows Spotify session and
 - glass UI (Vulkan via wgpu, Wayland/X11 via winit);
 - media keys and headphone controls via MPRIS2 (`org.mpris.MediaPlayer2.rustify`):
   Play/Pause/Next/Previous/Stop/Seek and track metadata for desktop widgets and panels;
+- shortcuts in other windows, off until you turn them on in **Settings → Keyboard**. On X11 Rustify holds the keys
+  itself. On Wayland the desktop does, through the GlobalShortcuts portal (KDE Plasma, GNOME 48 and later, Hyprland):
+  it asks once, and a press on a line in the settings opens its own window for the keys where it has one;
 - closing to the tray, on any bar with a StatusNotifier tray. Without one, closing quits. Starting Rustify again
-  brings a hidden window back. The app id and X11 class for window rules are `rustify`;
+  brings a hidden window back. A few seconds after closing, everything that only a window needs leaves the memory.
+  The app id and X11 class for window rules are `io.github.davidonchik.Rustify`;
 - opening links via `xdg-open` and folder picking via `zenity`/`kdialog`;
 - Discord Rich Presence via Unix sockets (`$XDG_RUNTIME_DIR`/`$TMPDIR`/`/tmp`).
 

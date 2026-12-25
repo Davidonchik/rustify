@@ -183,26 +183,33 @@ impl Widget for Segmented<'_> {
         glass.material.light_range.0 = 0.0;
         glass.material.dark_range.0 = 0.0;
         let grow = 1.0 + 0.15 * lift;
+        let corner = ui.ctx.theme.control_corner;
+        // The thumb lies a little inside the track.
+        let inner = match corner {
+            Corner::Radius(r) => Corner::Radius((r - 2.0).max(0.0)),
+            other => other,
+        };
+        glass.shapes[0].corner = inner;
         // How much of the platter stays under the lifted lens.
         let clear = lerp(0.68, 0.92, ui.ctx.theme.tint_above_default());
 
         let mut p = ui.painter();
-        p.fill(rect, Corner::Capsule, track_c);
-        let outside = p.add_mask(thumb, Corner::Capsule, true, Feather::default());
+        p.fill(rect, corner, track_c);
+        let outside = p.add_mask(thumb, inner, true, Feather::default());
         p.with_mask(outside, |p| {
             for (i, c) in cells.iter().enumerate() {
                 p.text_centered(*c, &texts[i].0, quiet_c, 1.0);
             }
         });
-        p.fill(thumb, Corner::Capsule, knob.fade(lerp(1.0, clear, lift)));
-        let inside = p.add_mask(thumb, Corner::Capsule, false, Feather::default());
+        p.fill(thumb, inner, knob.fade(lerp(1.0, clear, lift)));
+        let inside = p.add_mask(thumb, inner, false, Feather::default());
         p.with_mask(inside, |p| {
             for (i, c) in cells.iter().enumerate() {
                 p.text_centered(*c, &texts[i].1, text_c, grow);
             }
         });
         p.glass(&glass);
-        ui.focus_ring(r.id, rect, Corner::Capsule);
+        ui.focus_ring(r.id, rect, corner);
         r
     }
 }

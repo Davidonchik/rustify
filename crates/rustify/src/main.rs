@@ -8,6 +8,7 @@ mod cover_cache;
 mod credits;
 mod css;
 mod debug_info;
+mod device_names;
 mod dj;
 mod equalizer;
 mod friends;
@@ -30,9 +31,11 @@ use rust_glass::winit::window::{Fullscreen, Window};
 mod canvas_codec;
 mod changes;
 mod library;
+mod memory;
 mod menus;
 mod native;
 mod offline;
+mod pace;
 mod pages;
 mod playback;
 mod proxy;
@@ -490,12 +493,34 @@ impl App for Rustify {
             d.sync_tray();
         }
     }
+    fn rest(&mut self, ctx: &mut Context) {
+        if let Some(d) = &mut self.desk {
+            d.movie.release_video(ctx);
+            d.art.rest(ctx);
+        }
+    }
+    fn sleep(&mut self, ctx: &mut Context) {
+        self.glow = None;
+        if let Some(d) = &mut self.desk {
+            d.movie.release_video(ctx);
+            d.v.mini_artwork.clear(ctx);
+            d.art.sleep();
+        }
+        memory::give_back()
+    }
+    fn awake(&mut self, ctx: &mut Context) {
+        self.glow = Some(glow(ctx))
+    }
+    fn loading(&self) -> bool {
+        self.desk.as_ref().is_some_and(|d| !d.art.idle())
+    }
     fn frame_limit(&self) -> Option<Duration> {
         self.desk.as_ref().and_then(|d| {
             if d.extra.eco {
                 Some(Duration::from_micros(33333))
             } else {
-                d.extra.fps_limit.interval()
+                // `None` is the least of all.
+                d.extra.fps_limit.interval().max(d.pace.interval().filter(|_| !d.extra.no_tune))
             }
         })
     }
@@ -572,6 +597,7 @@ impl App for Rustify {
         self.poll_auth();
         if let Some(d) = self.desk.as_mut() {
             d.pump_hotkeys(ctx);
+            d.pace.feed(info);
         }
         self.css
             .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
@@ -756,7 +782,10 @@ fn run_app() -> Result<(), String> {
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     css::set_colors(stored.as_ref().map_or_else(Default::default, |e| e.colors));
-    themes::start(stored.as_ref().and_then(|e| e.theme.as_deref()));
+    css::set_backdrop(stored.as_ref().is_some_and(|e| e.theme_background), false);
+    if let Some(e) = &stored {
+        themes::start(e.custom.as_deref(), e.theme.as_deref())
+    }
     let app = Rustify {
         #[cfg(windows)]
         start_minimized: startup == autostart::Mode::Minimized,
@@ -849,6 +878,7 @@ struct Desk {
     connect: connect::Receiver,
     media: Option<media::Media>,
     hotkeys: Option<hotkeys::Hotkeys>,
+    pace: pace::Pace,
     jobs: Jobs,
     rx: mpsc::Receiver<Event>,
     player: Player,

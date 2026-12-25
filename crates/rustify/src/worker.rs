@@ -231,7 +231,7 @@ impl Jobs {
                     .unwrap_or_default(),
             ),
             Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
-            Route::Cards(_) | Route::Themes => {
+            Route::Cards(_) | Route::Themes | Route::Theme(_) => {
                 return Err(SpotifyError::Status {
                     status: 200,
                     body: "card pages are local".into(),

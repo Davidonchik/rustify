@@ -113,6 +113,7 @@ message DeviceInfo {
   string product_id = 17;
   string deduplication_id = 18;
   uint32 selected_alias_id = 19;
+  map<string, DeviceAlias> device_aliases = 20;
   bool is_offline = 21;
   string public_ip = 22;
   string license = 23;
@@ -124,6 +125,11 @@ message DeviceInfo {
   string group_instance = 31;
   bool is_public = 32;
   bool is_wol_capable = 34;
+}
+message DeviceAlias {
+  uint32 id = 1;
+  string display_name = 2;
+  bool is_group = 3;
 }
 message Capabilities {
   bool can_be_player = 2;

@@ -59,7 +59,33 @@ pub struct CustomTheme {
     pub glass_tint: Option<f32>,
     pub glass_opacity: Option<f32>,
     pub blur: Option<f32>,
+
+    pub radius: Option<f32>,
+    pub button_radius: Option<f32>,
+    pub cover_radius: Option<f32>,
+    pub gap: Option<f32>,
+    pub library_width: Option<f32>,
+    pub row_height: Option<f32>,
+    pub cover_size: Option<f32>,
+    pub cover_space: Option<f32>,
+    pub refraction: Option<f32>,
+    pub edge_light: Option<f32>,
 }
+
+type Size = (&'static str, fn(&mut CustomTheme) -> &mut Option<f32>, f32, f32);
+/// What a style changes about the shape of the interface, with the least and the most.
+pub const SIZES: [Size; 10] = [
+    ("--radius", |t| &mut t.radius, 0., 42.),
+    ("--button-radius", |t| &mut t.button_radius, 0., 24.),
+    ("--cover-radius", |t| &mut t.cover_radius, 0., 40.),
+    ("--gap", |t| &mut t.gap, 4., 28.),
+    ("--library-width", |t| &mut t.library_width, 240., 420.),
+    ("--row-height", |t| &mut t.row_height, 38., 72.),
+    ("--cover-size", |t| &mut t.cover_size, 110., 260.),
+    ("--cover-space", |t| &mut t.cover_space, 8., 40.),
+    ("--refraction", |t| &mut t.refraction, 0., 2.),
+    ("--edge-light", |t| &mut t.edge_light, 0., 2.),
+];
 
 /// User-chosen colors for common interface elements, stored as `0xRRGGBB`.
 /// Unset fields keep the current version's default color.
@@ -112,6 +138,25 @@ impl ThemeColors {
 }
 
 impl CustomTheme {
+    /// The values of [`SIZES`].
+    pub fn sizes(mut self) -> [Option<f32>; SIZES.len()] {
+        SIZES.map(|(_, field, ..)| *field(&mut self))
+    }
+    /// Without what belongs to the shape of the interface.
+    pub fn colors_only(mut self) -> Self {
+        for (_, field, ..) in SIZES {
+            *field(&mut self) = None
+        }
+        Self { blur: None, ..self }
+    }
+    /// The rest of [`Self::colors_only`], and how milky the glass is.
+    pub fn shape_only(self) -> Self {
+        let mut out = Self { blur: self.blur, glass_tint: self.glass_tint, glass_opacity: self.glass_opacity, ..Self::default() };
+        for ((_, field, ..), value) in SIZES.into_iter().zip(self.sizes()) {
+            *field(&mut out) = value
+        }
+        out
+    }
     pub fn has_custom_bg(&self) -> bool {
         self.bg_top.is_some() || self.bg_bottom.is_some()
     }
@@ -177,7 +222,7 @@ impl CustomTheme {
             play_bg_bottom play_color icon_color icon_hover_bg panel surface_bg surface_bg_bottom surface_border)
     }
     /// These colors, and those of `base` where there are none.
-    fn over(self, base: Self) -> Self {
+    pub fn over(self, base: Self) -> Self {
         macro_rules! merge {
             ($($field:ident)*) => { Self { $($field: self.$field.or(base.$field)),* } };
         }
@@ -185,7 +230,8 @@ impl CustomTheme {
             button_bg button_bg_bottom button_hover_bg button_color button_border button_opacity
             button_active_bg button_active_bg_bottom button_active_color play_bg play_bg_bottom play_color
             icon_color icon_hover_bg panel surface_bg surface_bg_bottom surface_border surface_opacity
-            glass_tint glass_opacity blur)
+            glass_tint glass_opacity blur radius button_radius cover_radius gap library_width row_height
+            cover_size cover_space refraction edge_light)
     }
 }
 
@@ -195,6 +241,8 @@ thread_local! {
     static OWN: Cell<CustomTheme> = Cell::new(CustomTheme::default());
     /// The chosen theme, below that file.
     static THEME: Cell<CustomTheme> = Cell::new(CustomTheme::default());
+    /// Whether the glass version shows the background of the theme, and not the cover of the song.
+    static BACKDROP: Cell<bool> = const { Cell::new(false) };
     /// What was shown when the theme changed, and how much of the way to the new one is done.
     static FADE: Cell<Option<(CustomTheme, f32)>> = const { Cell::new(None) };
     static COLORS: RefCell<ThemeColors> = RefCell::new(ThemeColors::default());
@@ -235,9 +283,29 @@ pub fn resolve_in(own: CustomTheme, skin: Skin) -> CustomTheme {
     theme
 }
 
+/// The background of a glass theme that brings none along: its upper and its lower color.
+pub const USUAL_BG: [Color; 2] = [Color::hex(0x4a3a82), Color::hex(0x161430)];
+
+/// `own` colors over the chosen theme, whose background only shows when it is wanted: otherwise the
+/// cover of the song lies over it. A background of the listener's own stays in any case.
+fn over_theme(own: CustomTheme) -> CustomTheme {
+    let theme = THEME.get();
+    let all = own.over(theme);
+    if spotify() || own.has_custom_bg() || BACKDROP.get() && theme.has_custom_bg() {
+        return all;
+    }
+    if BACKDROP.get() {
+        let glow = all.accent.unwrap_or(crate::ui_kit::ACCENT).fade(0.3);
+        let [top, bottom] = USUAL_BG.map(Some);
+        return all.over(CustomTheme { bg_top: top, bg_bottom: bottom, bg_glow: Some(glow), ..Default::default() });
+    }
+    let cover = theme.has_custom_bg().then_some(1.);
+    own.over(CustomTheme { bg_glow: None, wallpaper_opacity: cover, bg_overlay_opacity: None, ..theme })
+}
+
 fn refresh_active() {
     let palette = COLORS.with(|cell| cell.borrow().to_theme());
-    let theme = resolve(palette.over(OWN.get()).over(THEME.get()));
+    let theme = resolve(over_theme(palette.over(OWN.get())));
     let shown = match FADE.get() {
         Some((from, t)) => from.toward(theme, t * t * (3. - 2. * t)),
         None => theme,
@@ -248,6 +316,20 @@ fn refresh_active() {
 /// Sets the colors of a theme. With `fade` they come in slowly.
 pub fn set_theme(theme: CustomTheme, fade: bool) {
     if THEME.replace(theme) != theme {
+        FADE.set(fade.then(|| (active(), 0.)));
+        refresh_active()
+    }
+}
+
+/// Whether the theme has a background of its own.
+#[cfg(test)]
+pub fn theme_has_bg() -> bool {
+    THEME.get().has_custom_bg()
+}
+
+/// Chooses between the background of the theme and the cover of the song.
+pub fn set_backdrop(of_theme: bool, fade: bool) {
+    if BACKDROP.replace(of_theme) != of_theme {
         FADE.set(fade.then(|| (active(), 0.)));
         refresh_active()
     }
@@ -265,7 +347,7 @@ pub fn tick(ctx: &mut Context) {
 /// The active skin and custom CSS without the element-color overrides, for
 /// showing the fallback color in the color settings.
 pub fn base_active() -> CustomTheme {
-    resolve(OWN.get().over(THEME.get()))
+    resolve(over_theme(OWN.get()))
 }
 
 pub fn set_active(theme: CustomTheme) {
@@ -292,6 +374,7 @@ pub fn set_skin(skin: Skin) {
 pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
     let t = active();
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
+    ctx.theme.control_corner = t.button_radius.map_or(Corner::Capsule, Corner::Radius);
     if let Some(tint) = t.glass_tint.or(t.glass_opacity) {
         ctx.theme.glass_tint = tint.clamp(0.0, 1.0);
     }
@@ -1068,7 +1151,13 @@ fn apply_var(t: &mut CustomTheme, name: &str, val: &str) -> bool {
                 return true;
             }
         }
-        _ => {}
+        _ => {
+            if let (Some((_, field, least, most)), Some(v)) = (SIZES.iter().find(|s| s.0 == name), parse_px(val)) {
+                *field(t) = Some(v.clamp(*least, *most));
+                // Beyond that it is cut, and the author hears about it.
+                return (*least..=*most).contains(&v);
+            }
+        }
     }
     false
 }
@@ -1828,6 +1917,13 @@ mod tests {
         set_active(CustomTheme { accent: Some(red), ..Default::default() });
         set_theme(theme, false);
         assert_eq!((active().accent, active().text), (Some(red), Some(blue)));
+        // The cover lies over the background of a theme, until that is asked for.
+        assert_eq!((active().bg_top, active().wallpaper_alpha()), (Some(red), 1.));
+        set_active(CustomTheme { accent: Some(red), bg_bottom: Some(blue), ..Default::default() });
+        assert_eq!(active().wallpaper_alpha(), 0., "a background of one's own is seen");
+        set_active(CustomTheme { accent: Some(red), ..Default::default() });
+        set_backdrop(true, false);
+        assert_eq!(active().wallpaper_alpha(), 0.);
 
         set_theme(CustomTheme::default(), true);
         assert_eq!(active().text, Some(blue), "nothing jumps");
@@ -1840,7 +1936,10 @@ mod tests {
         for _ in 0..5 {
             tick(&mut ctx)
         }
-        assert_eq!((active().text, active().bg_top), (None, None));
+        assert_eq!((active().text, active().bg_top), (None, Some(USUAL_BG[0])));
+        assert_eq!(active().wallpaper_alpha(), 0., "a theme without a background is not the music either");
+        set_backdrop(false, false);
+        assert_eq!((active().bg_top, active().wallpaper_alpha()), (None, 1.));
         set_active(CustomTheme::default());
         set_skin(skin);
     }

@@ -57,13 +57,25 @@ impl Default for Look {
     }
 }
 impl Look {
-    pub fn of(skin: Skin, glass: &glass::GlassStyle) -> Self {
+    /// A version without any theme.
+    pub fn usual(skin: Skin) -> Self {
         match skin {
-            Skin::Glass => {
-                let usual = Self::default();
-                Self { radius: glass.radius().unwrap_or(usual.radius), ..usual }
-            }
+            Skin::Glass => Self::default(),
             Skin::Spotify => Self { radius: 8., gap: 8., side: 320., row: 50., space: 20., ..Self::default() },
+        }
+    }
+    /// With the sizes of the theme, and what the listener changed about the glass over them.
+    pub fn of(skin: Skin, glass: &glass::GlassStyle) -> Self {
+        let (t, usual) = (css::active(), Self::usual(skin));
+        let round = glass.radius().filter(|_| skin == Skin::Glass);
+        Self {
+            radius: round.or(t.radius).unwrap_or(usual.radius),
+            gap: t.gap.unwrap_or(usual.gap),
+            side: t.library_width.unwrap_or(usual.side),
+            row: t.row_height.unwrap_or(usual.row),
+            card: t.cover_size.unwrap_or(usual.card),
+            space: t.cover_space.unwrap_or(usual.space),
+            ..usual
         }
     }
     pub fn apply(&self, ctx: &mut Context) {
@@ -223,7 +235,8 @@ pub fn fitted(ui: &mut Ui, s: &str, style: &TextStyle, w: f32) -> Option<std::rc
             t
         }))
 }
-fn draw_text(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color, mid: bool) {
+/// A line of text in just this color. [`text`] and [`center`] take that of the theme for ours.
+pub fn draw_text(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color, mid: bool) {
     if s.is_empty() || a.width() < 4. || !a.intersects(&ui.clip) {
         return;
     }
@@ -812,7 +825,7 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
         _ if mode => side.min(40.) * 0.63,
         _ => side * 0.56,
     };
-    touch_light(&mut p, &gel, 0.16);
+    touch_light(&mut p, &gel, Corner::Capsule, 0.16);
     p.icon(b.center(), size * gel.scale, i, muted.lerp(txt, h).lerp(c, t));
     if r.hovered && !label.is_empty() {
         tooltip(ui.ctx, r.id, r.rect, label)
@@ -883,6 +896,10 @@ pub enum Tone {
     /// Something that cannot be taken back.
     Danger,
 }
+/// How round a button of this height is.
+pub fn button_corner(h: f32) -> Corner {
+    css::active().button_radius.map_or(Corner::Capsule, |r| Corner::Radius(r.min(h * 0.5)))
+}
 /// The surface of a button: glass over the page, a fill where it lies on glass already. It swells
 /// under the finger, stretches after it and lights up where it is touched. `on` is how much of its
 /// color it has. Returns where it is now and the color of its words.
@@ -898,6 +915,7 @@ pub fn bezel(ui: &mut Ui, r: &Response, tone: Tone, on: f32) -> (PressEffect, Co
         }
     };
     let own = theme.button_bg.is_some();
+    let corner = button_corner(gel.rect.height());
     if !own && !ui.surface.is_glass() {
         let mut m = ui.ctx.theme.regular;
         if on > 0.01 {
@@ -905,7 +923,7 @@ pub fn bezel(ui: &mut Ui, r: &Response, tone: Tone, on: f32) -> (PressEffect, Co
             // A color over a dark page stays the color it is.
             (m.tint, m.tint_follow) = (Some(top.alpha(0.92 * on * op)), 0.25)
         }
-        let mut glass = Glass::new(gel.rect, Corner::Capsule, m);
+        let mut glass = Glass::new(gel.rect, corner, m);
         let back = ui.ctx.prepare_glass(r.id, &mut glass, true);
         gel.apply(&mut glass);
         ui.painter().glass(&glass);
@@ -918,18 +936,18 @@ pub fn bezel(ui: &mut Ui, r: &Response, tone: Tone, on: f32) -> (PressEffect, Co
     let (rest, below) = if own { (hover(rest), hover(below)) } else { (rest, below) };
     let color = |c: Color| c.lerp(WHITE, 0.14 * lit);
     let mut p = ui.painter();
-    p.gradient(gel.rect, Corner::Capsule, rest.lerp(color(top), on).fade(op), below.lerp(color(bottom), on).fade(op), vec2(0., 1.));
+    p.gradient(gel.rect, corner, rest.lerp(color(top), on).fade(op), below.lerp(color(bottom), on).fade(op), vec2(0., 1.));
     if let Some(line) = theme.button_border.filter(|c| c.a > 0.) {
-        p.stroke(gel.rect, Corner::Capsule, 1., line.fade(op * (1. - on)))
+        p.stroke(gel.rect, corner, 1., line.fade(op * (1. - on)))
     }
-    touch_light(&mut p, &gel, 0.2);
+    touch_light(&mut p, &gel, corner, 0.2);
     (gel, theme.button_color.unwrap_or(text_color()).lerp(words, on).fade(op))
 }
 /// The light under the finger on a button that is not glass.
-pub fn touch_light(p: &mut Painter<'_>, gel: &PressEffect, strength: f32) {
+pub fn touch_light(p: &mut Painter<'_>, gel: &PressEffect, corner: Corner, strength: f32) {
     if let Some((at, k)) = gel.glow {
         let h = gel.rect.height();
-        let inside = p.add_mask(gel.rect, Corner::Capsule, false, Default::default());
+        let inside = p.add_mask(gel.rect, corner, false, Default::default());
         p.with_mask(inside, |p| p.shadow(Rect::from_center_size(at, Vec2::splat(h * 0.7)), Corner::Capsule, h * 0.42, Color::white(strength * k)))
     }
 }
@@ -984,7 +1002,7 @@ pub fn follow_button(ui: &mut Ui, key: impl Hash, at: Vec2, ends: bool, on: bool
     let (r, h) = hit(ui, key, a, if on { tr("Following|done") } else { tr("Follow") });
     let (gel, color) = if css::spotify() {
         let gel = PressEffect::update(ui.ctx, &r, 1.);
-        ui.painter().stroke(gel.rect, Corner::Capsule, 1., muted_color().fade(0.66).lerp(text_color(), h));
+        ui.painter().stroke(gel.rect, button_corner(gel.rect.height()), 1., muted_color().fade(0.66).lerp(text_color(), h));
         (gel, text_color())
     } else {
         bezel(ui, &r, Tone::Main, 0.)
@@ -1006,7 +1024,7 @@ pub fn outline(ui: &mut Ui, key: impl Hash, a: Rect, s: &str) -> bool {
     }
     let (r, h) = hit(ui, key, a, s);
     let gel = PressEffect::update(ui.ctx, &r, 1.);
-    ui.painter().stroke(gel.rect, Corner::Capsule, 1., muted_color().lerp(text_color(), h));
+    ui.painter().stroke(gel.rect, button_corner(gel.rect.height()), 1., muted_color().lerp(text_color(), h));
     button_words(ui, a, &gel, s, None, 14., Weight::Bold, text_color());
     r.clicked()
 }
@@ -1143,9 +1161,10 @@ pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) 
     let (r, h) = hit(ui, key, a, s);
     let gel = PressEffect::update(ui.ctx, &r, ui.enabled as u8 as f32);
     let t = turned(ui, r.id.with("sel"), on);
+    let corner = button_corner(gel.rect.height());
     let mut p = ui.painter();
-    p.fill(gel.rect, Corner::Capsule, Color::white(0.1 + 0.07 * h).lerp(text_color(), t));
-    touch_light(&mut p, &gel, 0.2 * (1. - t));
+    p.fill(gel.rect, corner, Color::white(0.1 + 0.07 * h).lerp(text_color(), t));
+    touch_light(&mut p, &gel, corner, 0.2 * (1. - t));
     button_words(ui, a.expand2(vec2(4., 0.)), &gel, s, None, size, Weight::Semibold, text_color().lerp(ink_color(), t));
     r.clicked()
 }
@@ -1160,6 +1179,10 @@ pub fn beside(ui: &mut Ui, id: Id, a: Rect, label: &str) {
 /// Corner radius of a square cover. Spotify prints labels into the corners of its own covers,
 /// so it has to stay small.
 pub fn cover_radius(width: f32) -> f32 {
+    if let Some(r) = css::active().cover_radius {
+        // It is meant for a cover in a shelf.
+        return (r * (width / 155.).clamp(0.6, 1.6)).min(width * 0.5);
+    }
     if css::spotify() {
         return if width > 90. { 6. } else { 4. };
     }
@@ -1393,6 +1416,20 @@ impl Art {
         }
         *self = Self::default();
     }
+    /// For when all images are gone with what drew them. What is shown next comes back from the disk.
+    pub fn sleep(&mut self) {
+        self.images = HashMap::new();
+        self.full.clear();
+        self.bytes = 0;
+        (self.wall, self.previous) = (None, None)
+    }
+    /// Keeps only what the last frame showed.
+    pub fn rest(&mut self, ctx: &mut Context) {
+        for e in self.images.values_mut() {
+            e.old |= ctx.frame.saturating_sub(e.seen) > 1
+        }
+        self.trim(ctx)
+    }
     pub fn trim(&mut self, ctx: &mut Context) {
         let now = ctx.time;
         for e in self.images.values_mut().filter(|e| now - e.loaded >= COVER_SWAP) {
@@ -1418,6 +1455,8 @@ impl Art {
                 break;
             };
             let e = self.images.remove(&key).unwrap();
+            // It may come back in a small place, where the small copy does.
+            self.full.remove(&key);
             self.bytes -= e.bytes;
             for id in [Some(e.id), Some(e.blur), e.before].into_iter().flatten() {
                 ctx.remove_image(id)
@@ -1712,6 +1751,37 @@ impl Desk {
                 );
             }
         }
+    }
+
+    /// A picture that is not a cover and fills `a`. What `below` draws is seen until it is there.
+    /// With `large` it is as sharp as its file, which takes a lot more memory.
+    pub fn photo(&mut self, ui: &mut Ui, a: Rect, corner: f32, url: &str, large: bool, below: impl FnOnce(&mut Ui)) {
+        if !ui.clip.intersects(&a) || a.width() < 1. {
+            return;
+        }
+        let art = ImageSet { sources: vec![ImageSource { url: url.into(), width: None, height: None }] };
+        let most = COVER_PX as f32 / 1.3 / ui.ctx.pixels_per_point;
+        let side = if large { a.width() } else { a.width().min(most) };
+        let loaded = self.art.picture(ui.ctx, &self.jobs, &art, side, ArtworkQuality::Default);
+        let t = match loaded {
+            Some(_) if ui.ctx.theme.reduce_motion => 1.,
+            Some((_, born, ..)) => ((ui.ctx.time - born) * COVER_FADE).clamp(0., 1.) as f32,
+            None => 0.,
+        };
+        let under = loaded.and_then(|l| l.3);
+        if t < 1. && under.is_none() {
+            below(ui)
+        }
+        let Some((id, born, aspect, _)) = loaded else { return };
+        if t < 1. || under.is_some() {
+            ui.ctx.request_repaint()
+        }
+        let old = swap_fade(ui.ctx.time - born).0;
+        let mut p = ui.painter();
+        if let Some((id, aspect)) = under {
+            p.image(a, corner, id, fill_uv(aspect, a), WHITE.fade(old))
+        }
+        p.image(a, corner, id, fill_uv(aspect, a), WHITE.fade(t))
     }
 
     fn cover_ex(
@@ -2030,6 +2100,21 @@ mod tests {
         ctx.time += 61.;
         art.picture(&ctx, &jobs, &set, side, quality);
         assert_eq!(art.pending, HashSet::from([url]));
+    }
+
+    #[test]
+    fn a_hidden_window_keeps_only_what_it_showed_last() {
+        let (mut ctx, mut art) = (Context::new(), Art::default());
+        for key in ["wall", "seen", "gone"] {
+            art.insert(&mut ctx, key.into(), Ok(pixels()));
+        }
+        art.wall = Some(art.images["wall"].blur);
+        art.full.insert("gone".into());
+        ctx.frame += 9;
+        art.images.get_mut("seen").unwrap().seen = ctx.frame;
+        art.rest(&mut ctx);
+        assert!(art.images.len() == 2 && !art.images.contains_key("gone"));
+        assert!(art.full.is_empty(), "it comes back in the size it is needed in");
     }
 
     #[test]
