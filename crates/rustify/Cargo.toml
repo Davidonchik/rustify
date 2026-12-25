@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [features]
 # Dev only, never in a release: offline fixtures, scripted walks and the runtime tuner.
-lab = ["rustify-player/lab"]
+lab = ["rustify-core/lab", "rustify-player/lab"]
 
 [dependencies]
 rust-glass = { path = "../../vendor/rust-glass" }
@@ -46,9 +46,9 @@ x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
 objc2 = "0.6"
 block2 = "0.6"
 libc = "0.2"
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSGeometry", "NSObject", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSGeometry", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
 objc2-media-player = { version = "0.3", features = ["MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "block2", "objc2-app-kit", "objc2-core-foundation"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSImage", "NSResponder", "NSView", "NSMenu", "NSMenuItem", "NSToolbar", "NSWindow", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSEvent", "NSImage", "NSResponder", "NSView", "NSMenu", "NSMenuItem", "NSToolbar", "NSWindow", "NSAppearance", "NSGraphics", "NSVisualEffectView", "objc2-core-foundation"] }
 
 [build-dependencies]
 protobuf-codegen = "3.7"

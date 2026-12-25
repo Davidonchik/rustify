@@ -197,6 +197,40 @@ impl CustomTheme {
             ..Default::default()
         }
     }
+    /// Colors of the Music app of macOS. Pages tint themselves, so greys are white with little
+    /// opacity here and work on any of them.
+    fn apple() -> Self {
+        let clear = Some(Color::TRANSPARENT);
+        let (white, black) = (Some(Color::WHITE), Some(Color::BLACK));
+        Self {
+            bg_top: Some(crate::apple::PAGE),
+            bg_bottom: Some(crate::apple::PAGE),
+            bg_glow: clear,
+            accent: Some(if LIGHT.get() { crate::apple::BLUE_LIGHT } else { crate::apple::BLUE }),
+            text: Some(Color::white(0.96)),
+            muted: Some(Color::white(0.56)),
+            faint: Some(Color::white(0.36)),
+            ink: black,
+            button_bg: Some(Color::white(0.12)),
+            button_hover_bg: Some(Color::white(0.2)),
+            button_border: clear,
+            button_active_bg: white,
+            button_active_color: black,
+            play_bg: white,
+            play_color: black,
+            icon_hover_bg: Some(Color::white(0.12)),
+            surface_bg: Some(Color::white(0.07)),
+            surface_border: clear,
+            ..Default::default()
+        }
+    }
+    fn of(skin: Skin) -> Self {
+        match skin {
+            Skin::Glass => Self::default(),
+            Skin::Spotify => Self::spotify(),
+            Skin::Apple => Self::apple(),
+        }
+    }
     /// On the way to another theme. What neither of them names stays as the usual glass has it.
     fn toward(self, to: Self, t: f32) -> Self {
         let usual = Self {
@@ -247,6 +281,8 @@ thread_local! {
     static FADE: Cell<Option<(CustomTheme, f32)>> = const { Cell::new(None) };
     static COLORS: RefCell<ThemeColors> = RefCell::new(ThemeColors::default());
     static SKIN: Cell<Skin> = const { Cell::new(Skin::Glass) };
+    /// Whether the window is light, which only the Apple Music version can be.
+    static LIGHT: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn active() -> CustomTheme {
@@ -260,12 +296,7 @@ pub fn resolve(own: CustomTheme) -> CustomTheme {
 
 pub fn resolve_in(own: CustomTheme, skin: Skin) -> CustomTheme {
     let flat = skin == Skin::Spotify;
-    let base = if flat {
-        CustomTheme::spotify()
-    } else {
-        CustomTheme::default()
-    };
-    let mut theme = own.over(base);
+    let mut theme = own.over(CustomTheme::of(skin));
     if let Some(color) = own.surface_bg.filter(|_| flat) {
         // The color is that of the panels. Cards on them stay as much apart from it as usual.
         let below = theme.bg_top.unwrap_or(Color::BLACK);
@@ -291,7 +322,7 @@ pub const USUAL_BG: [Color; 2] = [Color::hex(0x4a3a82), Color::hex(0x161430)];
 fn over_theme(own: CustomTheme) -> CustomTheme {
     let theme = THEME.get();
     let all = own.over(theme);
-    if spotify() || own.has_custom_bg() || BACKDROP.get() && theme.has_custom_bg() {
+    if spotify() || apple() || own.has_custom_bg() || BACKDROP.get() && theme.has_custom_bg() {
         return all;
     }
     if BACKDROP.get() {
@@ -322,7 +353,6 @@ pub fn set_theme(theme: CustomTheme, fade: bool) {
 }
 
 /// Whether the theme has a background of its own.
-#[cfg(test)]
 pub fn theme_has_bg() -> bool {
     THEME.get().has_custom_bg()
 }
@@ -365,8 +395,19 @@ pub fn spotify() -> bool {
     SKIN.get() == Skin::Spotify
 }
 
+/// Whether the Apple Music version of the interface is drawn.
+pub fn apple() -> bool {
+    SKIN.get() == Skin::Apple
+}
+
 pub fn set_skin(skin: Skin) {
     if SKIN.replace(skin) != skin {
+        refresh_active()
+    }
+}
+
+pub fn set_light(on: bool) {
+    if LIGHT.replace(on) != on {
         refresh_active()
     }
 }

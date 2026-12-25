@@ -43,10 +43,12 @@ const ALBUMS: &[Record] = &[
     ("lime", "LOOP 04", "loop", 0x9aad2a, "2026", &["Loop A", "Loop B", "Loop C (Extended)", "Locked Groove"]),
     ("ember", "Ember, Ember", "vera", 0x8c1220, "2023", &["Match", "Ember, Ember", "Red Room", "Smoke Signals", "Ash Wednesday"]),
 ];
+/// The radio of everybody.
+pub const RADIO: &str = "spotify:playlist:m_late";
 /// Id (also the cover), title, owner, description.
 const PLAYLISTS: &[(&str, &str, &str, &str)] = &[
     ("m_road", "Дорога домой", "You", "Электричка, наушники, последний свет за окном."),
-    ("m_rain", "Rain on the window", "Spotify", "Slow guitars, soft drums and nowhere to be. Cover: Amayadori."),
+    ("m_rain", "Rain on the window", "Spotify", "Slow guitars, soft drums and nowhere to be. Cover: Amayadori. The first half is for the walk home, the second for the kitchen with the lamp on, and the last three songs are for whoever is still awake. New ones come in every Friday, and the old ones leave without saying anything."),
     ("m_kitchen", "Kitchen radio", "You", ""),
     ("m_gym", "No skips, no drops", "Loop Collective", "Forty minutes at 132 BPM."),
     ("m_late", "Past midnight", "Spotify", "For when the building has gone quiet."),
@@ -102,6 +104,8 @@ fn album_tracks(a: &Record) -> Vec<Track> {
                 playable: true,
                 explicit: i == 2,
                 track_number: i as u32 + 1,
+                // One album has a second disc.
+                disc_number: if a.0 == "ferry" && i > 3 { 2 } else { 1 },
                 playcount: Some(48_000 + n * 131 % 31_000_000),
                 ..Default::default()
             }
@@ -132,14 +136,15 @@ fn show_card(id: &str, name: &str, by: &str) -> Card {
     card(format!("spotify:show:{id}"), EntityKind::Other, name, by, id)
 }
 fn home(facet: &str) -> HomeData {
-    let chips = [("", "All"), ("music", "Music"), ("podcasts", "Podcasts"), ("audiobooks", "Audiobooks")]
+    let chips = [("", "All"), ("music-chip", "Music"), ("podcasts-chip", "Podcasts"), ("audiobooks-chip", "Audiobooks")]
         .map(|(id, label)| HomeChip { id: id.into(), label: label.into() })
         .to_vec();
-    let section = |title: &str, cards: Vec<Card>| HomeSection { title: title.into(), subtitle: String::new(), cards };
+    let section = |title: &str, cards: Vec<Card>| HomeSection { title: title.into(), uri: format!("spotify:section:{}", title.to_lowercase().replace(' ', "-")), total: cards.len(), cards, ..Default::default() };
     let shows = vec![show_card("pod_city", "Город говорит", "Студия на Лесной"), show_card("pod_slow", "Медленно", "Анна Рейн"), show_card("book", "The Lighthouse Inventory", "Read by Tom Ashe")];
     let sections = match facet {
-        "podcasts" => vec![section("Your shows", shows)],
-        "audiobooks" => Vec::new(),
+        "podcasts-chip" => vec![section("Your shows", shows)],
+        "audiobooks-chip" => Vec::new(),
+        WHATS_NEW => vec![section("", ALBUMS.iter().filter(|a| a.4 == "2026").map(|a| Card { subtitle: format!("{} · December 25", album_card(a).subtitle), ..album_card(a) }).collect())],
         _ => vec![
             section("", vec![
                 Card { art: ImageSet::default(), ..card(LIKED.into(), EntityKind::Playlist, "Liked Songs", "64 songs", "") },
@@ -151,7 +156,8 @@ fn home(facet: &str) -> HomeData {
                 card(format!("spotify:playlist:mix{i}"), EntityKind::Playlist, &format!("Daily Mix {}", i + 1), "Vera Lund, Ода, Juno Vale and more", cover)
             }).collect()),
             section("Jump back in", ALBUMS.iter().rev().map(album_card).collect()),
-            section("New releases for you", ALBUMS.iter().filter(|a| a.4 == "2026").map(album_card).collect()),
+            // Where Spotify has it, which is how the page of new music finds it.
+            HomeSection { uri: "spotify:section:0JQ5DAnM3wGh0gz1MXnukB".into(), ..section("New releases for you", ALBUMS.iter().filter(|a| a.4 == "2026").map(album_card).collect()) },
             section("Your favorite artists", ARTISTS.iter().map(artist_card).collect()),
             section("Shows to try", shows),
         ],
@@ -169,7 +175,7 @@ fn library() -> LibraryV3 {
         items.push(item(format!("spotify:playlist:{}", p.0), LibraryKind::Playlist, p.1, p.2, p.0, p.0 == "m_road"));
     }
     for (album, artist) in ALBUMS.iter().zip(ARTISTS) {
-        items.push(item(format!("spotify:album:{}", album.0), LibraryKind::Album, album.1, &artist_ref(album.2).name, album.0, false));
+        items.push(LibraryItem { year: album.4.parse().ok(), ..item(format!("spotify:album:{}", album.0), LibraryKind::Album, album.1, &artist_ref(album.2).name, album.0, false) });
         items.push(item(format!("spotify:artist:{}", artist.0), LibraryKind::Artist, artist.1, "", artist.2, false));
     }
     items.push(item("spotify:show:pod_slow".into(), LibraryKind::Show, "Медленно", "Анна Рейн", "pod_slow", false));
@@ -181,6 +187,29 @@ fn library() -> LibraryV3 {
         i.added_at = format!("2025-{:02}-11T08:00:00Z", 1 + n * 5 % 12);
     }
     LibraryV3 { total_count: items.len() as u64, items }
+}
+/// Where the previews of a page are.
+fn feed(kind: &str, id: &str) -> Option<rustify_core::feed::FeedLink> {
+    Some(rustify_core::feed::FeedLink { uri: format!("spotify:watch-feed:{kind}:{id}"), art: ImageSet::default() })
+}
+/// Six songs at first and three more behind them. Every second one has a picture of a video.
+pub fn previews(offset: u64) -> (Vec<rustify_core::feed::Preview>, Option<u64>) {
+    let all = all_tracks().into_iter().step_by(3).enumerate().map(|(n, track)| {
+        let face = track.artists.first().and_then(|a| ARTISTS.iter().find(|f| a.uri.ends_with(f.0)));
+        rustify_core::feed::Preview {
+            audio: Some(format!("fixture:{n}")),
+            canvas: None,
+            tags: ["shoegaze", "alternative rock", "dreamo"][n % 4..].iter().map(|t| rustify_core::feed::FeedTag { title: t.to_string(), uri: format!("spotify:watch-feed:discovery-feed:{t}") }).collect(),
+            still: if n % 2 == 1 { track.art.clone() } else { ImageSet::default() },
+            lead: face.map(|f| rustify_core::feed::FeedArtist { artist: artist_ref(f.0), art: art(f.2), listeners: Some(f.3) }),
+            track,
+        }
+    });
+    if offset == 0 { (all.take(6).collect(), Some(6)) } else { (all.skip(6).take(3).collect(), None) }
+}
+/// Silence, as the sound of a preview.
+pub fn sound() -> Option<Vec<u8>> {
+    std::fs::read(dir()?.join("silence.ogg")).ok()
 }
 fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&str>, tracks: Vec<Track>) -> Page {
     Page::List(PlaylistPage {
@@ -195,6 +224,9 @@ fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&s
         total_tracks: tracks.len() as u64,
         total_ms: tracks.iter().map(|t| t.duration_ms).sum(),
         tracks,
+        feed: if owner == "You" { None } else { feed("playlist", uri) },
+        made_for: if owner == "Spotify" { "Mira".into() } else { String::new() },
+        public: Some(true),
     })
 }
 fn album(id: &str) -> Option<Page> {
@@ -213,6 +245,7 @@ fn album(id: &str) -> Option<Page> {
         year: a.4.into(),
         album_type: "ALBUM".into(),
         copyright: format!("© {} Small Hours Records", a.4),
+        feed: feed("album", id),
         ..Default::default()
     }))
 }
@@ -231,11 +264,27 @@ fn artist(id: &str) -> Option<Page> {
         monthly_listeners: a.3,
         followers: a.3 / 3,
         art: art(a.2),
-        header_art: art(own.first().map_or(a.2, |r| r.0)),
+        // Not everybody has a banner.
+        header_art: if id == "teo" { ImageSet::default() } else { art(own.first().map_or(a.2, |r| r.0)) },
+        related: ARTISTS.iter().filter(|r| r.0 != id).map(artist_card).collect(),
+        appears_on: ALBUMS.iter().filter(|r| r.2 != id).take(3).map(album_card).collect(),
+        latest: own.first().map(|r| album_card(r)),
+        featuring: PLAYLISTS.iter().filter(|p| p.2 == "Spotify").map(list_card).collect(),
+        feed: feed("artist", id),
+        releases: ALBUMS
+            .iter()
+            .enumerate()
+            .map(|(n, r)| {
+                let kind = if n < 4 && r.2 != id { "Single" } else { "Album" };
+                let facts = ReleaseFacts { kind: kind.into(), year: r.4.parse().ok(), date: format!("{}-07-17", r.4), songs: Some(r.5.len() as u64) };
+                (format!("spotify:album:{}", r.0), facts)
+            })
+            .collect(),
         color: own.first().map(|r| r.3),
         top_tracks: top,
         albums: own.iter().map(|r| album_card(r)).collect(),
         singles: ALBUMS.iter().take(4).map(album_card).collect(),
+        popular: ALBUMS.iter().take(1).chain(own.iter().rev().copied()).map(album_card).collect(),
         verified: a.3 > 500_000,
         ..Default::default()
     }))
@@ -254,9 +303,13 @@ fn show(id: &str) -> Page {
         show_uri: uri.clone(),
         show_name: name.into(),
         publisher: by.into(),
-        description: "Разговор с людьми, которые держат город на своих местах.".into(),
+        description: "Разговор с людьми, которые держат город на своих местах.\n\nСегодня в студии трое гостей. Один двадцать лет ведёт журнал поломок, другая знает по имени каждого дежурного, а третий просто живёт напротив и всё видит из окна.\n\nВ конце выпуска читаем письма: почему в центре стало тише, кому писать про фонари и что делать, если под окном поселились грачи.\n\nСпасибо, что слушаете!".into(),
+        transcript: Some("fixture".into()),
         duration_ms: 1_500_000 + i as u64 * 377_000,
         release_date: format!("2026-1{}-0{}T06:00:00Z", i % 3, i + 1),
+        // One of them was begun, and one played to its end.
+        played_ms: if i == 3 { 1_900_000 } else { 0 },
+        finished: i == 1,
         art: art(id),
         playable: true,
         ..Default::default()
@@ -265,8 +318,47 @@ fn show(id: &str) -> Page {
         episodes.sort_by(|a, b| a.release_date.cmp(&b.release_date));
     }
     let tracks = episodes.iter().map(|e| e.as_track()).collect();
-    let show = podcast::Show { uri, name: name.into(), publisher: by.into(), description: "Каждую среду одна история про город: кто его чинит, рисует, озвучивает и включает по утрам.".into(), art: art(id), playable: true, is_audiobook: book, is_podcast: !book, ..Default::default() };
+    let trailer = podcast::Episode { uri: format!("spotify:episode:{id}0"), name: "Город говорит: о чём это".into(), duration_ms: 53_000, art: art(id), playable: true, show_uri: uri.clone(), show_name: name.into(), ..Default::default() };
+    let topics = ["Society", "Hobbies", "Technology"].map(|t| (t.to_string(), format!("spotify:genre:{t}")));
+    let show = podcast::Show { rating: Some((4.87, 1230)), topics: topics.into(), trailer: (!book).then(|| Box::new(trailer)), uri, name: name.into(), publisher: by.into(), description: "Каждую среду одна история про город: кто его чинит, рисует, озвучивает и включает по утрам.".into(), art: art(id), playable: true, is_audiobook: book, is_podcast: !book, ..Default::default() };
     Page::Show(ShowPage { show, total_episodes: episodes.len() as u64, episodes, next_offset: None }, tracks)
+}
+/// The artist, who wrote and played most of it, and others with pages of their own.
+pub fn credits(uri: &str) -> rustify_core::catalog::TrackCredits {
+    use rustify_core::catalog::{CreditGroup, CreditPerson, TrackCredits};
+    let lead = all_tracks().into_iter().find(|t| t.uri == uri).and_then(|t| t.artists.first().cloned()).unwrap_or_default();
+    let who = |name: &str, role: &str| CreditPerson { name: name.into(), role: role.into(), uri: Some("spotify:artist:teo".into()) };
+    let own = |role: &str| CreditPerson { name: lead.name.clone(), role: role.into(), uri: Some(lead.uri.clone()) };
+    let group = |name: &str, people| CreditGroup { name: name.into(), people };
+    TrackCredits {
+        groups: vec![
+            group("Artist", vec![own("Main Artist")]),
+            group("Composition & Lyrics", vec![who("Струй Максим Никитович", "Composer"), who("Струй Максим Никитович", "Lyricist"), who("Клименко Данил Константинович", "Composer")]),
+            group("Production & Engineering", vec![own("Producer"), who("Chris Blair", "Mastering Engineer")]),
+            group("Performers", vec![own("Guitar")]),
+        ],
+        sources: vec!["Small Hours Records".into()],
+    }
+}
+/// An hour of two people.
+pub fn transcript() -> podcast::Transcript {
+    let lines = ["Добрый вечер, это «Город говорит».", "Сегодня говорим о том, что мы слышим каждый день и давно не замечаем. Начнём с самого простого: как звучит двор, в котором никого нет.", "Он никогда не бывает пустым. Всегда есть лифт, вентиляция, чей-то телевизор."];
+    let parts = (0..600).map(|n| podcast::Said {
+        start_ms: n * 6000,
+        text: if n % 5 == 0 { format!("Спикер {}", n / 5 % 2 + 1) } else { lines[n as usize % 3].into() },
+        is_speaker: n % 5 == 0,
+    });
+    podcast::Transcript { by_author: false, parts: parts.collect() }
+}
+/// What the search field offers while one types.
+pub fn suggestions(q: &str) -> Option<rustify_core::catalog::Suggestions> {
+    let q_low = q.to_lowercase();
+    let tracks = all_tracks();
+    let near = |s: &str| s.to_lowercase().contains(&q_low);
+    let words = tracks.iter().map(|t| t.title.to_lowercase()).filter(|t| t.starts_with(&q_low)).take(3).collect();
+    let who = ARTISTS.iter().map(artist_card).filter(|c| near(&c.title)).map(|c| (RecentItem { subtitle: "Artist".into(), ..recent_item_from_card(&c) }, false));
+    let songs = tracks.iter().filter(|t| near(&t.title)).map(|t| (RecentItem { subtitle: format!("Track · {}", t.artist_names), ..recent_item_from_track(t) }, t.explicit));
+    Some(rustify_core::catalog::Suggestions { query: q.into(), words, items: who.chain(songs).take(9).collect() })
 }
 fn search(q: &str) -> Page {
     let q = q.to_lowercase();
@@ -290,6 +382,24 @@ fn browse() -> Page {
             .map(|(t, color, c)| BrowseCard { uri: format!("spotify:genre:{c}"), title: t.into(), color, art: art(c) })
             .to_vec(),
     )
+}
+/// The page of a genre with every kind of section, or one of its sections alone.
+fn genre(uri: &str) -> GenrePage {
+    let Page::Browse(tiles) = browse() else { return GenrePage::default() };
+    let shelf = |title: &str, cards: Vec<Card>| HomeSection { title: title.into(), uri: format!("spotify:section:{}", title.to_lowercase().replace(' ', "-")), total: 20, cards, ..Default::default() };
+    let lists: Vec<Card> = PLAYLISTS.iter().map(list_card).collect();
+    if uri.starts_with("spotify:section:") {
+        let cards = lists.into_iter().chain(ALBUMS.iter().map(album_card)).collect();
+        return GenrePage { title: "Popular playlists".into(), sections: vec![GenreSection { shelf: shelf("Popular playlists", cards), whole: true, ..Default::default() }], ..Default::default() };
+    }
+    let title = tiles.iter().find(|t| t.uri == uri).map_or("Genre", |t| t.title.as_str()).to_string();
+    let sections = vec![
+        GenreSection { shelf: shelf("Popular playlists", lists), ..Default::default() },
+        GenreSection { shelf: shelf("New releases", ALBUMS.iter().map(album_card).collect()), ..Default::default() },
+        GenreSection { shelf: shelf("Browse more", Vec::new()), tiles: tiles.clone(), whole: true, ..Default::default() },
+        GenreSection { tiles, related: true, ..Default::default() },
+    ];
+    GenrePage { title, sections, ..Default::default() }
 }
 fn recents() -> Page {
     let cards = ALBUMS.iter().map(album_card).chain(PLAYLISTS.iter().map(list_card)).chain(ARTISTS.iter().map(artist_card));
@@ -348,6 +458,22 @@ fn build(r: &Route) -> Option<Page> {
         Route::Library(_) => Some(Page::Library(LibraryV3 { items: library().items.into_iter().filter(|i| i.kind == LibraryKind::Playlist).collect(), total_count: 4 })),
         Route::Item(u, _) => item(u),
         Route::Cards(_) => None,
+        Route::Genre(u) => Some(Page::Genre(genre(u))),
+        Route::Author(_) => {
+            let books = vec![show_card("book", "The Lighthouse Inventory", "Read by Tom Ashe")];
+            let sections = vec![GenreSection { shelf: HomeSection { total: 1, cards: books, ..Default::default() }, whole: true, ..Default::default() }];
+            Some(Page::Genre(GenrePage { title: "Tom Ashe".into(), about: "Writes about lamps, and about who puts them out.".into(), sections, ..Default::default() }))
+        }
+        Route::Section(uri) if home("").sections.iter().any(|s| s.uri == *uri) => {
+            let s = home("").sections.into_iter().find(|s| s.uri == *uri)?;
+            Some(Page::Cards(CardPage { title: s.title, cards: s.cards, ..Default::default() }))
+        }
+        Route::Section(_) => Some(Page::Cards(CardPage { title: "Whole shelf".into(), cards: ALBUMS.iter().map(album_card).chain(PLAYLISTS.iter().map(list_card)).collect(), ..Default::default() })),
+        Route::Shelf(_, shelf) => Some(Page::Cards(CardPage { title: pages::shelf_title(*shelf, "Vera Lund"), cards: ARTISTS.iter().map(artist_card).collect(), ..Default::default() })),
+        Route::Records(u) => match item(u) {
+            Some(Page::Artist(a)) => Some(Page::Records(a)),
+            _ => None,
+        },
         Route::Recents(_) => Some(recents()),
         Route::Profile | Route::Settings => Some(Page::Profile(actions::UserProfile { uri: "spotify:user:mira".into(), username: "mira".into(), display_name: "Mira".into(), avatar: art("avatar"), ..Default::default() })),
         Route::Lyrics(u) => Some(words(u)),
@@ -368,6 +494,18 @@ fn build(r: &Route) -> Option<Page> {
         })),
         Route::Files | Route::Themes | Route::Theme(_) => None,
     }
+}
+const MOODS: [&str; 16] = ["Fast", "Sad", "Aggressive", "Energetic", "Rap", "Alternative Pop", "Dark", "Alternative Rock", "Happy", "Chill", "Indie", "Melancholic", "Party", "Acoustic", "Dream Pop", "Electronic"];
+pub fn moods() -> Vec<rustify_core::moods::Mood> {
+    MOODS.iter().map(|m| rustify_core::moods::Mood { title: (*m).into(), query: format!("tags contains {}", m.to_lowercase()) }).collect()
+}
+/// Three of those for each song, the same on every run.
+pub fn tags(uris: &[String]) -> HashMap<String, Vec<String>> {
+    let of = |u: &String| {
+        let n = u.bytes().fold(7usize, |n, b| n.wrapping_mul(31).wrapping_add(b as usize));
+        [n, n / 7, n / 77].map(|n| MOODS[n % MOODS.len()].to_lowercase()).to_vec()
+    };
+    uris.iter().map(|u| (u.clone(), of(u))).collect()
 }
 /// A tempo between 118 and 133 and some key for each song, the same on every run.
 pub fn tempos(uris: &[String]) -> HashMap<String, rustify_core::mix::Tempo> {

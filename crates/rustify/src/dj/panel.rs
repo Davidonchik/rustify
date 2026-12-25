@@ -150,6 +150,13 @@ impl Desk {
             }
         }
     }
+    /// Only the sign in `a`, for a card that opens the panel as a whole. `h` is how far the pointer lights it.
+    pub fn dj_sign(&mut self, ui: &mut Ui, id: Id, a: Rect, h: f32) {
+        self.dj.anchor = a;
+        let lit = ui.ctx.animate_bool(id.with("lit"), self.dj.open || self.dj_speaks(), Tuning::SMOOTH).clamp(0., 1.);
+        let (time, level) = self.dj_motion(ui.ctx, id, lit.max(h) > 0.01);
+        mark::logo(ui, a.center(), a.width(), time, level)
+    }
     pub fn dj_panel(&mut self, ctx: &mut Context) {
         if self.dj_access != Some(true) {
             return;

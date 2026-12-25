@@ -358,7 +358,7 @@ impl Publisher {
                 track.metadata.insert("media.type".into(), "audio".into());
                 track
                     .metadata
-                    .insert("playback_speed".into(), "1.000000".into());
+                    .insert("playback_speed".into(), format!("{:.6}", s.speed()));
                 if t.narration.is_some() {
                     track
                         .metadata
@@ -389,7 +389,7 @@ impl Publisher {
             p.position_as_of_timestamp = s.position_ms as i64;
             p.position = p.position_as_of_timestamp;
             p.duration = s.duration_ms as i64;
-            p.playback_speed = 1.;
+            p.playback_speed = s.speed() as f64;
             p.is_playing = true;
             p.is_paused = s.paused;
             p.is_buffering = s.audio_loading;

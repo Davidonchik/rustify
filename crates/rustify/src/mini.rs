@@ -17,6 +17,37 @@ const NORMAL_MIN_W: f64 = 760.;
 const NORMAL_MIN_H: f64 = 540.;
 const MINI_CORNER: f32 = 20.;
 const MINI_INSET: f32 = 4.;
+/// On a Mac the window keeps its proportions, and only its corners change its size.
+const CORNERS: bool = cfg!(target_os = "macos");
+/// How far a corner reaches into the window. The system rounds it, so that the outer part is not there.
+const CORNER: f32 = 22.;
+
+/// A corner of the window that is dragged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pull {
+    left: bool,
+    top: bool,
+    begins: bool,
+}
+fn corner_rect(a: Rect, left: bool, top: bool) -> Rect {
+    sub(a, if left { 0. } else { a.width() - CORNER }, if top { 0. } else { a.height() - CORNER }, CORNER, CORNER)
+}
+/// Whether the pointer is on a corner that changes the size of the window.
+pub fn on_corner(ctx: &Context) -> bool {
+    CORNERS && ctx.input.pointer.is_some_and(|p| {
+        [(true, true), (false, true), (true, false), (false, false)].iter().any(|&(left, top)| corner_rect(ctx.screen, left, top).contains(p))
+    })
+}
+/// The frame after a corner was dragged `by` that much, with the opposite corner where it was. `tall` is
+/// the height for a width of one. All of it has its origin at the bottom, as the desktop of macOS.
+fn pulled([x, y, w, h]: [f64; 4], by: [f64; 2], c: Pull, tall: f64, most: f64) -> [f64; 4] {
+    let out = [if c.left { -by[0] } else { by[0] }, if c.top { by[1] } else { -by[1] }];
+    // Along the diagonal, so that both directions count.
+    let wider = (out[0] + out[1] * tall) / (1. + tall * tall);
+    let width = (w + wider).clamp(MINI_MIN_W, most.max(MINI_MIN_W)).round();
+    let height = (width * tall).round();
+    [if c.left { x + w - width } else { x }, if c.top { y } else { y + h - height }, width, height]
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Placement {
@@ -106,8 +137,56 @@ pub struct MiniWindow {
     lyrics_compact: Option<PhysicalSize<u32>>,
     presented_mini: bool,
     reveal_started: Option<f64>,
+    /// The place it opens at, and until when that is looked after.
+    opening: Option<(Placement, Instant)>,
+    /// The frame and the pointer when a corner was taken.
+    pulling: Option<([f64; 4], [f64; 2])>,
+}
+/// How long the system may still change the window after it was made small.
+const SETTLES: Duration = Duration::from_millis(700);
+fn is_size(size: PhysicalSize<u32>, p: Placement) -> bool {
+    size.width.abs_diff(p.width) <= 2 && size.height.abs_diff(p.height) <= 2
 }
 impl MiniWindow {
+    /// A corner is dragged.
+    pub fn pull(&mut self, w: &Window, c: Pull) {
+        let Some((frame, pointer)) = chrome::frame_and_pointer(w).filter(|_| self.active()) else { return };
+        self.opening = None;
+        if c.begins {
+            self.pulling = Some((frame, pointer))
+        }
+        let Some((from, at)) = self.pulling else { return };
+        let tall = if self.lyrics_open() { LYRICS_H / MINI_W } else { MINI_H / MINI_W };
+        let scale = w.scale_factor().max(0.25);
+        let most = w.current_monitor().map_or(f64::MAX, |m| {
+            let s = m.size().to_logical::<f64>(scale);
+            (s.width - 32.).min((s.height - 64.) / tall)
+        });
+        let to = pulled(from, [pointer[0] - at[0], pointer[1] - at[1]], c, tall, most);
+        if to == frame {
+            return;
+        }
+        chrome::set_frame(w, to);
+        // Without the lyrics it is as wide as it was made with them.
+        if self.lyrics_compact.is_some() {
+            let side = (to[2] * scale).round() as u32;
+            self.lyrics_compact = Some(PhysicalSize::new(side, side))
+        }
+    }
+    /// Keeps the window small while it opens. One that filled the screen can still be on its way back to
+    /// its old size, and would end up with that. Returns whether to look again soon.
+    pub fn settle(&mut self, w: &Window) -> bool {
+        let Some((p, until)) = self.opening else { return false };
+        if Instant::now() >= until {
+            self.opening = None;
+            return false;
+        }
+        if !is_size(w.inner_size(), p) {
+            request(w, p)
+        }
+        true
+    }
+
     pub fn active(&self) -> bool { self.saved.is_some() }
     pub fn lyrics_open(&self)->bool { self.lyrics_compact.is_some() }
 
@@ -144,12 +223,20 @@ impl MiniWindow {
     /// and always-on-top; no focus request or provider action.
     pub fn toggle_lyrics(&mut self,w:&Window) {
         if !self.active() { return; }
+        self.opening = None;
         let scale=w.scale_factor().max(0.25);
         let mut p=capture(w);
         let opening=self.lyrics_compact.is_none();
         if opening {
             self.lyrics_compact=Some(w.inner_size());
             p.height=(LYRICS_H*scale).round() as u32;
+            if CORNERS {
+                // The same proportions at every size, as far as the screen has room.
+                let tall = LYRICS_H / MINI_W;
+                let room = w.current_monitor().map_or(f64::MAX, |m| f64::from(m.size().height) - 64. * scale);
+                let width = f64::from(p.width).min(room / tall);
+                (p.width, p.height) = (width.round() as u32, (width * tall).round() as u32)
+            }
         } else if let Some(old)=self.lyrics_compact.take() {
             p.width=old.width;p.height=old.height;
         }
@@ -215,6 +302,9 @@ impl MiniWindow {
         self.saved = Some(Saved { normal, maximize, monitor: normal_monitor, scale });
         w.set_visible(true);
         w.set_minimized(false);
+        // macOS moves the window back to its old size little by little, after this returns. The new size
+        // alone takes it out of the zoomed state there.
+        #[cfg(not(target_os = "macos"))]
         w.set_maximized(false);
         let mut p = Placement {
             width: (MINI_W * scale).round() as u32,
@@ -230,6 +320,7 @@ impl MiniWindow {
         w.set_window_level(WindowLevel::AlwaysOnTop);
         chrome::compact(w, true);
         request(w, p);
+        self.opening = Some((p, Instant::now() + SETTLES));
         true
     }
 
@@ -238,6 +329,7 @@ impl MiniWindow {
     pub fn exit(&mut self, w: &Window) {
         let Some(saved) = self.saved.take() else { return; };
         self.lyrics_compact=None;
+        self.opening = None;
         w.set_window_level(WindowLevel::Normal);
         chrome::compact(w, false);
         let old_monitor = saved.monitor.and_then(|old| w.available_monitors()
@@ -287,7 +379,7 @@ pub struct Snapshot {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MiniAction {
-    Restore, Lyrics, LoadLyrics, Toggle, Previous, Next, Mute, Volume(f32), Seek(u64),
+    Restore, Move, Pull(Pull), Lyrics, LoadLyrics, Toggle, Previous, Next, Mute, Volume(f32), Seek(u64),
     Ab(rustify_player::AbRepeatAction),
 }
 
@@ -656,11 +748,11 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
             rows.get(n+1).map(|r|r.from.saturating_sub(now).max(1))
         };
         let last=ui.ctx.try_get::<usize>(id.with("last"));
-        ScrollArea::new().id("mini-lyric-lines").height(b.height()).fade(8.,8.).show(ui,|ui|{
+        ScrollArea::new().id("mini-lyric-lines").speed(motion::speed(Move::Lyrics)).height(b.height()).fade(8.,8.).show(ui,|ui|{
             ui.spacing=0.;ui.space(lead);
             for (ri,entry) in rows.iter().enumerate(){
                 let on=synced&&active==Some(ri);
-                let lit=ui.ctx.animate_bool(id.with(("focus",ri)),on,Tuning::new(0.42,0.86)).clamp(0.,1.);
+                let lit=ui.ctx.animate_bool(id.with(("focus",ri)),on,motion::tune(Move::Lyrics, Tuning::new(0.42,0.86))).clamp(0.,1.);
                 let r=row(ui,heights[ri]);
                 if !ui.clip.intersects(&r){continue;}
                 let origin_x=if l.is_rtl{r.right()-4.}else{r.left()+4.};
@@ -744,7 +836,8 @@ fn mini_background(ctx: &mut Context, glow: ImageId, wall: Option<ImageId>, tint
     }
     let Some(wall) = wall else { return };
     let theme = css::active();
-    let alpha = theme.wallpaper_alpha();
+    // The Music version has a color for pages, and the player lies on its cover.
+    let alpha = if css::apple() { theme.wallpaper_opacity.unwrap_or(1.).clamp(0., 1.) } else { theme.wallpaper_alpha() };
     if alpha <= 0.001 {
         return;
     }
@@ -780,6 +873,12 @@ pub fn draw(
     // the client edges; a GDI region would disable antialiased corners.
     // Keep the glass rim and refraction outside the client area. DWM owns the edge.
     Panel::new("mini-player",a.expand(32.)).padding(32.).corner(0.).show(ctx,|ui| {
+        // The window is moved by everything that is not a control.
+        let hold=ui.interact(ui.make_id("mini-move"),a,Sense::Drag);
+        let origin=ui.ctx.input.press_origin;
+        if !chrome::OWN_FRAME && hold.held && hold.pointer.is_some_and(|p|(p-origin).length()>3.) {
+            action=Some(MiniAction::Move);
+        }
         if cover {
             // Glass antialiases even square edges. Put its coverage ramp
             // one physical pixel outside the viewport at every scale.
@@ -818,7 +917,7 @@ pub fn draw(
             icon(ui,"mini-previous",l.prev,Icon::Backward,tr("Previous"),false)) {
             action=Some(MiniAction::Previous);
         }
-        if play_button(ui,l.play,snapshot.playing,snapshot.can_toggle) {
+        if play_button(ui,l.play,snapshot.playing||snapshot.loading,snapshot.can_toggle) {
             action=Some(MiniAction::Toggle);
         }
         if ui.add_enabled(snapshot.can_next,|ui|
@@ -904,6 +1003,18 @@ pub fn draw(
             let panel=rect(a.left()+12.,compact.bottom()+3.,a.width()-24.,a.bottom()-compact.bottom()-13.);
             if let Some(next)=mini_lyrics_panel(ui,panel,snapshot){action=Some(next);}
         }
+        if CORNERS {
+            for (left, top) in [(true, true), (false, true), (true, false), (false, false)] {
+                let r = ui.interact(ui.make_id(("mini-corner", left, top)), corner_rect(a, left, top), Sense::Drag);
+                if r.hovered || r.held {
+                    use rust_glass::context::Cursor;
+                    ui.ctx.cursor = if left == top { Cursor::ResizeNwSe } else { Cursor::ResizeNeSw }
+                }
+                if r.held {
+                    action = Some(MiniAction::Pull(Pull { left, top, begins: r.pressed }))
+                }
+            }
+        }
     });
     if escape {
         return Some(if snapshot.lyrics.open {MiniAction::Lyrics}else{MiniAction::Restore});
@@ -935,7 +1046,7 @@ impl Desk {
         if let Some(id)=self.remote_target() {
             let Some(cluster)=self.v.connect.cluster.as_ref().filter(|_|self.v.connect.connected) else {return Caps::default()};
             let Some(device)=cluster.active().filter(|d|d.id==id) else {return Caps::default()};
-            remote_caps(device,cluster.player.restrictions,self.audio.is_playing(),has_track,self.audio.duration_ms)
+            remote_caps(device,cluster.player.restrictions,self.audio.is_on(),has_track,self.audio.duration_ms)
         } else {
             Caps {toggle:has_track,previous:has_track,next:has_track,
                 seek:has_track&&self.audio.duration_ms>0,volume:true}
@@ -973,7 +1084,7 @@ impl Desk {
             track_key:song.as_ref().map(|t|format!("{}:{}",t.uri,self.audio.playback_generation)).unwrap_or_default(),
             title:song.as_ref().map(|t|t.title.clone()).unwrap_or_else(||tr("Nothing playing").into()),
             artist:song.as_ref().map(|t|t.artist_names.clone()).unwrap_or_default(),
-            playing:self.audio.is_playing(),loading:self.audio.audio_loading,has_track,
+            playing:self.audio.is_playing(),loading:self.audio.audio_loading&&!self.audio.paused,has_track,
             can_toggle:caps.toggle,can_previous:caps.previous,can_next:caps.next,
             can_seek:caps.seek,can_volume:caps.volume,position_ms:self.audio.position_ms,
             duration_ms:self.audio.duration_ms,volume,ab_available:self.ab_available(),ab:self.audio.ab_repeat,
@@ -1003,7 +1114,7 @@ impl Desk {
         if !self.can_mini_player(){return;}
         let caps=self.mini_caps();
         match action {
-            MiniAction::Restore|MiniAction::Lyrics=>{},
+            MiniAction::Restore|MiniAction::Move|MiniAction::Pull(_)|MiniAction::Lyrics=>{},
             MiniAction::LoadLyrics=>self.request_mini_lyrics(),
             MiniAction::Toggle if caps.toggle=>self.toggle(),
             MiniAction::Previous if caps.previous=>self.skip(-1),
@@ -1085,6 +1196,25 @@ mod tests {
                 assert!(!art.intersects(&l.play));
             }
         }
+    }
+    #[test]
+    fn a_corner_keeps_the_proportions_and_the_opposite_corner() {
+        let from = [100., 200., 320., 320.];
+        for (left, top) in [(true, true), (false, true), (true, false), (false, false)] {
+            let c = Pull { left, top, begins: false };
+            let out = [if left { -50. } else { 50. }, if top { 50. } else { -50. }];
+            let [x, y, w, h] = pulled(from, out, c, 1., 900.);
+            assert_eq!((w, h), (370., 370.));
+            assert_eq!(if left { x + w } else { x }, if left { 420. } else { 100. });
+            assert_eq!(if top { y } else { y + h }, if top { 200. } else { 520. });
+            // Neither smaller than it opens, nor larger than the screen.
+            assert_eq!(pulled(from, out.map(|v| -v), c, 1., 900.), from);
+            assert_eq!(pulled(from, out.map(|v| v * 100.), c, 1., 900.)[2..], [900., 900.]);
+        }
+        let c = Pull { left: false, top: false, begins: false };
+        let tall = LYRICS_H / MINI_W;
+        let [_, _, w, h] = pulled([0., 0., 320., 388.], [80., 0.], c, tall, 900.);
+        assert!(w > 320. && (h / w - tall).abs() < 0.01);
     }
     #[test]
     fn mini_reveal_runs_once_in_each_direction_and_respects_reduced_motion() {

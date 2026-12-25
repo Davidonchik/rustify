@@ -2,10 +2,10 @@
 
 Every `.css` file in this folder is in the gallery of the app, on its **Themes** page. There are two kinds:
 
-- A **theme** has a line with `@base`. It starts from one of the two versions of the interface, changes its
+- A **theme** has a line with `@base`. It starts from one of the three versions of the interface, changes its
   corners, gaps, sizes and glass, and may bring its own colors along. The page shows it with pictures, its
-  author and the dates. The two versions themselves are themes as well, marked as official:
-  [`liquid-glass.css`](liquid-glass.css) and [`spotify.css`](spotify.css).
+  author and the dates. The versions themselves are themes as well, marked as official:
+  [`liquid-glass.css`](liquid-glass.css), [`spotify.css`](spotify.css) and [`music.css`](music.css).
 - A **color theme** has no such line and only changes colors. It goes with every theme.
 
 ## Suggest one

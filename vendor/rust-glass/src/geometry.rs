@@ -224,6 +224,12 @@ impl Rect {
     pub fn scale_from_center(&self, scale_x: f32, scale_y: f32) -> Rect {
         Rect::from_center_size(self.center(), vec2(self.width() * scale_x, self.height() * scale_y))
     }
+    /// This rectangle on its way out of `from`: `t` of its size, around the point of it that is closest
+    /// to there.
+    pub fn grown_from(&self, from: Vec2, t: f32) -> Rect {
+        let at = from.max(self.min).min(self.max);
+        Rect { min: at + (self.min - at) * t, max: at + (self.max - at) * t }
+    }
     /// Mixes towards `other`: `t` = 0 gives `self`, 1 gives `other`.
     pub fn lerp(&self, other: &Rect, t: f32) -> Rect {
         Rect { min: self.min.lerp(other.min, t), max: self.max.lerp(other.max, t) }

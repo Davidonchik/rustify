@@ -298,6 +298,8 @@ impl Shelf {
 enum Key {
     Glyph(CacheKey),
     Icon(Icon, u32),
+    /// The arrows of shuffle after so many steps.
+    Arrows(u32, u32),
 }
 
 /// Lays out text and keeps the fonts. Reach it through
@@ -326,6 +328,9 @@ pub struct TextEngine {
     pub title_cyrillic: String,
     /// Family name of the monospace font.
     pub mono: String,
+    /// The interface font has every weight, as the system font of macOS does. Otherwise it is
+    /// taken to have only a regular and a bold one.
+    all_weights: bool,
     frame: u64,
     full: bool,
     ppp: f32,
@@ -389,6 +394,7 @@ impl TextEngine {
             sans_cyrillic: String::new(),
             title_cyrillic: String::new(),
             mono,
+            all_weights: false,
             frame: 0,
             full: false,
             ppp: 1.0,
@@ -403,6 +409,39 @@ impl TextEngine {
     /// Adds a font file. Its family becomes available by name.
     pub fn add_font(&mut self, bytes: Vec<u8>) {
         self.fonts.db_mut().load_font_data(bytes);
+        self.layouts.clear();
+    }
+
+    /// Whether there is a font family of this name.
+    pub fn has_family(&mut self, name: &str) -> bool {
+        self.fonts.db().faces().any(|f| f.families.iter().any(|x| x.0 == name))
+    }
+
+    /// Switches the interface to one family for text and titles in every script. `all_weights`
+    /// tells that it has more than a regular and a bold weight.
+    pub fn set_family(&mut self, name: &str, all_weights: bool) {
+        if self.sans == name && self.title == name && self.all_weights == all_weights {
+            return;
+        }
+        self.sans = name.into();
+        self.title = name.into();
+        self.sans_cyrillic.clear();
+        self.title_cyrillic.clear();
+        self.all_weights = all_weights;
+        self.layouts.clear();
+    }
+
+    /// Switches to a family with a separate one for titles, and others for Cyrillic.
+    pub fn set_families(&mut self, sans: &str, title: &str, sans_cyrillic: &str, title_cyrillic: &str) {
+        let same = self.sans == sans && self.title == title && self.sans_cyrillic == sans_cyrillic && self.title_cyrillic == title_cyrillic;
+        if same && !self.all_weights {
+            return;
+        }
+        self.sans = sans.into();
+        self.title = title.into();
+        self.sans_cyrillic = sans_cyrillic.into();
+        self.title_cyrillic = title_cyrillic.into();
+        self.all_weights = false;
         self.layouts.clear();
     }
 
@@ -497,6 +536,8 @@ impl TextEngine {
             self.sans.clone()
         };
         let weight = match st.weight {
+            Weight::Black if self.all_weights => 800,
+            w if self.all_weights => w.value(),
             Weight::Medium => 400,
             Weight::Semibold => 700,
             Weight::Black if display => 800,
@@ -504,7 +545,7 @@ impl TextEngine {
             w => w.value(),
         };
         let mut attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(weight));
-        if display && st.weight == Weight::Black {
+        if display && st.weight == Weight::Black && !self.all_weights {
             // Spotify's large display headings use tighter tracking.
             attrs = attrs.letter_spacing(-0.04);
         }
@@ -649,6 +690,17 @@ impl TextEngine {
             return *e;
         }
         let (data, w, h) = icon.rasterize(px);
+        let entry = self.insert(false, w, h, &data, Vec2::ZERO);
+        self.atlas.insert(k, entry);
+        entry
+    }
+    /// The arrows of shuffle on their way, for an icon of `px` pixels.
+    pub(crate) fn arrows(&mut self, step: u32, px: u32) -> Option<AtlasEntry> {
+        let k = Key::Arrows(step, px);
+        if let Some(e) = self.atlas.get(&k) {
+            return *e;
+        }
+        let (data, w, h) = crate::icon::shuffle::rasterize(step, px);
         let entry = self.insert(false, w, h, &data, Vec2::ZERO);
         self.atlas.insert(k, entry);
         entry

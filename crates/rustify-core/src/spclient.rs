@@ -5,7 +5,8 @@ use crate::playplay::{PlayPlayEngine, PLAYPLAY_TOKEN, PLAYPLAY_VERSION};
 use crate::proto::{
     field_bytes, field_string, field_varint, first_bytes, first_varint, parse_fields,
 };
-use serde_json::Value;
+use reqwest::Method;
+use serde_json::{json, Value};
 use rustify_proto::endpoints::*;
 use rustify_proto::{DESKTOP_VERSION, USER_AGENT as DESKTOP_USER_AGENT};
 use rustify_audio::GrowingAudio;
@@ -165,7 +166,7 @@ struct MemoryAudio {
 
 #[derive(Clone)]
 pub struct SpClient {
-    api: ApiClient,
+    pub(crate) api: ApiClient,
     /// Overrides the global streaming quality for this client (downloads).
     quality: Option<AudioQuality>,
 }
@@ -479,6 +480,44 @@ impl SpClient {
         parse_autoplay_context(&raw)
     }
 
+    /// The playlist that Spotify has as the radio of an artist, a song, an album or a playlist. Its own
+    /// client asks the same for "Go to artist radio".
+    pub async fn radio_playlist(&self, seed: &str) -> Result<String, SpotifyError> {
+        let v = self.api.get_json(&format!("{SPCLIENT_BASE}/inspiredby-mix/v2/seed_to_playlist/{seed}?response-format=json")).await?;
+        parse_radio_playlist(&v).ok_or(SpotifyError::Status { status: 200, body: "no radio for this".into() })
+    }
+
+    /// The songs that do not count for what is recommended to `me`.
+    pub async fn ignored_songs(&self, me: &str) -> Result<Vec<String>, SpotifyError> {
+        let (mut out, mut token) = (Vec::new(), String::new());
+        // One that never ends would not be believed.
+        for _ in 0..40 {
+            let mut body = Vec::new();
+            field_string(&mut body, 1, me);
+            field_string(&mut body, 2, IGNORED);
+            if !token.is_empty() {
+                field_string(&mut body, 3, &token)
+            }
+            field_varint(&mut body, 4, 300);
+            let url = format!("{SPCLIENT_BASE}/collection/v2/paging");
+            let page = self.api.post_bytes_with_headers(&url, body, &[("Content-Type", COLLECTION), ("Accept", COLLECTION)]).await?;
+            let (songs, next) = parse_collection(&page)?;
+            out.extend(songs);
+            if next.is_empty() || next == token {
+                break;
+            }
+            token = next
+        }
+        Ok(out)
+    }
+    /// Takes a song out of what recommendations for `me` are made from, or back in.
+    pub async fn ignore_song(&self, me: &str, uri: &str, ignore: bool) -> Result<(), SpotifyError> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let url = format!("{SPCLIENT_BASE}/collection/v2/write");
+        let body = collection_change(me, IGNORED, uri, now.as_secs(), !ignore, &format!("{:016x}", now.as_nanos() as u64));
+        self.api.post_bytes_with_headers(&url, body, &[("Content-Type", COLLECTION), ("Accept", COLLECTION)]).await.map(|_| ())
+    }
+
     /// `[verified]` GET /identity/v3/user/username/{username} -> protobuf bytes.
     pub async fn user_profile_proto(&self, username: &str) -> Result<Vec<u8>, SpotifyError> {
         let url = format!("{SPCLIENT_BASE}{PATH_IDENTITY_USER_USERNAME}{username}");
@@ -554,6 +593,28 @@ impl SpClient {
         self.api
             .get_bytes(&url, "application/x-protobuf")
             .await
+    }
+
+    /// Whether what a listener plays is hidden from the friends activity, or `None` where Spotify does
+    /// not offer to hide it. POST /listening-activity/v1/hidden/state, as xpui does.
+    pub async fn activity_hidden(&self, username: &str) -> Result<Option<bool>, SpotifyError> {
+        let url = format!("{SPCLIENT_BASE}/listening-activity/v1/hidden/state");
+        Ok(hidden_state(&self.api.post_json(&url, &json!({ "username": username })).await?))
+    }
+    /// PUT /listening-activity/v1/hide.
+    pub async fn hide_activity(&self, username: &str, hide: bool) -> Result<(), SpotifyError> {
+        let url = format!("{SPCLIENT_BASE}/listening-activity/v1/hide");
+        self.api.send_json(Method::PUT, &url, Some(&json!({ "username": username, "hide": hide }))).await.map(|_| ())
+    }
+    /// GET /socialgraph/v4/{me}/is-blocking/{username} -> protobuf with a bool in its first field.
+    pub async fn is_blocking(&self, me: &str, username: &str) -> Result<bool, SpotifyError> {
+        let found = self.api.get_bytes(&blocking_url(me, username), "application/x-protobuf").await?;
+        Ok(found.starts_with(&[8, 1]))
+    }
+    /// POST blocks and DELETE allows again, at the same address.
+    pub async fn block_user(&self, me: &str, username: &str, block: bool) -> Result<(), SpotifyError> {
+        let method = if block { Method::POST } else { Method::DELETE };
+        self.api.send_json(method, &blocking_url(me, username), None).await.map(|_| ())
     }
 
     /// xpui playback helper: resolve audio file CDN URLs (legacy path).
@@ -1356,6 +1417,42 @@ fn playback_audio_uri(v: &Value, uri: &str) -> Option<String> {
     audio.or(fallback).filter(|r| *r != uri).map(str::to_string)
 }
 
+const COLLECTION: &str = "application/vnd.collection-v2.spotify.proto";
+/// The set that "Exclude from your taste profile" writes to.
+const IGNORED: &str = "ignoreinrecs";
+
+/// The addresses on one page of a set, and what the next page is asked for with.
+fn parse_collection(page: &[u8]) -> Result<(Vec<String>, String), SpotifyError> {
+    let fields = parse_fields(page)?;
+    let word = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let mut uris = Vec::new();
+    for item in fields.iter().filter(|f| f.num == 1 && f.wire == 2) {
+        let item = parse_fields(item.bytes)?;
+        if first_varint(&item, 3) != Some(1) {
+            uris.extend(first_bytes(&item, 1).map(word))
+        }
+    }
+    Ok((uris, first_bytes(&fields, 2).map(word).unwrap_or_default()))
+}
+fn collection_change(me: &str, set: &str, uri: &str, at: u64, removed: bool, id: &str) -> Vec<u8> {
+    let mut item = Vec::new();
+    field_string(&mut item, 1, uri);
+    field_varint(&mut item, 2, at);
+    if removed {
+        field_varint(&mut item, 3, 1)
+    }
+    let mut body = Vec::new();
+    field_string(&mut body, 1, me);
+    field_string(&mut body, 2, set);
+    field_bytes(&mut body, 3, &item);
+    field_string(&mut body, 4, id);
+    body
+}
+
+fn parse_radio_playlist(v: &Value) -> Option<String> {
+    v.pointer("/mediaItems/0/uri").and_then(Value::as_str).filter(|u| u.starts_with("spotify:playlist:")).map(str::to_owned)
+}
+
 /// Parses the JSON returned by `/context-resolve/v1/autoplay`.
 pub fn parse_autoplay_context(raw: &[u8]) -> Result<AutoplayContext, SpotifyError> {
     let v: Value = serde_json::from_slice(raw)?;
@@ -1398,6 +1495,19 @@ pub fn parse_autoplay_context(raw: &[u8]) -> Result<AutoplayContext, SpotifyErro
     Ok(AutoplayContext { uri, title, tracks })
 }
 
+fn blocking_url(me: &str, username: &str) -> String {
+    format!("{SPCLIENT_BASE}/socialgraph/v4/{}/is-blocking/{}", encode_segment(me), encode_segment(username))
+}
+/// The state comes by its name or by its number.
+fn hidden_state(answer: &Value) -> Option<bool> {
+    match &answer["state"] {
+        Value::String(s) if s == "VISIBLE_CAN_HIDE" => Some(false),
+        Value::String(s) if s == "HIDDEN_CAN_UNHIDE" => Some(true),
+        Value::Number(n) if n.as_u64() == Some(1) => Some(false),
+        Value::Number(n) if n.as_u64() == Some(2) => Some(true),
+        _ => None,
+    }
+}
 fn encode_segment(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -1413,6 +1523,13 @@ fn encode_segment(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_can_be_done_with_a_listener() {
+        assert_eq!(blocking_url("me", "a b/c"), format!("{SPCLIENT_BASE}/socialgraph/v4/me/is-blocking/{}", encode_segment("a b/c")));
+        for (state, hidden) in [(json!("VISIBLE_CAN_HIDE"), Some(false)), (json!(2), Some(true)), (json!("NOT_ELIGIBLE"), None), (json!(3), None), (Value::Null, None)] {
+            assert_eq!(hidden_state(&json!({ "state": state })), hidden);
+        }
+    }
 
     #[test]
     fn parses_autoplay_context_tracks_in_order() {
@@ -1436,6 +1553,34 @@ mod tests {
             ctx.tracks,
             vec!["spotify:track:t1", "spotify:track:t2", "spotify:track:t3"]
         );
+    }
+
+    #[test]
+    fn a_set_tells_what_is_in_it() {
+        let item = |uri: &str, removed: bool| {
+            let mut b = Vec::new();
+            field_string(&mut b, 1, uri);
+            if removed {
+                field_varint(&mut b, 3, 1)
+            }
+            b
+        };
+        let mut page = Vec::new();
+        field_bytes(&mut page, 1, &item("spotify:track:a", false));
+        field_bytes(&mut page, 1, &item("spotify:track:b", true));
+        field_string(&mut page, 2, "next");
+        assert_eq!(parse_collection(&page).unwrap(), (vec!["spotify:track:a".to_owned()], "next".to_owned()));
+        let change = collection_change("me", IGNORED, "spotify:track:a", 5, true, "x");
+        let fields = parse_fields(&change).unwrap();
+        assert_eq!(first_bytes(&fields, 2), Some(&b"ignoreinrecs"[..]));
+        let item = parse_fields(first_bytes(&fields, 3).unwrap()).unwrap();
+        assert_eq!((first_bytes(&item, 1), first_varint(&item, 2), first_varint(&item, 3)), (Some(&b"spotify:track:a"[..]), Some(5), Some(1)));
+    }
+
+    #[test]
+    fn the_radio_of_an_artist_is_a_playlist() {
+        assert_eq!(parse_radio_playlist(&json!({"total": 1, "mediaItems": [{"uri": "spotify:playlist:r1"}]})).as_deref(), Some("spotify:playlist:r1"));
+        assert_eq!(parse_radio_playlist(&json!({"total": 0, "mediaItems": []})), None);
     }
 
     #[test]

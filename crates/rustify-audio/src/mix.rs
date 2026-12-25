@@ -580,15 +580,21 @@ pub(crate) struct Tempo {
     speed: f64,
     hold: u64,
     glide: u64,
+    /// It keeps its speed, and the pitch of the voice.
+    pub(crate) speech: bool,
 }
 
 impl Tempo {
     pub(crate) fn normal(from: u64) -> Self {
-        Self { from, speed: 1., hold: 0, glide: 1 }
+        Self { from, speed: 1., hold: 0, glide: 1, speech: false }
+    }
+    /// Speech at `speed` up to its end.
+    pub(crate) fn speech(from: u64, speed: f32) -> Self {
+        Self { from, speed: speed as f64, hold: u64::MAX, glide: 1, speech: speed != 1. }
     }
     /// Plays at `speed` for `hold` frames and then glides back to normal.
     pub(crate) fn matched(from: u64, speed: f32, hold: u64, rate: u32) -> Self {
-        Self { from, speed: speed as f64, hold, glide: GLIDE_SECS * rate.max(1) as u64 }
+        Self { from, speed: speed as f64, hold, glide: GLIDE_SECS * rate.max(1) as u64, speech: false }
     }
     pub(crate) fn speed(&self, played: u64) -> f64 {
         let glided = played.saturating_sub(self.hold).min(self.glide) as f64 / self.glide as f64;

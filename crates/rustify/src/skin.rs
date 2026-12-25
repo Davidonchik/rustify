@@ -4,6 +4,9 @@ use rust_glass::accessibility::Role;
 
 /// A version in a few strokes.
 fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
+    on_color(ui, |ui| preview_dark(ui, a, skin))
+}
+fn preview_dark(ui: &mut Ui, a: Rect, skin: Skin) {
     let k = a.width() / 100.;
     let at = |x: f32, y: f32, w: f32, h: f32| sub(a, x * k, y * k, w * k, h * k);
     let line = Color::white(0.32);
@@ -31,6 +34,27 @@ fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
             p.fill(at(48., 50.7, 3.6, 3.6), Corner::Capsule, Color::WHITE);
             p.fill(at(3., 51., 6., 6.), 1.5, Color::hex(0x8fb4e8));
         }
+        Skin::Apple => {
+            p.fill(a, 6., Color::hex(0x1c2a3a));
+            p.fill(at(0., 0., 22., 60.), 6., Color::white(0.07));
+            for n in 0..6 {
+                p.fill(at(4., 11. + n as f32 * 5.6, 2.6, 2.6), 1., apple::BLUE);
+                p.fill(at(8.5, 11.6 + n as f32 * 5.6, 9., 1.4), 1., line);
+            }
+            // Whoever is signed in, at the bottom.
+            p.fill(at(3.4, 52.4, 3.8, 3.8), Corner::Capsule, Color::hex(0x568ae0));
+            p.fill(at(8.5, 53.6, 9., 1.4), 1., line);
+            p.fill(at(27., 7., 18., 18.), 2., Color::hex(0x568ae0));
+            p.fill(at(49., 10., 26., 3.), 1., Color::WHITE);
+            p.fill(at(49., 15., 18., 2.), 1., line);
+            p.fill(at(49., 20., 13., 4.4), Corner::Capsule, Color::WHITE);
+            for n in 0..4 {
+                p.fill(at(27., 30. + n as f32 * 5., 66., 0.4), 0., line);
+                p.fill(at(27., 31.8 + n as f32 * 5., 28., 1.4), 1., line);
+            }
+            p.fill(at(36., 50., 50., 6.4), Corner::Capsule, Color::hex(0x4a586d));
+            p.fill(at(40., 51.8, 2.6, 2.6), Corner::Capsule, Color::WHITE);
+        }
         Skin::Glass => {
             let glass = Color::white(0.15);
             p.gradient(a, 6., Color::hex(0x6d55b8), Color::hex(0x1b1a3a), vec2(0.4, 1.));
@@ -54,19 +78,25 @@ fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
         }
     }
 }
+/// Width of one of the versions in `w`.
+fn card_width(w: f32) -> f32 {
+    let n = Skin::ALL.len() as f32;
+    (w - 16. * (n - 1.)) / n
+}
 /// How tall [`cards`] are when they get `w`.
 pub fn cards_height(w: f32) -> f32 {
-    ((w - 16.) * 0.5 - 24.) * 0.6 + 102.
+    (card_width(w) - 24.) * 0.6 + 102.
 }
-/// Both versions next to each other. Returns the one that was pressed.
+/// All versions next to each other. Returns the one that was pressed.
 pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
-    let w = (a.width() - 16.) * 0.5;
+    let w = card_width(a.width());
     let mut picked = None;
     for (n, (skin, name)) in Skin::ALL.into_iter().enumerate() {
         let b = sub(a, n as f32 * (w + 16.), 0., w, a.height());
         let what = match skin {
             Skin::Spotify => tr("Looks like the desktop app. Lightest on the GPU."),
             Skin::Glass => tr("Blurred glass over the artwork."),
+            Skin::Apple => tr("Looks like Music on a Mac."),
         };
         let (r, h) = hit_line(ui, ("skin", n), b, name);
         if let Some(node) = ui.ctx.access_edit(r.id) {
@@ -94,7 +124,7 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
 /// The first thing a new listener sees.
 pub fn choose(ctx: &mut Context) -> Option<Skin> {
     let s = ctx.screen;
-    let w = (s.width() - 64.).min(820.);
+    let w = (s.width() - 64.).min(1040.);
     let h = cards_height(w);
     let area = Rect::from_center_size(s.center(), vec2(w, h + 104.));
     region(ctx, "choose-skin", area, |ui| {
@@ -135,8 +165,13 @@ impl Desk {
     pub fn show_skin(&mut self, ctx: &mut Context, skin: Skin) {
         self.extra.skin = Some(skin);
         css::set_skin(skin);
+        fonts(ctx, skin);
         self.look = Look::of(skin, &self.extra.glass);
         self.look.apply(ctx);
+        if apple::Place::of(&self.route).is_some() {
+            // Only that version has these pages.
+            self.switch(Route::home())
+        }
         // Only one of the two keeps blurred covers.
         self.art.clear(ctx);
         ctx.close_popups();

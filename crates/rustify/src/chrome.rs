@@ -1,11 +1,17 @@
 use super::*;
-use rust_glass::winit::window::ResizeDirection;
+use rust_glass::{geometry::lerp, winit::window::ResizeDirection};
+use std::cell::RefCell;
+#[cfg(test)]
+use std::cell::Cell;
 
 /// Height of the strip that moves the window, in points.
 const STRIP: f32 = 36.;
 /// Width kept free for the window controls at the right end of the strip.
 const CONTROLS: f32 = 105.;
 pub const OWN_FRAME: bool = !cfg!(target_os = "macos");
+/// Size of a window button in the Apple Music version: as wide as in Windows 11, and as tall as the line with
+/// the buttons of the page, so that all of their signs are in one row.
+const BUTTON: Vec2 = vec2(46., 52.);
 
 #[cfg(any(windows, target_os = "macos"))]
 use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -52,8 +58,78 @@ pub fn show_minimized(w: &Window) {
 
 /// Zoom of the interface in percent. On Windows the title strip grows with it, and the hit test
 /// below learns it from here. On macOS the title bar does not.
-#[cfg(any(windows, target_os = "macos"))]
 static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+
+#[cfg(test)]
+thread_local! {
+    /// Lets a Mac draw the window as it is on Windows and Linux.
+    pub static AS_ELSEWHERE: Cell<bool> = const { Cell::new(false) };
+}
+/// Whether Rustify draws the window buttons.
+pub fn own_frame() -> bool {
+    #[cfg(test)]
+    if AS_ELSEWHERE.get() {
+        return true;
+    }
+    OWN_FRAME
+}
+/// Where the Apple Music version has the window buttons: in the upper right corner, equally wide at any
+/// zoom. Without a size where there are none, on macOS and on a `whole` screen.
+pub fn buttons(ctx: &Context, whole: bool) -> Rect {
+    let a = ctx.screen;
+    let zoom = ZOOM.load(std::sync::atomic::Ordering::Relaxed).max(1) as f32 / 100.;
+    let size = if own_frame() && !whole { vec2(3. * BUTTON.x / zoom, BUTTON.y) } else { Vec2::ZERO };
+    rect(a.right() - size.x, a.top(), size.x, size.y)
+}
+
+/// The middle one of them.
+#[cfg(windows)]
+fn maximize_place(ctx: &Context) -> Rect {
+    let b = buttons(ctx, false);
+    rect(b.left() + b.width() / 3., b.top(), b.width() / 3., b.height())
+}
+
+/// What a point on the first line of the Apple Music version is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Part {
+    /// Moves the window.
+    Caption,
+    /// The button that fills the screen. Windows 11 shows its layouts next to it.
+    Maximize,
+    /// Takes the pointer itself.
+    Taken,
+}
+/// The first line of the Apple Music version: its buttons and those of the window, and what is left to move
+/// the window with. In points.
+struct Line {
+    /// The uppermost first, see [`Context::widgets_in`].
+    widgets: Vec<(Rect, Sense, Order)>,
+    buttons: Rect,
+    all: Rect,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pixels_per_point: f32,
+}
+impl Line {
+    fn of(ctx: &Context) -> Self {
+        let all = rect(ctx.screen.left(), ctx.screen.top(), ctx.screen.width(), apple::TOP);
+        Self { widgets: ctx.widgets_in(all), buttons: buttons(ctx, false), all, pixels_per_point: ctx.pixels_per_point }
+    }
+    fn part(&self, p: Vec2) -> Part {
+        if self.buttons.contains(p) {
+            let n = ((p.x - self.buttons.left()) / self.buttons.width() * 3.) as u8;
+            return if n == 1 { Part::Maximize } else { Part::Taken };
+        }
+        // What has scrolled below this line does not count, nor does the shade behind a dialog.
+        let takes = |&(r, sense, order): &(Rect, Sense, Order)| sense != Sense::Hover && order > Order::Content && r.width() < self.all.width();
+        let taken = self.widgets.iter().find(|w| w.0.contains(p)).is_some_and(takes);
+        if self.all.contains(p) && !taken { Part::Caption } else { Part::Taken }
+    }
+}
+thread_local! {
+    /// That line as the last frame has drawn it, for the hit test of Windows, which comes between frames.
+    /// Nothing in the other versions and in the mini player.
+    static LINE: RefCell<Option<Line>> = const { RefCell::new(None) };
+}
 
 /// How far a page stays below the top of the window. `own` is the room for the controls Rustify
 /// draws itself. macOS lays its title bar over the page instead, equally tall at any zoom.
@@ -102,14 +178,121 @@ pub fn native_frame(w: &Window, enabled: bool) {
     title_bar(w, true, enabled)
 }
 
-/// The controls of the mini player reach into the corners, so it keeps an ordinary title bar.
+/// Follows the window to the whole screen and back, whoever sends it there: the player or its green
+/// button. The toolbar would lie over the page there, so it is only on the window. macOS draws the title
+/// bar gray on the way, so nobody sees it until the window is there.
+#[cfg(target_os = "macos")]
+pub fn follow_screen(w: &Window) {
+    use block2::RcBlock;
+    use objc2::{class, msg_send, runtime::AnyObject, MainThreadMarker};
+    use objc2_app_kit::{NSToolbar, NSWindowButton};
+    use objc2_foundation::NSString;
+
+    let Some(window) = ns_window(w) else {
+        return;
+    };
+    // The buttons are in the title bar, and that is in what holds it together with the toolbar.
+    let button = window.standardWindowButton(NSWindowButton::CloseButton);
+    // SAFETY: the window keeps these views, and it is there for as long as the app is.
+    let bar = button.and_then(|b| unsafe { b.superview() }).and_then(|b| unsafe { b.superview() });
+    for (name, whole, there) in [("WillEnter", true, false), ("DidEnter", true, true), ("WillExit", false, false), ("DidExit", false, true)] {
+        let (window_, bar) = (window.clone(), bar.clone());
+        let step: RcBlock<dyn Fn(*mut AnyObject)> = RcBlock::new(move |_| {
+            if let Some(bar) = &bar {
+                bar.setAlphaValue(there as u8 as f64)
+            }
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            if whole && !there {
+                window_.setToolbar(None)
+            } else if !whole && there && window_.toolbar().is_none() && !COMPACT.load(std::sync::atomic::Ordering::Relaxed) {
+                window_.setToolbar(Some(&NSToolbar::new(mtm)))
+            }
+        });
+        let (name, nobody) = (NSString::from_str(&format!("NSWindow{name}FullScreenNotification")), std::ptr::null_mut::<AnyObject>());
+        // SAFETY: the arguments are those that AppKit wants, and the center copies the block. The window lives
+        // as long as the app does, and so do these observers.
+        unsafe {
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: *mut AnyObject = msg_send![center, addObserverForName: &*name, object: &*window, queue: nobody, usingBlock: &*step];
+        }
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn follow_screen(_w: &Window) {}
+/// Whether the window is the mini player.
+#[cfg(target_os = "macos")]
+static COMPACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The mini player reaches up to the edge too, but has no room for a toolbar.
 #[cfg(target_os = "macos")]
 pub fn compact(w: &Window, on: bool) {
-    title_bar(w, !on, !on)
+    COMPACT.store(on, std::sync::atomic::Ordering::Relaxed);
+    // Nothing but its corners changes its size, see `mini::MiniWindow::pull`.
+    w.set_resizable(!on);
+    title_bar(w, true, !on);
+    hide_zoom(w, on)
+}
+
+#[cfg(target_os = "macos")]
+fn ns_window(w: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    let RawWindowHandle::AppKit(raw) = w.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    // SAFETY: winit hands out the view of a window that is alive, and `w` keeps it so.
+    unsafe { &*raw.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() }.window()
+}
+
+/// The green button has nothing to do on a window that stays small.
+#[cfg(target_os = "macos")]
+fn hide_zoom(w: &Window, hide: bool) {
+    let button = ns_window(w).and_then(|w| w.standardWindowButton(objc2_app_kit::NSWindowButton::ZoomButton));
+    if let Some(b) = button.filter(|b| b.isHidden() != hide) {
+        b.setHidden(hide)
+    }
+}
+
+/// The frame of the window as x, y, width and height, and the pointer. Both in points of the desktop,
+/// which has its origin at the bottom.
+#[cfg(target_os = "macos")]
+pub fn frame_and_pointer(w: &Window) -> Option<([f64; 4], [f64; 2])> {
+    let f = ns_window(w)?.frame();
+    let p = objc2_app_kit::NSEvent::mouseLocation();
+    Some(([f.origin.x, f.origin.y, f.size.width, f.size.height], [p.x, p.y]))
+}
+
+/// Moves and resizes the window in one step.
+#[cfg(target_os = "macos")]
+pub fn set_frame(w: &Window, [x, y, width, height]: [f64; 4]) {
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    if let Some(w) = ns_window(w) {
+        w.setFrame_display(NSRect::new(NSPoint::new(x, y), NSSize::new(width, height)), true)
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
+pub fn frame_and_pointer(_w: &Window) -> Option<([f64; 4], [f64; 2])> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_frame(_w: &Window, _frame: [f64; 4]) {}
+
+#[cfg(not(target_os = "macos"))]
 pub fn compact(_w: &Window, _on: bool) {}
+
+/// The mini player can always be moved, whatever the pointer was on when it opened. A double click on its
+/// upper edge does not fill the screen with it. `pulls` is when the pointer is on a corner, which does not
+/// move it.
+#[cfg(target_os = "macos")]
+pub fn compact_controls(w: &Window, pulls: bool) {
+    title_bar_free(w, !pulls, false);
+    hide_zoom(w, true)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn compact_controls(_w: &Window, _pulls: bool) {
+    LINE.set(None)
+}
 
 #[cfg(target_os = "macos")]
 fn title_bar(w: &Window, clear: bool, toolbar: bool) {
@@ -150,8 +333,321 @@ fn title_bar(w: &Window, clear: bool, toolbar: bool) {
         let empty = toolbar.then(|| NSToolbar::new(mtm));
         window.setToolbar(empty.as_deref());
     }
-    window.setToolbarStyle(NSWindowToolbarStyle::UnifiedCompact);
+    window.setToolbarStyle(if css::apple() { NSWindowToolbarStyle::Unified } else { NSWindowToolbarStyle::UnifiedCompact });
 }
+
+/// The menu of windows. macOS adds its own entries to it, and their shortcuts work only from there:
+/// Fill, Center and the halves of the screen.
+#[cfg(target_os = "macos")]
+pub fn window_menu() {
+    use objc2::{sel, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem};
+    use objc2_foundation::NSString;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(bar) = app.mainMenu().filter(|_| app.windowsMenu().is_none()) else {
+        return;
+    };
+    let title = NSString::from_str(tr("Window"));
+    let menu = NSMenu::initWithTitle(mtm.alloc(), &title);
+    for (name, action, key) in [(tr("Minimize window"), sel!(performMiniaturize:), "m"), (tr("Zoom"), sel!(performZoom:), "")] {
+        let item = NSMenuItem::new(mtm);
+        item.setTitle(&NSString::from_str(name));
+        item.setKeyEquivalent(&NSString::from_str(key));
+        // Without a target it goes to the window that has the keyboard.
+        // SAFETY: every window has both of these actions, which take only the sender.
+        unsafe { item.setAction(Some(action)) }
+        menu.addItem(&item)
+    }
+    let entry = NSMenuItem::new(mtm);
+    entry.setTitle(&title);
+    entry.setSubmenu(Some(&menu));
+    bar.addItem(&entry);
+    app.setWindowsMenu(Some(&menu))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn window_menu() {}
+
+/// What the sharing menu is asked for: a page of Spotify, and the button that was pressed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct Share {
+    pub uri: String,
+    pub name: String,
+    pub art: ImageSet,
+    pub from: Rect,
+}
+
+#[cfg(target_os = "macos")]
+mod sharing {
+    use block2::RcBlock;
+    use objc2::{class, define_class, msg_send, rc::{Allocated, Retained}, runtime::AnyObject, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::NSImage;
+    use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString};
+
+    pub struct Links {
+        link: String,
+        embed: String,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = Links]
+        pub struct ShareExtras;
+
+        unsafe impl NSObjectProtocol for ShareExtras {}
+
+        impl ShareExtras {
+            #[unsafe(method_id(sharingServicePicker:sharingServicesForItems:proposedSharingServices:))]
+            fn services(&self, _picker: &AnyObject, _items: &NSArray, proposed: &NSArray) -> Retained<NSArray> {
+                let mut all = proposed.to_vec();
+                let links = self.ivars();
+                all.extend(copies(crate::i18n::tr("Copy link"), "link", links.link.clone()));
+                all.extend(copies(crate::i18n::tr("Copy embed code"), "chevron.left.forwardslash.chevron.right", links.embed.clone()));
+                NSArray::from_retained_slice(&all)
+            }
+        }
+    );
+
+    impl ShareExtras {
+        /// Adds the entries of Music below the apps that macOS offers for `link`.
+        pub fn new(mtm: MainThreadMarker, link: String) -> Retained<Self> {
+            let source = link.replacen("open.spotify.com/", "open.spotify.com/embed/", 1);
+            let embed = format!(r#"<iframe src="{source}" width="100%" height="352" frameborder="0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>"#);
+            let this = Self::alloc(mtm).set_ivars(Links { link, embed });
+            // SAFETY: `init` of NSObject takes nothing and returns the object.
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// An entry that puts `text` on the clipboard.
+    fn copies(title: &str, symbol: &str, text: String) -> Option<Retained<AnyObject>> {
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), None)?;
+        let title = NSString::from_str(title);
+        let action: RcBlock<dyn Fn()> = RcBlock::new(move || {
+            let (text, kind) = (NSString::from_str(&text), NSString::from_str("public.utf8-plain-text"));
+            // SAFETY: Documented methods of NSPasteboard with the types they take. AppKit calls this
+            // on the main thread.
+            unsafe {
+                let board: Retained<AnyObject> = msg_send![class!(NSPasteboard), generalPasteboard];
+                let _: isize = msg_send![&*board, clearContents];
+                let _: bool = msg_send![&*board, setString: &*text, forType: &*kind];
+            }
+        });
+        // SAFETY: The designated initializer of NSSharingService, which copies the block.
+        unsafe {
+            let new: Allocated<AnyObject> = msg_send![class!(NSSharingService), alloc];
+            msg_send![new, initWithTitle: &*title, image: &*image, alternateImage: None::<&NSImage>, handler: &*action]
+        }
+    }
+}
+
+/// Opens the sharing menu of macOS below the button. Returns whether it did.
+#[cfg(target_os = "macos")]
+pub fn share(w: &Window, s: &Share) -> bool {
+    use block2::RcBlock;
+    use objc2::{class, msg_send, rc::{Allocated, Retained}, runtime::{AnyClass, AnyObject}, AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSImage, NSView};
+    use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSSize, NSString};
+    use std::cell::RefCell;
+
+    /// `NSRectEdgeMaxY`: below, in a view that counts from the top.
+    const BELOW: usize = 3;
+    thread_local! {
+        /// The picker does not keep its delegate, and is itself only kept while it is used.
+        static OPEN: RefCell<Option<(Retained<AnyObject>, Retained<sharing::ShareExtras>)>> = const { RefCell::new(None) };
+    }
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let Ok(handle) = w.window_handle() else {
+        return false;
+    };
+    let RawWindowHandle::AppKit(raw) = handle.as_raw() else {
+        return false;
+    };
+    // SAFETY: The handle of a window that is there points to its view.
+    let Some(view) = (unsafe { Retained::retain(raw.ns_view.as_ptr().cast::<NSView>()) }) else {
+        return false;
+    };
+    let link = menus::web_link(&s.uri);
+    let address = NSString::from_str(&link);
+    // SAFETY: Documented methods of AppKit and Foundation with the types they take, on the main thread.
+    let picker = unsafe {
+        let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: &*address];
+        let Some(url) = url else {
+            return false;
+        };
+        let cover = s.art.sources.iter().find_map(|x| cover_cache::load(&x.url)).and_then(|bytes| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&bytes)));
+        // With its name and cover, which macOS shows on top of the menu since version 13.
+        let named = AnyClass::get(c"NSPreviewRepresentingActivityItem").and_then(|class| {
+            let title = NSString::from_str(&s.name);
+            let new: Allocated<AnyObject> = msg_send![class, alloc];
+            let item: Option<Retained<AnyObject>> = msg_send![new, initWithItem: &*url, title: &*title, image: cover.as_deref(), icon: None::<&NSImage>];
+            item
+        });
+        let items = NSArray::from_retained_slice(&[named.unwrap_or(url)]);
+        let new: Allocated<AnyObject> = msg_send![class!(NSSharingServicePicker), alloc];
+        let picker: Option<Retained<AnyObject>> = msg_send![new, initWithItems: &*items];
+        picker
+    };
+    let Some(picker) = picker else {
+        return false;
+    };
+    let extras = sharing::ShareExtras::new(mtm, link);
+    let zoom = f64::from(ZOOM.load(std::sync::atomic::Ordering::Relaxed)) / 100.;
+    let at = |v: f32| f64::from(v) * zoom;
+    let from = NSRect::new(NSPoint::new(at(s.from.left()), at(s.from.top())), NSSize::new(at(s.from.width()), at(s.from.height())));
+    // SAFETY: As above. The delegate and the picker are kept in `OPEN`.
+    unsafe {
+        let _: () = msg_send![&*picker, setDelegate: &*extras];
+    }
+    OPEN.set(Some((picker.clone(), extras)));
+    // After this event: the menu may run a loop of its own, and winit does not expect that inside one.
+    let show: RcBlock<dyn Fn()> = RcBlock::new(move || {
+        // SAFETY: As above, and the block holds on to the picker and the view.
+        unsafe {
+            let _: () = msg_send![&*picker, showRelativeToRect: from, ofView: &*view, preferredEdge: BELOW];
+        }
+    });
+    // SAFETY: The run loop copies the block and calls it on this thread.
+    unsafe {
+        let main: Retained<AnyObject> = msg_send![class!(NSRunLoop), mainRunLoop];
+        let _: () = msg_send![&*main, performBlock: &*show];
+    }
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn share(_w: &Window, _s: &Share) -> bool {
+    false
+}
+
+/// Whether the clear title bar moves the window, and whether a double click there does what the
+/// listener has set in macOS, as on an ordinary one. They are off over what Rustify has there, such
+/// as a slider that is dragged itself.
+#[cfg(target_os = "macos")]
+fn title_bar_free(w: &Window, free: bool, double: bool) {
+    use objc2::{msg_send, runtime::NSObjectProtocol, sel};
+    use objc2_app_kit::NSView;
+
+    let Ok(handle) = w.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::AppKit(raw) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: winit hands out the view of a window that is alive, and `w` keeps it so.
+    let view = unsafe { &*raw.ns_view.as_ptr().cast::<NSView>() };
+    let Some(window) = view.window() else {
+        return;
+    };
+    if window.isMovable() != free {
+        window.setMovable(free)
+    }
+    // Not in the headers of AppKit, so a later macOS may be without it.
+    if !window.respondsToSelector(sel!(setTitlebarHandlesDoubleClickWhenTransparent:)) || !window.respondsToSelector(sel!(titlebarHandlesDoubleClickWhenTransparent)) {
+        return;
+    }
+    // SAFETY: the window has just said that it knows both. They return and take a BOOL.
+    let was: bool = unsafe { msg_send![&*window, titlebarHandlesDoubleClickWhenTransparent] };
+    if was != double {
+        // SAFETY: as above.
+        let _: () = unsafe { msg_send![&*window, setTitlebarHandlesDoubleClickWhenTransparent: double] };
+    }
+}
+
+/// Keeps clicks on the clear title bar of macOS from what the page has scrolled below it. The wheel
+/// still reaches the page.
+pub fn cover_title_bar(ui: &mut Ui, tall: f32) {
+    if !OWN_FRAME || css::apple() {
+        let a = ui.ctx.screen;
+        ui.clip = a;
+        ui.interact(ui.make_id("title bar"), rect(a.left(), a.top(), a.width(), tall), Sense::Click);
+    }
+}
+
+/// The Apple Music version has the traffic lights lower, in a bar as tall as that of Music.
+#[cfg(target_os = "macos")]
+pub fn match_skin(w: &Window) {
+    static TALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if TALL.swap(css::apple(), std::sync::atomic::Ordering::Relaxed) != css::apple() {
+        native_frame(w, w.fullscreen().is_none())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn match_skin(_w: &Window) {}
+
+/// The material macOS has for sidebars, behind the first `side` points of the window. It shows where
+/// the page leaves them open, and takes its colors from the desktop.
+#[cfg(target_os = "macos")]
+pub fn see_through(w: &Window, side: f32, dark: bool) {
+    use objc2::{rc::Retained, MainThreadMarker};
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+        NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+        NSVisualEffectView, NSWindowOrderingMode,
+    };
+    use std::cell::RefCell;
+
+    thread_local! {
+        static BACK: RefCell<Option<(Retained<NSVisualEffectView>, f32, bool)>> = const { RefCell::new(None) };
+    }
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Ok(handle) = w.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::AppKit(raw) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: winit hands out the view of a window that is alive, and `w` keeps it so.
+    let page = unsafe { &*raw.ns_view.as_ptr().cast::<NSView>() };
+    // Next to the page and not inside of it, where it would take the pointer.
+    // SAFETY: the window keeps the view around the page.
+    let Some(frame) = (unsafe { page.superview() }) else {
+        return;
+    };
+    BACK.with_borrow_mut(|back| {
+        if back.is_none() && side <= 0. {
+            return;
+        }
+        let (view, wide, was) = back.get_or_insert_with(|| {
+            let v = NSVisualEffectView::new(mtm);
+            v.setMaterial(NSVisualEffectMaterial::Sidebar);
+            v.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+            v.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
+            (v, -1., !dark)
+        });
+        // SAFETY: a view that has one is kept by it, and it is only compared.
+        if unsafe { view.superview() }.is_none_or(|s| s != frame) {
+            frame.addSubview_positioned_relativeTo(view, NSWindowOrderingMode::Below, Some(page));
+            *wide = -1.
+        }
+        if *wide != side {
+            *wide = side;
+            let mut r = frame.bounds();
+            r.size.width = side as f64;
+            view.setFrame(r);
+            view.setHidden(side <= 0.)
+        }
+        if *was != dark {
+            *was = dark;
+            // SAFETY: these names are constants of AppKit.
+            let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
+            view.setAppearance(NSAppearance::appearanceNamed(name).as_deref())
+        }
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn see_through(_w: &Window, _side: f32, _dark: bool) {}
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn native_frame(_w: &Window, _enabled: bool) {}
@@ -271,6 +767,16 @@ unsafe extern "system" fn test_frame(
                     SouthEast => HTBOTTOMRIGHT,
                 } as isize);
             }
+            // By the page itself: a window that fills the screen reaches beyond it.
+            let mut at = POINT { x: lp.0 as i16 as i32, y: (lp.0 >> 16) as i16 as i32 };
+            let _ = ScreenToClient(hwnd, &mut at);
+            let part = LINE.with_borrow(|l| l.as_ref().map(|l| l.part(vec2(at.x as f32, at.y as f32) / l.pixels_per_point)));
+            match part {
+                Some(Part::Caption) => return LRESULT(HTCAPTION as isize),
+                Some(Part::Maximize) => return LRESULT(HTMAXBUTTON as isize),
+                Some(Part::Taken) => return DefSubclassProc(hwnd, msg, wp, lp),
+                None => {}
+            }
             let zoom = ZOOM.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.;
             if y < STRIP * zoom && x < w - CONTROLS * zoom {
                 return LRESULT(HTCAPTION as isize);
@@ -341,12 +847,12 @@ fn resize_cursor(d: ResizeDirection) -> rust_glass::context::Cursor {
     }
 }
 
-/// Moving and resizing for a window without native hit tests.
-fn frame(ui: &mut Ui, maximized: bool) -> Option<Action> {
+/// Moving and resizing for a window without native hit tests. `bar` is what moves it.
+fn frame(ui: &mut Ui, maximized: bool, bar: Rect) -> Option<Action> {
     let a = ui.ctx.screen;
     let size = vec2(a.width(), a.height());
     let id = ui.make_id("caption");
-    let bar = ui.interact(id, rect(0., 0., size.x - CONTROLS, STRIP), Sense::Drag);
+    let bar = ui.interact(id, bar, Sense::Drag);
     if bar.secondary_clicked {
         return bar.pointer.map(Action::Menu);
     }
@@ -405,7 +911,7 @@ pub fn strip(ctx: &mut Context, maximized: bool, native: bool) -> Option<Action>
     let mut action = if native {
         None
     } else {
-        frame(&mut ui, maximized)
+        frame(&mut ui, maximized, rect(0., 0., a.width() - CONTROLS, STRIP))
     };
     text(
         &mut ui,
@@ -467,35 +973,90 @@ pub fn strip(ctx: &mut Context, maximized: bool, native: bool) -> Option<Action>
         };
         let c = idle.lerp(text_color(), h.max(lit * 0.4));
         let m = b.center();
-        let mut p = ui.painter();
-        p.fill(
+        ui.painter().fill(
             b.shrink2(vec2(2., 3.)).shrink(1.5 * d),
             Corner::Capsule,
             back.fade((h * (1. + 0.3 * d)).min(1.)),
         );
-        let z = 4.5 - 0.5 * d;
-        match kind {
-            Action::Minimize => p.line(m - vec2(z, 0.), m + vec2(z, 0.), 1.4, c),
-            Action::Maximize => {
-                // Restoring brings a second window out from behind.
-                let z = z + 0.5 * square;
-                let k = square * 1.3;
-                let front = Rect::from_center_size(m + vec2(-k, k), Vec2::splat((z - k) * 2.));
-                p.stroke(front, 2.4 - 0.6 * square, 1.4, c);
-                if square > 0.01 {
-                    let c = c.fade(square);
-                    let (r, t) = (m.x + z, m.y - z);
-                    let turn = std::f32::consts::FRAC_PI_2;
-                    p.line(vec2(m.x - z + 3.4, t), vec2(r - 2.2, t), 1.4, c);
-                    p.arc(vec2(r - 2.2, t + 2.2), 2.2, 1.4, -turn, turn, c, c);
-                    p.line(vec2(r, t + 2.2), vec2(r, m.y + z - 3.4), 1.4, c);
-                }
+        sign(&mut ui, kind, m, 4.5 - 0.5 * d, square, 1.4, c);
+    }
+    action
+}
+/// The sign on a window button around `m`, `z` to each side. `square` is how far the window is maximized.
+fn sign(ui: &mut Ui, kind: Action, m: Vec2, z: f32, square: f32, line: f32, c: Color) {
+    let mut p = ui.painter();
+    match kind {
+        Action::Minimize => p.line(m - vec2(z, 0.), m + vec2(z, 0.), line, c),
+        Action::Maximize => {
+            // Restoring brings a second window out from behind.
+            let z = z + 0.5 * square;
+            let k = square * 1.3;
+            let front = Rect::from_center_size(m + vec2(-k, k), Vec2::splat((z - k) * 2.));
+            p.stroke(front, 2.4 - 0.6 * square, line, c);
+            if square > 0.01 {
+                let c = c.fade(square);
+                let (r, t) = (m.x + z, m.y - z);
+                let turn = std::f32::consts::FRAC_PI_2;
+                p.line(vec2(m.x - z + 3.4, t), vec2(r - 2.2, t), line, c);
+                p.arc(vec2(r - 2.2, t + 2.2), 2.2, line, -turn, turn, c, c);
+                p.line(vec2(r, t + 2.2), vec2(r, m.y + z - 3.4), line, c);
             }
-            _ => {
-                let z = z - 0.4;
-                p.line(m - vec2(z, z), m + vec2(z, z), 1.4, c);
-                p.line(m + vec2(-z, z), m + vec2(z, -z), 1.4, c);
-            }
+        }
+        _ => {
+            let z = z - 0.4;
+            p.line(m - vec2(z, z), m + vec2(z, z), line, c);
+            p.line(m + vec2(-z, z), m + vec2(z, -z), line, c);
+        }
+    }
+}
+/// The window buttons of the Apple Music version, which look like those of Windows 11. They are in one line
+/// with the buttons of the page, and whatever that line has free moves the window. `active` is whether the
+/// window has the keyboard.
+pub fn strip_apple(ctx: &mut Context, maximized: bool, native: bool, active: bool) -> Option<Action> {
+    /// Red below the pointer, as Windows has it.
+    const CLOSE: Color = Color::hex(0xc42b1c);
+    let (a, id) = (ctx.screen, Id::new("chrome-apple"));
+    let line = Line::of(ctx);
+    let place = line.buttons;
+    let free = ctx.input.pointer.is_some_and(|p| line.part(p) == Part::Caption);
+    LINE.set(Some(line));
+    // Dialogs of a small window would lie on the buttons otherwise.
+    let layer = ctx.layer(id, Order::Toast);
+    let mut ui = Ui::new(ctx, layer, id, a);
+    let mut action = None;
+    if !native {
+        // Over what takes the pointer itself nothing moves the window.
+        let held = ui.make_id("caption");
+        let moves = free || ui.ctx.is_active(held);
+        if ui.ctx.get::<bool>(held.with("moves")) != moves {
+            ui.ctx.set(held.with("moves"), moves);
+            ui.ctx.request_repaint()
+        }
+        let bar = if moves { rect(a.left(), a.top(), place.left() - a.left(), apple::TOP) } else { Rect::default() };
+        action = frame(&mut ui, maximized, bar)
+    }
+    let square = ui.ctx.animate_bool(id.with("max"), maximized, Tuning::SNAP).clamp(0., 1.);
+    let unit = place.width() / (3. * BUTTON.x);
+    let ink = Color::white(if active { 1. } else { 0.4 });
+    let largest = if maximized { tr("Restore window") } else { tr("Maximize window") };
+    for (n, (label, kind)) in [(tr("Minimize window"), Action::Minimize), (largest, Action::Maximize), (tr("Close window"), Action::Close)].into_iter().enumerate() {
+        let wide = place.width() / 3.;
+        let b = rect(place.left() + n as f32 * wide, place.top(), wide, place.height());
+        let (r, h) = hit(&mut ui, n, b, label);
+        let d = press(&mut ui, &r);
+        // Windows has no hand there.
+        if r.hovered {
+            ui.ctx.cursor = rust_glass::context::Cursor::Default
+        }
+        let (back, c) = if kind == Action::Close {
+            (CLOSE.fade(h * (1. - 0.1 * d)), ink.lerp(always_white(ui.ctx), h))
+        } else {
+            (Color::white(lerp(0.075, 0.045, d) * h), ink.lerp(Color::WHITE, h))
+        };
+        ui.painter().fill(b, 0., back);
+        sign(&mut ui, kind, b.center(), 5. * unit, square, unit, c);
+        if r.clicked() {
+            action = Some(kind)
         }
     }
     action
@@ -511,10 +1072,17 @@ pub fn no_controls() {
 
 /// Draws the window controls and carries out what they ask for.
 pub fn controls(ctx: &mut Context, w: &Window) {
-    #[cfg(any(windows, target_os = "macos"))]
-    {
-        let zoom = ctx.pixels_per_point / w.scale_factor() as f32;
-        ZOOM.store((zoom * 100.).round() as u32, std::sync::atomic::Ordering::Relaxed);
+    let zoom = ctx.pixels_per_point / w.scale_factor() as f32;
+    ZOOM.store((zoom * 100.).round() as u32, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(target_os = "macos")]
+    if !ctx.input.down {
+        // Below the title bar the window cannot be dragged anyway, and macOS fills the screen only with
+        // one that can be moved. What is dragged keeps what it began with.
+        const TITLE_BAR: f32 = 70.;
+        let points = ctx.pixels_per_point / w.scale_factor() as f32;
+        let above = ctx.input.pointer.is_some_and(|p| p.y * points < TITLE_BAR);
+        let free = !above || ctx.pressable_at_pointer().is_none_or(|o| o <= Order::Content);
+        title_bar_free(w, free, free);
     }
     if !OWN_FRAME || w.fullscreen().is_some() {
         no_controls();
@@ -522,12 +1090,18 @@ pub fn controls(ctx: &mut Context, w: &Window) {
     }
     #[cfg(windows)]
     {
-        let (b, k) = (button(ctx.screen, 1), ctx.pixels_per_point);
+        let (b, k) = (if css::apple() { maximize_place(ctx) } else { button(ctx.screen, 1) }, ctx.pixels_per_point);
         let px = |v: f32| (v * k).round() as i32;
         *MAXIMIZE.lock().unwrap_or_else(|e| e.into_inner()) =
             RECT { left: px(b.left()), top: px(b.top()), right: px(b.right()), bottom: px(b.bottom()) };
     }
-    let Some(action) = strip(ctx, w.is_maximized(), cfg!(windows)) else {
+    let action = if css::apple() {
+        strip_apple(ctx, w.is_maximized(), cfg!(windows), w.has_focus())
+    } else {
+        LINE.set(None);
+        strip(ctx, w.is_maximized(), cfg!(windows))
+    };
+    let Some(action) = action else {
         return;
     };
     let result = match action {
@@ -692,6 +1266,62 @@ mod tests {
         frame_at(&mut c, 0., true, &[]);
         assert_eq!(frame_at(&mut c, 1., true, &press), None);
         assert_eq!(c.cursor, Cursor::Default);
+    }
+
+    /// One frame of the Apple Music version as it is on Linux: a button and a dialog's shade on the first
+    /// line, and a song that has scrolled below it.
+    fn apple_frame(ctx: &mut Context, time: f64, ev: &[E]) -> (Option<Action>, bool) {
+        AS_ELSEWHERE.set(true);
+        ctx.begin_frame(vec2(800., 600.), 1., time, ev);
+        let mut on = |name: &str, order, a: Rect| {
+            let layer = ctx.layer(Id::new(name), order);
+            ctx.interact(Id::new((name, 1)), a, a, layer, Sense::Click).clicked
+        };
+        on("song", Order::Content, rect(300., 30., 200., 40.));
+        let tool = on("tool", Order::Bar, rect(560., 8., 36., 36.));
+        let action = strip_apple(ctx, false, false, true);
+        if matches!(action, Some(Action::Move | Action::Resize(_))) {
+            assert!(ctx.hand_off_press());
+        }
+        ctx.end_frame();
+        (action, tool)
+    }
+
+    #[test]
+    fn apple_line_moves_the_window_where_it_is_free() {
+        let mut c = Context::new();
+        let at = |x, y| E::PointerMoved(vec2(x, y));
+        apple_frame(&mut c, 0., &[]);
+        let part = |x, y| LINE.with_borrow(|l| l.as_ref().map(|l| l.part(vec2(x, y))));
+        for (x, y, want) in [
+            (100., 20., Part::Caption),
+            // The song is below the line.
+            (400., 40., Part::Caption),
+            (578., 26., Part::Taken),
+            (600., 26., Part::Caption),
+            (400., 60., Part::Taken),
+            (670., 20., Part::Taken),
+            (731., 20., Part::Maximize),
+            (780., 20., Part::Taken),
+        ] {
+            assert_eq!(part(x, y), Some(want), "{x} {y}");
+        }
+        // A press on the tool is one, over all of its height.
+        apple_frame(&mut c, 0.9, &[at(578., 12.)]);
+        apple_frame(&mut c, 1., &[]);
+        apple_frame(&mut c, 1.1, &[E::PointerDown]);
+        assert_eq!(apple_frame(&mut c, 1.2, &[E::PointerUp]), (None, true));
+        // Next to it the window moves.
+        apple_frame(&mut c, 2., &[at(450., 40.)]);
+        apple_frame(&mut c, 2.1, &[]);
+        apple_frame(&mut c, 2.2, &[E::PointerDown]);
+        assert_eq!(apple_frame(&mut c, 2.3, &[at(460., 40.)]).0, Some(Action::Move));
+        for (n, (x, want)) in [(685., Action::Minimize), (731., Action::Maximize), (777., Action::Close)].into_iter().enumerate() {
+            let t = 3. + n as f64;
+            apple_frame(&mut c, t, &[at(x, 24.)]);
+            apple_frame(&mut c, t + 0.1, &[E::PointerDown]);
+            assert_eq!(apple_frame(&mut c, t + 0.2, &[E::PointerUp]).0, Some(want));
+        }
     }
 
     #[test]

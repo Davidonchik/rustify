@@ -11,6 +11,7 @@ pub mod playback;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod spectrum;
+mod speech;
 pub mod text;
 pub use spectrum::Spectrum;
 

@@ -2,7 +2,16 @@
 //! session owns a separate channel, so a late reply cannot reach a new account.
 use super::*;
 use native::decode_canvas;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// No request is waited for longer than this. A stalled network never answers by itself.
+const PATIENCE: Duration = Duration::from_secs(40);
+
+/// The answer, or `None` when it failed or did not come in time.
+async fn in_time<T, E>(work: impl Future<Output = Result<T, E>>) -> Option<T> {
+    tokio::time::timeout(PATIENCE, work).await.ok()?.ok()
+}
 
 pub enum DownloadOutcome {
     Done(Box<OfflinePlaylist>),
@@ -35,6 +44,10 @@ pub enum Event {
     Canvas(String, u64, Result<Option<canvas::CanvasInfo>, ()>),
     Movie(String, u64, Vec<Arc<Vec<u8>>>),
     History(Option<Vec<RecentItem>>),
+    /// The chips above the liked songs, and the tags of some of those songs.
+    Moods(Vec<rustify_core::moods::Mood>),
+    Tags(HashMap<String, Vec<String>>),
+    Suggestions(rustify_core::catalog::Suggestions),
     Changed(Result<Option<String>, &'static str>),
     Picked(Option<String>),
     Scanned(bool),
@@ -43,9 +56,18 @@ pub enum Event {
     Cache(Option<u64>),
     ArtistYear(String, Option<u32>),
     DjAccess(Option<bool>),
-    Radio(String, String, u64, Result<Vec<Track>, &'static str>),
+    /// Songs in the history, with their artists.
+    Played(Vec<Track>),
+    /// What is said in this episode.
+    Transcript(String, Result<podcast::Transcript, &'static str>),
+    /// What it is made from, the number of the request, and the playlist.
+    Radio(String, u64, Result<String, &'static str>),
     LibraryFolder(String, u64, Result<Vec<LibraryItem>, &'static str>),
     Credits(String, Result<TrackCredits, &'static str>),
+    /// A feed of previews, from which song on, and those with the place of the next ones.
+    Feed(String, u64, Result<(Vec<rustify_core::feed::Preview>, Option<u64>), &'static str>),
+    /// The sound of a preview by its address.
+    Clip(String, Option<Vec<u8>>),
     Readings(String, Vec<rustify_core::readings::LineReading>),
     ConnectTracks(Vec<String>, Vec<Track>),
     DownloadProgress(String, String, usize, usize),
@@ -53,6 +75,13 @@ pub enum Event {
     ExportProgress(u64, String, usize, usize),
     ExportDone(u64, ExportOutcome),
     ProfileSaved(String, String, Result<(), ()>),
+    Person(String, Person),
+    /// The name to show, and whether it worked.
+    PersonChanged(String, String, PersonChange, bool),
+    /// The songs that recommendations are not made from.
+    Ignored(Option<Vec<String>>),
+    /// A song, whether it was to be ignored, and whether that was saved.
+    IgnoreChanged(String, bool, bool),
     PickedDownloadFolder(Option<String>),
     PickedCover(String, Option<String>),
 }
@@ -76,6 +105,69 @@ impl Jobs {
             let sp = SpClient::new(j.api.clone());
             let res = sp.edit_profile_name(&username, &name).await.map_err(|_| ());
             j.send(Event::ProfileSaved(username, name, res));
+        });
+    }
+    pub fn person(&self, username: String) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let sp = SpClient::new(j.api.clone());
+            let (hidden, blocked) = tokio::join!(in_time(sp.activity_hidden(&username)), in_time(sp.is_blocking(&j.user, &username)));
+            let known = hidden.is_some() && blocked.is_some();
+            j.send(Event::Person(username, Person { hidden: hidden.flatten(), blocked: blocked.unwrap_or(false), known }));
+        });
+    }
+    /// Asks for the `chips` above the liked songs, and for the tags of these songs.
+    pub fn moods(&self, chips: bool, uris: Vec<String>) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                j.send(Event::Moods(lab::fixture::moods()));
+                return j.send(Event::Tags(lab::fixture::tags(&uris)));
+            }
+            let sp = SpClient::new(j.api.clone());
+            if chips {
+                match in_time(sp.liked_moods()).await {
+                    Some(chips) if !chips.is_empty() => j.send(Event::Moods(chips)),
+                    _ => return,
+                }
+            }
+            // What has arrived stays, and the rest is asked for on the next visit.
+            for batch in uris.chunks(rustify_core::moods::TAG_BATCH) {
+                match in_time(sp.tags(batch)).await {
+                    Some(tags) => j.send(Event::Tags(tags)),
+                    None => break,
+                }
+            }
+        });
+    }
+    pub fn ignored(&self) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let songs = in_time(SpClient::new(j.api.clone()).ignored_songs(&j.user)).await;
+            j.send(Event::Ignored(songs))
+        });
+    }
+    pub fn ignore(&self, uri: String, ignore: bool) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                return j.send(Event::IgnoreChanged(uri, ignore, true));
+            }
+            let done = in_time(SpClient::new(j.api.clone()).ignore_song(&j.user, &uri, ignore)).await;
+            j.send(Event::IgnoreChanged(uri, ignore, done.is_some()));
+        });
+    }
+    pub fn change_person(&self, username: String, name: String, change: PersonChange) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let sp = SpClient::new(j.api.clone());
+            let done = match change {
+                PersonChange::Hide(hide) => in_time(sp.hide_activity(&username, hide)).await,
+                PersonChange::Block(block) => in_time(sp.block_user(&j.user, &username, block)).await,
+            };
+            j.send(Event::PersonChanged(username, name, change, done.is_some()));
         });
     }
     pub fn episode_sort(&self, uri: &str) -> EpisodeSort {
@@ -172,7 +264,21 @@ impl Jobs {
         let sp = SpClient::new(api.clone());
         let user = (!self.user.is_empty()).then_some(self.user.as_str());
         Ok(match r {
-            Route::Home(f) => Page::Home(load_home(&pf, f).await?),
+            Route::Home(f) if f == WHATS_NEW => {
+                let cards = load_whats_new(&pf).await?.into_iter().map(|(c, stamp)| {
+                    let day = pages::day(&stamp, false);
+                    Card { subtitle: [c.subtitle.as_str(), &day].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "), ..c }
+                });
+                let all = HomeSection { cards: cards.collect(), ..Default::default() };
+                Page::Home(HomeData { sections: vec![all], ..Default::default() })
+            }
+            Route::Home(f) => {
+                #[cfg(feature = "lab")]
+                if f.is_empty() {
+                    self.write_reports()
+                }
+                Page::Home(load_home(&pf, f).await?)
+            }
             Route::Search(q) if q.is_empty() => Page::Browse(load_browse(&pf).await?),
             Route::Search(q) => {
                 Page::Search(load_search(&pf, q).await?)
@@ -226,6 +332,17 @@ impl Jobs {
                     .unwrap_or_default(),
             ),
             Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
+            Route::Records(u) => Page::Records(load_artist_records(&pf, u).await?),
+            Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
+            Route::Author(u) => Page::Genre(load_author(&sp, &pf, u).await?),
+            Route::Section(u) => {
+                let s = load_home_section(&pf, u).await?;
+                Page::Cards(CardPage { title: s.title, subtitle: s.subtitle, cards: s.cards, cut: s.cut, from: None })
+            }
+            Route::Shelf(u, shelf) => {
+                let (name, cards) = load_artist_shelf(&pf, u, *shelf).await?;
+                Page::Cards(CardPage { title: pages::shelf_title(*shelf, &name), cards, ..Default::default() })
+            }
             Route::Cards(_) | Route::Themes | Route::Theme(_) => {
                 return Err(SpotifyError::Status {
                     status: 200,
@@ -264,7 +381,7 @@ impl Jobs {
                 };
                 Some(slot)
             };
-            let (data, gone, cached) = if let Some(bytes) = local_cover_bytes(&url) {
+            let (data, gone, cached) = if let Some(bytes) = themes::bundled(&url).or_else(|| local_cover_bytes(&url)) {
                 (Some(bytes), false, true)
             } else if let Some(bytes) = cover_cache::load(&url) {
                 (Some(bytes), false, true)
@@ -436,6 +553,19 @@ impl Jobs {
             j.send(Event::History(searches));
         });
     }
+    /// What Spotify offers for a search that is being typed.
+    pub fn suggest(&self, query: String) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if let Some(found) = lab::fixture::suggestions(&query) {
+                return j.send(Event::Suggestions(found));
+            }
+            let pf = Pathfinder::new(j.api.clone());
+            let found = tokio::time::timeout(Duration::from_secs(15), rustify_core::catalog::load_suggestions(&pf, &query)).await;
+            j.send(Event::Suggestions(found.ok().and_then(Result::ok).unwrap_or_else(|| rustify_core::catalog::Suggestions { query, ..Default::default() })))
+        });
+    }
     pub fn remove_recent_searches(&self, uris: Vec<String>) {
         let j = self.clone();
         tokio::spawn(async move {
@@ -450,28 +580,15 @@ impl Jobs {
             let _ = save_recent_searches(&pf, &[uri]).await;
         });
     }
-    pub fn radio(&self, label: String, context: String, seed: String, request: u64) {
+    pub fn radio(&self, seed: String, request: u64) {
         let j = self.clone();
         tokio::spawn(async move {
-            let sp = SpClient::new(j.api.clone());
-            let pf = Pathfinder::new(j.api.clone());
-            let mut seed = seed;
-            if seed.is_empty() && context.starts_with("spotify:artist:") {
-                if let Ok(artist) = load_artist(&pf, &context).await {
-                    seed = artist
-                        .top_tracks
-                        .first()
-                        .map(|t| t.uri.clone())
-                        .unwrap_or_default();
-                }
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                return j.send(Event::Radio(seed, request, Ok(lab::fixture::RADIO.into())));
             }
-            if seed.is_empty() {
-                seed = context.clone();
-            }
-            let result = load_autoplay(&sp, &j.api, &context, &seed)
-                .await
-                .map_err(|_| tr("Couldn't start radio. Try again."));
-            j.send(Event::Radio(label, context, request, result));
+            let list = in_time(SpClient::new(j.api.clone()).radio_playlist(&seed)).await;
+            j.send(Event::Radio(seed, request, list.ok_or(tr("Couldn't start radio. Try again."))));
         });
     }
     pub fn library_folder(&self, folder: String, request: u64) {
@@ -496,9 +613,55 @@ impl Jobs {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::Readings(uri, rustify_core::readings::read(&lines))));
     }
+    pub fn transcript(&self, uri: String, url: String) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                return j.send(Event::Transcript(uri, Ok(lab::fixture::transcript())));
+            }
+            let result = tokio::time::timeout(Duration::from_secs(40), podcast::load_transcript(&j.api, &url))
+                .await
+                .map_err(|_| tr("Request timed out. Try again."))
+                .and_then(|x| x.map_err(|_| tr("Couldn't load the transcript.")));
+            j.send(Event::Transcript(uri, result));
+        });
+    }
+    /// `seen` are the songs that came before `offset`.
+    pub fn feed(&self, uri: String, offset: u64, seen: Vec<String>) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                return j.send(Event::Feed(uri, offset, Ok(lab::fixture::previews(offset))));
+            }
+            let pf = Pathfinder::new(j.api.clone());
+            let result = tokio::time::timeout(Duration::from_secs(40), rustify_core::feed::load_feed(&pf, &uri, offset, &seen))
+                .await
+                .map_err(|_| tr("Request timed out. Try again."))
+                .and_then(|x| x.map_err(|e| friendly(&e.to_string())));
+            j.send(Event::Feed(uri, offset, result));
+        });
+    }
+    /// The sound of a preview.
+    pub fn clip(&self, url: String) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                return j.send(Event::Clip(url, lab::fixture::sound()));
+            }
+            let data = tokio::time::timeout(Duration::from_secs(40), rustify_core::feed::load_preview(&j.api, &url)).await;
+            j.send(Event::Clip(url, data.ok().and_then(Result::ok)));
+        });
+    }
     pub fn credits(&self, uri: String) {
         let j = self.clone();
         tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                return j.send(Event::Credits(uri.clone(), Ok(lab::fixture::credits(&uri))));
+            }
             let pf = Pathfinder::new(j.api.clone());
             let result = tokio::time::timeout(
                 Duration::from_secs(40),
@@ -508,6 +671,15 @@ impl Jobs {
             .map_err(|_| tr("Request timed out. Try again."))
             .and_then(|x| x.map_err(|_| tr("Couldn't load credits.")));
             j.send(Event::Credits(uri, result));
+        });
+    }
+    pub fn played(&self, uris: Vec<String>) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            // Without an answer they are asked for on the next start.
+            if let Ok(songs) = tokio::time::timeout(PATIENCE, load_tracks(&j.api, &uris)).await {
+                j.send(Event::Played(songs))
+            }
         });
     }
     pub fn connect_tracks(&self, uris: Vec<String>) {

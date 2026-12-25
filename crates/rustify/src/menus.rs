@@ -20,9 +20,16 @@ pub enum Menu {
         folder: bool,
     },
     Delete(String, String),
+    /// Whether to block a listener: the name at Spotify, and the one to show.
+    Block(String, String),
     Logout,
     Clear,
     Song(Box<Track>, Option<(String, String)>),
+    /// The shorter one of the sheet with the song that plays and of the liked songs, in the order that
+    /// Spotify has. On the page of an artist it has a bit more, and does not lead there.
+    Short(Box<Track>, Option<String>),
+    /// The one of a record on the page of an artist and in the lists of songs, as in Spotify.
+    Record(Box<LibraryItem>),
     Artist {
         uri: String,
         name: String,
@@ -30,6 +37,25 @@ pub enum Menu {
     Library(LibraryItem),
     Details(String, String, bool),
     Move(String),
+    /// What can be done with the whole page, from the button at its top. `tracks` are its songs in the
+    /// order they are shown.
+    Whole {
+        item: LibraryItem,
+        own: bool,
+        tracks: Arc<[Track]>,
+    },
+    /// What the page shows, and in which order.
+    Sorting(Sorted),
+    /// Which columns a list of songs has, or an album. `last` tells whether there is anything for the last one.
+    Columns { album: bool, last: bool },
+    /// The rare controls of the player.
+    Controls,
+    /// How fast a podcast is played.
+    Pace,
+    /// An entry of the sidebar of the Apple Music version, with the menu it has elsewhere.
+    Side(SideHidden, Option<Box<Menu>>),
+    /// What is hidden in this part of the sidebar, to be shown again.
+    Hidden(&'static str),
     /// The menu of a profile: its gear/settings and the "more" button.
     Profile { username: String, own: bool },
     /// Editing the listener's display name.
@@ -41,6 +67,15 @@ pub enum Menu {
         saving: bool,
         error: bool,
     },
+}
+/// Whether the plus of the part `shown` of the sidebar lists what is hidden in `group`. The entries at the
+/// very top have no plus of their own.
+pub fn hidden_with(shown: &str, group: &str) -> bool {
+    shown == group || shown == "library" && group == "top"
+}
+/// A speed as people write it: "1x", "1.5x".
+pub fn pace_label(pace: f32) -> String {
+    format!("{}x", (pace * 10.).round() / 10.)
 }
 impl Menu {
     pub fn track(t: Track, src: Option<(String, String)>) -> Self {
@@ -71,15 +106,25 @@ impl Menu {
                     .map(|(u, id)| format!("{u}:{id}"))
                     .unwrap_or_default()
             ),
+            Short(t, by) => format!("short:{}:{}", t.uri, by.is_some()),
+            Record(i) => format!("record:{}", i.uri),
             Artist { uri, .. } => format!("artist:{uri}"),
             Library(i) => format!("library:{}", i.uri),
             Details(u, ..) => format!("details:{u}"),
             Create => "create".into(),
             Edit { uri, folder, .. } => format!("edit:{uri}:{folder}"),
             Delete(u, _) => format!("delete:{u}"),
+            Block(u, _) => format!("block:{u}"),
             Move(u) => format!("move:{u}"),
             Logout => "logout".into(),
             Clear => "clear".into(),
+            Whole { item, .. } => format!("whole:{}", item.uri),
+            Sorting(_) => "sorting".into(),
+            Columns { album, .. } => format!("columns:{album}"),
+            Controls => "controls".into(),
+            Pace => "pace".into(),
+            Side(e, _) => format!("side:{}:{}", e.group, e.key),
+            Hidden(group) => format!("hidden:{group}"),
             Profile { username, .. } => format!("profile:{username}"),
             ProfileEdit { username, .. } => format!("profile-edit:{username}"),
         }
@@ -88,7 +133,7 @@ impl Menu {
         self.key() == other.key()
     }
     fn dialog(&self) -> bool {
-        matches!(self, Edit { .. } | Delete(..) | Clear | Logout | ProfileEdit { .. })
+        matches!(self, Edit { .. } | Delete(..) | Block(..) | Clear | Logout | ProfileEdit { .. })
     }
 }
 
@@ -100,7 +145,7 @@ pub enum SleepChoice {
 }
 
 pub struct PickState {
-    pub track: Track,
+    pub tracks: Arc<[Track]>,
     pub query: String,
     pub folder: Option<LibraryItem>,
     pub items: Option<Vec<LibraryItem>>,
@@ -110,9 +155,9 @@ pub struct PickState {
     pub error: Option<&'static str>,
 }
 impl PickState {
-    fn new(track: Track) -> Self {
+    fn new(tracks: Arc<[Track]>) -> Self {
         Self {
-            track,
+            tracks,
             query: String::new(),
             folder: None,
             items: None,
@@ -128,17 +173,44 @@ pub enum Submenu {
     Sleep,
     Artists(Vec<ArtistRef>),
     Pick(PickState),
+    Order(Sorted),
+    /// The link of a song, or a player with it for a page on the web.
+    Share(String),
+}
+/// A line in the menu of orders, and what it changes.
+struct OrderRow {
+    label: String,
+    on: bool,
+    pick: OrderPick,
+    divider: bool,
+}
+#[derive(Clone, Copy)]
+enum OrderPick {
+    Episodes(EpisodeSort),
+    Songs(PlaylistSort),
+    Cards(LibrarySort),
+    ByYear(bool),
+    Desc(bool),
+    Grid(bool),
 }
 
 #[derive(Clone)]
 enum SubKind {
     Sleep,
     Artists(Vec<ArtistRef>),
-    Pick(Box<Track>),
+    Pick(Arc<[Track]>),
+    Order(Sorted),
+    Share(String),
 }
 
 struct Entry {
-    icon: Icon,
+    icon: Option<Icon>,
+    /// It can be on, with a mark in the place of a symbol.
+    marked: bool,
+    /// It is on, with the mark at its end, because it has a symbol.
+    on: bool,
+    /// Not to be pressed, it only names those below.
+    heading: bool,
     label: String,
     action: Option<Do>,
     submenu: Option<SubKind>,
@@ -149,7 +221,10 @@ struct Entry {
 impl Entry {
     fn new(icon: Icon, label: impl Into<String>, action: Do) -> Self {
         Self {
-            icon,
+            icon: Some(icon),
+            marked: false,
+            on: false,
+            heading: false,
             label: label.into(),
             action: Some(action),
             submenu: None,
@@ -158,9 +233,18 @@ impl Entry {
             danger: false,
         }
     }
+    fn switch(icon: Icon, label: impl Into<String>, on: bool, action: Do) -> Self {
+        Self { on, ..Self::new(icon, label, action) }
+    }
+    fn mark(label: impl Into<String>, on: bool, action: Do) -> Self {
+        Self { icon: on.then_some(Icon::Check), marked: true, ..Self::new(Icon::Check, label, action) }
+    }
     fn submenu(icon: Icon, label: impl Into<String>, kind: SubKind) -> Self {
         Self {
-            icon,
+            icon: Some(icon),
+            marked: false,
+            on: false,
+            heading: false,
             label: label.into(),
             action: None,
             submenu: Some(kind),
@@ -169,9 +253,15 @@ impl Entry {
             danger: false,
         }
     }
+    fn heading(label: impl Into<String>) -> Self {
+        Self { icon: None, action: None, marked: true, heading: true, ..Self::new(Icon::Check, label, Do::Shuffle) }
+    }
     fn picture(&self) -> Self {
         Self {
             icon: self.icon,
+            marked: self.marked,
+            on: self.on,
+            heading: self.heading,
             label: self.label.clone(),
             action: None,
             submenu: self.submenu.clone(),
@@ -194,7 +284,42 @@ impl Entry {
     }
 }
 
+/// What the short menu of a song takes from the whole one. It is found by what it does, so a label can
+/// change without an entry going missing.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    List,
+    Like,
+    Queue,
+    Radio,
+    Artist,
+    Album,
+    Credits,
+    Share,
+    Copy,
+}
+impl Part {
+    fn is(self, e: &Entry) -> bool {
+        let artist = |r: &Route| r.uri().starts_with("spotify:artist:");
+        match self {
+            Self::List => matches!(e.submenu, Some(SubKind::Pick(_))),
+            Self::Like => matches!(e.action, Some(Do::Change(Change::Like(..)))),
+            Self::Queue => matches!(e.action, Some(Do::Queue(false))),
+            Self::Radio => matches!(e.action, Some(Do::Radio(_))),
+            Self::Artist => matches!(e.submenu, Some(SubKind::Artists(_))) || matches!(&e.action, Some(Do::Open(r)) if artist(r)),
+            // That of an episode is its podcast.
+            Self::Album => matches!(&e.action, Some(Do::Open(r)) if !artist(r)),
+            Self::Credits => matches!(e.action, Some(Do::Credits(_))),
+            Self::Share => matches!(e.action, Some(Do::Share(_))),
+            Self::Copy => matches!(e.action, Some(Do::Copy(_))),
+        }
+    }
+}
+
 enum Do {
+    Pace(f32),
+    /// Hides this entry of the sidebar, or shows it again.
+    Hide(SideHidden, bool),
     Open(Route),
     Play(Route),
     Change(Change),
@@ -204,14 +329,15 @@ enum Do {
     Next(Menu),
     PlayTrack,
     Queue(bool),
+    QueueAll(Arc<[Track]>),
     Edit(String),
     Pin(String, bool),
     Sleep(SleepChoice),
-    Radio {
-        label: String,
-        context: String,
-        seed: String,
-    },
+    /// Of this artist or song.
+    Radio(String),
+    /// Whether recommendations are made from this song.
+    Ignore(String, bool),
+    Embed(String),
     BlockArtist {
         uri: String,
         name: String,
@@ -232,15 +358,49 @@ enum Do {
     SelectTracks(String),
     EditProfile(String),
     CopyProfile(String),
+    /// The name at Spotify, and the one to show.
+    Person(String, String, PersonChange),
+    Order(Sorted, OrderPick),
+    /// Shows or hides a column of songs, see [`Extras::song_hidden`].
+    Column(bool, usize),
+    /// Show only the songs that are liked, or all of them again.
+    Loved(bool),
+    SongOptions,
+    Key,
+    Shuffle,
+    Repeat,
+    Skip,
+    Flip(Pane),
+    Canvas,
+    Mini,
+    FullScreen,
 }
 use Menu::*;
 
-pub fn copy(ctx: &mut Context, uri: &str) {
-    let link = uri.strip_prefix("spotify:").map_or_else(
+/// The page of `uri` on the web.
+pub fn web_link(uri: &str) -> String {
+    uri.strip_prefix("spotify:").map_or_else(
         || uri.to_owned(),
         |s| format!("https://open.spotify.com/{}", s.replace(':', "/")),
-    );
-    ctx.copy_text(link);
+    )
+}
+/// What can be shared of a song, a record or an artist.
+fn share_labels(uri: &str) -> [&'static str; 2] {
+    if uri.starts_with("spotify:album:") {
+        return [tr("Copy link"), tr("Copy embed code")];
+    }
+    if uri.starts_with("spotify:artist:") { [tr("Copy link to artist"), tr("Embed artist")] } else { [tr("Copy link to song"), tr("Embed track")] }
+}
+
+/// A small player for a page on the web, as the site of Spotify gives it.
+fn embed_code(uri: &str) -> String {
+    let src = web_link(uri).replace("open.spotify.com/", "open.spotify.com/embed/");
+    // An artist and a record have a list of songs there.
+    let high = if uri.starts_with("spotify:artist:") || uri.starts_with("spotify:album:") { 352 } else { 152 };
+    format!("<iframe style=\"border-radius:12px\" src=\"{src}\" width=\"100%\" height=\"{high}\" frameborder=\"0\" allowfullscreen allow=\"autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture\" loading=\"lazy\"></iframe>")
+}
+pub fn copy(ctx: &mut Context, uri: &str) {
+    ctx.copy_text(web_link(uri));
     ctx.toast(Some(Icon::Copy), tr("Link copied"))
 }
 
@@ -255,30 +415,94 @@ fn profile_link(username: &str) -> String {
     format!("https://open.spotify.com/user/{user}?si={si:016x}")
 }
 
+/// Where a menu in Music goes that was asked for at `p`: a hair below the pointer, or above it where there is
+/// no room, and next to it where there is none either. So none of its lines is under the pointer at once.
+fn under(p: Vec2, size: Vec2, screen: Rect) -> Rect {
+    const GAP: f32 = 4.;
+    let (below, above) = (p.y + GAP, p.y - GAP - size.y);
+    let at = if below + size.y <= screen.bottom() {
+        vec2(p.x, below)
+    } else if above >= screen.top() {
+        vec2(p.x, above)
+    } else {
+        let right = p.x + GAP;
+        vec2(if right + size.x <= screen.right() { right } else { p.x - GAP - size.x }, below)
+    };
+    Rect::from_min_size(at, size).clamp_inside(screen)
+}
+#[test]
+fn a_menu_of_music_leaves_the_pointer_free() {
+    let screen = rect(8., 8., 1000., 700.);
+    for p in [vec2(40., 20.), vec2(990., 20.), vec2(40., 350.), vec2(990., 350.), vec2(500., 690.)] {
+        for tall in [80., 340., 500., 690.] {
+            let a = under(p, vec2(240., tall), screen);
+            assert!(!a.contains(p) && a.left() >= 8. && a.top() >= 8. && a.right() <= 1008.1 && a.bottom() <= 708.1, "{p:?} {a:?}");
+        }
+    }
+    assert_eq!(under(vec2(40., 20.), vec2(240., 80.), screen).min, vec2(40., 24.));
+}
+
+/// The button whose menu is open, for [`opened_from`]. Empty while there is none.
+fn open_button() -> Id {
+    Id::new("menu-button")
+}
+/// How much there is to see of the button `id` at `a`. It becomes the menu that opens from it, and is back as
+/// that lands.
+pub fn button_stays(ctx: &mut Context, id: Id, a: Rect) -> f32 {
+    let open = opened_from(ctx, a);
+    1. - ctx.animate_bool(id.with("became-menu"), open, Tuning::SNAP).clamp(0., 1.)
+}
+/// Whether the menu that is open belongs to the button at `a`.
+pub fn opened_from(ctx: &mut Context, a: Rect) -> bool {
+    let b: Rect = ctx.get(open_button());
+    b.width() > 0. && (b.center() - a.center()).length() < 4.
+}
+
 const ROW_H: f32 = 38.;
-const DIVIDER_H: f32 = 9.;
 const MENU_PAD: f32 = 10.;
+const DIVIDER_H: f32 = 9.;
+const MENU_TEXT: f32 = 14.5;
+/// From the edge of a row to its label, past the icon or the mark.
+const MENU_INDENT: f32 = 42.;
+/// The same where there are only words.
+const PLAIN_INDENT: f32 = 14.;
+/// The row under the pointer.
+fn row_back(ui: &mut Ui, a: Rect, h: f32) {
+    let mut p = ui.painter();
+    p.fill(a, 12., Color::white(0.105 * h));
+    p.stroke(a, 12., 1., Color::white(0.075 * h));
+}
 const PICK_W: f32 = 300.;
 
 enum PickAction {
     Back,
     OpenFolder(LibraryItem),
-    Add(LibraryItem, Track),
-    Create(Track),
+    Add(LibraryItem, Arc<[Track]>),
+    Create(Arc<[Track]>),
 }
 
 impl Desk {
     pub fn popup(&mut self, ctx: &mut Context, menu: Menu) {
-        if matches!(&menu, Menu::Song(t, _) if t.narration.is_some()) {
+        if matches!(&menu, Menu::Song(t, _) | Menu::Short(t, _) if t.narration.is_some()) {
             self.open_dj();
             return;
         }
+        if matches!(menu, Menu::Short(..)) && self.v.ignored.is_none() {
+            self.v.ignored = Some(HashSet::new());
+            self.jobs.ignored()
+        }
+        self.popup_from(ctx, menu, None)
+    }
+    /// Opens `menu` out of the button at `from`, or out of what was pressed, or at the pointer.
+    pub fn popup_from(&mut self, ctx: &mut Context, menu: Menu, from: Option<Rect>) {
+        let from = if ctx.input.secondary_clicked { None } else { from.or(pressed_button(ctx)) };
+        self.v.menu_anchor = from;
+        ctx.set(open_button(), from.unwrap_or_default());
         self.v.menu_focus = matches!(menu, Edit { .. } | ProfileEdit { .. });
         self.v.menu = Some(menu);
         self.v.menu_exit = None;
         self.v.menu_time = ctx.time;
         self.v.menu_pos = ctx.pointer_or(ctx.screen.center());
-        self.v.menu_anchor = if ctx.input.secondary_clicked { None } else { pressed_button(ctx) };
         self.v.submenu = None;
         self.v.submenu_time = ctx.time;
         self.v.menu_from = ctx.key_focus().or(self.v.menu_from);
@@ -286,14 +510,14 @@ impl Desk {
         ctx.request_repaint()
     }
 
-    /// Next to the button that opened it, or under the pointer.
+    /// Where a menu of this size is: over the button it opened from, or at the pointer.
     fn menu_area(&self, ctx: &Context, size: Vec2) -> Rect {
         match self.v.menu_anchor {
             Some(button) => place(button, size, ctx.screen),
+            None if css::apple() => under(self.v.menu_pos, size, ctx.screen.shrink(8.)),
             None => Rect::from_min_size(self.v.menu_pos, size).clamp_inside(ctx.screen.shrink(12.)),
         }
     }
-
     /// A menu that is on its way out no longer keeps anything from the rest.
     pub fn menu_leaves(&self) -> bool {
         self.v.menu_exit.is_some() && self.v.menu.as_ref().is_some_and(|m| !m.dialog())
@@ -306,7 +530,127 @@ impl Desk {
             ctx.set_focus(None);
         }
     }
-
+    /// Opens the sharing menu of macOS for what was asked for. Elsewhere the link is copied.
+    pub fn share(&mut self, ctx: &mut Context, w: Option<&Window>) {
+        let Some(s) = self.v.share.take() else {
+            return;
+        };
+        if !w.is_some_and(|w| chrome::share(w, &s)) {
+            copy(ctx, &s.uri)
+        }
+    }
+    fn order_rows(&self, what: &Sorted) -> Vec<OrderRow> {
+        let mut rows = Vec::new();
+        let mut add = |label: &str, on: bool, pick: OrderPick, divider: bool| rows.push(OrderRow { label: label.to_owned(), on, pick, divider });
+        let desc = match what {
+            Sorted::Songs { uri, liked, plays } => {
+                use PlaylistSort::*;
+                let now = self.playlist_sort_for(uri, *liked).key;
+                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Duration, Title] {
+                    if key == Custom && *liked || key == Plays && !*plays {
+                        continue;
+                    }
+                    let label = if key == Duration { tr("Time") } else { playlist_sort_label(key, *liked) };
+                    add(label, now == key, OrderPick::Songs(key), false)
+                }
+                // The order the list has by itself knows no direction.
+                (now != Custom).then(|| self.playlist_sort_for(uri, *liked).desc)
+            }
+            Sorted::Episodes(uri) => {
+                let now = self.episode_sort_for(uri);
+                for sort in EpisodeSort::ALL {
+                    add(sort.label(), sort == now, OrderPick::Episodes(sort), false)
+                }
+                None
+            }
+            Sorted::Records => {
+                let now = self.record_order();
+                for (key, label) in [(LibrarySort::Year, tr("Release date")), (LibrarySort::Name, tr("Name"))] {
+                    add(label, now.key == key, OrderPick::Cards(key), false)
+                }
+                Some(now.desc)
+            }
+            Sorted::Cards(place) => {
+                let now = self.card_order(*place);
+                let albums = *place == apple::Place::Albums;
+                let years = albums && self.library().iter().any(|i| i.year.is_some());
+                let by = if albums { tr("Artist") } else { tr("Creator") };
+                for (key, label) in [
+                    (LibrarySort::Name, tr("Title")),
+                    (LibrarySort::Creator, by),
+                    (LibrarySort::Year, tr("Year")),
+                    (LibrarySort::Added, tr("Date added")),
+                    (LibrarySort::Recents, tr("Recents")),
+                ] {
+                    if key != LibrarySort::Year || years {
+                        add(label, now.key == key, OrderPick::Cards(key), false)
+                    }
+                }
+                // What comes next among equals.
+                if years && now.key != LibrarySort::Year {
+                    add(if now.key == LibrarySort::Creator { tr("Title") } else { by }, !now.by_year, OrderPick::ByYear(false), true);
+                    add(tr("Year"), now.by_year, OrderPick::ByYear(true), false)
+                }
+                Some(now.desc)
+            }
+        };
+        if let Some(desc) = desc {
+            add(tr("Ascending"), !desc, OrderPick::Desc(false), true);
+            add(tr("Descending"), desc, OrderPick::Desc(true), false)
+        }
+        if *what == Sorted::Records {
+            let grid = self.extra.record_grid;
+            add(tr("List"), !grid, OrderPick::Grid(false), true);
+            add(tr("Grid"), grid, OrderPick::Grid(true), false)
+        }
+        rows
+    }
+    fn set_order(&mut self, what: &Sorted, pick: OrderPick) {
+        match what {
+            Sorted::Episodes(uri) => {
+                if let OrderPick::Episodes(sort) = pick {
+                    self.set_episode_sort(uri, sort)
+                }
+                return;
+            }
+            Sorted::Songs { uri, liked, .. } => {
+                let mut now = self.playlist_sort_for(uri, *liked);
+                match pick {
+                    OrderPick::Songs(key) if key != now.key => now = PlaylistSortSetting::new(key),
+                    OrderPick::Desc(desc) => now.desc = desc,
+                    _ => (),
+                }
+                self.extra.playlist_sort.insert(uri.clone(), now);
+            }
+            Sorted::Records => {
+                let mut now = self.record_order();
+                match pick {
+                    OrderPick::Cards(key) if key != now.key => now = CardOrder::new(key),
+                    OrderPick::Desc(desc) => now.desc = desc,
+                    OrderPick::Grid(on) => self.extra.record_grid = on,
+                    _ => (),
+                }
+                self.extra.record_order = Some(now)
+            }
+            Sorted::Cards(place) => {
+                let mut now = self.card_order(*place);
+                match pick {
+                    OrderPick::Cards(key) if key != now.key => now = CardOrder { by_year: now.by_year, ..CardOrder::new(key) },
+                    OrderPick::ByYear(on) => now.by_year = on,
+                    OrderPick::Desc(desc) => now.desc = desc,
+                    _ => (),
+                }
+                if *place == apple::Place::Albums {
+                    self.extra.album_order = Some(now)
+                } else {
+                    // The playlists in the sidebar follow their page.
+                    self.extra.playlist_order = Some(now);
+                    self.extra.library_sort = now.key
+                }
+            }
+        }
+        self.save()
+    }
     /// Opens the profile details dialog for the listener's own profile.
     pub fn open_profile_edit(&mut self, ctx: &mut Context, username: &str) {
         let mut data = None;
@@ -358,17 +702,84 @@ impl Desk {
                     ))
                 }
             }
+            Short(t, by) => {
+                let mut all = self.options(&Song(t.clone(), None), ctx);
+                // What is missing for this song is left out.
+                for (part, divider) in [
+                    (Part::List, false),
+                    (Part::Like, false),
+                    (Part::Queue, false),
+                    (Part::Radio, true),
+                    (Part::Artist, false),
+                    (Part::Album, false),
+                    (Part::Credits, false),
+                    (Part::Share, true),
+                    (Part::Copy, true),
+                ] {
+                    if let Some(by) = by.as_ref().filter(|_| part == Part::Artist) {
+                        let others: Vec<ArtistRef> = t.artists.iter().filter(|a| a.uri.starts_with("spotify:artist:") && a.uri != *by).cloned().collect();
+                        if !others.is_empty() {
+                            list.push(Entry::submenu(Icon::User, tr("Go to artist"), SubKind::Artists(others)))
+                        }
+                        continue;
+                    }
+                    if let Some(i) = all.iter().position(|e| part.is(e)) {
+                        let entry = Entry { divider, ..all.swap_remove(i) };
+                        if !t.uri.starts_with("spotify:track:") {
+                            list.push(entry);
+                            continue;
+                        }
+                        list.push(if part == Part::Share { Entry { divider, ..Entry::submenu(Icon::Share, tr("Share"), SubKind::Share(t.uri.clone())) } } else { entry });
+                        if part == Part::Queue {
+                            let ignored = self.v.ignored.as_ref().is_some_and(|s| s.contains(&t.uri));
+                            let (icon, label) = if ignored { (Icon::Check, tr("Include in your taste profile")) } else { (Icon::Minus, tr("Exclude from your taste profile")) };
+                            list.push(Entry::new(icon, label, Do::Ignore(t.uri.clone(), !ignored)))
+                        }
+                    }
+                }
+            }
+            Record(item) => {
+                let u = &item.uri;
+                let saved = self.saved(u);
+                let (icon, label) = if saved { (Icon::CheckCircle, tr("Remove from library")) } else { (Icon::Plus, tr("Add to library")) };
+                list.push(Entry::new(icon, label, Do::Change(Change::Save((**item).clone(), !saved))));
+                // Its songs may still be on their way, see [`Desk::menu`]. The entries wait for them.
+                let page = match self.pages.get(&Route::item(u)).map(AsRef::as_ref) {
+                    Some(Page::Album(a)) => Some(a),
+                    _ => None,
+                };
+                let songs: Option<Arc<[Track]>> = page.map(|a| a.tracks.iter().filter(|t| t.uri.starts_with("spotify:track:")).cloned().collect());
+                let songs = songs.filter(|s| !s.is_empty());
+                let artist = page.and_then(|a| a.artists.iter().find(|a| a.uri.starts_with("spotify:artist:"))).map(|a| a.uri.clone());
+                let queue = Entry::new(Icon::Queue, tr("Add to queue"), Do::Queue(false));
+                list.push(Entry { action: songs.clone().map(Do::QueueAll), ..queue });
+                list.push(Entry { action: artist.map(Do::Radio), ..Entry::new(Icon::Music, tr("Go to artist radio"), Do::Shuffle) });
+                list.push(Entry { submenu: songs.map(SubKind::Pick), ..Entry::submenu(Icon::Plus, tr("Add to playlist"), SubKind::Sleep) }.divider());
+                list.push(if self.download.as_ref().is_some_and(|d| canonical_uri(&d.uri) == canonical_uri(u)) {
+                    Entry::new(Icon::Close, tr("Cancel download"), Do::DownloadCancel(u.clone()))
+                } else if self.is_downloaded(u) {
+                    Entry::new(Icon::Trash, tr("Remove download"), Do::DownloadRemove(u.clone()))
+                } else {
+                    Entry::new(Icon::Download, tr("Download"), Do::Download(u.clone()))
+                });
+                let share = if ctx.input.modifiers.shift { Entry::new(Icon::Copy, tr("Copy link"), Do::Copy(u.clone())) } else { Entry::submenu(Icon::Share, tr("Share"), SubKind::Share(u.clone())) };
+                list.push(share.divider())
+            }
             Song(t, src) => {
                 let track = (**t).clone();
                 let local = local_files::is_local_uri(&track.uri);
                 list.push(Entry::new(Icon::Play, tr("Play"), Do::PlayTrack));
                 list.push(Entry::new(Icon::Forward, tr("Play next"), Do::Queue(true)));
+                // Another device keeps its own speed.
+                if rustify_player::is_speech(&track) && self.current(&track.uri) && self.remote_target().is_none() {
+                    list.push(Entry::new(Icon::Sliders, tr("Playback speed"), Do::Next(Pace)).hint(pace_label(self.audio.pace)))
+                }
                 if !local {
                     list.push(
                         Entry::submenu(
                             Icon::Plus,
                             tr("Add to playlist"),
-                            SubKind::Pick(Box::new(track.clone())),
+                            SubKind::Pick(Arc::from(vec![track.clone()])),
                         )
                         .divider(),
                     );
@@ -445,11 +856,7 @@ impl Desk {
                         Entry::new(
                             Icon::Music,
                             tr("Go to track radio"),
-                            Do::Radio {
-                                label: tf("{name} Radio", &[("name", &track.title)]),
-                                context: track.uri.clone(),
-                                seed: track.uri.clone(),
-                            },
+                            Do::Radio(track.uri.clone()),
                         )
                         .divider(),
                     );
@@ -586,11 +993,7 @@ impl Desk {
                 list.push(Entry::new(
                     Icon::Music,
                     tr("Go to artist radio"),
-                    Do::Radio {
-                        label: tf("{name} Radio", &[("name", &name)]),
-                        context: uri.clone(),
-                        seed: String::new(),
-                    },
+                    Do::Radio(uri.clone()),
                 ));
                 list.push(Entry::new(
                     Icon::Warning,
@@ -600,6 +1003,8 @@ impl Desk {
                 let shift = ctx.input.modifiers.shift;
                 list.push(if shift {
                     Entry::new(Icon::Copy, tr("Copy link"), Do::Copy(uri.clone()))
+                } else if css::apple() {
+                    Entry::submenu(Icon::Share, tr("Share"), SubKind::Share(uri.clone()))
                 } else {
                     Entry::new(Icon::Share, tr("Share"), Do::Share(uri.clone()))
                 });
@@ -808,6 +1213,116 @@ impl Desk {
                     }
                 }
             }
+            Whole { item, own, tracks } => {
+                if !tracks.is_empty() {
+                    list.push(Entry::submenu(Icon::Plus, tr("Add to playlist"), SubKind::Pick(tracks.clone())))
+                }
+                if !*own {
+                    let saved = self.saved(&item.uri);
+                    let (icon, label) = if saved { (Icon::Heart, tr("Undo favourite")) } else { (Icon::HeartOutline, tr("Favourite")) };
+                    list.push(Entry::new(icon, label, Do::Change(Change::Save(item.clone(), !saved))).divider())
+                }
+                // The page has no other button for the rest. What it shows itself is left out.
+                let shares = !self.v.apple.share_folded;
+                let there = |e: &Entry| match &e.action {
+                    Some(Do::Play(_) | Do::Open(_) | Do::Change(Change::Save(..)) | Do::Download(_) | Do::DownloadRemove(_) | Do::DownloadCancel(_)) => true,
+                    Some(Do::Copy(_)) => shares,
+                    _ => false,
+                };
+                let rest = self.options(&Details(item.uri.clone(), item.name.clone(), *own), ctx);
+                for (n, e) in rest.into_iter().filter(|e| !there(e)).enumerate() {
+                    list.push(if n == 0 && !list.is_empty() { e.divider() } else { e })
+                }
+            }
+            // Two orders need no menu of their own.
+            Sorting(what @ (Sorted::Episodes(_) | Sorted::Records)) => {
+                for row in self.order_rows(what) {
+                    let e = Entry::mark(row.label, row.on, Do::Order(what.clone(), row.pick));
+                    list.push(if row.divider { e.divider() } else { e })
+                }
+            }
+            Sorting(what) => {
+                let loved = self.v.apple.loved;
+                let (all, some) = match what {
+                    Sorted::Songs { liked, .. } => (tr("All songs"), !*liked),
+                    Sorted::Cards(apple::Place::Albums) => (tr("All albums"), false),
+                    Sorted::Cards(_) | Sorted::Episodes(_) | Sorted::Records => (tr("All playlists"), false),
+                };
+                list.push(Entry::mark(all, !loved, Do::Loved(false)));
+                if some {
+                    list.push(Entry::mark(tr("Only favourites"), loved, Do::Loved(true)))
+                }
+                list.push(Entry::submenu(Icon::Decrease, tr("Sort options"), SubKind::Order(what.clone())).divider())
+            }
+            Side(entry, menu) => {
+                if let Some(menu) = menu {
+                    list = self.options(menu, ctx)
+                }
+                let hide = Entry::new(Icon::EyeOff, tr("Hide"), Do::Hide(entry.clone(), true));
+                list.push(if list.is_empty() { hide } else { hide.divider() })
+            }
+            Hidden(group) => {
+                if *group == "playlists" {
+                    list = self.options(&Create, ctx)
+                }
+                // The last one that was hidden comes first.
+                let hidden = self.extra.side_hidden.iter().rev().filter(|h| hidden_with(group, &h.group));
+                for (n, h) in hidden.enumerate() {
+                    // What Spotify calls it now, or our own word in the language of today.
+                    let label = match self.library().iter().find(|i| i.uri == h.key) {
+                        Some(i) => item_title(&i.uri, &i.name).to_owned(),
+                        None if h.key.starts_with("spotify:") => h.label.clone(),
+                        None => tr(&h.key).to_owned(),
+                    };
+                    let show = Entry::new(Icon::Eye, label, Do::Hide(h.clone(), false));
+                    list.push(if n == 0 && !list.is_empty() { show.divider() } else { show })
+                }
+            }
+            Columns { album, last } => {
+                let names = if *album { ["Artist", "Plays"] } else { ["Album", "Date added"] };
+                list.push(Entry::heading(tr("Columns")));
+                for (n, name) in names.into_iter().enumerate().take(1 + *last as usize) {
+                    list.push(Entry::mark(tr(name), !self.extra.song_hidden[*album as usize][n], Do::Column(*album, n)))
+                }
+            }
+            Pace => {
+                let now = self.audio.pace;
+                for pace in [0.5, 0.8, 1., 1.2, 1.5, 1.8, 2., 2.5, 3.] {
+                    list.push(Entry::mark(pace_label(pace), (pace - now).abs() < 0.01, Do::Pace(pace)))
+                }
+            }
+            Controls => {
+                if self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) {
+                    list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions))
+                }
+                if let Some(t) = self.movable() {
+                    let shift = self.extra.transpose.of(&t.uri);
+                    let entry = Entry::new(Icon::Sliders, tr("Key"), Do::Key);
+                    list.push(if shift == 0 { entry } else { entry.hint(transpose::signed(shift)) })
+                }
+                // What a narrow player has no room for.
+                if self.v.apple.transport_folded && !self.v.expanded && self.audio.context_uri != rustify_core::dj::URI {
+                    if self.audio.now_playing.as_ref().is_some_and(rustify_player::is_speech) {
+                        list.push(Entry::new(Icon::Forward, tr("Next"), Do::Skip).divider())
+                    } else {
+                        list.push(Entry::switch(Icon::Shuffle, tr("Shuffle"), self.audio.shuffle, Do::Shuffle).divider());
+                        let (icon, label) = if self.audio.repeat == RepeatMode::Track { (Icon::RepeatOne, tr("Repeat this song")) } else { (Icon::Repeat, tr("Repeat")) };
+                        list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat))
+                    }
+                }
+                for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Volume, tr("Audio output"), Pane::AudioOutput)].into_iter().enumerate() {
+                    let entry = Entry::switch(icon, label, self.v.pane == pane, Do::Flip(pane));
+                    list.push(if n == 0 { entry.divider() } else { entry })
+                }
+                let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
+                list.push(Entry::new(Icon::ArrowsOut, label, Do::FullScreen).divider());
+                if self.can_mini_player() {
+                    list.push(Entry::new(Icon::MiniPlayer, tr("Mini player"), Do::Mini))
+                }
+                if self.movie.available == Some(true) {
+                    list.push(Entry::switch(Icon::Photo, tr("Canvas video"), self.extra.canvas, Do::Canvas))
+                }
+            }
             Profile { username, own } => {
                 if *own {
                     list.push(Entry::new(
@@ -815,6 +1330,28 @@ impl Desk {
                         tr("Edit profile"),
                         Do::EditProfile(username.clone()),
                     ));
+                } else {
+                    let page = self.pages.values().find_map(|p| match &**p {
+                        Page::User(u) if u.username == *username => Some(u),
+                        _ => None,
+                    });
+                    let name = page.map(|u| u.display_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| username.clone());
+                    let person = self.v.people.get(username).copied().unwrap_or_default();
+                    if let Some(u) = page {
+                        let uri = if u.uri.is_empty() { format!("spotify:user:{username}") } else { u.uri.clone() };
+                        let (icon, label) = if u.is_following { (Icon::Check, tr("Unfollow")) } else { (Icon::Plus, tr("Follow")) };
+                        list.push(Entry::new(icon, label, Do::Change(Change::Follow(uri, !u.is_following))));
+                    }
+                    if let Some(hidden) = person.hidden {
+                        let label = if hidden { tr("Show their activity") } else { tr("Hide their activity") };
+                        list.push(Entry::new(Icon::User, label, Do::Person(username.clone(), name.clone(), PersonChange::Hide(!hidden))));
+                    }
+                    list.push(if person.blocked {
+                        Entry::new(Icon::Minus, tr("Unblock"), Do::Person(username.clone(), name, PersonChange::Block(false)))
+                    } else {
+                        Entry::new(Icon::Minus, tr("Block"), Do::Next(Block(username.clone(), name)))
+                    });
+                    list.push(Entry::new(Icon::Warning, tr("Report"), Do::OpenUrl("https://support.spotify.com/content-policy-reporting/".into())));
                 }
                 list.push(Entry::new(
                     Icon::Link,
@@ -849,13 +1386,20 @@ impl Desk {
         }
     }
 
-    fn menu_dims(&self, ctx: &Context, m: &Menu, entries: &[Entry]) -> (f32, f32, f32) {
-        let dialog = matches!(m, Edit { .. } | Delete(..) | Clear | ProfileEdit { .. });
+    fn menu_dims(&self, ctx: &mut Context, m: &Menu, entries: &[Entry]) -> (f32, f32, f32) {
+        let dialog = matches!(m, Edit { .. } | Delete(..) | Block(..) | Clear | ProfileEdit { .. });
         let w = if matches!(m, ProfileEdit { .. }) {
             448.
         } else if dialog {
             428.
-        } else if matches!(m, Song(..)) || matches!(m, Artist { .. }) {
+        } else if css::apple() {
+            // As wide as the longest entry with what stands around it, so that none is cut off.
+            let words = entries.iter().map(|e| {
+                let hint = e.hint.as_ref().map_or(0., |h| ctx.measure(h, 12.5, Weight::Medium).x + 14.);
+                ctx.measure(&e.label, MENU_TEXT, Weight::Medium).x + hint + if e.submenu.is_some() { 22. } else { 0. } + if e.on { 26. } else { 0. }
+            });
+            (words.fold(0., f32::max) + MENU_INDENT + 18. + 2. * MENU_PAD).clamp(200., 380.)
+        } else if matches!(m, Song(..) | Short(..) | Record(_) | Artist { .. }) {
             286.
         } else {
             278.
@@ -870,8 +1414,9 @@ impl Desk {
             Edit { uri, folder, .. } if !uri.is_empty() && !*folder => 300.,
             Edit { .. } => 200.,
             ProfileEdit { .. } => 330.,
-            Delete(..) | Clear => 206.,
-            _ => (content + pad * 2. + 2.).clamp(62., (ctx.screen.height() - 24.).max(62.)),
+            Delete(..) | Block(..) | Clear => 206.,
+            // One that is empty says so.
+            _ => (content + pad * 2. + 2.).clamp(if css::apple() && !entries.is_empty() { 0. } else { 62. }, (ctx.screen.height() - 24.).max(62.)),
         };
         (w, h, pad)
     }
@@ -888,6 +1433,8 @@ impl Desk {
                         LibraryKind::LikedSongs | LibraryKind::Playlist | LibraryKind::Folder
                     )
                 })
+                // Songs are liked one at a time.
+                .filter(|i| i.kind != LibraryKind::LikedSongs || pick.tracks.len() == 1)
                 .cloned()
                 .collect()
         };
@@ -898,7 +1445,7 @@ impl Desk {
             .collect()
     }
 
-    fn submenu_size(&self, ctx: &Context, sub: &Submenu) -> Vec2 {
+    fn submenu_size(&self, ctx: &mut Context, sub: &Submenu) -> Vec2 {
         match sub {
             Submenu::Sleep => {
                 let rows = 7 + if self.v.sleep.is_some() { 1 } else { 0 };
@@ -912,6 +1459,16 @@ impl Desk {
             Submenu::Artists(artists) => {
                 let h = ROW_H * artists.len().max(1) as f32 + MENU_PAD * 2. + 2.;
                 vec2(236., h.min((ctx.screen.height() - 24.).max(120.)))
+            }
+            Submenu::Share(uri) => {
+                let words = share_labels(uri).map(|l| ctx.measure(l, MENU_TEXT, Weight::Medium).x).into_iter().fold(0., f32::max);
+                vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).max(200.), ROW_H * 2. + MENU_PAD * 2. + 2.)
+            }
+            Submenu::Order(what) => {
+                let rows = self.order_rows(what);
+                let words = rows.iter().map(|r| ctx.measure(&r.label, MENU_TEXT, Weight::Medium).x).fold(0., f32::max);
+                let tall: f32 = rows.iter().map(|r| ROW_H + if r.divider { DIVIDER_H } else { 0. }).sum();
+                vec2(words + MENU_INDENT + 12. + 2. * MENU_PAD, tall + MENU_PAD * 2. + 2.)
             }
             Submenu::Pick(pick) => {
                 let items = self.pick_items(pick);
@@ -945,7 +1502,9 @@ impl Desk {
             (Submenu::Artists(a), SubKind::Artists(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.uri == y.uri)
             }
-            (Submenu::Pick(p), SubKind::Pick(t)) => p.track.uri == t.uri,
+            (Submenu::Pick(p), SubKind::Pick(t)) => p.tracks.len() == t.len() && p.tracks.iter().zip(t.iter()).all(|(a, b)| a.uri == b.uri),
+            (Submenu::Order(a), SubKind::Order(b)) => a == b,
+            (Submenu::Share(a), SubKind::Share(b)) => a == b,
             _ => false,
         }
     }
@@ -968,9 +1527,15 @@ impl Desk {
     }
 
     pub fn menu(&mut self, ctx: &mut Context) {
+        if self.v.menu.is_none() || self.v.menu_exit.is_some() {
+            ctx.set(open_button(), Rect::default())
+        }
         let Some(mut m) = self.v.menu.take() else {
             return;
         };
+        if let Record(i) = &m {
+            self.want(&Route::item(&i.uri))
+        }
         let mut entries = match &self.v.menu_exit {
             Some(exit) => exit.entries.iter().map(Entry::picture).collect(),
             None => self.options(&m, ctx),
@@ -1010,6 +1575,7 @@ impl Desk {
                     self.v.menu_time = ctx.time;
                     self.v.menu_pos = pointer;
                     self.v.menu_anchor = None;
+                    ctx.set(open_button(), Rect::default());
                     self.v.submenu = None;
                     self.v.submenu_time = ctx.time;
                     self.v.menu_from = None;
@@ -1027,12 +1593,12 @@ impl Desk {
         }
         let closing = self.v.menu_exit.is_some();
         let dialog = m.dialog();
-        let entered = |now: f64| ((now - self.v.menu_time) / 0.18).clamp(0., 1.) as f32;
+        let entered = |now: f64| ((now - self.v.menu_time) / motion::secs(motion::Move::Menus, 0.18)).clamp(0., 1.) as f32;
         let appear = |t: f32| 1. - (1. - t).powi(3);
         let (t, presence) = if !dialog {
             (1., 1.)
         } else if let Some(exit) = &self.v.menu_exit {
-            let progress = ((ctx.time - exit.at) / 0.15) as f32;
+            let progress = ((ctx.time - exit.at) / motion::secs(motion::Move::Menus, 0.15)) as f32;
             if progress >= 1. || ctx.theme.reduce_motion {
                 self.v.logout = exit.confirmed && matches!(m, Logout);
                 self.v.menu_exit = None;
@@ -1084,7 +1650,9 @@ impl Desk {
             let block = ctx.layer(Id::new("scrim"), Order::Modal);
             ctx.interact(Id::new("block"), s, s, block, Sense::Click);
             if dialog {
-                ctx.painter(block, s).fill(s, 0., Color::black(0.52 * t));
+                let light = ctx.set_negative(false);
+                ctx.painter(block, s).fill(s, 0., Color::black(if light { 0.2 } else { 0.52 } * t));
+                ctx.set_negative(light);
             }
         }
         let mut submenu = self.v.submenu.take();
@@ -1104,6 +1672,18 @@ impl Desk {
         let mut pick_action: Option<PickAction> = None;
         let mut open_sub: Option<(SubKind, Rect, Id)> = None;
         let mut plain_hover = false;
+        // The lines of a menu that grows pass under the pointer, which may be outside of where it ends up. In
+        // Music they wait until it is there, and only then something can open next to one of them.
+        const GROWS: f64 = 0.35;
+        let age = ctx.time - self.v.menu_time;
+        let inside = !css::apple() || ctx.input.pointer.is_some_and(|p| area.contains(p));
+        let settled = !css::apple() || age >= GROWS || ctx.theme.reduce_motion;
+        // Whoever went to a line meanwhile and stays there means it.
+        let went = ctx.input.pointer.is_some_and(|p| (p - self.v.menu_pos).length() > 6.);
+        let arrives = css::apple() && settled && went && age - (ctx.dt as f64) < GROWS;
+        if !settled {
+            ctx.request_repaint()
+        }
         let shown = picture(&entries);
         let id = Id::new(("options", self.v.menu_time.to_bits()));
         let from = self.v.menu_anchor.map_or(PopupFrom::Point(self.v.menu_pos), PopupFrom::from);
@@ -1157,7 +1737,7 @@ impl Desk {
                             }))
                         }
                     }
-                    Delete(..) | Clear => {
+                    Delete(..) | Block(..) | Clear => {
                         let (label, body, ok) = match &m {
                             Delete(u, n) => (
                                 tr("Remove from library?"),
@@ -1171,6 +1751,11 @@ impl Desk {
                                 },
                                 tr("Delete"),
                             ),
+                            Block(_, n) => (
+                                tr("Block this listener?"),
+                                tf("{name} will no longer be able to see your profile, follow you, or see your listening activity.", &[("name", &ellipsize(n, 30))]),
+                                tr("Block"),
+                            ),
                             _ => (
                                 tr("Clear audio cache?"),
                                 tr("Downloaded audio will be fetched again as needed. Local files are kept.")
@@ -1179,12 +1764,13 @@ impl Desk {
                             ),
                         };
                         heading(ui, label);
-                        para(ui, &ellipsize(&body, 120));
+                        para(ui, &ellipsize(&body, if matches!(m, Block(..)) { 200 } else { 120 }));
                         if buttons(ui, a, ok, Tone::Danger, &mut close) {
                             match &m {
                                 Delete(u, _) => {
                                     selected = Some(Do::Change(Change::Delete(u.clone())))
                                 }
+                                Block(u, n) => selected = Some(Do::Person(u.clone(), n.clone(), PersonChange::Block(true))),
                                 _ => self.jobs.cache(true),
                             }
                             close = true
@@ -1248,7 +1834,7 @@ impl Desk {
                                 tr("Couldn’t update profile. Try again."),
                                 12.5,
                                 Weight::Regular,
-                                PINK,
+                                pink(),
                             );
                         }
                         ui.space(10.);
@@ -1261,42 +1847,50 @@ impl Desk {
                         if entries.is_empty() {
                             para(ui, tr("No editable playlists. Create one in Your Library."));
                         }
+                        let indent = if entries.iter().any(|e| e.marked || e.icon.is_some()) { MENU_INDENT } else { PLAIN_INDENT };
                         ScrollArea::new().show(ui, |ui| {
                             ui.spacing = 0.;
                             for (n, entry) in entries.into_iter().enumerate() {
                                 if n > 0 && entry.divider {
                                     let sp = row(ui, DIVIDER_H);
                                     ui.painter().fill(
-                                        rect(sp.left() + 11., sp.center().y, sp.width() - 22., 1.),
+                                        rect(sp.left() + 10., sp.center().y, sp.width() - 20., 1.),
                                         0.,
                                         Color::white(0.09),
                                     );
                                 }
                                 let b = row(ui, ROW_H);
+                                if entry.heading {
+                                    text(ui, sub(b, PLAIN_INDENT, 0., b.width() - 2. * PLAIN_INDENT, b.height()), &entry.label, 13., Weight::Semibold, MUTED);
+                                    continue;
+                                }
                                 let (r, hv) = hit_line(ui, ("menu-item", n), b, &entry.label);
+                                // On a Mac the entry stays lit while its own menu is open.
+                                let held = css::apple()
+                                    && submenu.as_ref().zip(entry.submenu.as_ref()).is_some_and(|(sub, kind)| Self::same_submenu(sub, kind));
+                                let hv = if held { 1. } else if inside || ui.ctx.shows_focus(r.id) { hv } else { 0. };
                                 let down = press(ui, &r);
                                 let item = b.shrink(down * 1.5);
                                 let danger = entry.danger;
-                                let icon_color = if danger || entry.icon == Icon::Heart {
-                                    PINK
+                                let icon_color = if danger || entry.icon == Some(Icon::Heart) {
+                                    pink()
                                 } else {
                                     MUTED.lerp(WHITE, hv)
                                 };
                                 let text_color = if danger {
-                                    PINK
+                                    pink()
                                 } else {
                                     WHITE.lerp(MUTED, 0.08 * (1. - hv))
                                 };
-                                let mut p = ui.painter();
-                                p.fill(item, 12., Color::white(0.105 * hv));
-                                p.stroke(item, 12., 1., Color::white(0.075 * hv));
-                                p.icon(
-                                    vec2(item.left() + 20., item.center().y),
-                                    18.,
-                                    entry.icon,
-                                    icon_color,
-                                );
-                                drop(p);
+                                row_back(ui, item, hv);
+                                if let Some(icon) = entry.icon {
+                                    ui.painter().icon(
+                                        vec2(item.left() + indent * 0.5 - 1., item.center().y),
+                                        MENU_TEXT + 3.5,
+                                        icon,
+                                        icon_color,
+                                    );
+                                }
                                 let mut label_right = item.right() - 14.;
                                 if entry.submenu.is_some() {
                                     ui.painter().icon(
@@ -1306,6 +1900,10 @@ impl Desk {
                                         MUTED.lerp(WHITE, hv),
                                     );
                                     label_right -= 22.;
+                                }
+                                if entry.on {
+                                    ui.painter().icon(vec2(label_right - 4., item.center().y), 16., Icon::Check, WHITE);
+                                    label_right -= 26.
                                 }
                                 if let Some(hint) = &entry.hint {
                                     let tw = ui.ctx.measure(hint, 12.5, Weight::Medium).x;
@@ -1327,20 +1925,20 @@ impl Desk {
                                 text(
                                     ui,
                                     rect(
-                                        item.left() + 42.,
+                                        item.left() + indent,
                                         item.top(),
-                                        (label_right - item.left() - 42.).max(20.),
+                                        (label_right - item.left() - indent).max(20.),
                                         ROW_H,
                                     ),
                                     &entry.label,
-                                    14.5,
+                                    MENU_TEXT,
                                     Weight::Medium,
                                     text_color,
                                 );
                                 // A pointer that only lies there does not argue with the keyboard, and lines
                                 // that pass under it while the menu grows open nothing.
-                                let still = ui.ctx.input.delta == Vec2::ZERO;
-                                if r.hovered && !still {
+                                let still = ui.ctx.input.delta == Vec2::ZERO && !arrives;
+                                if r.hovered && !still && inside && settled {
                                     if let Some(kind) = entry.submenu.clone() {
                                         open_sub = Some((kind, b, r.id));
                                     } else if entry.action.is_some() {
@@ -1382,7 +1980,9 @@ impl Desk {
                 let (sub, size) = match kind {
                     SubKind::Sleep => (Submenu::Sleep, Vec2::ZERO),
                     SubKind::Artists(a) => (Submenu::Artists(a), Vec2::ZERO),
-                    SubKind::Pick(t) => (Submenu::Pick(PickState::new(*t)), Vec2::ZERO),
+                    SubKind::Pick(t) => (Submenu::Pick(PickState::new(t)), Vec2::ZERO),
+                    SubKind::Order(what) => (Submenu::Order(what), Vec2::ZERO),
+                    SubKind::Share(uri) => (Submenu::Share(uri), Vec2::ZERO),
                 };
                 let size = if size.x > 0. {
                     size
@@ -1474,20 +2074,20 @@ impl Desk {
                     self.open_pick_folder(folder, request);
                     self.v.menu = Some(m);
                 }
-                PickAction::Add(item, track) => {
+                PickAction::Add(item, tracks) => {
                     self.dismiss_menu(ctx, m, shown, false);
-                    if item.kind == LibraryKind::LikedSongs {
+                    if item.kind != LibraryKind::LikedSongs {
+                        self.change(ctx, Change::Add(item.uri, tracks));
+                    } else if let Some(track) = tracks.first() {
                         if !self.saved(&track.uri) {
-                            self.like(ctx, &track);
+                            self.like(ctx, track);
                         } else {
                             ctx.toast(Some(Icon::Info), tr("Already in Liked Songs"));
                         }
-                    } else {
-                        self.change(ctx, Change::Add(item.uri, track));
                     }
                 }
-                PickAction::Create(track) => {
-                    self.v.create_add_track = Some(track);
+                PickAction::Create(tracks) => {
+                    self.v.create_add_track = Some(tracks);
                     self.v.submenu = None;
                     ctx.set_focus(None);
                     self.popup(
@@ -1501,6 +2101,12 @@ impl Desk {
                     );
                 }
             }
+        } else if let Some(Do::Column(album, n)) = selected {
+            // It stays open, so that one can see what the list looks like and go on.
+            self.extra.song_hidden[album as usize][n] ^= true;
+            self.save();
+            self.v.menu = Some(m);
+            ctx.request_repaint()
         } else if let Some(d) = selected {
             let seen = m.clone();
             ctx.set_focus(None);
@@ -1515,7 +2121,48 @@ impl Desk {
                     .push(rust_glass::context::HostCommand::OpenUrl(u)),
                 Do::Play(r) => self.play_route(ctx, r),
                 Do::Pin(u, on) => self.change(ctx, Change::Pin(u, on)),
-                Do::Next(menu) => self.popup(ctx, menu),
+                Do::Next(menu) => self.popup_from(ctx, menu, self.v.menu_anchor),
+                Do::Order(what, pick) => self.set_order(&what, pick),
+                Do::Column(..) => (),
+                Do::Loved(on) => {
+                    self.v.apple.loved = on;
+                    if on {
+                        // They tell which songs are liked.
+                        self.ensure(&Route::item(LIKED))
+                    }
+                    ctx.request_repaint()
+                }
+                Do::Hide(entry, hide) => {
+                    self.extra.side_hidden.retain(|h| (&h.group, &h.key) != (&entry.group, &entry.key));
+                    if hide {
+                        self.extra.side_hidden.push(entry)
+                    }
+                    self.save()
+                }
+                Do::Pace(pace) => {
+                    self.extra.pace = (pace != 1.).then_some(pace);
+                    self.save();
+                    self.player.send(PlayerCommand::SetPace(pace))
+                }
+                Do::SongOptions => {
+                    if let Some(t) = self.audio.now_playing.clone() {
+                        self.popup_from(ctx, Menu::track(t, None), self.v.menu_anchor)
+                    }
+                }
+                Do::Key => {
+                    (self.v.key_from, self.v.key_from_more) = (Some(self.v.more.into()), true);
+                    ctx.set_popup(Self::key_menu_id(), true)
+                }
+                Do::Flip(pane) => self.flip(pane),
+                Do::Canvas => {
+                    self.extra.canvas ^= true;
+                    self.save()
+                }
+                Do::Shuffle => self.toggle_shuffle_active(),
+                Do::Repeat => self.cycle_repeat_active(),
+                Do::Skip => self.skip(1),
+                Do::Mini => self.v.mini_requested = true,
+                Do::FullScreen => self.full_screen(),
                 Do::Edit(u) => {
                     if let Some(Page::List(p)) = self.pages.get(&Route::item(&u)).map(AsRef::as_ref)
                     {
@@ -1534,7 +2181,7 @@ impl Desk {
                     }
                 }
                 Do::PlayTrack => {
-                    if let Song(t, _) = m {
+                    if let Song(t, _) | Short(t, _) = m {
                         if self.track_blocked(&t) {
                             ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
                         } else {
@@ -1542,8 +2189,16 @@ impl Desk {
                         }
                     }
                 }
+                Do::QueueAll(tracks) => {
+                    for t in tracks.iter() {
+                        if !self.track_blocked(t) {
+                            self.queue_track_active(t, false)
+                        }
+                    }
+                    ctx.toast(Some(Icon::Queue), tr("Added to queue"))
+                }
                 Do::Queue(next) => {
-                    if let Song(t, _) = m {
+                    if let Song(t, _) | Short(t, _) = m {
                         if self.track_blocked(&t) {
                             ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
                         } else if next {
@@ -1560,28 +2215,12 @@ impl Desk {
                     SleepChoice::EndOfTrack => self.set_sleep_end_of_track(ctx),
                     SleepChoice::Cancel => self.clear_sleep(Some(ctx)),
                 },
-                Do::Radio {
-                    label,
-                    context,
-                    seed,
-                } => {
-                    let seed = if !seed.is_empty() {
-                        seed
-                    } else {
-                        self.audio
-                            .now_playing
-                            .as_ref()
-                            .filter(|t| {
-                                t.uri == context || t.artists.iter().any(|a| a.uri == context)
-                            })
-                            .map(|t| t.uri.clone())
-                            .unwrap_or_default()
-                    };
-                    self.v.radio_seq = self.v.radio_seq.wrapping_add(1);
-                    let request = self.v.radio_seq;
-                    self.jobs.radio(label, context, seed, request);
-                    ctx.toast(Some(Icon::Music), tr("Starting radio…"));
+                Do::Radio(seed) => self.open_radio(&seed),
+                Do::Embed(u) => {
+                    ctx.copy_text(embed_code(&u));
+                    ctx.toast(Some(Icon::Copy), tr("Embed code copied"))
                 }
+                Do::Ignore(u, ignore) => self.jobs.ignore(u, ignore),
                 Do::BlockArtist { uri, name, blocked } => {
                     if blocked {
                         if !self.extra.blocked_artists.contains(&uri) {
@@ -1642,6 +2281,7 @@ impl Desk {
                     }
                 }
                 Do::EditProfile(u) => self.open_profile_edit(ctx, &u),
+                Do::Person(username, name, change) => self.jobs.change_person(username, name, change),
                 Do::CopyProfile(u) => {
                     ctx.copy_text(profile_link(&u));
                     ctx.toast(Some(Icon::Copy), tr("Link copied"))
@@ -1706,6 +2346,29 @@ impl Desk {
                     open
                 })
             }
+            Submenu::Share(uri) => {
+                let [link, embed] = share_labels(uri);
+                let picked = if submenu_row(ui, "link", link, Some(Icon::Link), false).clicked {
+                    Some(Do::Copy(uri.clone()))
+                } else if submenu_row(ui, "embed", embed, Some(Icon::Copy), false).clicked {
+                    Some(Do::Embed(uri.clone()))
+                } else {
+                    None
+                };
+                picked.map(SubAction::Do)
+            }
+            Submenu::Order(what) => {
+                for (n, e) in self.order_rows(what).into_iter().enumerate() {
+                    if e.divider {
+                        let sp = row(ui, DIVIDER_H);
+                        ui.painter().fill(rect(sp.left() + MENU_INDENT, sp.center().y, sp.width() - MENU_INDENT - 11., 1.), 0., Color::white(0.09));
+                    }
+                    if mark_row(ui, n, &e.label, e.on) {
+                        return Some(SubAction::Do(Do::Order(what.clone(), e.pick)));
+                    }
+                }
+                None
+            }
             Submenu::Pick(pick) => {
                 let sr = row(ui, 42.);
                 let hint = if pick.folder.is_some() {
@@ -1714,12 +2377,9 @@ impl Desk {
                     tr("Search playlists")
                 };
                 let r = ui.in_rect("pick-search", sr, |ui| {
-                    ui.add(
-                        TextEdit::new(&mut pick.query)
-                            .search()
-                            .hint(hint)
-                            .width(sr.width()),
-                    )
+                    let field = TextEdit::new(&mut pick.query).search().hint(hint).width(sr.width());
+                    // It follows the corner of the menu around it.
+                    ui.add(field.corner(22. - MENU_PAD))
                 });
                 if pick.focus {
                     ui.ctx.set_focus(Some(r.id));
@@ -1747,10 +2407,10 @@ impl Desk {
                         return Some(SubAction::Pick(PickAction::Back));
                     }
                 }
-                let track = pick.track.clone();
+                let tracks = pick.tracks.clone();
                 let create = submenu_row(ui, "create", tr("Create playlist"), Some(Icon::Plus), false);
                 if create.clicked {
-                    return Some(SubAction::Pick(PickAction::Create(track)));
+                    return Some(SubAction::Pick(PickAction::Create(tracks)));
                 }
                 let line = row(ui, 10.);
                 ui.painter().fill(
@@ -1841,7 +2501,7 @@ impl Desk {
                                 b,
                                 item_title(&item.uri, &item.name),
                             );
-                            ui.painter().fill(b, 11., Color::white(0.085 * h));
+                            row_back(ui, b, h);
                             let is_folder = item.kind == LibraryKind::Folder;
                             let is_liked = item.kind == LibraryKind::LikedSongs;
                             let icon = if is_folder {
@@ -1851,15 +2511,15 @@ impl Desk {
                             } else {
                                 Icon::Music
                             };
-                            let ic = if is_liked { PINK } else { MUTED.lerp(WHITE, h) };
+                            let ic = if is_liked { pink() } else { MUTED.lerp(WHITE, h) };
                             ui.painter()
-                                .icon(vec2(b.left() + 19., b.center().y), 17., icon, ic);
+                                .icon(vec2(b.left() + MENU_INDENT * 0.5 - 1., b.center().y), MENU_TEXT + 2.5, icon, ic);
                             let c = MUTED.lerp(WHITE, h);
                             text(
                                 ui,
-                                sub(b, 40., 0., b.width() - 72., ROW_H),
+                                sub(b, MENU_INDENT, 0., b.width() - MENU_INDENT - 32., ROW_H),
                                 item_title(&item.uri, &item.name),
-                                14.5,
+                                MENU_TEXT,
                                 Weight::Medium,
                                 c,
                             );
@@ -1875,7 +2535,7 @@ impl Desk {
                                 if is_folder {
                                     action = Some(PickAction::OpenFolder(item.clone()));
                                 } else {
-                                    action = Some(PickAction::Add(item.clone(), track.clone()));
+                                    action = Some(PickAction::Add(item.clone(), tracks.clone()));
                                 }
                             }
                         }
@@ -1899,31 +2559,42 @@ fn submenu_row(ui: &mut Ui, key: impl std::hash::Hash, label: &str, icon: Option
     let (r, h) = hit_line(ui, ("submenu-row", key), b, label);
     let down = press(ui, &r);
     let item = b.shrink(down * 1.5);
-    let color = if danger { PINK } else { MUTED.lerp(WHITE, h) };
-    let mut p = ui.painter();
-    p.fill(item, 12., Color::white(0.105 * h));
-    p.stroke(item, 12., 1., Color::white(0.075 * h));
+    let color = if danger { pink() } else { MUTED.lerp(WHITE, h) };
+    row_back(ui, item, h);
     if let Some(icon) = icon {
-        p.icon(vec2(item.left() + 20., item.center().y), 18., icon, color);
+        ui.painter().icon(vec2(item.left() + MENU_INDENT * 0.5 - 1., item.center().y), MENU_TEXT + 3.5, icon, color);
     }
-    drop(p);
     text(
         ui,
         sub(
             item,
-            if icon.is_some() { 42. } else { 14. },
+            if icon.is_some() { MENU_INDENT } else { 14. },
             0.,
-            item.width() - if icon.is_some() { 48. } else { 20. },
+            item.width() - if icon.is_some() { MENU_INDENT + 6. } else { 20. },
             ROW_H,
         ),
         label,
-        14.5,
+        MENU_TEXT,
         Weight::Medium,
-        if danger { PINK } else { WHITE },
+        if danger { pink() } else { WHITE },
     );
     SubRow {
         clicked: r.clicked(),
     }
+}
+/// An entry with a mark in front of it while it is on. `n` tells apart two with the same words.
+fn mark_row(ui: &mut Ui, n: usize, label: &str, on: bool) -> bool {
+    let b = row(ui, ROW_H);
+    if !ui.clip.intersects(&b) {
+        return false;
+    }
+    let (r, h) = hit(ui, ("mark-row", n), b, label);
+    row_back(ui, b, h);
+    if on {
+        ui.painter().icon(vec2(b.left() + MENU_INDENT * 0.5 - 1., b.center().y), MENU_TEXT + 3.5, Icon::Check, WHITE)
+    }
+    text(ui, sub(b, MENU_INDENT, 0., b.width() - MENU_INDENT - 6., ROW_H), label, MENU_TEXT, Weight::Medium, WHITE);
+    r.clicked()
 }
 fn submenu_label_row(ui: &mut Ui, label: &str) {
     let a = row(ui, 54.);
@@ -2029,4 +2700,9 @@ fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool
         *close = true
     }
     button(ui, "confirm", b, ok, None, 14., tone, true)
+}
+
+#[test]
+fn an_embedded_song_has_its_own_address() {
+    assert!(embed_code("spotify:track:abc").contains("src=\"https://open.spotify.com/embed/track/abc\""))
 }

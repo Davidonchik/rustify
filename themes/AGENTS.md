@@ -5,7 +5,7 @@ themselves. Rustify is a desktop app that plays Spotify. There are two kinds of 
 everyone: a finished one is proposed as a pull request, and once that is merged, all listeners find it on
 the **Themes** page of the app with the name of its author.
 
-- A **theme** decides how the app looks. It starts from one of the two versions of the interface, changes
+- A **theme** decides how the app looks. It starts from one of the three versions of the interface, changes
   its shape, such as corners, gaps, sizes and glass, and may bring its own colors along. The gallery shows
   it with pictures.
 - A **color theme** only changes colors. It goes with every theme, and listeners switch between them.
@@ -23,7 +23,7 @@ Do not start with ideas of your own. Ask this in one message, and leave out what
 - **What is it about?** A mood, a place, a season, a film, a picture, an app they like, or a palette that
   exists.
 - For a theme: **which version does it start from**, Liquid Glass (panels of glass over the cover of the
-  song) or Spotify (flat panels)? **What should be different?** Sharp or round, tight or airy, large or
+  song), Spotify (flat panels) or Music (a sidebar and large covers)? **What should be different?** Sharp or round, tight or airy, large or
   small covers, clear or milky glass.
 - **Which colors must be in it**, and which must not? One main color is enough. A theme can also use a
   color theme that is there already, or leave the colors as they are.
@@ -115,7 +115,8 @@ A color theme has none, and only names colors:
 - `@author` is a user name on GitHub, without `@`.
 - `@description` says what it is about, in one or two sentences and up to 300 letters.
 - `@version` starts at `1.0.0` and grows with every change that is proposed.
-- `@base` is `glass` for Liquid Glass or `spotify` for Spotify. The theme is only shown on this version.
+- `@base` is `glass` for Liquid Glass, `spotify` for Spotify or `music` for Music. The theme is only shown on
+  this version.
 - `@colors` is for a theme that comes with a color theme from the gallery: the name of its file without
   `.css`.
 - `@needs` is only for a file that uses something the last release does not have yet: the version that
@@ -147,7 +148,7 @@ before you judge it.
 
 Then look at these: **Home**, a **playlist** with a song playing, the **lyrics**, the **queue**, a
 **menu** by right click, the **settings**, and the window at its smallest size. Look at a color theme in
-both versions and with the background from the theme. Ask yourself:
+all versions and with the background from the theme. Ask yourself:
 
 - Is every line of text easy to read, the grey ones too?
 - Does the song that is playing stand out in its list?
@@ -178,6 +179,9 @@ Sizes are in `px`. A value beyond the two ends is cut.
 | `--blur` | pixels | Blur behind the glass. | 28 | none |
 | `--refraction` | 0 to 2, without `px` | How much the edges of the glass bend what is behind them. | 1 | none |
 | `--edge-light` | 0 to 2, without `px` | How bright the edges of the glass shine. | 1 | none |
+
+Music starts from other sizes: `--radius` 18, `--button-radius` 24, `--cover-radius` 8, `--gap` 10,
+`--cover-size` 184 and `--cover-space` 21. The width of its sidebar and the height of its lines are fixed.
 
 ### Colors, in both kinds
 
@@ -220,7 +224,7 @@ Other names are fine when `var()` uses them, such as `--pink: #ff7ab8; --accent:
 A test checks these, and a file that breaks one cannot join the gallery:
 
 1. The background is dark. Lines and lights are drawn in white over it, so a light theme does not
-   work.
+   work. Music has a light side, which is only seen without a color theme.
 2. `--text` has a contrast of at least 4.5:1 against the background, the panels and the cards.
 3. `--muted`, `--accent`, `--icon-color`, `--button-color` and the pairs `--button-active-color` on
    `--button-active-bg` and `--play-color` on `--play-bg` have at least 3:1.

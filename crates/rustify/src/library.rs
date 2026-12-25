@@ -125,7 +125,7 @@ fn item_icon(i: &LibraryItem) -> Icon {
         _ => Icon::Music,
     }
 }
-fn item_card(i: &LibraryItem) -> Card {
+pub fn item_card(i: &LibraryItem) -> Card {
     let round = i.kind == LibraryKind::Artist;
     let uri = item_route(i).map_or_else(|| i.uri.clone(), |r| r.uri().to_owned());
     let title = item_title(&i.uri, &i.name).to_owned();
@@ -159,7 +159,7 @@ fn creator(i: &LibraryItem) -> (u8, String, String) {
     (if by == "You" { 0 } else if by.is_empty() { 2 } else { 1 }, by.to_lowercase(), i.name.to_lowercase())
 }
 /// Entries of one kind that match `q`, sorted, pinned ones first.
-fn filter<'a>(all: impl Iterator<Item = &'a LibraryItem>, kind: Option<usize>, q: &str, sort: LibrarySort) -> Vec<LibraryItem> {
+pub fn filter<'a>(all: impl Iterator<Item = &'a LibraryItem>, kind: Option<usize>, q: &str, sort: LibrarySort) -> Vec<LibraryItem> {
     let q = q.trim().to_lowercase();
     let mut seen = HashSet::new();
     let mut out: Vec<_> = all
@@ -176,6 +176,7 @@ fn filter<'a>(all: impl Iterator<Item = &'a LibraryItem>, kind: Option<usize>, q
         LibrarySort::Added => out.sort_by(|a, b| b.added_at.cmp(&a.added_at)),
         LibrarySort::Name => out.sort_by_cached_key(|i| i.name.to_lowercase()),
         LibrarySort::Creator => out.sort_by_cached_key(creator),
+        LibrarySort::Year => out.sort_by_key(|i| std::cmp::Reverse(i.year)),
     }
     // Liked Songs and Your Episodes were never saved on a day, and would end up last for it.
     let undated = |i: &LibraryItem| {
@@ -190,12 +191,63 @@ fn filter<'a>(all: impl Iterator<Item = &'a LibraryItem>, kind: Option<usize>, q
     out
 }
 
+/// The covers of a page of the Apple Music version in the order chosen there, pinned ones first. What
+/// lacks what it is sorted by comes last in both directions.
+pub fn ordered(mut items: Vec<LibraryItem>, order: CardOrder) -> Vec<LibraryItem> {
+    fn by<K: Ord>(items: &mut [LibraryItem], desc: bool, key: impl Fn(&LibraryItem) -> Option<K>) {
+        items.sort_by_cached_key(|i| {
+            let k = key(i);
+            (k.is_none(), if desc { (None, k.map(std::cmp::Reverse)) } else { (k, None) })
+        })
+    }
+    let day = |s: &str| Some(s.to_owned()).filter(|s| !s.is_empty());
+    // All of these are stable, so what is sorted by first decides last.
+    by(&mut items, false, |i| Some(i.name.to_lowercase()));
+    if order.by_year {
+        by(&mut items, false, |i| i.year)
+    } else if order.key != LibrarySort::Creator {
+        by(&mut items, false, |i| Some(creator(i)))
+    }
+    match order.key {
+        LibrarySort::Recents => by(&mut items, order.desc, |i| day(used(i))),
+        LibrarySort::Added => by(&mut items, order.desc, |i| day(&i.added_at)),
+        LibrarySort::Name => by(&mut items, order.desc, |i| Some(i.name.to_lowercase())),
+        LibrarySort::Creator => by(&mut items, order.desc, |i| {
+            let (group, name, _) = creator(i);
+            Some((group, name))
+        }),
+        LibrarySort::Year => by(&mut items, order.desc, |i| i.year),
+    }
+    // Liked Songs were never saved on a day.
+    let undated = |i: &LibraryItem| i.kind == LibraryKind::LikedSongs && matches!(order.key, LibrarySort::Recents | LibrarySort::Added) && used(i).is_empty();
+    items.sort_by_key(|i| (!i.pinned, !undated(i)));
+    items
+}
+
 impl Desk {
+    /// The order of the page of albums or of playlists. Until one is chosen there, that of the library.
+    pub fn card_order(&self, place: apple::Place) -> CardOrder {
+        let chosen = if place == apple::Place::Albums { self.extra.album_order } else { self.extra.playlist_order };
+        chosen.unwrap_or_else(|| CardOrder::new(self.extra.library_sort))
+    }
+    /// The order of the discography of an artist, the newest first until another one is chosen.
+    pub fn record_order(&self) -> CardOrder {
+        self.extra.record_order.unwrap_or_else(|| CardOrder::new(LibrarySort::Year))
+    }
     /// What the column and the library page show, or the `whole` library for the rail.
     pub fn found(&mut self, whole: bool) -> Option<Rc<Vec<LibraryItem>>> {
         // Folded, the field of the library is gone, and so is what it filtered.
         let q = if whole { "" } else { self.library_filter() }.to_owned();
         self.sorted(whole as usize, &Route::library(), self.v.kind.filter(|_| !whole), q)
+    }
+    /// The entries of these `kinds` that match `q` for one `place` of the Apple Music version, sorted like
+    /// that and then by the `order` of a page. They are kept until the library changes.
+    pub fn shelf_for(&self, ctx: &mut Context, place: &'static str, kinds: &[LibraryKind], q: &str, sort: LibrarySort, order: Option<CardOrder>) -> Rc<Vec<LibraryItem>> {
+        let page = self.pages.get(&Route::library()).cloned().map(Same);
+        remember(ctx, Id::new(("library-shelf", place)), (page, q.to_owned(), sort, order), || {
+            let items = filter(self.library().iter().filter(|i| kinds.contains(&i.kind)), None, q, sort);
+            order.map_or_else(|| items.clone(), |o| ordered(items.clone(), o))
+        })
     }
     /// What the library is searched for. The search above the page leaves it alone.
     fn library_filter(&self) -> &str {
@@ -264,8 +316,8 @@ impl Desk {
     }
     /// The page with the listener's own files, not the downloads it shares a place with.
     pub fn go_local(&mut self) {
-        self.v.files_tab = 0;
-        self.go(Route::Files)
+        self.go(Route::Files);
+        self.v.files_tab = 0
     }
     pub fn visit(&mut self, route: Route) {
         if route == Route::Files {
@@ -456,7 +508,7 @@ impl Desk {
             ctx.set_popup(Self::sort_id(), false)
         }
         // Next to the column, or it would cover what it sorts.
-        let at = (!self.v.rail).then(|| vec2(self.v.library_edge.right(), anchor.top()));
+        let at = (!self.v.rail && !css::apple()).then(|| vec2(self.v.library_edge.right(), anchor.top()));
         rust_glass::widgets::popup::popup_at(ctx, Self::sort_id(), anchor, at, 208., |ui| {
             let title = |ui: &mut Ui, s: &str| {
                 let a = row(ui, 28.);
@@ -470,7 +522,7 @@ impl Desk {
                 }
             }
             // The page of the library is always a grid.
-            if !self.v.rail {
+            if !self.v.rail && !css::apple() {
                 title(ui, tr("View as"));
                 for (view, label, _) in LibraryView::ALL {
                     if ui.add(MenuItem::new(tr(label)).icon(view.icon()).checked(view == before.1)).clicked() {
@@ -616,7 +668,7 @@ impl Desk {
                 if plays {
                     let m = Rect::from_center_size(art.max - vec2(9., 9.), vec2(20., 20.));
                     ui.painter().fill(m, 6., ink_color().fade(0.9));
-                    bars(ui, m.center(), 11., self.audio.is_playing())
+                    bars(ui, m.center(), 11., self.audio.is_on())
                 }
                 if r.hovered && cols > 1 {
                     tooltip(ui.ctx, id, c, display)
@@ -652,7 +704,7 @@ impl Desk {
             }
         }
         if plays && !matches!(shape, Shape::Cover(_)) {
-            bars(ui, vec2(c.right() - 18., c.center().y), 14., self.audio.is_playing())
+            bars(ui, vec2(c.right() - 18., c.center().y), 14., self.audio.is_on())
         }
         ui.focus_ring(id, c.shrink(3.), 10.);
         if r.hovered {
@@ -752,10 +804,12 @@ impl Desk {
         self.covers(ui, &items, self.look.card)
     }
     /// Covers about `wish` wide with their names below, as many in a line as fit.
-    fn covers(&mut self, ui: &mut Ui, items: &[LibraryItem], wish: f32) {
+    pub fn covers(&mut self, ui: &mut Ui, items: &[LibraryItem], wish: f32) {
+        let w = self.grid_width(ui);
         let gap = self.look.space;
-        let (cols, z, h) = model::tiles(ui.available_width(), wish, gap);
-        for (n, b) in cells(ui, items.len(), cols, vec2(gap, gap + 2.), h) {
+        let cols = model::tiles(w, wish, gap).0;
+        for (n, b) in self.grid_cells(ui, items.len(), w, cols, vec2(gap, gap + 2.), |z| z + 46.) {
+            let z = b.width();
             let i = &items[n];
             if i.kind != LibraryKind::Folder {
                 self.tile(ui, ("tile", &i.uri), b, &item_card(i), Menu::library_item(i));
@@ -778,7 +832,11 @@ impl Desk {
         self.audio.now_playing.as_ref().is_some_and(|t| t.uri == u)
     }
     pub fn playing(&self, u: &str) -> bool {
-        self.audio.is_playing() && (self.current(u) || self.audio.is_context_active(u))
+        // The one whose page is still on its way takes over from the one before it.
+        if let Some(next) = &self.v.pending_play {
+            return canonical_uri(next.uri()) == canonical_uri(u);
+        }
+        self.audio.is_on() && (self.current(u) || self.audio.is_context_active(u))
     }
     /// Pressing this row pauses or resumes instead of starting over.
     fn is_here(&self, u: &str, t: &Track, _idx: usize) -> bool {
@@ -828,7 +886,7 @@ impl Desk {
         self.v.selection_anchor = None;
     }
 
-    fn click_track_row_selection(&mut self, ui: &mut Ui, list: &Rows, display_index: usize, shift: bool) {
+    pub fn click_track_row_selection(&mut self, ui: &mut Ui, list: &Rows, display_index: usize, shift: bool) {
         let key = canonical_uri(list.uri);
         if !self.v.selecting || self.v.selection_uri != key {
             self.v.selecting = true;
@@ -869,7 +927,7 @@ impl Desk {
         }
     }
 
-    fn track_selection_bar(&mut self, ui: &mut Ui, list: &Rows) {
+    pub fn track_selection_bar(&mut self, ui: &mut Ui, list: &Rows) {
         let a = row(ui, 44.);
         ui.painter().fill(a, 8., Color::white(0.06));
         let tracks = self.selected_tracks_in(list);
@@ -920,6 +978,10 @@ impl Desk {
     }
 
     pub fn rows(&mut self, ui: &mut Ui, list: Rows) {
+        // Mixed lists have tempos and transitions between their songs.
+        if css::apple() && !self.mixes(list.uri) {
+            return self.rows_apple(ui, list);
+        }
         let (w, h) = (ui.available_width(), self.look.row);
         let ts = list.tracks;
         let len = list.order.map_or(ts.len(), |o| o.len().min(ts.len()));
@@ -1024,13 +1086,13 @@ impl Desk {
                     ui.painter().stroke(ring, Corner::Capsule, 1.6, WHITE.fade(0.4 + 0.35 * hover));
                 }
             } else if hover > 0.01 {
-                let glyph = if self.audio.is_playing() && self.is_here(list.uri, t, i) { Icon::Pause } else { Icon::Play };
+                let glyph = if self.audio.is_on() && self.is_here(list.uri, t, i) { Icon::Pause } else { Icon::Play };
                 ui.painter().icon(index.center(), 15., glyph, WHITE.fade(hover));
             }
             if on && hover < 0.99 && !(choosing && pickable) {
                 let old = ui.opacity;
                 ui.opacity *= 1. - hover;
-                bars(ui, index.center(), 15., self.audio.is_playing());
+                bars(ui, index.center(), 15., self.audio.is_on());
                 ui.opacity = old;
             } else if hover < 0.99 && !(choosing && pickable) {
                 center(ui, index, &(i + 1).to_string(), if flat { 14.5 } else { 13. }, Weight::Regular, muted_color().fade(1. - hover));
@@ -1136,12 +1198,15 @@ impl Desk {
     }
     pub fn files(&mut self, ui: &mut Ui, ts: &[Track]) {
         ui.spacing = 0.;
-        let tab = self.v.files_tab.min(1);
-        page_title(ui, if tab == 1 { tr("Downloads") } else { tr("Local files") });
-        let labels = [tr("Local files"), tr("Downloads")];
-        let mut current = tab as usize;
+        // The Music version begins with the downloads.
+        let order = if css::apple() { [1, 0] } else { [0, 1] };
+        let names = [tr("Local files"), tr("Downloads")];
+        let tab = self.v.files_tab.min(1) as usize;
+        page_title(ui, names[tab]);
+        let labels = order.map(|n: usize| names[n]);
+        let mut current = order.iter().position(|n| *n == tab).unwrap_or(0);
         if ui.add(Segmented::new(&mut current, &labels).width(ui.available_width().min(280.))).changed() {
-            self.v.files_tab = current.min(1) as u8;
+            self.v.files_tab = order[current.min(1)] as u8;
         }
         ui.space(14.);
         if self.v.files_tab == 1 {
@@ -1491,10 +1556,11 @@ impl Desk {
                             let bx = (a.left() + l.size.x + 10.).min((a.right() - badge_w).max(a.left()));
                             let b = rect(bx, a.center().y - 11., badge_w, 22.);
                             ui.painter().fill(b, Corner::Capsule, Color::hex(0x3b82f6).fade(alpha));
+                            let ink = if css::apple() { always_white(ui.ctx) } else { WHITE };
                             ui.painter().text(
                                 vec2((b.center().x - bl.size.x * 0.5).round(), (b.center().y - bl.size.y * 0.5).round()),
                                 &bl,
-                                WHITE.fade(alpha),
+                                ink.fade(alpha),
                             );
                         }
                     }
@@ -1636,7 +1702,19 @@ impl Desk {
                 self.visit(Route::Themes)
             }
         }
-        if !css::spotify() {
+        if css::apple() && (!searching || settings_hit_any(&q, &["Light or dark", "Light", "Dark", "theme"])) {
+            if searching {
+                settings_mark();
+            }
+            self.light_or_dark(ui)
+        }
+        if css::apple() && (!searching || settings_hit_any(&q, &["Bring back the Spotify player", "Spotify", "player", "panel", "lyrics"])) {
+            if searching {
+                settings_mark();
+            }
+            self.spotify_player(ui)
+        }
+        if !css::spotify() && !css::apple() {
             self.glass_settings(ui)
         }
         // These two are on the page with the themes.
@@ -1651,7 +1729,7 @@ impl Desk {
             }
             self.zoom_level(ui);
         }
-        if !css::spotify() && self.setting_switch(ui, tr("Blurred artwork"), !self.extra.plain) {
+        if !css::spotify() && !css::apple() && self.setting_switch(ui, tr("Blurred artwork"), !self.extra.plain) {
             self.extra.plain ^= true;
             self.save()
         }
@@ -1898,31 +1976,33 @@ impl Desk {
                 self.v.copy_debug_info = true
             }
             note(ui, tr("For bug reports: this build, your system and how playback does. No account, file or song names."));
-            let u = row(ui, 42.);
-            let checking = self.updater.checking();
-            let spinning = checking && !self.extra.reduce;
-            if spinning {
-                sized_spinner(ui, u.min + vec2(10., 21.), 0.9, 8.);
-            }
-            let x = if spinning { 26. } else { 0. };
-            text(
-                ui,
-                sub(u, x, 0., u.width() - 180. - x, 42.),
-                &self.updater.summary(),
-                14.,
-                Weight::Medium,
-                MUTED,
-            );
-            if pill(
-                ui,
-                "check-update",
-                sub(u, u.width() - 176., 2., 176., 38.),
-                tr("Check for updates"),
-                Some(Icon::Download),
-                false,
-            ) && !checking
-            {
-                self.updater.check_now();
+            if user_data::OWN_NAME.is_none() {
+                let u = row(ui, 42.);
+                let checking = self.updater.checking();
+                let spinning = checking && !self.extra.reduce;
+                if spinning {
+                    sized_spinner(ui, u.min + vec2(10., 21.), 0.9, 8.);
+                }
+                let x = if spinning { 26. } else { 0. };
+                text(
+                    ui,
+                    sub(u, x, 0., u.width() - 180. - x, 42.),
+                    &self.updater.summary(),
+                    14.,
+                    Weight::Medium,
+                    MUTED,
+                );
+                if pill(
+                    ui,
+                    "check-update",
+                    sub(u, u.width() - 176., 2., 176., 38.),
+                    tr("Check for updates"),
+                    Some(Icon::Download),
+                    false,
+                ) && !checking
+                {
+                    self.updater.check_now();
+                }
             }
             #[cfg(windows)]
             crate::setup::portable_action(ui, &mut self.setup_child);
@@ -2189,6 +2269,47 @@ impl Desk {
         let r = ui.in_rect(label, sub(a, 0., 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
         ui.ctx.access_label(r.id, label);
         r.changed()
+    }
+}
+impl Desk {
+    /// Gives Music the panel of the Spotify version, in the settings and among the themes.
+    fn spotify_player(&mut self, ui: &mut Ui) {
+        if self.setting_switch(ui, tr("Bring back the Spotify player"), self.extra.spotify_panel) {
+            self.extra.spotify_panel ^= true;
+            self.save()
+        }
+        if self.v.settings_query.trim().is_empty() {
+            let s = tr("The panel on the right also shows the song that plays with its lyrics, artist and credits. The lyrics button opens the big player.");
+            ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
+        }
+    }
+    /// What can be chosen for Music where the themes are.
+    pub fn music_choices(&mut self, ui: &mut Ui) {
+        let query = std::mem::take(&mut self.v.settings_query);
+        let w = ui.available_width().min(pages::TEXT);
+        ui.vertical(w, |ui| {
+            ui.spacing = 8.;
+            self.light_or_dark(ui);
+            self.spotify_player(ui)
+        });
+        self.v.settings_query = query
+    }
+    /// The two sides of Music, in the settings and among the themes.
+    pub fn light_or_dark(&mut self, ui: &mut Ui) {
+        let size = control_width(ui);
+        let b = setting_row(ui, tr("Light or dark"), size);
+        // With the colors of a theme the window is dark, so they go when another side is chosen.
+        let colored = css::theme_has_bg();
+        let shown = if colored { Appearance::Dark } else { self.extra.appearance };
+        let mut at = Appearance::ALL.iter().position(|a| a.0 == shown).unwrap_or(0);
+        let labels = Appearance::ALL.map(|a| tr(a.1));
+        if ui.in_rect("appearance", b, |ui| ui.add(Segmented::new(&mut at, &labels).width(b.width()))).changed() {
+            self.extra.appearance = Appearance::ALL[at].0;
+            if colored {
+                self.usual_colors(ui.ctx)
+            }
+            self.save()
+        }
     }
 }
 /// One line of the places. `label` is not translated yet.

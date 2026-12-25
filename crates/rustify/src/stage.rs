@@ -53,6 +53,21 @@ fn device_icon(kind: connect::DeviceKind) -> Icon {
         _ => Icon::Devices,
     }
 }
+/// What a device or an output stands on in the Apple Music version. It gets as light as the one that is
+/// picked while the pointer is on it.
+fn plate(ui: &mut Ui, a: Rect, lit: f32) {
+    ui.painter().fill(a, 15., Color::white(rust_glass::geometry::lerp(0.055, 0.16, lit.clamp(0., 1.))))
+}
+/// How a row goes to its new place when another one is picked, which comes to the top.
+const MOVES: Tuning = Tuning::new(0.42, 1.);
+fn moves(ui: &mut Ui, id: Id, y: f32) -> f32 {
+    if ui.ctx.theme.reduce_motion { y } else { ui.ctx.animate(id.with("place"), y, MOVES) }
+}
+/// How much is seen of a row while the one that was picked goes over it.
+fn passed(b: Rect, picked: Rect) -> f32 {
+    let over = (b.bottom().min(picked.bottom()) - b.top().max(picked.top())) / b.height();
+    1. - (over * 1.8).clamp(0., 1.)
+}
 fn draw_connect_active(
     ui: &mut Ui,
     card: Rect,
@@ -66,6 +81,15 @@ fn draw_connect_active(
     }
     let old = ui.opacity;
     ui.opacity = old * alpha;
+    if css::apple() {
+        // As large as the other devices below it.
+        ui.painter().icon(vec2(card.left() + 33., card.center().y + dy), 28., device_icon(dev.kind), WHITE);
+        let w = card.width() - 80.;
+        text(ui, sub(card, 64., 5. + dy, w, 24.), &dev.name, 15.5, Weight::Semibold, WHITE);
+        text(ui, sub(card, 64., 29. + dy, w, 20.), &dev.subtitle(), 12.5, Weight::Regular, WHITE.fade(0.75));
+        ui.opacity = old;
+        return;
+    }
     ui.painter().icon(
         vec2(card.left() + 34., card.center().y + dy),
         34.,
@@ -149,7 +173,7 @@ impl Desk {
             Weight::Bold,
             WHITE,
         );
-        if icon(
+        if !css::apple() && icon(
             ui,
             "refresh-outputs",
             sub(a, a.width() - 45., 8., 38., 38.),
@@ -177,23 +201,39 @@ impl Desk {
             .id("outputs")
             .fade(6., 20.)
             .show(ui, |ui| {
-                for (id, name) in std::iter::once((None, tr("System default")))
-                    .chain(devices.iter().map(|(d, name)| (Some(d), name.as_str())))
-                {
-                    let b = row(ui, 54.);
+                if css::apple() {
+                    ui.spacing = 8.
+                }
+                let mut rows: Vec<_> = std::iter::once((None, tr("System default"))).chain(devices.iter().map(|(d, name)| (Some(d), name.as_str()))).collect();
+                let mut places: Vec<Rect> = rows.iter().map(|_| row(ui, 54.)).collect();
+                if css::apple() {
+                    // The one that is picked is at the top, and drawn over those it passes on its way.
+                    rows.sort_by_key(|(id, _)| self.extra.output.as_ref() != *id);
+                    let top = places[0].top();
+                    for ((id, _), b) in rows.iter().zip(&mut places) {
+                        let key = ui.make_id(("output", id));
+                        *b = rect(b.left(), top + moves(ui, key, b.top() - top), b.width(), b.height())
+                    }
+                    rows.reverse();
+                    places.reverse()
+                }
+                let picked = places[places.len() - 1];
+                let seen = ui.opacity;
+                for ((id, name), b) in rows.into_iter().zip(places) {
                     let on = self.extra.output.as_ref() == id;
+                    ui.opacity = seen * if css::apple() && b != picked { passed(b, picked) } else { 1. };
                     let (r, h) = hit(ui, id, b, name);
-                    ui.painter()
-                        .fill(b, 14., Color::white(if on { 0.12 } else { 0.07 * h }));
-                    text(
-                        ui,
-                        sub(b, 11., 0., b.width() - 50., 54.),
-                        name,
-                        14.,
-                        Weight::Semibold,
-                        if on { accent_color() } else { WHITE },
-                    );
-                    if on {
+                    let color = if css::apple() {
+                        let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SMOOTH).clamp(0., 1.);
+                        plate(ui, b, h.max(t));
+                        WHITE.lerp(accent_color(), t)
+                    } else {
+                        ui.painter().fill(b, 14., Color::white(if on { 0.12 } else { 0.07 * h }));
+                        if on { accent_color() } else { WHITE }
+                    };
+                    let (x, less) = if css::apple() { (16., 32.) } else { (11., 50.) };
+                    text(ui, sub(b, x, 0., b.width() - less, 54.), name, 14., Weight::Semibold, color);
+                    if on && !css::apple() {
                         ui.painter().icon(
                             vec2(b.right() - 21., b.center().y),
                             20.,
@@ -208,6 +248,7 @@ impl Desk {
                         change = Some(id.cloned());
                     }
                 }
+                ui.opacity = seen;
             });
         if let Some(output) = change {
             self.extra.switch_eq_output(output);
@@ -332,7 +373,13 @@ impl Desk {
                             MUTED,
                         );
                     }
-                    if let Some(dev) = &active {
+                    let mut top = None;
+                    if let (Some(_), true) = (&active, css::apple()) {
+                        // Drawn below, over those that it passes on its way here.
+                        let a = row(ui, 58.);
+                        let id = ui.make_id(("connect-row", &active_id));
+                        top = Some((a, rect(a.left(), a.top() + moves(ui, id, 0.), a.width(), a.height())))
+                    } else if let Some(dev) = &active {
                         let card = row(ui, 78.);
                         surface(ui, card, 20., 0.18);
                         ui.painter().fill(card, 20., accent_color().fade(0.10));
@@ -376,7 +423,16 @@ impl Desk {
                                 .is_some_and(|(id, _)| id == &dev.id);
                             let available =
                                 connected && dev.can_play && !dev.is_offline && dev.can_transfer;
-                            let anim_id = ui.make_id(("connect-row", &dev.id));
+                            let anim_id = ui.make_id(("connect-row", &dev.id.as_str()));
+                            let seen = ui.opacity;
+                            let b = match top {
+                                Some((top, picked)) => {
+                                    let b = rect(b.left(), top.top() + moves(ui, anim_id, b.top() - top.top()), b.width(), b.height());
+                                    ui.opacity *= passed(b, picked);
+                                    b
+                                }
+                                None => b,
+                            };
                             let sel = ui
                                 .ctx
                                 .animate_bool(
@@ -392,10 +448,17 @@ impl Desk {
                             let name = self.extra.device_name(&dev).to_owned();
                             let (r, h) = hit(ui, ("connect-device", &dev.id), b, &name);
                             // Next to what is at the end of the line.
-                            let end = if dev.is_offline { 88. } else { 36. };
+                            let end = if dev.is_offline { 88. } else if css::apple() { 16. + 32. * spin } else { 36. };
                             let aside = self.renaming(ui, b, &dev, end);
                             let words = b.width() - 64. - end - if dev.is_self { 0. } else { 36. };
                             let hv = if available { h } else { h * 0.35 };
+                            // Only the one that plays is marked there.
+                            let accent = if css::apple() { WHITE } else { accent_color() };
+                            if css::apple() {
+                                // One that played until now gets darker on its way down.
+                                let on = ui.ctx.animate(anim_id.with("lit"), 0., MOVES);
+                                plate(ui, b, hv.max(sel).max(on));
+                            } else {
                             ui.painter().fill(
                                 b,
                                 15.,
@@ -409,6 +472,7 @@ impl Desk {
                                     Color::white(0.08 * hv).lerp(accent_color().fade(0.42), sel),
                                 );
                             }
+                            }
                             let base_icon = if dev.is_offline {
                                 FAINT
                             } else {
@@ -419,7 +483,7 @@ impl Desk {
                                     vec2(b.left() + 33., b.center().y),
                                     28.,
                                     device_icon(dev.kind),
-                                    base_icon.lerp(accent_color(), sel),
+                                    base_icon.lerp(accent, sel),
                                 );
                                 text(
                                     ui,
@@ -427,7 +491,7 @@ impl Desk {
                                     &name,
                                     15.5,
                                     Weight::Semibold,
-                                    (if dev.is_offline { MUTED } else { WHITE }).lerp(accent_color(), sel),
+                                    (if dev.is_offline { MUTED } else { WHITE }).lerp(accent, sel),
                                 );
                                 text(
                                     ui,
@@ -435,7 +499,7 @@ impl Desk {
                                     &dev.subtitle(),
                                     12.5,
                                     Weight::Regular,
-                                    muted_color().lerp(accent_color(), sel * 0.75),
+                                    muted_color().lerp(accent, sel * 0.75),
                                 );
                             });
                             if !dev.is_self {
@@ -456,7 +520,7 @@ impl Desk {
                                         Weight::Medium,
                                         FAINT,
                                     );
-                                } else if available && hv > 0.05 {
+                                } else if available && hv > 0.05 && !css::apple() {
                                     ui.painter().icon(
                                         vec2(b.right() - 22., b.center().y),
                                         16.,
@@ -466,6 +530,7 @@ impl Desk {
                                 }
                                 ui.opacity = old;
                             }
+                            ui.opacity = seen;
                             if r.clicked() && !pending && aside.t < 0.01 {
                                 if !connected {
                                     ui.ctx.toast(Some(Icon::Warning), tr("Spotify Connect is offline."));
@@ -494,6 +559,13 @@ impl Desk {
                                 }
                             }
                         }
+                    }
+                    if let (Some(dev), Some((_, b))) = (&active, top) {
+                        let id = ui.make_id(("connect-row", &active_id));
+                        // It was as light already, below the pointer.
+                        ui.ctx.set(id.with("lit"), Spring::new(1.));
+                        plate(ui, b, 1.);
+                        draw_connect_active(ui, b, dev, self.extra.device_name(dev), 1., 0.)
                     }
                 });
         });
@@ -645,7 +717,7 @@ impl Desk {
         if video {
             let clip = Rect::from_center_size(a.center(), vec2(a.height() * worker::VW as f32 / worker::VH as f32, a.height()));
             ui.painter().shadow(clip, 30., 25., Color::black(0.48));
-            self.movie.draw(ui, clip, self.audio.is_playing())
+            self.movie.draw(ui, clip, 30., self.audio.is_playing())
         } else {
             self.now_cover(ui, a)
         }
@@ -653,7 +725,7 @@ impl Desk {
     /// The artwork of the big player: a press plays or pauses.
     fn stage_art(&mut self, ui: &mut Ui, a: Rect) {
         self.now_art(ui, a);
-        let r = hit(ui, "art", a, if self.audio.is_playing() { tr("Pause") } else { tr("Play") }).0;
+        let r = hit(ui, "art", a, if self.audio.is_on() { tr("Pause") } else { tr("Play") }).0;
         if r.clicked() {
             self.toggle()
         } else if r.secondary_clicked {
@@ -756,7 +828,8 @@ impl Desk {
                 ui.space(24.);
                 self.people(ui, &song)
             }
-            if let Some(item) = self.audio.upcoming.first().cloned() {
+            // The queue of the Apple Music version tells that.
+            if let Some(item) = self.audio.upcoming.first().filter(|_| !css::apple()).cloned() {
                 ui.space(24.);
                 section_title(ui, tr("Next"));
                 ui.space(4.);

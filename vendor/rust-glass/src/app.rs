@@ -97,6 +97,9 @@ pub trait App {
     /// own frame. Corners stay square when maximized, in full screen and where
     /// the surface cannot be transparent. Read when the window is created.
     fn corner_radius(&self) -> f32 { 0.0 }
+    /// Lets the desktop show where [`Context::clear_color`] is not opaque and nothing is painted.
+    /// Read when the window is created.
+    fn see_through(&self) -> bool { false }
     /// Minimum time between scheduled frames. None allows display refresh rate.
     fn frame_limit(&self) -> Option<Duration> { None }
     /// How much larger than usual the interface is drawn. It stops where the window
@@ -299,12 +302,14 @@ struct Parked {
     fullscreen: bool,
 }
 
-fn round_corners(window: &Window, caps: &wgpu::SurfaceCapabilities, config: &mut wgpu::SurfaceConfiguration, radius: f32) -> f32 {
-    if radius <= 0.0 {
+fn round_corners(window: &Window, caps: &wgpu::SurfaceCapabilities, config: &mut wgpu::SurfaceConfiguration, radius: f32, see_through: bool) -> f32 {
+    if radius <= 0.0 && !see_through {
         return 0.0;
     }
-    if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
-        config.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
+    // A Metal layer always takes premultiplied colors, although wgpu gives that mode another name.
+    let mode = if cfg!(target_os = "macos") { wgpu::CompositeAlphaMode::PostMultiplied } else { wgpu::CompositeAlphaMode::PreMultiplied };
+    if caps.alpha_modes.contains(&mode) {
+        config.alpha_mode = mode;
         return radius;
     }
     config.alpha_mode = wgpu::CompositeAlphaMode::Auto;
@@ -356,6 +361,8 @@ fn send_images(renderer: &mut Renderer, ctx: &mut Context) {
 
 /// Shortest time between frames that the GPU surface does not pace.
 const UNPACED_INTERVAL: Duration = Duration::from_micros(16666);
+/// How often an app runs that is covered by other windows, unless it says so itself.
+const COVERED_INTERVAL: Duration = Duration::from_millis(400);
 
 /// What the next frame has to wait for.
 #[derive(Clone, Copy, PartialEq)]
@@ -497,7 +504,7 @@ impl<A: App> Host<A> {
         let o = &self.options;
         let attrs = Window::default_attributes()
             .with_decorations(self.app.decorations())
-            .with_transparent(self.app.corner_radius() > 0.0)
+            .with_transparent(self.app.corner_radius() > 0.0 || self.app.see_through())
             .with_title(&o.title)
             .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
             .with_min_inner_size(LogicalSize::new(o.min_size.0, o.min_size.1))
@@ -612,9 +619,9 @@ impl<A: App> Host<A> {
         config.present_mode =
             if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
         config.desired_maximum_frame_latency = 1;
-        let corner = round_corners(window, &caps, &mut config, self.app.corner_radius());
+        let corner = round_corners(window, &caps, &mut config, self.app.corner_radius(), self.app.see_through());
         if !cpu { surface.configure(&gpu.device, &config); }
-        let renderer = (!cpu).then(|| Renderer::new(&gpu, format));
+        let renderer = (!cpu).then(|| Renderer::new(&gpu, format, self.app.see_through()));
         let raster = cpu.then(crate::raster::Raster::default);
         log::info!("rendering on {}", gpu.describe());
         self.ctx.graphics = format!("{}, {:?}, {:?}, driver {} {}", info.name, info.device_type, info.backend, info.driver, info.driver_info).trim_end().trim_end_matches(", driver").into();
@@ -709,7 +716,7 @@ impl<A: App> Host<A> {
             return self.restore();
         }
         if live.raster.is_none() {
-            live.renderer = Some(Renderer::new(&live.gpu, live.config.format))
+            live.renderer = Some(Renderer::new(&live.gpu, live.config.format, self.app.see_through()))
         }
         self.app.awake(&mut self.ctx);
         self.exposed = true;
@@ -748,7 +755,7 @@ impl<A: App> Host<A> {
             if !caps.formats.contains(&p.config.format) {
                 return Err("the surface has another format than the one before".into());
             }
-            let corner = round_corners(&window, &caps, &mut p.config, self.app.corner_radius());
+            let corner = round_corners(&window, &caps, &mut p.config, self.app.corner_radius(), self.app.see_through());
             Ok((window, access, surface, corner))
         });
         match opened {
@@ -864,6 +871,12 @@ impl<A: App> Host<A> {
                     renderer.forget();
                     self.exposed = true;
                     self.redraw = true;
+                    return;
+                }
+                // Other windows cover all of it. The app goes on at the pace of a minimized one, and
+                // input, a wake or the window coming into view draw at once.
+                C::Occluded => {
+                    self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
                     return;
                 }
                 _ => {

@@ -23,6 +23,8 @@ pub struct TextEdit<'a> {
     rows: usize,
     width: Option<f32>,
     clear_button: bool,
+    corner: Option<f32>,
+    bare: bool,
     plain: bool,
 }
 
@@ -148,7 +150,7 @@ fn word_at(s: &str, i: usize) -> (usize, usize) {
 impl<'a> TextEdit<'a> {
     /// Creates a one line field that edits `text`.
     pub fn new(text: &'a mut String) -> Self {
-        Self { text, hint: "", icon: None, password: false, rows: 1, width: None, clear_button: false, plain: false }
+        Self { text, hint: "", icon: None, password: false, rows: 1, width: None, clear_button: false, corner: None, bare: false, plain: false }
     }
     /// Shows `hint` while the field is empty.
     pub fn hint(mut self, hint: &'a str) -> Self {
@@ -174,6 +176,17 @@ impl<'a> TextEdit<'a> {
     /// Sets the width. The default is the width left in the layout.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+    /// Sets the radius of the corners, for a field in a corner of something else. The default is as
+    /// round as it gets.
+    pub fn corner(mut self, radius: f32) -> Self {
+        self.corner = Some(radius);
+        self
+    }
+    /// Leaves out the light veil that a field has on glass, so it looks like the buttons on the same glass.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
     /// Draws no surface of its own, for a field that is part of a larger one.
@@ -218,7 +231,7 @@ impl Widget for TextEdit<'_> {
         if r.hovered {
             ui.ctx.cursor = Cursor::Text;
         }
-        let corner = if multi { Corner::Radius(16.0) } else { ui.ctx.theme.control_corner };
+        let corner = self.corner.map_or(if multi { Corner::Radius(16.0) } else { ui.ctx.theme.control_corner }, Corner::Radius);
         let mut left = 14.0;
         if self.icon.is_some() {
             left += 22.0;
@@ -463,8 +476,10 @@ impl Widget for TextEdit<'_> {
         let mut s = ui.surface;
         if self.plain {
         } else if ui.surface.is_glass() {
-            let c = s.fill_color();
-            ui.painter().fill(r.rect, corner, c.fade(1.0 + 0.4 * hov));
+            if !self.bare {
+                let c = s.fill_color();
+                ui.painter().fill(r.rect, corner, c.fade(1.0 + 0.4 * hov));
+            }
         } else {
             let mut m = ui.ctx.theme.regular;
             m.blur = m.blur.max(4.0);

@@ -1,0 +1,15 @@
+/**
+ * @name Music
+ * @author Glongq
+ * @description Looks like Music on a Mac: a sidebar of glass, large covers, pages in the color of the album, and the player in a capsule above them. Light or dark.
+ * @version 1.0.0
+ * @base music
+ */
+:root {
+  --radius: 18px;
+  --gap: 10px;
+  --library-width: 276px;
+  --row-height: 52px;
+  --cover-size: 184px;
+  --cover-space: 21px;
+}
