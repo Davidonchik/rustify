@@ -198,6 +198,9 @@ impl Default for Options {
 pub(crate) enum HostEvent {
     Access(accesskit_winit::Event),
     Wake,
+    /// The window insets changed.
+    #[cfg(target_os = "android")]
+    Insets,
 }
 
 impl From<accesskit_winit::Event> for HostEvent {
@@ -375,6 +378,10 @@ struct Host<A: App> {
     peaks: Peaks,
     trace: Option<Trace>,
     window_dark: Option<bool>,
+    #[cfg(target_os = "android")]
+    android: Option<winit::platform::android::activity::AndroidApp>,
+    #[cfg(target_os = "android")]
+    insets: crate::android::WindowInsets,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -383,8 +390,39 @@ struct Host<A: App> {
 ///
 /// Returns an error when the window or the GPU cannot be set up.
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
-    let start = Instant::now();
     let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
+    run_on(el, options, app)
+}
+
+/// Like [`run`], on Android: call it from `android_main` with the
+/// [`AndroidApp`](crate::AndroidApp) it receives. The activity is a
+/// `NativeActivity`.
+///
+/// The window of [`Options`] is the screen, so its title, sizes and icon are
+/// ignored. Android destroys the window while the app is in the background;
+/// the app and its images stay, and [`App::window_dropped`] and
+/// [`App::host_window`] tell about it. The back button arrives as
+/// [`Event::Back`].
+///
+/// # Errors
+///
+/// Returns an error when the window or the GPU cannot be set up. The event
+/// loop can only be made once in a process.
+#[cfg(target_os = "android")]
+pub fn run_android(
+    android: winit::platform::android::activity::AndroidApp,
+    options: Options,
+    ui: impl App + 'static,
+) -> Result<(), String> {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    let mut builder = EventLoop::<HostEvent>::with_user_event();
+    builder.with_android_app(android);
+    let el = builder.build().map_err(|e| e.to_string())?;
+    run_on(el, options, ui)
+}
+
+fn run_on(el: EventLoop<HostEvent>, options: Options, app: impl App + 'static) -> Result<(), String> {
+    let start = Instant::now();
     let mut host = Host {
         app,
         ctx: Context::new(),
@@ -405,6 +443,10 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         peaks: Peaks::default(),
         trace: Trace::open(),
         window_dark: None,
+        #[cfg(target_os = "android")]
+        android: None,
+        #[cfg(target_os = "android")]
+        insets: crate::android::WindowInsets::new(),
     };
     let ran = el.run_app(&mut host).map_err(|e| e.to_string());
     host.app.closed();
@@ -456,7 +498,9 @@ impl<A: App> Host<A> {
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
-        fit_on_screen(&window);
+        if !cfg!(target_os = "android") {
+            fit_on_screen(&window);
+        }
         Ok((window, access))
     }
 
@@ -546,6 +590,11 @@ impl<A: App> Host<A> {
             }
             return;
         }
+        self.park();
+    }
+
+    /// Destroys the window and its surface, keeping what outlives them.
+    fn park(&mut self) {
         let Some(Live { window, gpu, config, renderer, .. }) = self.live.take() else { return };
         let (maximized, fullscreen) = (window.is_maximized(), window.fullscreen().is_some());
         if !maximized && !fullscreen {
@@ -577,7 +626,9 @@ impl<A: App> Host<A> {
                 // Makes the first frame configure the surface.
                 p.config.width = 0;
                 self.app.host_window(window.clone());
-                let Parked { gpu, config, renderer, .. } = p;
+                let Parked { gpu, config, mut renderer, .. } = p;
+                // GPU texture contents are stale after suspend; force a full redraw.
+                if let Some(r) = &mut renderer { r.invalidate_damage(); }
                 self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None });
             }
             Err(e) => {
@@ -625,6 +676,18 @@ impl<A: App> Host<A> {
             events.insert(0, Event::PointerMoved(p * (old / ppp)));
         }
         let time = (now - self.start).as_secs_f64();
+        #[cfg(target_os = "android")]
+        {
+            use winit::platform::android::WindowExtAndroid;
+            let r = live.window.content_rect();
+            let layout = [r.left, r.top, r.right, r.bottom, width as i32, height as i32];
+            let changed = std::mem::replace(&mut self.insets.layout, layout) != layout;
+            let [left, top, right, bottom] = self.insets.edges().map(|px| px as f32 / ppp);
+            self.ctx.safe_area = crate::geometry::Insets { top, right, bottom, left };
+            if changed {
+                refresh_insets(&self.insets, self.android.as_ref(), &self.proxy);
+            }
+        }
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
         if self.ctx.accessibility() {
             let (ctx, title) = (&self.ctx, &self.options.title);
@@ -784,6 +847,12 @@ impl<A: App> Host<A> {
                     el.exit();
                 },
                 HostCommand::Hide => self.hide(el),
+                HostCommand::Background => {
+                    #[cfg(target_os = "android")]
+                    if let Some(app) = &self.android {
+                        crate::android::move_to_background(app);
+                    }
+                }
                 HostCommand::Show => {
                     self.reopen(el);
                     if let Some(l) = &self.live {
@@ -894,6 +963,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.run_commands(el);
                 return;
             }
+            #[cfg(target_os = "android")]
+            HostEvent::Insets => {
+                self.redraw = true;
+                return;
+            }
         };
         match ev.window_event {
             W::InitialTreeRequested => self.ctx.set_accessibility(true),
@@ -912,6 +986,17 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     }
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        {
+            use winit::platform::android::ActiveEventLoopExtAndroid;
+            self.android = Some(el.android_app().clone());
+            refresh_insets(&self.insets, self.android.as_ref(), &self.proxy);
+        }
+        // Android: back from the background, with a new native window.
+        if cfg!(target_os = "android") && self.parked.is_some() {
+            self.reopen(el);
+            self.redraw = true;
+        }
         if self.live.is_some() || self.parked.is_some() {
             return;
         }
@@ -937,6 +1022,13 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         }
     }
 
+    /// Android destroys the native window in the background. The surface has
+    /// to go before this returns.
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.park();
+    }
+
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
         // The app has shut down, or this is the rest of a window that was destroyed to hide it.
         if el.exiting() || self.live.as_ref().is_none_or(|l| l.window.id() != id) {
@@ -949,6 +1041,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             let (size, scale) = (l.window.inner_size(), l.window.scale_factor());
             pixels_per_point(size, scale, self.app.zoom(), self.options.min_size).into()
         });
+        // The system bars may have moved.
+        #[cfg(target_os = "android")]
+        if matches!(ev, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(true))
+        {
+            refresh_insets(&self.insets, self.android.as_ref(), &self.proxy);
+        }
         let mut dirty = true;
         let label = match &ev {
             WindowEvent::MouseInput { state: ElementState::Pressed, .. } => "press",
@@ -1018,6 +1116,17 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     alt: s.alt_key(),
                     command: if cfg!(target_os = "macos") { s.super_key() } else { s.control_key() },
                 }));
+            }
+            // The back button or gesture. winit keeps Android from closing the activity.
+            #[cfg(target_os = "android")]
+            WindowEvent::KeyboardInput { event, .. }
+                if matches!(event.logical_key, WKey::Named(NamedKey::BrowserBack)) =>
+            {
+                if event.state == ElementState::Pressed && !event.repeat {
+                    self.events.push(Event::Back);
+                } else {
+                    dirty = false;
+                }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 // A whole chord may arrive between redraws. Use the most
@@ -1103,6 +1212,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 }
             }
             live.window.request_redraw();
+            // While paused winit holds the request back. Asking again would
+            // only spin the loop until the activity resumes.
+            if cfg!(target_os = "android") {
+                self.redraw = false;
+            }
             el.set_control_flow(ControlFlow::Wait);
             return;
         }
@@ -1121,6 +1235,20 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             None => ControlFlow::Wait,
         });
     }
+}
+
+/// Asks Java for the window insets. A change brings a new frame.
+#[cfg(target_os = "android")]
+fn refresh_insets(
+    insets: &crate::android::WindowInsets,
+    app: Option<&winit::platform::android::activity::AndroidApp>,
+    proxy: &EventLoopProxy<HostEvent>,
+) {
+    let Some(app) = app else { return };
+    let proxy = proxy.clone();
+    insets.refresh(app, move || {
+        let _ = proxy.send_event(HostEvent::Insets);
+    });
 }
 
 /// Center the window on its monitor, smaller if it would not fit.
@@ -1188,6 +1316,8 @@ fn open_url(u: &str) {
         .arg(u)
         .spawn()
         .map(|mut child| drop(std::thread::spawn(move || child.wait())));
+    #[cfg(target_os = "android")]
+    let r = Err::<(), _>(std::io::Error::from(std::io::ErrorKind::Unsupported));
     if let Err(e) = r {
         log::warn!("could not open {u}: {e}");
     }

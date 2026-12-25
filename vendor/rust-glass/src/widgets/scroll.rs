@@ -215,6 +215,8 @@ impl ScrollArea {
         });
         let wheel = ui.scroll_wheel(id, view, self.x, self.y);
         let wheel = [wheel.x, wheel.y];
+        ui.ctx.set_draggable(id, self.x && max[0] > 0.5, self.y && max[1] > 0.5);
+        let finger = ui.ctx.finger_axis(id);
         let limit = if ui.ctx.theme.reduce_motion { 0.5 } else { 46.0 };
         let mut shown = [0.0; 2];
         for a in 0..2 {
@@ -236,6 +238,13 @@ impl ScrollArea {
                 let o = ax.target - ax.target.clamp(0.0, max[a]);
                 ax.target = ax.target.clamp(0.0, max[a]) + if o.abs() < 0.4 { 0.0 } else { o * back };
                 ui.ctx.request_repaint();
+            }
+            // Under a finger the content moves with it, without the spring.
+            if finger == Some(a) {
+                if over != 0.0 {
+                    ui.ctx.stop_fling(id);
+                }
+                ax.offset.set(ax.target);
             }
             if ax.offset.step_within(ax.target, Tuning::new(0.17, 1.0), dt, POINTS) {
                 s.last_move = ui.ctx.time;
@@ -351,6 +360,8 @@ impl ScrollArea {
             } else {
                 Rect { min: vec2(start, view.max.y - reach), max: vec2(start + len, view.max.y) }
             };
+            // A finger scrolls the content. The bar only shows where it is.
+            let hit = if cfg!(target_os = "android") { Rect::default() } else { hit };
             let r = ui.interact(id.with(("bar", a)), hit, Sense::Drag);
             let p0 = if a == 1 { ui.ctx.input.press_origin.y } else { ui.ctx.input.press_origin.x };
             if r.pressed {

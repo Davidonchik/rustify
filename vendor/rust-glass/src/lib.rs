@@ -36,6 +36,8 @@
 #![warn(missing_docs)]
 
 pub mod accessibility;
+#[cfg(target_os = "android")]
+mod android;
 pub mod animation;
 pub mod app;
 mod clipboard;
@@ -51,6 +53,7 @@ pub mod material;
 pub mod paint;
 pub mod text;
 pub mod theme;
+mod touch;
 pub mod ui;
 pub mod widgets;
 
@@ -62,7 +65,7 @@ pub mod guide {}
 pub use app::{App, FrameInfo, FrameStats, FrameTimes, Options, Quality, WindowIcon, run};
 pub use color::Color;
 pub use context::{Context, Id, Order, Response, Sense, Waker};
-pub use geometry::{Rect, Vec2, rect, vec2};
+pub use geometry::{Insets, Rect, Vec2, rect, vec2};
 pub use icon::Icon;
 pub use material::{Corner, Glass, GlassShape, Material};
 pub use paint::{ImageId, Painter};
@@ -70,6 +73,11 @@ pub use theme::{Surface, Theme};
 pub use ui::{Ui, Widget};
 /// The windowing library rust-glass runs on, for [`App::window_created`].
 pub use winit;
+#[cfg(target_os = "android")]
+pub use app::run_android;
+/// What `android_main` receives and [`run_android`] takes.
+#[cfg(target_os = "android")]
+pub use winit::platform::android::activity::AndroidApp;
 
 /// Everything an app usually needs: `use rust_glass::prelude::*;`
 pub mod prelude {

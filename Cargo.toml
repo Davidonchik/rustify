@@ -2,11 +2,13 @@
 resolver = "2"
 members = [
     "crates/rustify-proto",
+    "crates/rustify-playplay",
     "crates/rustify-core",
     "crates/rustify-audio",
     "crates/rustify-player",
     "crates/rustify-cli",
     "crates/rustify",
+    "crates/rustify-mobile",
 ]
 
 [workspace.package]
@@ -18,9 +20,11 @@ license = "MIT"
 # Symphonia 0.6 has none either, so this goes with the move there.
 [patch.crates-io]
 symphonia-codec-vorbis = { path = "vendor/symphonia-codec-vorbis" }
+# 0.30.13 allowing a second event loop on Android, see `vendor/winit/src/event_loop.rs`.
+winit = { path = "vendor/winit" }
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", features = ["json", "socks"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "socks"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }

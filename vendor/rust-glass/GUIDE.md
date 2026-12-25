@@ -7,6 +7,7 @@ How to build an app with rust-glass. Every Rust block on this page is compiled b
 - [Put things on screen](#put-things-on-screen)
 - [Layout](#layout)
 - [Scrolling and long lists](#scrolling-and-long-lists)
+- [Touch and Android](#touch-and-android)
 - [Drag and drop](#drag-and-drop)
 - [Widgets](#widgets)
 - [Menus, dialogs and windows](#menus-dialogs-and-windows)
@@ -248,6 +249,32 @@ The wheel scrolls the innermost area under the pointer that scrolls on that axis
 For a readable column in a wide window, give a vertical area the full width and `.content_width(w)`. The column is centered and the scroll bar stays at the edge of the window. `.bar_inset(d)` moves the bar away from the edge, and `theme.scroll_bars = false` hides all of them. Outside a scroll area, `ui.with_max_width(w, ...)` centers a column the same way.
 
 A widget of your own that scrolls registers its rectangle with `ui.scroll_wheel(id, rect, x, y)`, which cuts it to the clip of the `Ui` and returns the wheel movement it receives.
+
+## Touch and Android
+
+A finger is the pointer (`ctx.input.touch` tells them apart), with these differences:
+
+- Dragging further than a few points scrolls the `ScrollArea` under the finger and cancels the press, and a flick keeps it moving. The drag locks to one direction, so a horizontal row inside a page works.
+- Widgets with `Sense::Drag`, such as sliders, keep the finger. So do drag sources: a list made of them cannot be scrolled by dragging its items.
+- `Sense::Press` clicks when the finger lifts, like `Sense::Click`.
+- Only the first finger down counts, and nothing stays hovered after it lifts.
+
+In tests, send `Event::Touch` to `Headless`.
+
+On Android, start the app with `run_android` from `android_main`:
+
+```rust,ignore
+#[unsafe(no_mangle)]
+fn android_main(app: rust_glass::AndroidApp) {
+    if let Err(e) = rust_glass::run_android(app, Options::default(), MyApp::default()) {
+        log::error!("{e}");
+    }
+}
+```
+
+The library has to be a `cdylib` for a `NativeActivity`. Keep controls inside `ctx.safe_area()`, and handle `ctx.input.take_back()`: the back button no longer closes the app by itself. With nowhere left to go back to, call `ctx.move_to_background()`. In the manifest, list the changes the activity handles in `android:configChanges` (at least `orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density`), as it cannot be created twice in a process, and set `android:enableOnBackInvokedCallback="false"` so the back button still arrives as a key.
+
+Not there yet: the system clipboard (copy and paste stay inside the app), opening links, text input from the soft keyboard beyond plain key events, and screen readers.
 
 ## Drag and drop
 

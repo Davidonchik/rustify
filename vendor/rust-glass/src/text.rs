@@ -348,6 +348,13 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        // fontdb knows no Android locations.
+        if cfg!(target_os = "android") {
+            db.load_fonts_dir("/system/fonts");
+            db.load_fonts_dir("/product/fonts");
+            db.set_sans_serif_family("Roboto");
+            db.set_monospace_family("Droid Sans Mono");
+        }
         let has =
             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
         let pick =
@@ -356,6 +363,8 @@ impl TextEngine {
         let sans = pick(
             &db,
             &[
+                #[cfg(target_os = "android")]
+                "Roboto",
                 "SF Pro Text",
                 ".SF NS",
                 "Inter",
@@ -370,7 +379,16 @@ impl TextEngine {
         .unwrap_or_else(|| "sans-serif".into());
         let mono = pick(
             &db,
-            &["SF Mono", "Cascadia Mono", "Consolas", "JetBrains Mono", "Menlo", "DejaVu Sans Mono"],
+            &[
+                "SF Mono",
+                "Cascadia Mono",
+                "Consolas",
+                "JetBrains Mono",
+                "Menlo",
+                "DejaVu Sans Mono",
+                "Droid Sans Mono",
+                "Cutive Mono",
+            ],
         )
         .unwrap_or_else(|| "monospace".into());
         let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);

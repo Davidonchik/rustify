@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The bottom of the desktop background gradient (crates/rustify/src/ui_kit.rs). -->
+    <color name="window_background">#090911</color>
+</resources>

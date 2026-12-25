@@ -1,0 +1,22 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'io.github.bourdon94m.rustify.mobile'
+    compileSdk = 36
+    buildToolsVersion = '36.0.0'
+    ndkVersion = '29.0.14206865'
+    // Two small Java classes: the NativeActivity and the playback service. No Kotlin.
+    enableKotlin = false
+
+    defaultConfig {
+        applicationId = 'io.github.bourdon94m.rustify.mobile'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1.0'
+    }
+
+    // src/main/jniLibs is filled by scripts/android.ps1.
+}

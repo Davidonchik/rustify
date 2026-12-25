@@ -491,6 +491,108 @@ impl AudioInfo {
     }
 }
 
+/// What a local file says about itself. What it does not say is `None`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Tags {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub track: Option<u32>,
+    pub disc: Option<u32>,
+    pub duration_ms: Option<u64>,
+}
+
+impl Tags {
+    fn fill(&mut self, rev: &MetadataRevision) {
+        for tag in rev.tags() {
+            let value = tag.value.to_string();
+            let value = value.trim_matches(['\0', ' ']);
+            if value.is_empty() {
+                continue;
+            }
+            let number = || value.split('/').next()?.trim().parse().ok();
+            let text = || Some(value.to_owned());
+            match tag.std_key {
+                Some(StandardTagKey::TrackTitle) => self.title = self.title.take().or_else(text),
+                Some(StandardTagKey::Artist) => self.artist = self.artist.take().or_else(text),
+                Some(StandardTagKey::Album) => self.album = self.album.take().or_else(text),
+                Some(StandardTagKey::AlbumArtist) => {
+                    self.album_artist = self.album_artist.take().or_else(text)
+                }
+                Some(StandardTagKey::TrackNumber) => self.track = self.track.or_else(number),
+                Some(StandardTagKey::DiscNumber) => self.disc = self.disc.or_else(number),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Reads the tags and the duration of a local file without decoding it.
+pub fn probe_tags(path: &Path) -> Option<Tags> {
+    const MAX: usize = 8 * 1024 * 1024;
+    let file = File::open(path).ok()?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    let ext = extension_of(path);
+    if !ext.is_empty() {
+        hint.with_extension(&ext);
+    }
+    let limits = MetadataOptions {
+        limit_metadata_bytes: Limit::Maximum(MAX),
+        limit_visual_bytes: Limit::Maximum(MAX),
+    };
+    let mut probed = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &limits)
+        .ok()?;
+    let mut tags = Tags::default();
+    if let Some(rev) = probed
+        .metadata
+        .get()
+        .as_mut()
+        .and_then(|m| m.skip_to_latest())
+    {
+        tags.fill(rev);
+    }
+    if let Some(rev) = probed.format.metadata().skip_to_latest() {
+        tags.fill(rev);
+    }
+    let cp = &probed.format.default_track()?.codec_params;
+    tags.duration_ms = cp
+        .n_frames
+        .zip(cp.sample_rate.filter(|&r| r > 0))
+        .map(|(n, rate)| n.saturating_mul(1000) / rate as u64);
+    Some(tags)
+}
+
+/// Cheaply probes a local audio file for its duration in milliseconds.
+pub fn probe_duration_ms(path: &Path) -> Option<u64> {
+    let file = File::open(path).ok()?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    let ext = extension_of(path);
+    if !ext.is_empty() {
+        hint.with_extension(&ext);
+    }
+    let mut probed = formats()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .ok()?;
+    probed
+        .format
+        .default_track()
+        .and_then(|t| {
+            let cp = &t.codec_params;
+            cp.n_frames
+                .zip(cp.sample_rate.filter(|&r| r > 0))
+                .map(|(n, rate)| n.saturating_mul(1000) / rate as u64)
+        })
+}
+
 fn embedded_cover_path_allowed(path: &Path) -> bool {
     use std::path::Component;
     let Some(text) = path.to_str() else { return false };
@@ -951,6 +1053,43 @@ mod tests {
                 assert!(!stream.advance().unwrap());
             }
         }
+    }
+
+    #[test]
+    fn tags_and_duration_are_read_without_decoding() {
+        // ID3v2.3 text frames before a WAV.
+        let frame = |id: &str, text: &str| {
+            let body = [b"\0".as_slice(), text.as_bytes()].concat();
+            [
+                id.as_bytes(),
+                &(body.len() as u32).to_be_bytes(),
+                &[0, 0],
+                &body,
+            ]
+            .concat()
+        };
+        let tag = [
+            frame("TIT2", "Song"),
+            frame("TPE1", "Someone"),
+            frame("TALB", "Record"),
+            frame("TRCK", "3/12"),
+        ]
+        .concat();
+        let n = tag.len() as u32;
+        let size = [21, 14, 7, 0].map(|s| (n >> s) as u8 & 127);
+        let bytes = [b"ID3\x03\0\0".as_slice(), &size, &tag, &wav()].concat();
+        let path = std::env::temp_dir().join(format!("rustify-tags-{}.wav", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let tags = probe_tags(&path);
+        std::fs::write(&path, b"not audio at all").unwrap();
+        let broken = probe_tags(&path);
+        let _ = std::fs::remove_file(&path);
+        let tags = tags.unwrap();
+        assert_eq!(tags.title.as_deref(), Some("Song"));
+        assert_eq!(tags.artist.as_deref(), Some("Someone"));
+        assert_eq!(tags.album.as_deref(), Some("Record"));
+        assert_eq!((tags.track, tags.duration_ms), (Some(3), Some(2000)));
+        assert_eq!(broken, None);
     }
 
     #[test]

@@ -8,12 +8,13 @@ use std::hash::{Hash, Hasher};
 use crate::accessibility::{Access, Action, LayerInfo, Node, Role};
 use crate::animation::{Spring, Spring2d, SpringRect, Tuning};
 use crate::color::Color;
-use crate::geometry::{Rect, Vec2, vec2};
+use crate::geometry::{Insets, Rect, Vec2, vec2};
 use crate::input::{Event, Input, Key};
 use crate::material::Glass;
 use crate::paint::{ImageId, Paint, Painter};
 use crate::text::{TextEngine, TextStyle, Weight};
 use crate::theme::{Surface, Theme};
+use crate::touch::{self, SLOP, Touch, along};
 
 /// Identifies a widget across frames, so it can keep state such as an
 /// animation or a scroll position.
@@ -176,6 +177,8 @@ struct Hit {
     sense: Sense,
     /// Axes a scroll area takes wheel input for: bit 0 x, bit 1 y.
     scroll: u8,
+    /// Axes a finger can drag it along: those with something to scroll to.
+    drags: u8,
 }
 
 struct Layer {
@@ -229,6 +232,8 @@ pub enum HostCommand {
     Hide,
     /// Show the window and bring it to the front.
     Show,
+    /// Put the app behind the others. Android only.
+    Background,
 }
 
 /// Wakes the window from another thread, for example when a download
@@ -332,6 +337,8 @@ pub struct Context {
     access: Access,
     drawn: Vec<usize>,
     drag: Option<Drag>,
+    touch: Touch,
+    pub(crate) safe_area: Insets,
     morphs: HashMap<Id, Morph>,
     /// Drawing a lifted drag copy: register no hits, focus targets or scroll areas.
     pub(crate) ghost: bool,
@@ -417,6 +424,8 @@ impl Context {
             access: Access::default(),
             drawn: Vec::new(),
             drag: None,
+            touch: Touch::default(),
+            safe_area: Insets::default(),
             morphs: HashMap::new(),
             ghost: false,
         }
@@ -460,44 +469,33 @@ impl Context {
         self.hits.clear();
         self.hovered = None;
         self.scroll_target = [None; 2];
-        if let Some(p) = self.input.pointer {
-            let key = |h: &Hit, i: usize| {
-                let l = &self.layers[h.layer];
-                (l.order, l.z, i)
-            };
-            type Best = Option<((Order, u64, usize), Hit)>;
-            let mut best: Best = None;
-            let mut best_scroll: [Best; 2] = [None; 2];
-            for (i, h) in self.prev_hits.iter().enumerate() {
-                if !h.rect.contains(p) {
-                    continue;
-                }
-                let k = key(h, i);
-                if h.scroll == 0 {
-                    if best.as_ref().is_none_or(|b| k > b.0) {
-                        best = Some((k, *h));
-                    }
-                    continue;
-                }
-                for (axis, slot) in best_scroll.iter_mut().enumerate() {
-                    if h.scroll & (1 << axis) != 0 && slot.as_ref().is_none_or(|b| k > b.0) {
-                        *slot = Some((k, *h));
-                    }
-                }
-            }
-            // A scroll area below an opaque layer does not scroll.
-            let top = best.map(|(k, _)| (k.0, k.1));
-            for (axis, s) in best_scroll.iter().enumerate() {
-                if let Some((ks, s)) = s
-                    && top.is_none_or(|t| (ks.0, ks.1) >= t)
-                {
-                    self.scroll_target[axis] = Some(s.id);
-                }
-            }
-            if let Some((_, h)) = best {
+        if self.input.canceled {
+            self.active = None;
+            self.drag = None;
+            self.touch.reset();
+        }
+        // A finger can move on within the frame it came down in.
+        let at = match self.input.pointer {
+            Some(_) if cfg!(target_os = "android") && self.input.pressed => Some(self.input.press_origin),
+            p => p,
+        };
+        // A finger that stops a fling must not click what was flying by.
+        let mut caught = false;
+        if self.input.pressed {
+            caught = cfg!(target_os = "android")
+                && self.touch.fling.is_some_and(|f| {
+                    at.is_some_and(|p| self.hit_at(p, |h| h.scroll).1.contains(&Some(f.area)))
+                });
+            self.touch.reset();
+            self.touch.undecided = cfg!(target_os = "android");
+        }
+        if let Some(p) = at {
+            let (best, areas) = self.hit_at(p, |h| h.scroll);
+            self.scroll_target = areas;
+            if let Some(h) = best {
                 self.hovered = Some(h.id);
                 if self.input.pressed {
-                    if h.sense != Sense::Hover {
+                    if h.sense == Sense::Drag || (h.sense != Sense::Hover && !caught) {
                         self.active = Some(h.id);
                     }
                     // Raise the clicked window.
@@ -507,6 +505,7 @@ impl Context {
                 }
             }
         }
+        self.finger_scroll();
         if self.input.pressed {
             self.focus_by_key = false;
             if self.hovered != self.focus {
@@ -537,6 +536,129 @@ impl Context {
         if self.light.step(target, Tuning::new(0.55, 1.0), self.dt) {
             self.repaint = true;
         }
+    }
+
+    /// The topmost widget at `p`, and for each axis the topmost scroll area
+    /// among those for which `axes` has the bit of that axis, going by what
+    /// the last frame drew.
+    fn hit_at(&self, p: Vec2, axes: impl Fn(&Hit) -> u8) -> (Option<Hit>, [Option<Id>; 2]) {
+        let key = |h: &Hit, i: usize| {
+            let l = &self.layers[h.layer];
+            (l.order, l.z, i)
+        };
+        type Best = Option<((Order, u64, usize), Hit)>;
+        let mut best: Best = None;
+        let mut best_scroll: [Best; 2] = [None; 2];
+        for (i, h) in self.prev_hits.iter().enumerate() {
+            if !h.rect.contains(p) {
+                continue;
+            }
+            let k = key(h, i);
+            if h.scroll == 0 {
+                if best.as_ref().is_none_or(|b| k > b.0) {
+                    best = Some((k, *h));
+                }
+                continue;
+            }
+            for (axis, slot) in best_scroll.iter_mut().enumerate() {
+                if axes(h) & (1 << axis) != 0 && slot.as_ref().is_none_or(|b| k > b.0) {
+                    *slot = Some((k, *h));
+                }
+            }
+        }
+        // A scroll area below an opaque layer does not scroll.
+        let top = best.map(|(k, _)| (k.0, k.1));
+        let areas = best_scroll.map(|s| s.filter(|(k, _)| top.is_none_or(|t| (k.0, k.1) >= t)).map(|(_, h)| h.id));
+        (best.map(|(_, h)| h), areas)
+    }
+
+    /// Turns a finger drag, or the fling after it, into scrolling of one area.
+    fn finger_scroll(&mut self) {
+        let finger = cfg!(target_os = "android") && (self.input.down || self.input.released);
+        let mut moved = 0.0;
+        if finger
+            && self.touch.undecided
+            && let Some(p) = self.input.pointer
+        {
+            let d = p - self.input.press_origin;
+            if d.length() > SLOP {
+                self.touch.undecided = false;
+                // Sliders and the like keep the finger.
+                let owned = self.drag.is_some()
+                    || self.prev_hits.iter().any(|h| Some(h.id) == self.active && h.sense == Sense::Drag);
+                let axis = (d.y.abs() >= d.x.abs()) as usize;
+                if !owned && let Some(area) = self.hit_at(self.input.press_origin, |h| h.drags).1[axis] {
+                    self.touch.pan = Some((area, axis));
+                    self.active = None;
+                    moved = along(d, axis) - SLOP.copysign(along(d, axis));
+                }
+            }
+        } else if let Some((_, axis)) = self.touch.pan {
+            moved = along(self.input.delta, axis);
+        }
+        let target = if finger && let Some((area, axis)) = self.touch.pan {
+            self.hovered = None;
+            if let Some(p) = self.input.pointer {
+                self.touch.sample(self.time, touch::along(p, axis));
+            }
+            if self.input.released {
+                self.touch.lift();
+                self.repaint = true;
+            }
+            Some((area, axis))
+        } else {
+            let gone = |area| !self.prev_hits.iter().any(|h| h.id == area && h.scroll != 0);
+            if self.input.scroll != Vec2::ZERO || self.touch.fling.is_some_and(|f| gone(f.area)) {
+                self.touch.fling = None;
+            }
+            let Some(fling) = &mut self.touch.fling else { return };
+            moved = fling.step(self.dt);
+            let target = (fling.area, fling.axis);
+            if fling.moving() {
+                self.repaint = true;
+            } else {
+                self.touch.fling = None;
+            }
+            Some(target)
+        };
+        if let Some((area, axis)) = target {
+            self.scroll_target = [None; 2];
+            self.scroll_target[axis] = Some(area);
+            self.input.scroll = if axis == 0 { vec2(moved, 0.0) } else { vec2(0.0, moved) };
+        }
+    }
+
+    /// The axis a finger, or a fling, is moving the scroll area `id` along.
+    pub(crate) fn finger_axis(&self, id: Id) -> Option<usize> {
+        let pan = self.touch.pan.or(self.touch.fling.map(|f| (f.area, f.axis)));
+        pan.filter(|p| p.0 == id).map(|p| p.1)
+    }
+
+    /// Ends the fling of the scroll area `id`, when it reaches an end.
+    pub(crate) fn stop_fling(&mut self, id: Id) {
+        if self.touch.fling.is_some_and(|f| f.area == id) {
+            self.touch.fling = None;
+        }
+    }
+
+    /// Tells which axes of the scroll area just registered as `id` have
+    /// something to scroll to, so a finger passes the others on.
+    pub(crate) fn set_draggable(&mut self, id: Id, x: bool, y: bool) {
+        if let Some(h) = self.hits.iter_mut().rev().find(|h| h.id == id && h.scroll != 0) {
+            h.drags = x as u8 | (y as u8) << 1;
+        }
+    }
+
+    /// Space at the edges of the window that the system covers, such as the
+    /// status bar, the navigation bar and a display cutout, in points. Keep
+    /// controls out of it; backgrounds may fill it. Zero on desktop.
+    ///
+    /// On Android it is read from the insets of the window. They arrive a
+    /// moment after the window, so the first frame can see zero. They are read
+    /// again when the window is made, resized or focused, and when the content
+    /// rectangle of the activity changes. The soft keyboard is not reported.
+    pub fn safe_area(&self) -> Insets {
+        self.safe_area
     }
 
     /// Ends the frame and builds the draw list. The window host and
@@ -850,7 +972,7 @@ impl Context {
         }
         let visible = rect.intersect(clip);
         if visible.is_positive() {
-            self.hits.push(Hit { id, rect: visible, layer, sense, scroll: 0 });
+            self.hits.push(Hit { id, rect: visible, layer, sense, scroll: 0, drags: 0 });
         }
         let hovered = self.hovered == Some(id) && (self.active.is_none() || self.active == Some(id));
         let held = self.active == Some(id) && (self.input.down || self.input.released);
@@ -982,7 +1104,7 @@ impl Context {
             return Vec2::ZERO;
         }
         let scroll = x as u8 | (y as u8) << 1;
-        self.hits.push(Hit { id, rect, layer, sense: Sense::Hover, scroll });
+        self.hits.push(Hit { id, rect, layer, sense: Sense::Hover, scroll, drags: scroll });
         let s = self.input.scroll;
         vec2(
             if x && self.scroll_target[0] == Some(id) { s.x } else { 0.0 },
@@ -1383,6 +1505,12 @@ impl Context {
         self.removed_images.push(id);
     }
 
+    /// Resets the image ID counter so new uploads start from 0, matching a fresh
+    /// renderer. Call after removing every image, before adding new ones.
+    pub fn reset_image_ids(&mut self) {
+        self.next_image = 1;
+    }
+
     /// Hides the window. The app keeps running; [`Self::show_window`] brings
     /// it back.
     pub fn hide_window(&mut self) {
@@ -1391,6 +1519,13 @@ impl Context {
     /// Shows the window and brings it to the front.
     pub fn show_window(&mut self) {
         self.host_commands.push(HostCommand::Show);
+    }
+
+    /// On Android, puts the app behind the others, as the home button does;
+    /// the activity and the app stay as they are. Use it when the back button
+    /// is pressed with nowhere left to go. Does nothing on desktop.
+    pub fn move_to_background(&mut self) {
+        self.host_commands.push(HostCommand::Background);
     }
 
     /// Puts `text` on the clipboard.

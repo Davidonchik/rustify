@@ -113,7 +113,7 @@ impl Default for EntityKind {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Card {
     pub uri: String,
     pub kind: EntityKind,
@@ -125,20 +125,20 @@ pub struct Card {
     pub track: Option<Track>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HomeChip {
     pub id: String,
     pub label: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HomeSection {
     pub title: String,
     pub subtitle: String,
     pub cards: Vec<Card>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct HomeData {
     pub greeting: String,
     pub chips: Vec<HomeChip>,

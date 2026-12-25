@@ -6,3 +6,8 @@ packaging/**/*.desktop text eol=lf
 packaging/**/*.xml text eol=lf
 packaging/**/*.yml text eol=lf
 snap/snapcraft.yaml text eol=lf
+
+# Android
+/android/gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary

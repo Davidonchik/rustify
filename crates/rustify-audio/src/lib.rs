@@ -16,7 +16,10 @@ pub use spectrum::Spectrum;
 pub use eq::{EqShared, EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 pub use flac::decode_flac;
 pub use growing::GrowingAudio;
-pub use local::{decode_file, decode_file_bytes, probe_info, AudioInfo, StreamDecoder};
+pub use local::{
+    decode_file, decode_file_bytes, probe_duration_ms, probe_embedded_cover, probe_info,
+    probe_tags, AudioInfo, StreamDecoder, Tags,
+};
 pub use mix::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use ogg::{decode_ogg_vorbis, vorbis_info, DecodedAudio};
 pub use playback::Player;

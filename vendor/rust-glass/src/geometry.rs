@@ -256,6 +256,20 @@ impl Rect {
     }
 }
 
+/// Space at each edge of the window, in points. See
+/// [`Context::safe_area`](crate::Context::safe_area).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Insets {
+    /// At the top.
+    pub top: f32,
+    /// At the right.
+    pub right: f32,
+    /// At the bottom.
+    pub bottom: f32,
+    /// At the left.
+    pub left: f32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
