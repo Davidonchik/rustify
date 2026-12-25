@@ -3528,6 +3528,67 @@ async fn menus_grow_and_flow_back() {
         assert!(w.desk().v.menu.is_none() && w.desk().v.menu_exit.is_none(), "{tag}: nothing is left");
     }
 }
+/// The mark of the chosen filter runs to the next one, and nothing else in the line lights up.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_mark_runs_between_filters() {
+    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify)] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(Route::Search("vera".into())).await;
+        // Where the mark is, by the color that only it has in the line.
+        let mark = |w: &Walk, y: f32| {
+            let (px, wide) = (w.host.pixels(), w.size.0 as usize);
+            let line = &px[(y as usize - 12) * wide * 4..][..wide * 4];
+            let blue: Vec<usize> = (0..wide).filter(|x| line[x * 4 + 2] > 200 && line[x * 4] < 90).collect();
+            (blue.first().copied().unwrap_or(0) as f32, blue.last().copied().unwrap_or(0) as f32)
+        };
+        let mut before = w.node("All").expect("a filter").rect;
+        for (n, name) in ["Albums", "Tracks", "Playlists", "Tracks"].iter().enumerate() {
+            let a = w.node(name).expect("a filter").rect;
+            w.at(a.center());
+            w.frames(8);
+            w.events(&[E::PointerDown]);
+            w.frames(6);
+            w.events(&[E::PointerUp]);
+            for f in 0..8 {
+                w.save(&format!("filter-{tag}-{n}-{f}"));
+                w.frames(2);
+                if tag == "glass" && f == 1 {
+                    let (l, r) = mark(&w, a.center().y);
+                    let mid = (l + r) * 0.5;
+                    assert!((mid - before.center().x) * (mid - a.center().x) < 0., "{name}: it is on its way, {l} {r}");
+                }
+            }
+            w.wait().await;
+            w.save(&format!("filter-{tag}-{n}-end"));
+            if tag == "glass" {
+                let (l, r) = mark(&w, a.center().y);
+                assert!(l > a.left() - 4. && r < a.right() + 4. && r - l > a.width() * 0.6, "{name}: it has arrived, {l} {r} in {a:?}");
+            }
+            before = a;
+        }
+        w.go(Route::home()).await;
+        for (n, name) in ["Audiobooks", "Podcasts", "All"].iter().enumerate() {
+            let p = w.host.ctx.access_nodes().iter().filter(|x| x.label == *name && x.rect.left() > 330.).map(|x| x.rect.center()).min_by(|a, b| a.y.total_cmp(&b.y)).expect("a facet");
+            w.at(p);
+            w.frames(8);
+            let old = w.host.pixels();
+            w.press(p);
+            // The cards leave step by step and are not gone in the frame of the click.
+            let (new, wide) = (w.host.pixels(), w.size.0 as usize);
+            let from = (p.y as usize + 40) * wide * 4;
+            let changed = old[from..].iter().zip(&new[from..]).filter(|(a, b)| a.abs_diff(**b) > 24).count();
+            assert!(changed * 100 < old.len() - from, "{name}: {changed} of {} jumped", old.len() - from);
+            for f in 0..8 {
+                w.save(&format!("facet-{tag}-{n}-{f}"));
+                w.frames(2);
+            }
+            w.wait().await;
+            w.save(&format!("facet-{tag}-{n}-end"));
+        }
+    }
+}
 /// Only what changed is drawn again, and it looks as if everything was.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

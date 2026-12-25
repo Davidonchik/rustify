@@ -1942,7 +1942,7 @@ fn submenu_divider(ui: &mut Ui, label: &str, danger: bool) -> bool {
 fn freeze_menu(ui: &mut Ui) {
     ui.enabled = false;
     // Cancel rust-glass's disabled tint; the panel already fades its contents.
-    ui.opacity /= 0.4;
+    ui.opacity /= OFF;
 }
 
 fn sign_out_dialog(

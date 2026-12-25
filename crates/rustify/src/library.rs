@@ -488,11 +488,10 @@ impl Desk {
         let pad = if spare < 14. { 22. } else { spare.min(28.) };
         let widths: Vec<f32> = words.iter().map(|w| w + pad).collect();
         let at = flow(&widths, 4., a.width());
-        for (n, i) in shown.into_iter().enumerate() {
-            let on = self.v.kind == Some(i);
-            if chip(ui, ("kind", i), sub(a, at[n].0, at[n].1 as f32 * 32., widths[n], 28.), tr(KINDS[i]), size, on) {
-                self.v.kind = (!on).then_some(i)
-            }
+        let items: Vec<_> = shown.iter().enumerate().map(|(n, i)| (sub(a, at[n].0, at[n].1 as f32 * 32., widths[n], 28.), tr(KINDS[*i]))).collect();
+        let on = shown.iter().position(|i| self.v.kind == Some(*i));
+        if let Some(n) = ui.in_rect("kinds", a, |ui| choose(ui, Choices::Chips, &items, size, on)) {
+            self.v.kind = (on != Some(n)).then_some(shown[n])
         }
         28. + 32. * at.last().map_or(0, |p| p.1) as f32
     }
