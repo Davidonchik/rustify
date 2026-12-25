@@ -20,6 +20,7 @@ pub enum Menu {
         folder: bool,
     },
     Delete(String, String),
+    ConfirmAdd(LibraryItem, Box<Track>, bool),
     Logout,
     Clear,
     Song(Box<Track>, Option<(String, String)>),
@@ -77,6 +78,7 @@ impl Menu {
             Create => "create".into(),
             Edit { uri, folder, .. } => format!("edit:{uri}:{folder}"),
             Delete(u, _) => format!("delete:{u}"),
+            ConfirmAdd(item, t, _) => format!("confirm-add:{}:{}", item.uri, t.uri),
             Move(u) => format!("move:{u}"),
             Logout => "logout".into(),
             Clear => "clear".into(),
@@ -88,7 +90,7 @@ impl Menu {
         self.key() == other.key()
     }
     fn dialog(&self) -> bool {
-        matches!(self, Edit { .. } | Delete(..) | Clear | Logout | ProfileEdit { .. })
+        matches!(self, Edit { .. } | Delete(..) | ConfirmAdd(..) | Clear | Logout | ProfileEdit { .. })
     }
 }
 
@@ -852,7 +854,7 @@ impl Desk {
     }
 
     fn menu_dims(&self, ctx: &Context, m: &Menu, entries: &[Entry]) -> (f32, f32, f32) {
-        let dialog = matches!(m, Edit { .. } | Delete(..) | Clear | ProfileEdit { .. });
+        let dialog = m.dialog() && !matches!(m, Logout);
         let w = if matches!(m, ProfileEdit { .. }) {
             448.
         } else if dialog {
@@ -872,7 +874,7 @@ impl Desk {
             Edit { uri, folder, .. } if !uri.is_empty() && !*folder => 300.,
             Edit { .. } => 200.,
             ProfileEdit { .. } => 330.,
-            Delete(..) | Clear => 206.,
+            Delete(..) | ConfirmAdd(..) | Clear => 206.,
             _ => (content + pad * 2. + 2.).clamp(62., (ctx.screen.height() - 24.).max(62.)),
         };
         (w, h, pad)
@@ -1157,6 +1159,22 @@ impl Desk {
                                     desc.trim().into(),
                                 )
                             }))
+                        }
+                    }
+                    ConfirmAdd(item, track, duplicate) => {
+                        heading(ui, if *duplicate {
+                            tr("Already in playlist")
+                        } else {
+                            tr("Couldn’t check playlist")
+                        });
+                        let title = ellipsize(&track.title, 36);
+                        let name = ellipsize(&item.name, 36);
+                        para(ui, &tf("Add “{track}” to “{playlist}” anyway?", &[
+                            ("track", &title), ("playlist", &name),
+                        ]));
+                        if choice_buttons(ui, a, tr("Add anyway"), tr("Don’t add"), Tone::Main, &mut close) {
+                            selected = Some(Do::Change(Change::Add(item.uri.clone(), (**track).clone())));
+                            close = true;
                         }
                     }
                     Delete(..) | Clear => {
@@ -1484,7 +1502,7 @@ impl Desk {
                             ctx.toast(Some(Icon::Info), tr("Already in Liked Songs"));
                         }
                     } else {
-                        self.change(ctx, Change::Add(item.uri, track));
+                        self.request_add(ctx, item, track);
                     }
                 }
                 PickAction::Create(track) => {
@@ -2017,13 +2035,18 @@ fn sign_out_dialog(
 }
 
 fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool {
+    choice_buttons(ui, a, ok, tr("Cancel"), tone, close)
+}
+
+fn choice_buttons(ui: &mut Ui, a: Rect, ok: &str, cancel: &str, tone: Tone, close: &mut bool) -> bool {
     let w = button_width(ui, ok, 14., 32., 114.);
+    let cw = button_width(ui, cancel, 14., 32., 114.);
     let b = rect(a.right() - w, a.bottom() - 39., w, 39.);
     if pill(
         ui,
         "cancel",
-        b.translate(vec2(-w - 12., 0.)),
-        tr("Cancel"),
+        rect(b.left() - cw - 12., b.top(), cw, 39.),
+        cancel,
         None,
         false,
     ) {

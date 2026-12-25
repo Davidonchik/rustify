@@ -351,6 +351,7 @@ impl Desk {
             serial: 0,
             likes: HashSet::new(),
             pending: None,
+            checking_add: None,
             art: Art::default(),
             movie: Default::default(),
             mixer: Default::default(),
@@ -1945,6 +1946,7 @@ impl Desk {
                     self.v.history_at = ctx.time;
                 }
                 Event::Changed(result) => self.finish_change(ctx, result),
+                Event::PlaylistChecked(found) => self.finish_playlist_check(ctx, found),
                 Event::Picked(Some(path)) => self.add_folder(path),
                 Event::Picked(None) => (),
                 Event::Forgotten(gone) => {
