@@ -737,6 +737,15 @@ pub fn unknown(input: &str) -> Vec<String> {
     out
 }
 
+/// Where the declarations of a style without comments are, each without its semicolon.
+pub fn declarations(css: &str) -> Vec<std::ops::Range<usize>> {
+    let place = |s: &str| {
+        let from = s.as_ptr() as usize - css.as_ptr() as usize;
+        from..from + s.len()
+    };
+    split_blocks(css).into_iter().flat_map(|(_, body)| split_declarations(body)).filter(|d| !d.is_empty()).map(place).collect()
+}
+
 pub fn parse_css_with_stats(input: &str) -> (CustomTheme, usize) {
     let (vars, rules) = rules_of(&strip_comments(input));
 

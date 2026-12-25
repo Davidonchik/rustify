@@ -164,9 +164,9 @@ impl Theme {
                 ("Muted text", least(t.muted.unwrap_or(MUTED)), 3.),
                 ("Accent", least(t.accent.unwrap_or(ACCENT)), 3.),
                 ("Icons", least(t.icon_color.or(t.muted).unwrap_or(MUTED)), 3.),
-                ("Button text", contrast(t.button_color.unwrap_or(text), button), 3.),
-                ("Active button text", contrast(t.button_active_color.unwrap_or(WHITE), main), 3.),
-                ("Play icon", contrast(t.play_color.or(t.ink).unwrap_or(INK), play), 3.),
+                ("Button text", contrast(on(button, t.button_color.unwrap_or(text)), button), 3.),
+                ("Active button text", contrast(on(main, t.button_active_color.unwrap_or(WHITE)), main), 3.),
+                ("Play icon", contrast(on(play, t.play_color.or(t.ink).unwrap_or(INK)), play), 3.),
             ] {
                 if ratio < need && out.iter().all(|o| o.0 != what) {
                     out.push((what, ratio, need))
@@ -191,7 +191,9 @@ fn folder() -> PathBuf {
     user_data::data_dir().join("themes")
 }
 fn file(id: &str) -> PathBuf {
-    folder().join(format!("{id}.css"))
+    let [usual, loud] = ["css", "CSS"].map(|end| folder().join(format!("{id}.{end}")));
+    // Linux tells them apart.
+    if cfg!(target_os = "linux") && !usual.exists() && loud.exists() { loud } else { usual }
 }
 /// The gallery as it was the last time, for a start without a network.
 fn copy_of_gallery() -> PathBuf {
@@ -228,8 +230,9 @@ fn open(id: &str) -> Option<Theme> {
 fn files() -> Vec<(String, Stamp)> {
     let names = std::fs::read_dir(folder()).into_iter().flatten().flatten().map(|e| e.path());
     let css = names.filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("css")));
-    let mut all: Vec<_> = css.filter_map(|p| Some((p.file_stem()?.to_str()?.to_owned(), stamp(&p)?))).collect();
+    let mut all: Vec<_> = css.filter_map(|p| p.file_stem()?.to_str().map(str::to_owned)).filter_map(|id| Some((stamp(&file(&id))?, id))).map(|(stamp, id)| (id, stamp)).collect();
     all.sort();
+    all.dedup();
     all.truncate(MOST_THEMES);
     all
 }
@@ -331,7 +334,9 @@ pub struct Themes {
     loaded: f64,
     rx: Option<mpsc::Receiver<Option<Vec<u8>>>>,
     /// The files that are shown, how often one was missing, and when that was asked.
-    shown: Option<[Option<Stamp>; 2]>,
+    shown: Option<[Option<Stamp>; 3]>,
+    /// The color theme that the chosen theme names, if its colors are shown.
+    palette: String,
     missing: u32,
     checked: f64,
     only_mine: bool,
@@ -357,6 +362,7 @@ impl Default for Themes {
             loaded: never,
             rx: None,
             shown: None,
+            palette: String::new(),
             missing: 0,
             checked: never,
             only_mine: false,
@@ -582,14 +588,30 @@ fn proposal(theme: &Theme) -> Option<String> {
 fn rules(css: &str) -> &str {
     css.split_once("*/").filter(|(head, _)| head.contains("@name")).map_or(css, |(_, rest)| rest).trim()
 }
-/// The examples of the guide: a theme and a color theme.
-fn example(n: usize) -> &'static str {
-    GUIDE.split("```css").nth(n + 1).and_then(|s| s.split("```").next()).unwrap_or("")
+/// The rules of a style sheet that decide about colors, or the others.
+fn part_of(css: &str, colors: bool) -> String {
+    let all = |css: &str| css::parse_css_with_stats(css).0;
+    let kept = |css: &str| if colors { CustomTheme { glass_tint: None, glass_opacity: None, ..all(css).colors_only() } } else { all(css).shape_only() };
+    let mut css = rules(css).to_owned();
+    loop {
+        let before = css.len();
+        for place in css::declarations(&editor::without_comments(&css)).into_iter().rev() {
+            let mut less = css.clone();
+            editor::cut(&mut less, place.start, place.end);
+            if all(&less) != all(&css) && kept(&less) == kept(&css) {
+                css = less
+            }
+        }
+        // What was hidden by another one may count now.
+        if css.len() == before {
+            return css;
+        }
+    }
 }
-/// What a new color theme starts from: the colors that were chosen, or those of the guide.
-fn beginning(name: &str, from: Option<&Theme>) -> String {
-    let rules = rules(from.map_or_else(|| example(1), |t| &t.css));
-    format!("/**\n * @name {name}\n * @author me\n * @description \n * @version 1.0.0\n */\n{rules}\n")
+/// A new color theme. It starts from the colors that are shown.
+fn beginning(name: &str, colors: &str) -> String {
+    let colors = if colors.trim().is_empty() { ":root {\n}" } else { colors.trim() };
+    format!("/**\n * @name {name}\n * @author me\n * @description \n * @version 1.0.0\n */\n{colors}\n")
 }
 /// A new theme is a copy of the one that is shown. `chosen` colors come along: by name when everybody
 /// can have them, or else as they are.
@@ -600,8 +622,10 @@ fn copy_of(theme: &Theme, name: &str, chosen: Option<(&Theme, bool)>) -> String 
         None => &theme.palette,
     };
     let palette = if palette.is_empty() { String::new() } else { format!(" * @colors {palette}\n") };
-    let more = chosen.filter(|c| !c.1).map_or(String::new(), |c| format!("\n{}\n", rules(&c.0.css)));
-    format!("/**\n * @name {name}\n * @author me\n * @description \n * @version 1.0.0\n * @base {base}\n{palette} */\n{}\n{more}", rules(&theme.css))
+    let more = chosen.filter(|c| !c.1).map_or(String::new(), |c| format!("\n{}\n", part_of(&c.0.css, true)));
+    // Its own colors would lie over the chosen ones.
+    let own = if chosen.is_some() { part_of(&theme.css, false) } else { rules(&theme.css).to_owned() };
+    format!("/**\n * @name {name}\n * @author me\n * @description \n * @version 1.0.0\n * @base {base}\n{palette} */\n{own}\n{more}")
 }
 /// A place on this computer, for an assistant. It has no use for the name of the account.
 fn told(path: &Path) -> String {
@@ -613,12 +637,26 @@ fn told(path: &Path) -> String {
 fn guide() -> String {
     format!("{}\n\nThe themes folder on this computer is `{}`.\n", GUIDE.trim(), told(&folder()))
 }
+/// What an assistant is told about the file it changes.
+fn in_it_now(file: std::io::Result<Vec<u8>>) -> String {
+    let css = match &file {
+        Ok(bytes) => String::from_utf8_lossy(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "".into(),
+        Err(_) => return "There is something in it that could not be read right now. Ask me for it first, because it has to stay.".into(),
+    };
+    if css::parse_css_with_stats(&css).1 == 0 && css::unknown(&css).is_empty() {
+        "It is empty so far.".into()
+    } else if css.len() >= 16 << 10 {
+        "What is in it now is too long for this text, and stays unless I say otherwise. Read the file, or ask me for it, before you change it.".into()
+    } else {
+        format!("This is in it now, and stays unless I say otherwise:\n\n```css\n{}\n```", css.trim_start_matches('\u{feff}').trim())
+    }
+}
 /// The guide for a small change: the variables, the place of the file, and what is in it now.
 fn style_guide() -> String {
     let variables = GUIDE.split_once("## All variables").map_or("", |(_, rest)| rest.split("\n## ").next().unwrap_or(""));
     let path = css::default_css_path();
-    let now = std::fs::read_to_string(&path).ok().filter(|css| css::parse_css_with_stats(css).1 > 0 && css.len() < 16 << 10);
-    let now = now.map_or("It is empty so far.".to_owned(), |css| format!("This is in it now, and stays unless I say otherwise:\n\n```css\n{}\n```", css.trim()));
+    let now = in_it_now(std::fs::read(&path));
     format!("{}\n\n## All variables{}\n\n## The file on this computer\n\nIt is `{}`. {now}\n\nWhat I would like to change: ", STYLE_GUIDE.trim(), variables.trim_end(), told(&path))
 }
 
@@ -631,16 +669,19 @@ impl Desk {
             return;
         }
         self.themes.checked = ctx.time;
-        let ids = [self.extra.custom.clone(), self.extra.theme.clone()];
+        let ids = [self.extra.custom.clone(), self.extra.theme.clone(), Some(self.themes.palette.clone()).filter(|id| !id.is_empty())];
         let now = ids.clone().map(|id| id.and_then(|id| stamp(&file(&id))));
-        let gone = ids.iter().zip(&now).find_map(|(id, now)| id.clone().filter(|_| now.is_none()));
-        if let Some(id) = gone {
+        let gone = ids[..2].iter().zip(&now).find_map(|(id, now)| id.clone().filter(|_| now.is_none()));
+        // The gallery may have the one that the theme names.
+        if gone.is_some() || now[2].is_none() && self.themes.shown.is_some_and(|s| s[2].is_some()) {
             // Some editors take the file away for a moment when they save it.
             self.themes.missing += 1;
-            if self.themes.missing > 4 {
-                self.leave_theme(ctx, &id)
+            if self.themes.missing <= 4 {
+                return;
             }
-            return;
+            if let Some(id) = gone {
+                return self.leave_theme(ctx, &id);
+            }
         }
         self.themes.missing = 0;
         if self.themes.shown != Some(now) {
@@ -649,20 +690,28 @@ impl Desk {
             if let Some(skin) = base.filter(|b| self.extra.skin != Some(*b) && !self.editing_mix()) {
                 self.show_skin(ctx, skin)
             }
-            self.dress(ctx);
-            self.themes.shown = Some(now)
+            self.themes.shown = Some(now).filter(|_| self.dress(ctx))
         }
     }
-    /// Shows the chosen themes as their files are now.
-    fn dress(&mut self, ctx: &mut Context) {
+    /// Shows the chosen themes as their files are now. When one cannot be read, as while another program
+    /// writes it, everything stays as it is until [`Self::themes_tick`] tries again.
+    fn dress(&mut self, ctx: &mut Context) -> bool {
         (self.themes.shown, self.themes.missing) = (None, 0);
-        let draft = self.themes.draft.as_ref().map(|d| &d.0);
-        let read = |id: &Option<String>| {
-            let id = id.as_deref()?;
-            draft.filter(|t| t.id == id).map(|t| (**t).clone()).or_else(|| open(id))
+        let draft = self.themes.draft.as_ref().map(|d| d.0.clone());
+        let read = |id: Option<&str>| {
+            let Some(id) = id else { return Ok(None) };
+            let theme = draft.as_ref().filter(|t| t.id == id).map(|t| (**t).clone()).or_else(|| open(id));
+            if theme.is_none() && file(id).exists() { Err(()) } else { Ok(theme) }
         };
-        css::set_theme(outfit(read(&self.extra.custom), read(&self.extra.theme)), draft.is_none());
-        ctx.request_repaint()
+        let (Ok(custom), Ok(colors)) = (read(self.extra.custom.as_deref()), read(self.extra.theme.as_deref())) else { return false };
+        let palette = custom.as_ref().filter(|_| colors.is_none()).map_or(String::new(), |t| t.palette.clone());
+        if read(Some(palette.as_str()).filter(|id| !id.is_empty())).is_err() {
+            return false;
+        }
+        self.themes.palette = palette;
+        css::set_theme(outfit(custom, colors), draft.is_none());
+        ctx.request_repaint();
+        true
     }
     /// The name of the theme that is shown.
     fn worn(&self) -> &str {
@@ -734,14 +783,20 @@ impl Desk {
     }
     /// Takes a style sheet from anywhere, such as one dropped on the window.
     pub fn add_theme(&mut self, ctx: &mut Context, path: &Path) {
-        let css = stamp(path).and_then(|_| std::fs::read(path).ok()).map(|b| String::from_utf8_lossy(&b).replace("\r\n", "\n"));
-        let Some(css) = css.filter(|css| css::parse_css_with_stats(css).1 > 0) else {
+        let css = stamp(path).and_then(|_| std::fs::read(path).ok()).map(|b| String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').replace("\r\n", "\n"));
+        let id = slug(&path.file_stem().unwrap_or_default().to_string_lossy());
+        // A theme may only name a version and a color theme.
+        let good = |css: &String| css::parse_css_with_stats(css).1 > 0 || Theme::read(&id, css).base.is_some();
+        let Some(css) = css.filter(good) else {
             ctx.toast(Some(Icon::Warning), tr("This file is no theme for Rustify"));
             return;
         };
-        let id = slug(&path.file_stem().unwrap_or_default().to_string_lossy());
         let id = if is_official(&id) || open(&id).is_some_and(|t| t.css != css) { free(&id) } else { id };
         let theme = Theme::read(&id, &css);
+        if !theme.fits() {
+            ctx.toast(Some(Icon::Warning), &tf("Needs Rustify {version}", &[("version", &theme.needs)]));
+            return;
+        }
         if open(&id).is_some() || self.keep_theme(ctx, &theme) {
             self.use_theme(ctx, &theme);
             self.visit(Route::Themes)
@@ -753,9 +808,13 @@ impl Desk {
         let id = free(plain);
         let name = id.strip_prefix(plain).and_then(|n| n.strip_prefix('-')).map_or(name.to_owned(), |n| format!("{name} {n}"));
         let chosen = self.extra.theme.as_deref().and_then(open);
-        let css = match self.themes.find(self.worn()).filter(|_| !colors) {
-            Some(worn) => copy_of(worn, &name, chosen.as_ref().map(|t| (t, self.themes.shared(&t.id).is_some()))),
-            None => beginning(&name, chosen.as_ref()),
+        let css = match (self.themes.find(self.worn()), &chosen) {
+            (Some(worn), _) if !colors => copy_of(worn, &name, chosen.as_ref().map(|t| (t, self.themes.shared(&t.id).is_some()))),
+            (Some(worn), None) => {
+                let named = self.themes.find(&worn.palette).filter(|t| t.base.is_none()).map_or("", |t| rules(&t.css));
+                beginning(&name, &format!("{named}\n{}", part_of(&worn.css, true)))
+            }
+            (_, chosen) => beginning(&name, chosen.as_ref().map_or("", |t| rules(&t.css))),
         };
         let theme = Theme::read(&id, &css);
         if self.keep_theme(ctx, &theme) {
@@ -1340,6 +1399,10 @@ mod tests {
     fn shelf() -> Vec<Rc<Theme>> {
         gallery(&shelf_of_the_repository()).expect("a gallery")
     }
+    /// The examples of the guide: a theme and a color theme.
+    fn example(n: usize) -> &'static str {
+        GUIDE.split("```css").nth(n + 1).and_then(|s| s.split("```").next()).unwrap_or("")
+    }
 
     #[test]
     fn every_shared_theme_is_fit_for_the_gallery() {
@@ -1467,11 +1530,10 @@ mod tests {
     }
     #[test]
     fn a_new_theme_begins_with_what_is_shown() {
-        let blank = Theme::read("my-theme", &beginning("Mine", None));
-        assert_eq!((blank.name.as_str(), blank.author.as_str()), ("Mine", "me"));
-        assert!(blank.colors.accent.is_some());
+        let blank = Theme::read("my-theme", &beginning("Mine", &part_of(OFFICIAL[1].2, true)));
+        assert_eq!((blank.name.as_str(), blank.author.as_str(), blank.colors), ("Mine", "me", CustomTheme::default()));
         let nord = shelf().into_iter().find(|t| t.id == "nord").unwrap();
-        let copy = Theme::read("my-theme", &beginning("Mine", Some(&nord)));
+        let copy = Theme::read("my-theme", &beginning("Mine", rules(&nord.css)));
         assert_eq!((copy.colors, copy.name.as_str()), (nord.colors, "Mine"));
         assert_eq!(copy.css.matches("@name").count(), 1);
         // A theme is a copy of the one that is shown, with the colors that were chosen.
@@ -1483,6 +1545,32 @@ mod tests {
         assert!(named.palette == "nord" && named.colors == glass.colors);
         let written = read(&copy_of(&glass, "Mine", Some((&nord, false))));
         assert!(written.palette.is_empty() && written.colors == nord.colors.over(glass.colors) && css::unknown(&written.css).is_empty());
+        // Colors of its own do not come back through the ones that were chosen.
+        let red = read("/** @name Red\n * @base glass */\n:root {\n  --mine: #ff2244;\n  --accent: blue; /* old */\n  --radius: 9px;\n  --accent: var(--mine);\n  --glass-tint: 0.5\n}\n.icon { color: red }\n");
+        for shared in [true, false] {
+            let copy = read(&copy_of(&red, "Mine", Some((&nord, shared))));
+            let there = copy.colors.over(if shared { nord.colors.colors_only() } else { Default::default() });
+            assert_eq!(there, outfit(Some(red.clone()), Some((*nord).clone())), "{}", copy.css);
+            assert!(there.accent == nord.colors.accent && there.radius == Some(9.));
+        }
+        let colors = read(&beginning("Mine", &part_of(&red.css, true)));
+        assert_eq!((colors.colors.accent, colors.colors.radius, colors.colors.glass_tint), (Some(Color::hex(0xff2244)), None, None), "{}", colors.css);
+    }
+    #[test]
+    fn an_assistant_hears_what_is_in_the_file() {
+        let of = |css: String| in_it_now(Ok(css.into_bytes()));
+        assert!(of(String::new()).starts_with("It is empty") && of("/* a template */\n:root {\n}".into()).starts_with("It is empty"));
+        assert!(of("\u{feff}:root { --accent: red }".into()).ends_with("```css\n:root { --accent: red }\n```"));
+        assert!(of(format!(":root {{ --accent: red }}{}", " ".repeat(16 << 10))).contains("too long"));
+        assert!(in_it_now(Err(std::io::ErrorKind::NotFound.into())).starts_with("It is empty"));
+        assert!(in_it_now(Err(std::io::ErrorKind::PermissionDenied.into())).contains("could not be read"));
+    }
+    #[test]
+    fn text_that_cannot_be_seen_is_pale() {
+        for (color, pale) in [("#ffffff", false), ("#ffffff00", true), ("#ffffff30", true)] {
+            let t = Theme::read("x", &format!("/** @name X\n * @base spotify */ :root {{ --button-bg: #000000; --button-color: {color} }}"));
+            assert_eq!(t.pale(t.colors).iter().any(|p| p.0 == "Button text"), pale, "{color}");
+        }
     }
     #[test]
     fn names_from_outside_stay_in_the_folder() {

@@ -34,13 +34,19 @@ const COLORS: [Picked; 13] = [
 ];
 
 /// The style sheet with spaces where its comments are, so that every place in it stays the same.
-fn without_comments(css: &str) -> String {
+pub(super) fn without_comments(css: &str) -> String {
     let (mut out, mut at) = (css.as_bytes().to_vec(), 0);
     while let Some(from) = css[at..].find("/*").map(|n| at + n) {
         at = css[from + 2..].find("*/").map_or(css.len(), |n| from + n + 4);
         out[from..at].fill(b' ')
     }
     String::from_utf8(out).unwrap_or_default()
+}
+/// Takes a declaration out, with its semicolon and the line it is on.
+pub(super) fn cut(css: &mut String, from: usize, end: usize) {
+    let line = css[..from].trim_end_matches([' ', '\t']).trim_end_matches('\n').len();
+    let end = end + css[end..].starts_with(';') as usize;
+    css.replace_range(line..end, "")
 }
 /// The style sheet with another value for a variable. `None` takes it out.
 fn with_var(css: &str, var: &str, value: Option<&str>) -> String {
@@ -58,10 +64,7 @@ fn with_var(css: &str, var: &str, value: Option<&str>) -> String {
     for (from, end, closed) in found.iter().rev() {
         match value {
             Some(value) => out.replace_range(from..end, &format!("{var}: {value}{}", if *closed { "" } else { " " })),
-            None => {
-                let line = out[..*from].trim_end_matches([' ', '\t']).trim_end_matches('\n').len();
-                out.replace_range(line..end + *closed as usize, "")
-            }
+            None => cut(&mut out, *from, *end),
         }
     }
     let Some(value) = value.filter(|_| found.is_empty()) else { return out };
@@ -100,7 +103,7 @@ impl Desk {
         }
         self.themes.draft = Some((new, ctx.time));
         if self.in_use(theme) == theme.id {
-            self.dress(ctx)
+            self.dress(ctx);
         }
     }
     /// Writes down what was changed.
