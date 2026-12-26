@@ -763,7 +763,6 @@
  "Blur": "Sumennus",
  "Refraction": "Taittuminen",
  "Edge highlights": "Reunojen kiilto",
- "Rounded corners": "Pyöristetyt kulmat",
  "5 seconds back": "5 sekuntia taaksepäin",
  "5 seconds ahead": "5 sekuntia eteenpäin",
  "Volume up": "Lisää äänenvoimakkuutta",
@@ -955,5 +954,12 @@
  "Silver": "Hopea",
  "Midnight": "Keskiyö",
  "Classic": "Klassinen",
- "The menu of apps keeps its icon, since this package can’t change it.": "Sovellusvalikon kuvake pysyy samana, koska tämä paketti ei voi vaihtaa sitä."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Sovellusvalikon kuvake pysyy samana, koska tämä paketti ei voi vaihtaa sitä.",
+ "These settings belong to the theme in use. Every theme has its own.": "Nämä asetukset kuuluvat käytössä olevaan teemaan. Jokaisella teemalla on omansa.",
+ "For every theme": "Kaikille teemoille",
+ "Performance": "Suorituskyky",
+ "Theme settings, zoom and performance": "Teeman asetukset, zoomaus ja suorituskyky",
+ "Theme settings": "Teeman asetukset",
+ "Reset theme settings": "Palauta teeman asetukset",
+ "Color from the cover": "Väri kansikuvasta"
 }

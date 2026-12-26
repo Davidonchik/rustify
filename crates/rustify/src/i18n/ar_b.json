@@ -763,7 +763,6 @@
  "Blur": "التمويه",
  "Refraction": "انكسار الضوء",
  "Edge highlights": "لمعان الحواف",
- "Rounded corners": "زوايا مستديرة",
  "5 seconds back": "5 ثوانٍ إلى الخلف",
  "5 seconds ahead": "5 ثوانٍ إلى الأمام",
  "Volume up": "رفع مستوى الصوت",
@@ -955,5 +954,12 @@
  "Silver": "فضي",
  "Midnight": "منتصف الليل",
  "Classic": "كلاسيكي",
- "The menu of apps keeps its icon, since this package can’t change it.": "تبقى الأيقونة في قائمة التطبيقات كما هي، لأن هذه الحزمة لا يمكنها تغييرها."
+ "The menu of apps keeps its icon, since this package can’t change it.": "تبقى الأيقونة في قائمة التطبيقات كما هي، لأن هذه الحزمة لا يمكنها تغييرها.",
+ "These settings belong to the theme in use. Every theme has its own.": "هذه الإعدادات تخص السمة المستخدمة. لكل سمة إعداداتها.",
+ "For every theme": "لكل السمات",
+ "Performance": "الأداء",
+ "Theme settings, zoom and performance": "إعدادات السمة والتكبير والأداء",
+ "Theme settings": "إعدادات السمة",
+ "Reset theme settings": "إعادة ضبط إعدادات السمة",
+ "Color from the cover": "اللون من الغلاف"
 }

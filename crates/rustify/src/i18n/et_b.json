@@ -763,7 +763,6 @@
  "Blur": "Hägusus",
  "Refraction": "Valguse murdumine",
  "Edge highlights": "Servade helk",
- "Rounded corners": "Ümarad nurgad",
  "5 seconds back": "5 sekundit tagasi",
  "5 seconds ahead": "5 sekundit edasi",
  "Volume up": "Valjemaks",
@@ -955,5 +954,12 @@
  "Silver": "Hõbe",
  "Midnight": "Kesköö",
  "Classic": "Klassikaline",
- "The menu of apps keeps its icon, since this package can’t change it.": "Rakenduste menüüs jääb ikoon samaks, sest see pakett ei saa seda muuta."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Rakenduste menüüs jääb ikoon samaks, sest see pakett ei saa seda muuta.",
+ "These settings belong to the theme in use. Every theme has its own.": "Need seaded kuuluvad kasutatavale teemale. Igal teemal on oma seaded.",
+ "For every theme": "Kõigile teemadele",
+ "Performance": "Jõudlus",
+ "Theme settings, zoom and performance": "Teema seaded, suum ja jõudlus",
+ "Theme settings": "Teema seaded",
+ "Reset theme settings": "Lähtesta teema seaded",
+ "Color from the cover": "Värv kaanepildilt"
 }

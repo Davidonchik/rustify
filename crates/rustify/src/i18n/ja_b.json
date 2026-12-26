@@ -763,7 +763,6 @@
  "Blur": "ぼかし",
  "Refraction": "屈折",
  "Edge highlights": "縁のハイライト",
- "Rounded corners": "角の丸み",
  "5 seconds back": "5秒戻る",
  "5 seconds ahead": "5秒進む",
  "Volume up": "音量を上げる",
@@ -955,5 +954,12 @@
  "Silver": "シルバー",
  "Midnight": "ミッドナイト",
  "Classic": "クラシック",
- "The menu of apps keeps its icon, since this package can’t change it.": "このパッケージでは変更できないため、アプリメニューのアイコンは変わりません。"
+ "The menu of apps keeps its icon, since this package can’t change it.": "このパッケージでは変更できないため、アプリメニューのアイコンは変わりません。",
+ "These settings belong to the theme in use. Every theme has its own.": "これらは使用中のテーマの設定です。設定はテーマごとに異なります。",
+ "For every theme": "すべてのテーマ",
+ "Performance": "パフォーマンス",
+ "Theme settings, zoom and performance": "テーマの設定、ズーム、パフォーマンス",
+ "Theme settings": "テーマの設定",
+ "Reset theme settings": "テーマの設定をリセット",
+ "Color from the cover": "アートワークの色"
 }

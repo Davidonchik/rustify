@@ -1791,100 +1791,16 @@ impl Desk {
                 self.visit(Route::Themes)
             }
         }
-        if icons::TO_CHOOSE && (!searching || settings_hit_any(&q, &["App icon", "icon", "logo", "Glass", "Dark", "Graphite", "Silver", "Midnight", "Classic"])) {
-            if searching {
-                settings_mark();
-            }
-            self.app_icon(ui)
-        }
-        if css::apple() && (!searching || settings_hit_any(&q, &["Light or dark", "Light", "Dark", "theme"])) {
-            if searching {
-                settings_mark();
-            }
-            self.light_or_dark(ui)
-        }
-        if css::apple() {
-            self.glass_settings(ui)
-        }
-        if css::apple() && (!searching || settings_hit_any(&q, &["Bring back the Spotify player", "Spotify", "player", "panel", "lyrics"])) {
-            if searching {
-                settings_mark();
-            }
-            self.spotify_player(ui)
-        }
-        if !css::spotify() && !css::apple() {
-            self.glass_settings(ui)
-        }
-        // These two are on the page with the themes.
         if searching {
-            self.theme_backdrop(ui);
+            self.found_appearance(ui);
             self.color_settings(ui, &q);
             self.own_style(ui, &q)
-        }
-        if !searching || settings_hit_any(&q, &["Zoom level", "zoom", "scale"]) {
-            if searching {
-                settings_mark();
+        } else {
+            let size = control_width(ui);
+            let b = setting_row(ui, tr("Theme settings, zoom and performance"), size);
+            if pill(ui, "appearance", b, tr("Appearance"), Some(Icon::Sliders), false) {
+                self.adjust_theme()
             }
-            self.zoom_level(ui);
-        }
-        if !css::spotify() && !css::apple() && self.setting_switch(ui, tr("Blurred artwork"), !self.extra.plain) {
-            self.extra.plain ^= true;
-            self.save()
-        }
-        let labels = ArtworkQuality::ALL.map(|q| tr(q.label()));
-        if let Some(b) = self.setting_of(ui, tr("Artwork quality"), &labels) {
-            let mut quality = self.extra.artwork as usize;
-            if ui.in_rect("artwork-quality", b, |ui| ui.add(Segmented::new(&mut quality, &labels).width(b.width()))).changed() {
-                self.set_artwork(ui.ctx, ArtworkQuality::ALL[quality])
-            }
-        }
-        note(
-            ui,
-            match self.extra.artwork {
-                ArtworkQuality::Low => tr("Loads the smallest covers. Saves traffic and memory, but looks soft."),
-                ArtworkQuality::Default => tr("Loads covers as large as they are shown."),
-                ArtworkQuality::Highest => tr("Loads the original of large covers, up to 700 KB each."),
-            },
-        );
-        let fps_labels = [tr("60 fps"), tr("90 fps"), tr("Adaptive")];
-        if let Some(b) = self.setting_of(ui, tr("Frame rate limit"), &fps_labels) {
-            let mut limit = match self.extra.fps_limit {
-                FpsLimit::Fps60 => 0,
-                FpsLimit::Fps90 => 1,
-                FpsLimit::Adaptive => 2,
-            };
-            if ui
-                .in_rect("fps-limit", b, |ui| {
-                    ui.add(Segmented::new(&mut limit, &fps_labels).width(b.width()))
-                })
-                .changed()
-            {
-                self.extra.fps_limit = match limit {
-                    0 => FpsLimit::Fps60,
-                    1 => FpsLimit::Fps90,
-                    _ => FpsLimit::Adaptive,
-                };
-                self.save();
-            }
-        }
-        note(ui, tr("Adaptive follows the display refresh rate."));
-        if self.setting_switch(ui, tr("Automatic performance"), !self.extra.no_tune) {
-            self.extra.no_tune ^= true;
-            self.pace = Default::default();
-            self.save()
-        }
-        note(ui, tr("Measures how busy motion keeps the graphics card and the processor, and leaves out what you can’t see: first frames above 60 per second, then the finest light in the glass."));
-        if self.setting_switch(ui, tr("Energy saver, 30 fps"), self.extra.eco) {
-            self.extra.eco ^= true;
-            self.save()
-        }
-        if self.setting_switch(ui, tr("Reduce motion"), self.extra.reduce) {
-            self.extra.reduce ^= true;
-            self.save()
-        }
-        if self.setting_switch(ui, tr("Library as covers only"), self.extra.compact) {
-            let next = !self.extra.compact;
-            self.fold_library(next)
         }
         #[cfg(windows)]
         {
@@ -2120,7 +2036,7 @@ impl Desk {
         }
     }
     /// The interface size: a line of stops, and above three of them how much fits a page then.
-    fn zoom_level(&mut self, ui: &mut Ui) {
+    pub fn zoom_level(&mut self, ui: &mut Ui) {
         let now = self.extra.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
         let w = ui.available_width();
         let [larger, smaller, usual] = [shortcuts::Action::Larger, shortcuts::Action::Smaller, shortcuts::Action::UsualSize].map(|a| self.extra.shortcuts.caps(a).join(" "));
@@ -2255,8 +2171,9 @@ impl Desk {
         Some(setting_row(ui, label, size))
     }
     /// The glass. The window itself shows what a change does.
-    fn glass_settings(&mut self, ui: &mut Ui) {
-        let before = self.extra.glass;
+    pub fn glass_settings(&mut self, ui: &mut Ui) {
+        let before = self.extra.glass();
+        let mut glass = before;
         let mut done = false;
         if let Some(b) = self.setting(ui, tr("Glass")) {
             // Equal ones, unless a word needs more than that.
@@ -2267,10 +2184,8 @@ impl Desk {
             let mut x = 0.;
             for (n, (label, preset)) in glass::GlassStyle::PRESETS.into_iter().enumerate() {
                 let w = if equal { room / 3. } else if all <= room { words[n] + (room - all) / 3. } else { words[n] * room / all };
-                // How round the corners are is a matter of its own.
-                let preset = glass::GlassStyle { round: before.round, ..preset };
                 if chip(ui, label, sub(b, x, 1., w, 32.), tr(label), 12.5, before == preset) {
-                    self.extra.glass = preset;
+                    glass = preset;
                     done = true
                 }
                 x += w + 4.
@@ -2280,30 +2195,18 @@ impl Desk {
         let query = self.v.settings_query.trim().to_string();
         let all = !query.is_empty() && settings_hit(&query, tr("Glass"));
         for (label, field, usual) in glass::GlassStyle::SLIDERS {
-            // The corners of Music are what they are there.
-            if css::apple() && label == "Rounded corners" {
-                continue;
-            }
             let row = if all { Some(setting_row(ui, tr(label), control_width(ui))) } else { self.setting(ui, tr(label)) };
             let Some(b) = row else { continue };
-            let set = *field(&mut self.extra.glass);
-            let mut value = set.map_or_else(|| usual(&ui.ctx.theme).round(), f32::from);
-            let r = ui.in_rect(label, sub(b, 0., 1., b.width() - 74., 32.), |ui| {
-                ui.add(Slider::new(&mut value, 0.0..=100.0).step(1.).scale(0.59).width(ui.available_width()).tint(accent_color()).track_color(Color::white(0.18)))
-            });
-            ui.ctx.access_label(r.id, tr(label));
-            right(ui, sub(b, b.width() - 70., 0., 40., 34.), &format!("{value:.0}%"), 13., Weight::Medium, MUTED);
-            if r.changed() {
-                *field(&mut self.extra.glass) = Some(value as u8)
+            let set = *field(&mut glass);
+            let now = set.map_or_else(|| usual(&ui.ctx.theme).round(), f32::from);
+            let (value, ended) = slider_in(ui, b, label, tr(label), now, 0.0..=100.0, "%", set.is_some());
+            if let Some(value) = value {
+                *field(&mut glass) = value.map(|v| v as u8)
             }
-            // A drag is written down when it ends.
-            done |= r.released || r.changed() && !r.held;
-            if set.is_some() && icon(ui, (label, "reset"), sub(b, b.width() - 28., 3., 28., 28.), Icon::Undo, tr("Reset"), false) {
-                *field(&mut self.extra.glass) = None;
-                done = true
-            }
+            done |= ended
         }
-        if before != self.extra.glass {
+        if before != glass {
+            *self.extra.glass_mut() = glass;
             ui.ctx.request_repaint()
         }
         if done {
@@ -2385,42 +2288,13 @@ impl Desk {
             ui.ctx.request_repaint();
         }
     }
-    pub fn setting_switch(&self, ui: &mut Ui, label: &str, mut value: bool) -> bool {
-        let Some(a) = self.setting_with(ui, label, 52.) else { return false };
-        let r = ui.in_rect(label, sub(a, 0., 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
-        ui.ctx.access_label(r.id, label);
-        r.changed()
+    pub fn setting_switch(&self, ui: &mut Ui, label: &str, value: bool) -> bool {
+        self.setting_with(ui, label, 52.).is_some_and(|a| toggle_in(ui, a, label, value))
     }
-}
-impl Desk {
-    /// Gives Music the panel of the Spotify version, in the settings and on its page among the themes.
-    fn spotify_player(&mut self, ui: &mut Ui) {
-        if self.setting_switch(ui, tr("Bring back the Spotify player"), self.extra.spotify_panel) {
-            self.extra.spotify_panel ^= true;
-            self.save()
-        }
-        if self.v.settings_query.trim().is_empty() {
-            let s = tr("The panel on the right also shows the song that plays with its lyrics, artist and credits. The lyrics button opens the big player.");
-            ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
-        }
-    }
-    /// What can be chosen for Music on its page.
-    pub fn music_choices(&mut self, ui: &mut Ui) {
-        let query = std::mem::take(&mut self.v.settings_query);
-        let w = ui.available_width().min(pages::TEXT);
-        ui.vertical(w, |ui| {
-            ui.spacing = 8.;
-            self.light_or_dark(ui);
-            self.glass_settings(ui);
-            self.spotify_player(ui)
-        });
-        self.v.settings_query = query
-    }
-    /// The two sides of Music, in the settings and on its page among the themes.
+    /// The two sides of Music.
     pub fn light_or_dark(&mut self, ui: &mut Ui) {
         let labels = Appearance::ALL.map(|a| tr(a.1));
-        let size = choice_width(ui, &labels);
-        let b = setting_row(ui, tr("Light or dark"), size);
+        let Some(b) = self.setting_of(ui, tr("Light or dark"), &labels) else { return };
         // With the colors of a theme the window is dark, so they go when another side is chosen.
         let colored = css::theme_has_bg();
         let shown = if colored { Appearance::Dark } else { self.extra.appearance };
@@ -2509,11 +2383,11 @@ fn place_color(i: Icon, hover: f32, on: f32) -> Color {
 }
 /// Width of the control in most settings lines. Three choices next to each other need the lower
 /// limit. The label wraps then.
-fn control_width(ui: &Ui) -> f32 {
+pub fn control_width(ui: &Ui) -> f32 {
     (ui.available_width() * 0.47).clamp(190., 266.)
 }
 /// Width of a [`Segmented`] with these words at its usual size.
-fn choice_width(ui: &mut Ui, words: &[&str]) -> f32 {
+pub fn choice_width(ui: &mut Ui, words: &[&str]) -> f32 {
     let usual = control_width(ui);
     let all: f32 = words.iter().map(|s| ui.ctx.measure(s, 12.8, Weight::Semibold).x + 16.).sum();
     all.ceil().clamp(usual, (ui.available_width() * 0.62).max(usual))
@@ -2531,6 +2405,29 @@ pub fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
     p.text(vec2(a.left() + 15., (a.center().y - l.size.y * 0.5).round()), &l, fg);
     drop(p);
     sub(a, w - size - 14., (a.height() * 0.5 - 17.).round(), size, 34.)
+}
+
+/// A switch in the place [`setting_row`] leaves for it. Returns whether it was pressed.
+pub fn toggle_in(ui: &mut Ui, a: Rect, label: &str, mut on: bool) -> bool {
+    let r = ui.in_rect(label, sub(a, 0., 3., 52., 32.), |ui| ui.add(Toggle::new(&mut on).scale(0.86).tint(accent_color())));
+    ui.ctx.access_label(r.id, label);
+    r.changed()
+}
+/// A slider in that place, with its number and, where that was `changed` before, a way back. Returns the
+/// new number, or `Some(None)` for the usual one, and whether that is to be written down.
+#[allow(clippy::too_many_arguments)]
+pub fn slider_in(ui: &mut Ui, b: Rect, key: &'static str, label: &str, now: f32, range: std::ops::RangeInclusive<f32>, unit: &str, changed: bool) -> (Option<Option<f32>>, bool) {
+    let mut value = now;
+    let r = ui.in_rect(key, sub(b, 0., 1., b.width() - 78., 32.), |ui| {
+        ui.add(Slider::new(&mut value, range).step(1.).scale(0.59).width(ui.available_width()).tint(accent_color()).track_color(Color::white(0.18)))
+    });
+    ui.ctx.access_label(r.id, label);
+    right(ui, sub(b, b.width() - 78., 0., 48., 34.), &format!("{value:.0}{unit}"), 13., Weight::Medium, MUTED);
+    if changed && icon(ui, (key, "reset"), sub(b, b.width() - 28., 3., 28., 28.), Icon::Undo, tr("Reset"), false) {
+        return (Some(None), true);
+    }
+    // A drag is written down when it ends.
+    (r.changed().then_some(Some(value.round())), r.released || r.changed() && !r.held)
 }
 
 /// A settings row with a hex label, color swatch and per-color reset.

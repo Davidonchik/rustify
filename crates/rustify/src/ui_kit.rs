@@ -81,12 +81,11 @@ impl Look {
             Skin::Apple => Self { radius: 18., gap: 10., side: 276., row: 52., card: 184., space: 21., blur: 32., ..Self::default() },
         }
     }
-    /// With the sizes of the theme, and what the listener changed about the glass over them.
-    pub fn of(skin: Skin, glass: &glass::GlassStyle) -> Self {
+    /// With the sizes that the listener changed.
+    pub fn of(skin: Skin) -> Self {
         let (t, usual) = (css::active(), Self::usual(skin));
-        let round = glass.radius().filter(|_| skin == Skin::Glass);
         Self {
-            radius: round.or(t.radius).unwrap_or(usual.radius),
+            radius: t.radius.unwrap_or(usual.radius),
             gap: t.gap.unwrap_or(usual.gap),
             side: t.library_width.unwrap_or(usual.side),
             row: t.row_height.unwrap_or(usual.row),

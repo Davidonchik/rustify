@@ -8,7 +8,7 @@ so find out first which one it is:
 | --- | --- | --- |
 | **A theme** | A whole look, like Spotify, Liquid Glass and Apple Music: where things are, how they are drawn and how they move. It is **written in Rust** and becomes part of the app. | Everyone, with the next version of Rustify, once its pull request is merged. [Part one](#part-one-a-theme) |
 | **A color theme** | One CSS file that only names colors. It goes with every theme. | Everyone, in the gallery, once its pull request is merged. [Part two](#part-two-a-color-theme) |
-| **A change for oneself** | Other corners and sizes, which are sliders on the page of the theme in use, or Custom CSS, which lies over every theme. | Only the person who made it. No pull request. [CUSTOM_CSS.md](https://github.com/Davidonchik/rustify/blob/main/themes/CUSTOM_CSS.md) |
+| **A change for oneself** | The settings of the theme in use, under **Themes > Appearance**, such as other corners and sizes. Or Custom CSS, which lies over every theme. | Only the person who made it. No pull request. [CUSTOM_CSS.md](https://github.com/Davidonchik/rustify/blob/main/themes/CUSTOM_CSS.md) |
 
 **CSS does not make a theme.** A file that gives Liquid Glass other corners, sizes and colors is a change
 for oneself, however good it looks. It is not taken into the project, a test turns it down, and the app only
@@ -65,11 +65,51 @@ In the code a theme is a `Skin`. All paths are in `crates/rustify/src`, unless t
 | `ui_kit.rs` | The sizes, in `Look::usual`. Widgets are shared: reuse them, and add what is missing there. |
 | `skin.rs` | The small picture and the sentence for the first start, where everybody chooses a theme. |
 | `themes/<name>.css` | Not the theme, only what the Themes page and the gallery say about it: the name, the author, a description, `@base` with a name of its own, and the sizes of `Look::usual` in numbers. A test compares the two. |
-| `themes.rs` | The theme in `OFFICIAL`, the list of all themes. The Themes page and its sliders follow from that. `shape_editor` in `themes/editor.rs` leaves out those that change nothing in your theme. |
+| `themes.rs` | The theme in `OFFICIAL`, the list of all themes. The Themes page follows from that. `shape_editor` in `themes/editor.rs` leaves out the sliders for corners and sizes that change nothing in your theme. |
+| `appearance.rs` | Your list of settings in `settings_of`. See [below](#settings-of-its-own). |
 | `lab/walk.rs` | The walks that go through all themes, so that they go through yours too. |
 
 Many places ask `css::spotify()` or `css::apple()`. Whatever is neither is drawn there as in Liquid Glass,
 so go through all of them and decide for yours.
+
+### Settings of its own
+
+**Themes > Appearance** shows what people can change about the theme in use, and changes with the theme. Yours
+may have the same settings as another theme, others, or none. Your module names them in a list, and the match
+in `settings_of` leads to it:
+
+```rust
+use appearance::Setting;
+
+pub const SETTINGS: &[Setting] = &[
+    Setting::switch("rain", "Rain on the window", true),
+    Setting::choice("sky", "Sky", &["Night", "Dusk", "Dawn"]),
+    Setting::slider("haze", "Haze", (0., 100.), 35., "%").note("How much of the city is seen."),
+    Setting::own("glass", "Glass", Desk::glass_settings),
+];
+```
+
+The code of the theme asks for them where it draws:
+
+```rust
+if self.extra.theme_switch("rain") { /* … */ }
+let sky = match self.extra.theme_choice("sky") { "Dusk" => dusk, "Dawn" => dawn, _ => night };
+let haze = self.extra.theme_number("haze") / 100.;
+```
+
+- The rest comes by itself: the lines on the tab, the search of the settings, saving, **Reset**, and the usual
+  value as long as nothing was changed. Every theme keeps its own values, also under a key that another one has.
+- The first word is the key, in small letters with hyphens. It is what the settings file has, so it stays the
+  same later, and so do the English words of a choice.
+- `switch` has whether it is usually on, `choice` its words with the usual one first, and `slider` its ends, the
+  usual number and what is written behind it. `note` adds a sentence.
+- `own` is for whatever is none of these, and draws its lines itself with `setting_row`.
+  `Desk::glass_settings` is one: it gives your theme the sliders for the glass, with values of its own that
+  `self.extra.glass()` has.
+- Corners and sizes come below the list without any work, and below them is what holds for every theme: the
+  size of the interface, the covers and the performance. Do not repeat those.
+- Label, note and choices need a translation in every language. A test tells which one is missing.
+- A few good settings are better than one for everything. What is usual has to look right by itself.
 
 ### What a theme has to do
 

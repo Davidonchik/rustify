@@ -763,7 +763,6 @@
  "Blur": "Suliejimas",
  "Refraction": "Šviesos lūžis",
  "Edge highlights": "Kraštų atšvaitai",
- "Rounded corners": "Užapvalinti kampai",
  "5 seconds back": "5 sekundes atgal",
  "5 seconds ahead": "5 sekundes pirmyn",
  "Volume up": "Garsiau",
@@ -955,5 +954,12 @@
  "Silver": "Sidabras",
  "Midnight": "Vidurnaktis",
  "Classic": "Klasikinė",
- "The menu of apps keeps its icon, since this package can’t change it.": "Programų meniu piktograma lieka ta pati, nes šis paketas negali jos pakeisti."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Programų meniu piktograma lieka ta pati, nes šis paketas negali jos pakeisti.",
+ "These settings belong to the theme in use. Every theme has its own.": "Šie nustatymai priklauso naudojamai temai. Kiekviena tema turi savo.",
+ "For every theme": "Visoms temoms",
+ "Performance": "Našumas",
+ "Theme settings, zoom and performance": "Temos nustatymai, mastelis ir našumas",
+ "Theme settings": "Temos nustatymai",
+ "Reset theme settings": "Atkurti temos nustatymus",
+ "Color from the cover": "Spalva iš viršelio"
 }

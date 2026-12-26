@@ -763,7 +763,6 @@
  "Blur": "Sløring",
  "Refraction": "Lysbrydning",
  "Edge highlights": "Lyse kanter",
- "Rounded corners": "Afrundede hjørner",
  "5 seconds back": "5 sekunder tilbage",
  "5 seconds ahead": "5 sekunder frem",
  "Volume up": "Skru op",
@@ -955,5 +954,12 @@
  "Silver": "Sølv",
  "Midnight": "Midnat",
  "Classic": "Klassisk",
- "The menu of apps keeps its icon, since this package can’t change it.": "Ikonet i appmenuen forbliver det samme, da denne pakke ikke kan ændre det."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Ikonet i appmenuen forbliver det samme, da denne pakke ikke kan ændre det.",
+ "These settings belong to the theme in use. Every theme has its own.": "Disse indstillinger hører til det valgte tema. Hvert tema har sine egne.",
+ "For every theme": "For alle temaer",
+ "Performance": "Ydeevne",
+ "Theme settings, zoom and performance": "Temaindstillinger, zoom og ydeevne",
+ "Theme settings": "Temaindstillinger",
+ "Reset theme settings": "Nulstil temaindstillinger",
+ "Color from the cover": "Farve fra coveret"
 }

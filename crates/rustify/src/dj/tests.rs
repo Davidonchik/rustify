@@ -56,7 +56,7 @@ mod frames {
             let mut host = Headless::new(size.0, size.1, scale).unwrap();
             host.ctx.theme.dark = true;
             host.ctx.set_accessibility(true);
-            Look::of(skin, &Default::default()).apply(&mut host.ctx);
+            Look::of(skin).apply(&mut host.ctx);
             let mut desk = Desk::new(AuthSession::from_default().await.unwrap());
             desk.dj_access = Some(true);
             let glow = glow(&mut host.ctx);

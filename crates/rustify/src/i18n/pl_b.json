@@ -859,7 +859,6 @@
  "Blur": "Rozmycie",
  "Refraction": "Załamanie światła",
  "Edge highlights": "Refleksy na krawędziach",
- "Rounded corners": "Zaokrąglenie rogów",
  "5 seconds back": "5 sekund wstecz",
  "5 seconds ahead": "5 sekund do przodu",
  "Volume up": "Głośniej",
@@ -953,5 +952,12 @@
  "Silver": "Srebro",
  "Midnight": "Północ",
  "Classic": "Klasyczna",
- "The menu of apps keeps its icon, since this package can’t change it.": "Ikona w menu aplikacji pozostaje bez zmian, bo ten pakiet nie może jej zmienić."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Ikona w menu aplikacji pozostaje bez zmian, bo ten pakiet nie może jej zmienić.",
+ "These settings belong to the theme in use. Every theme has its own.": "Te ustawienia należą do używanego motywu. Każdy motyw ma własne.",
+ "For every theme": "Dla wszystkich motywów",
+ "Performance": "Wydajność",
+ "Theme settings, zoom and performance": "Ustawienia motywu, skala i wydajność",
+ "Theme settings": "Ustawienia motywu",
+ "Reset theme settings": "Resetuj ustawienia motywu",
+ "Color from the cover": "Kolor z okładki"
 }

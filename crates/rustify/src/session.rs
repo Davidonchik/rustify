@@ -332,11 +332,10 @@ impl Desk {
         }
         extra.validate_eq();
         css::set_colors(extra.colors);
-        css::set_backdrop(extra.theme_background, false);
+        css::set_backdrop(extra.theme_choice("background") == "From the theme", false);
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
         let cached_access = extra.dj_access;
         let skin = extra.skin.unwrap_or_default();
-        let glass = extra.glass;
         let account = s.username().unwrap_or_default();
         let (tx, rx) = mpsc::channel();
         let jobs = Jobs {
@@ -436,9 +435,9 @@ impl Desk {
             news: if user_data::OWN_NAME.is_none() { updater::News::startup() } else { None },
             v: View::default(),
             #[cfg(not(feature = "lab"))]
-            look: Look::of(skin, &glass),
+            look: Look::of(skin),
             #[cfg(feature = "lab")]
-            look: if skin == Skin::Glass { lab::look() } else { Look::of(skin, &glass) },
+            look: if skin == Skin::Glass { lab::look() } else { Look::of(skin) },
             #[cfg(feature = "lab")]
             lab: Default::default(),
         };
@@ -820,6 +819,10 @@ impl Desk {
             self.v.library_plays.remove(&r);
             self.v.found[2] = None
         }
+        // The way back from there leads to the cards.
+        if matches!(r, Route::Theme(_)) {
+            self.themes.adjusting = false
+        }
         self.ensure(&r);
         self.route = r;
         if matches!(self.route, Route::Recents(_))
@@ -836,6 +839,9 @@ impl Desk {
     /// Switching from the sidebar moves the page vertically in the direction
     /// of the sidebar item (`1.0` from below, `-1.0` from above).
     pub fn navigate_side(&mut self, r: Route, index: usize) {
+        if r == Route::Themes {
+            self.themes.from_top |= std::mem::take(&mut self.themes.adjusting)
+        }
         if r == self.route {
             self.v.next_transition = None;
             self.go(r);

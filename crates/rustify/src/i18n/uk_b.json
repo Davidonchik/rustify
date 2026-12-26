@@ -763,7 +763,6 @@
  "Blur": "Розмиття",
  "Refraction": "Заломлення",
  "Edge highlights": "Відблиски по краях",
- "Rounded corners": "Заокруглені кути",
  "5 seconds back": "На 5 секунд назад",
  "5 seconds ahead": "На 5 секунд уперед",
  "Volume up": "Гучніше",
@@ -955,5 +954,12 @@
  "Silver": "Срібло",
  "Midnight": "Опівніч",
  "Classic": "Класика",
- "The menu of apps keeps its icon, since this package can’t change it.": "У меню застосунків іконка залишиться тією самою: цей пакет не може її змінити."
+ "The menu of apps keeps its icon, since this package can’t change it.": "У меню застосунків іконка залишиться тією самою: цей пакет не може її змінити.",
+ "These settings belong to the theme in use. Every theme has its own.": "Це налаштування вибраної теми. Кожна тема має свої.",
+ "For every theme": "Для всіх тем",
+ "Performance": "Продуктивність",
+ "Theme settings, zoom and performance": "Налаштування теми, масштаб і продуктивність",
+ "Theme settings": "Налаштування теми",
+ "Reset theme settings": "Скинути налаштування теми",
+ "Color from the cover": "Колір з обкладинки"
 }

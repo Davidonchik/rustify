@@ -763,7 +763,6 @@
  "Blur": "Blur",
  "Refraction": "Refraction",
  "Edge highlights": "Kislap sa mga gilid",
- "Rounded corners": "Mga bilugang sulok",
  "5 seconds back": "5 segundo pabalik",
  "5 seconds ahead": "5 segundo pasulong",
  "Volume up": "Lakasan ang volume",
@@ -955,5 +954,12 @@
  "Silver": "Pilak",
  "Midnight": "Hatinggabi",
  "Classic": "Klasiko",
- "The menu of apps keeps its icon, since this package can’t change it.": "Hindi magbabago ang icon sa menu ng mga app dahil hindi ito mababago ng package na ito."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Hindi magbabago ang icon sa menu ng mga app dahil hindi ito mababago ng package na ito.",
+ "These settings belong to the theme in use. Every theme has its own.": "Para sa ginagamit na theme ang mga setting na ito. May sarili ang bawat theme.",
+ "For every theme": "Para sa lahat ng theme",
+ "Performance": "Performance",
+ "Theme settings, zoom and performance": "Mga setting ng theme, zoom at performance",
+ "Theme settings": "Mga setting ng theme",
+ "Reset theme settings": "I-reset ang mga setting ng theme",
+ "Color from the cover": "Kulay mula sa cover"
 }

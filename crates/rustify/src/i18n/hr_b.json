@@ -763,7 +763,6 @@
  "Blur": "Zamućenje",
  "Refraction": "Lom svjetla",
  "Edge highlights": "Odsjaj na rubovima",
- "Rounded corners": "Zaobljeni kutovi",
  "5 seconds back": "5 sekundi unatrag",
  "5 seconds ahead": "5 sekundi unaprijed",
  "Volume up": "Pojačaj zvuk",
@@ -955,5 +954,12 @@
  "Silver": "Srebro",
  "Midnight": "Ponoć",
  "Classic": "Klasična",
- "The menu of apps keeps its icon, since this package can’t change it.": "Ikona u izborniku aplikacija ostaje ista jer je ovaj paket ne može promijeniti."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Ikona u izborniku aplikacija ostaje ista jer je ovaj paket ne može promijeniti.",
+ "These settings belong to the theme in use. Every theme has its own.": "Ove postavke pripadaju temi koja se koristi. Svaka tema ima svoje.",
+ "For every theme": "Za sve teme",
+ "Performance": "Performanse",
+ "Theme settings, zoom and performance": "Postavke teme, zumiranje i performanse",
+ "Theme settings": "Postavke teme",
+ "Reset theme settings": "Vrati zadane postavke teme",
+ "Color from the cover": "Boja s omota"
 }

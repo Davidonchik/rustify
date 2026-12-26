@@ -859,7 +859,6 @@
  "Blur": "Unschärfe",
  "Refraction": "Lichtbrechung",
  "Edge highlights": "Glanz an den Kanten",
- "Rounded corners": "Eckenrundung",
  "5 seconds back": "5 Sekunden zurück",
  "5 seconds ahead": "5 Sekunden vor",
  "Volume up": "Lauter",
@@ -953,5 +952,12 @@
  "Silver": "Silber",
  "Midnight": "Mitternacht",
  "Classic": "Klassisch",
- "The menu of apps keeps its icon, since this package can’t change it.": "Im App-Menü bleibt das Symbol gleich, weil dieses Paket es nicht ändern kann."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Im App-Menü bleibt das Symbol gleich, weil dieses Paket es nicht ändern kann.",
+ "These settings belong to the theme in use. Every theme has its own.": "Diese Einstellungen gehören zum verwendeten Theme. Jedes Theme hat eigene.",
+ "For every theme": "Für alle Themes",
+ "Performance": "Leistung",
+ "Theme settings, zoom and performance": "Theme-Einstellungen, Zoom und Leistung",
+ "Theme settings": "Theme-Einstellungen",
+ "Reset theme settings": "Theme-Einstellungen zurücksetzen",
+ "Color from the cover": "Farbe aus dem Cover"
 }

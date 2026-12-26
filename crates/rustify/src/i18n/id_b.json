@@ -866,7 +866,6 @@
  "Blur": "Keburaman",
  "Refraction": "Pembiasan",
  "Edge highlights": "Kilau di tepi",
- "Rounded corners": "Kelengkungan sudut",
  "5 seconds back": "Mundur 5 detik",
  "5 seconds ahead": "Maju 5 detik",
  "Volume up": "Keraskan volume",
@@ -960,5 +959,12 @@
  "Silver": "Perak",
  "Midnight": "Tengah malam",
  "Classic": "Klasik",
- "The menu of apps keeps its icon, since this package can’t change it.": "Ikon di menu aplikasi tetap sama karena paket ini tidak bisa mengubahnya."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Ikon di menu aplikasi tetap sama karena paket ini tidak bisa mengubahnya.",
+ "These settings belong to the theme in use. Every theme has its own.": "Pengaturan ini milik tema yang sedang digunakan. Setiap tema punya pengaturan sendiri.",
+ "For every theme": "Untuk semua tema",
+ "Performance": "Performa",
+ "Theme settings, zoom and performance": "Pengaturan tema, zoom, dan performa",
+ "Theme settings": "Pengaturan tema",
+ "Reset theme settings": "Atur ulang pengaturan tema",
+ "Color from the cover": "Warna dari sampul"
 }

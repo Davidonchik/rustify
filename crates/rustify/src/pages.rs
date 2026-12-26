@@ -3,7 +3,7 @@ use super::*;
 use changes::Change;
 use library::{readable, Rows};
 use menus::Menu;
-use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position, scroll_to};
+use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position, scroll_to, set_scroll_offset};
 use std::hash::Hash;
 
 /// Lines of a table get no longer than this on a very wide window.
@@ -430,6 +430,9 @@ impl Desk {
                     }
                 }
                 self.v.search_list = None;
+            }
+            if *route == Route::Themes && std::mem::take(&mut self.themes.from_top) {
+                set_scroll_offset(ui, "page", Vec2::ZERO)
             }
             self.keep_grids(ui, "page", route);
             let mut scroll = ScrollArea::new()

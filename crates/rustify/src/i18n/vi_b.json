@@ -763,7 +763,6 @@
  "Blur": "Làm mờ",
  "Refraction": "Khúc xạ",
  "Edge highlights": "Viền sáng",
- "Rounded corners": "Bo góc",
  "5 seconds back": "Lùi 5 giây",
  "5 seconds ahead": "Tiến 5 giây",
  "Volume up": "Tăng âm lượng",
@@ -955,5 +954,12 @@
  "Silver": "Bạc",
  "Midnight": "Nửa đêm",
  "Classic": "Cổ điển",
- "The menu of apps keeps its icon, since this package can’t change it.": "Biểu tượng trong menu ứng dụng vẫn giữ nguyên vì gói này không thể thay đổi nó."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Biểu tượng trong menu ứng dụng vẫn giữ nguyên vì gói này không thể thay đổi nó.",
+ "These settings belong to the theme in use. Every theme has its own.": "Các cài đặt này thuộc về chủ đề đang dùng. Mỗi chủ đề có cài đặt riêng.",
+ "For every theme": "Cho mọi chủ đề",
+ "Performance": "Hiệu năng",
+ "Theme settings, zoom and performance": "Cài đặt chủ đề, thu phóng và hiệu năng",
+ "Theme settings": "Cài đặt chủ đề",
+ "Reset theme settings": "Đặt lại cài đặt chủ đề",
+ "Color from the cover": "Màu từ ảnh bìa"
 }

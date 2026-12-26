@@ -763,7 +763,6 @@
  "Blur": "Vervaging",
  "Refraction": "Lichtbreking",
  "Edge highlights": "Glans langs de randen",
- "Rounded corners": "Afgeronde hoeken",
  "5 seconds back": "5 seconden terug",
  "5 seconds ahead": "5 seconden vooruit",
  "Volume up": "Volume omhoog",
@@ -955,5 +954,12 @@
  "Silver": "Zilver",
  "Midnight": "Middernacht",
  "Classic": "Klassiek",
- "The menu of apps keeps its icon, since this package can’t change it.": "Het pictogram in het appmenu blijft hetzelfde, omdat dit pakket het niet kan wijzigen."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Het pictogram in het appmenu blijft hetzelfde, omdat dit pakket het niet kan wijzigen.",
+ "These settings belong to the theme in use. Every theme has its own.": "Deze instellingen horen bij het gebruikte thema. Elk thema heeft zijn eigen instellingen.",
+ "For every theme": "Voor alle thema’s",
+ "Performance": "Prestaties",
+ "Theme settings, zoom and performance": "Thema-instellingen, zoom en prestaties",
+ "Theme settings": "Thema-instellingen",
+ "Reset theme settings": "Thema-instellingen resetten",
+ "Color from the cover": "Kleur van de hoes"
 }

@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod appearance;
 mod apple;
 mod apple_devices;
 mod artist_modal;
@@ -461,7 +462,7 @@ impl Rustify {
         let skin = self.skin().unwrap_or_default();
         css::set_skin(skin);
         fonts(ctx, skin);
-        Look::of(skin, &Default::default()).apply(ctx)
+        Look::of(skin).apply(ctx)
     }
 }
 /// The least time between two frames that the listener wants.
@@ -823,10 +824,10 @@ fn run_app() -> Result<(), String> {
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     css::set_colors(stored.as_ref().map_or_else(Default::default, |e| e.colors));
-    css::set_backdrop(stored.as_ref().is_some_and(|e| e.theme_background), false);
     icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
     if let Some(e) = &mut stored {
         themes::convert(e);
+        css::set_backdrop(e.theme_choice("background") == "From the theme", false);
         themes::start(e)
     }
     let app = Rustify {

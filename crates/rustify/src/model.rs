@@ -778,8 +778,9 @@ pub struct Extras {
     pub artists_width: f32,
     /// Width the listener gave the library. 0 is the usual one.
     pub library_width: f32,
-    /// The sheet with the queue of the Apple Music version also has the song as Spotify shows it, and the
-    /// lyrics open in the big player.
+    /// From before every theme had settings of its own, like `plain`, `theme_background` and `glass`.
+    /// [`themes::convert`] puts them there.
+    #[serde(skip_serializing)]
     pub spotify_panel: bool,
     /// The sheet on the right that was open in the Apple Music version, which opens again at the next start.
     #[serde(default)]
@@ -795,6 +796,7 @@ pub struct Extras {
     /// Draws every frame in full, however busy the graphics card is.
     pub no_tune: bool,
     pub close_behavior: CloseBehavior,
+    #[serde(skip_serializing)]
     pub plain: bool,
     pub output: Option<String>,
     pub audio_quality: AudioQuality,
@@ -822,13 +824,18 @@ pub struct Extras {
     /// The file name of the chosen color theme. Without one the theme has its own colors.
     #[serde(default)]
     pub theme: Option<String>,
-    /// Their background instead of the cover of the song, in the glass version.
-    #[serde(default)]
+    #[serde(skip_serializing)]
     pub theme_background: bool,
+    /// What the listener changed about each theme, by the names in [`appearance::settings_of`]. Ask
+    /// [`Extras::theme_switch`] and the like, which know what is usual.
+    pub theme_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>,
     /// Element color overrides shared by both interface versions.
     #[serde(default)]
     pub colors: crate::css::ThemeColors,
-    pub glass: glass::GlassStyle,
+    #[serde(skip_serializing)]
+    pub glass: Option<glass::GlassStyle>,
+    /// The glass of each theme. [`Extras::glass`] is that of the one in use.
+    pub glasses: std::collections::BTreeMap<String, glass::GlassStyle>,
     pub skip_dj_speech: bool,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
@@ -1182,7 +1189,7 @@ pub struct View {
     /// It gets there without a motion, once.
     pub player_at_once: bool,
     /// What `Desk::look` was made from.
-    pub look_from: Option<(Skin, glass::GlassStyle, [Option<f32>; crate::css::SIZES.len()])>,
+    pub look_from: Option<(Skin, [Option<f32>; crate::css::SIZES.len()])>,
     pub media_tried: bool,
     /// The keys that other windows were asked for last, or `None` while they are off.
     pub hotkeys_for: Option<hotkeys::Keys>,

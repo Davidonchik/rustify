@@ -859,7 +859,6 @@
  "Blur": "Размытие",
  "Refraction": "Преломление",
  "Edge highlights": "Блики по краям",
- "Rounded corners": "Скругление углов",
  "5 seconds back": "На 5 секунд назад",
  "5 seconds ahead": "На 5 секунд вперёд",
  "Volume up": "Громче",
@@ -953,5 +952,12 @@
  "Silver": "Серебро",
  "Midnight": "Полночь",
  "Classic": "Классика",
- "The menu of apps keeps its icon, since this package can’t change it.": "В меню приложений иконка останется прежней: этот пакет не может её поменять."
+ "The menu of apps keeps its icon, since this package can’t change it.": "В меню приложений иконка останется прежней: этот пакет не может её поменять.",
+ "These settings belong to the theme in use. Every theme has its own.": "Это настройки выбранной темы. У каждой темы они свои.",
+ "For every theme": "Для всех тем",
+ "Performance": "Производительность",
+ "Theme settings, zoom and performance": "Настройки темы, масштаб и производительность",
+ "Theme settings": "Настройки темы",
+ "Reset theme settings": "Сбросить настройки темы",
+ "Color from the cover": "Цвет от обложки"
 }

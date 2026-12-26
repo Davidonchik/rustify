@@ -22,6 +22,8 @@ const PLACE: f32 = 48.;
 const APART: f32 = 10.;
 const PICTURE: f32 = 24.;
 const LEAD: f32 = (PLACE + PICTURE) * 0.5 + 8.;
+/// What this theme lets people change.
+pub const SETTINGS: &[appearance::Setting] = &[appearance::Setting::slider("cover-color", "Color from the cover", (0., 100.), 100., "%")];
 const PLACES: [(Icon, &str, Route); 3] = [(Icon::Palette, "Themes", Route::Themes), (Icon::Clock, "Recents", Route::Recents(0)), (Icon::Folder, "Local files", Route::Files)];
 
 /// Color of the panels.
@@ -274,6 +276,7 @@ impl Desk {
             _ if home => (self.cover_color(self.audio.now_playing.as_ref().map(|t| (&t.art, t.color))).lerp(panel, 0.45), 0.),
             _ => (panel, 0.),
         };
+        let tint = panel.lerp(tint, self.extra.theme_number("cover-color") / 100.);
         let mut channel = |n: u8, v: f32| ctx.animate(Id::new(("page-tint", n)), v, Tuning::SMOOTH);
         let tint = Color::rgb(channel(0, tint.r), channel(1, tint.g), channel(2, tint.b));
         let scrolled = self.v.page_scroll;

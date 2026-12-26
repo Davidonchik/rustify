@@ -254,7 +254,7 @@ impl Desk {
             .filter(|a| !a.sources.is_empty());
         self.art.wallpaper(
             ctx,
-            wall.filter(|_| !self.extra.plain),
+            wall.filter(|_| self.extra.theme_switch("blurred-artwork")),
             g,
             hint.or(color).unwrap_or(0x9a60ac),
             self.look.light,
@@ -265,17 +265,20 @@ impl Desk {
     pub fn apply_look(&mut self, ctx: &mut Context) {
         let skin = self.extra.skin.unwrap_or_default();
         css::set_skin(skin);
-        let from = Some((skin, self.extra.glass, css::active().sizes()));
+        if skin == Skin::Glass {
+            css::set_backdrop(self.extra.theme_choice("background") == "From the theme", true)
+        }
+        let from = Some((skin, css::active().sizes()));
         if self.v.look_from != from {
             // The first one is there already.
             if self.v.look_from.is_some() {
-                self.look = Look::of(skin, &self.extra.glass)
+                self.look = Look::of(skin)
             }
             self.v.look_from = from
         }
         self.look.apply(ctx);
         css::apply_to_context(ctx, ACCENT);
-        self.extra.glass.apply(ctx)
+        self.extra.glass().apply(ctx)
     }
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
         #[cfg(feature = "lab")]

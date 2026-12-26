@@ -304,6 +304,9 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
             let extra = &mut w.desk().extra;
             (extra.eq_enabled, extra.eq_preamp, extra.eq_gains) = (true, Some(-3.5), [4.5, -2.5, 0., 1.5, -6., 6.]);
         }
+        w.app.0.adjust_theme();
+        w.wait().await;
+        screens_of(a, &mut w, "appearance", 6).await;
         w.go(Route::Settings).await;
         screens_of(a, &mut w, "settings", 24).await;
         w.desk().extra.eq_pro = true;
