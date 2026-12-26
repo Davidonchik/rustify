@@ -6396,7 +6396,7 @@ async fn a_jam_has_a_code_and_its_people() {
         w.desk().v.jam_link.clear();
         let person = |id: &str, name: &str| JamMember { id: id.into(), user: id.into(), name: name.into(), is_host: id == "a", is_self: id == "b", ..Default::default() };
         let members = vec![person("a", "Marea"), person("b", "Someone with quite a long name for this column"), person("c", "Oda")];
-        let jam = Jam { id: "00ff".into(), token: "0123456789abcdefABCDEF".into(), is_host: false, members };
+        let jam = Jam { id: "00ff".into(), token: "0123456789abcdefABCDEF".into(), is_host: false, paused: None, members };
         w.desk().v.connect = ConnectState { jam: Some(jam.clone()), ..alone.clone() };
         for n in 1..=4 {
             w.frames(6);
