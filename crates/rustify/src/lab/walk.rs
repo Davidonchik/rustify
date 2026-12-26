@@ -3,6 +3,7 @@
 //! Widgets are found by their accessible name, so the scripts survive changes of layout, and
 //! a control that loses its name fails them.
 use super::*;
+pub(crate) mod audit;
 use crate::menus::Menu;
 use rustify_player::{EqBlend, FilterBlend, VolumeBlend};
 use fixture::{BAD_EMPTY, BAD_ENDLESS, BAD_FIELDS, BAD_HUGE, BAD_OFFLINE};
@@ -64,6 +65,8 @@ impl Walk {
         host.ctx.theme.accent = ACCENT;
         host.ctx.theme.body_size = 15.;
         host.ctx.theme.scroll_bars = false;
+        load_fonts(&mut host.ctx);
+        fonts(&mut host.ctx, Skin::Glass);
         host.ctx.set_accessibility(true);
         let mut desk = Desk::new(AuthSession::from_default().await.expect("fixture session"));
         desk.v.restore = None;
@@ -6599,6 +6602,48 @@ async fn icon_of_the_app_in_settings() {
         }
     }
     css::set_skin(Skin::Glass);
+}
+/// From issue 183: what the player and the settings gave no sign of, or could not be told apart.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn controls_answer_to_the_pointer() {
+    let mut w = Walk::playing(NORMAL).await;
+    let shot = |w: &Walk, a: Rect| {
+        let image = image::RgbaImage::from_raw(w.size.0, w.size.1, w.host.pixels()).expect("a full frame");
+        image::imageops::crop_imm(&image, a.left() as u32, a.top() as u32, a.width() as u32, a.height() as u32).to_image()
+    };
+    for name in ["Volume", "Seek", "Remove from Liked Songs"] {
+        let bar = w.app.0.v.floating[0];
+        let a = w.host.ctx.access_nodes().iter().find(|n| n.label == name && bar.contains(n.rect.center())).unwrap_or_else(|| panic!("no {name:?}")).rect;
+        w.at(Vec2::ZERO);
+        w.frames(40);
+        let still = shot(&w, a);
+        w.at(a.center());
+        w.frames(40);
+        let near = shot(&w, a);
+        let changed = still.pixels().zip(near.pixels()).filter(|(a, b)| a.0.iter().zip(&b.0).any(|(a, b)| a.abs_diff(*b) > 24)).count();
+        assert!(changed > 30, "{name}: only {changed} pixels change under the pointer");
+        w.save(&format!("98-near-{}", name.split(' ').next().unwrap().to_lowercase()));
+    }
+    w.go(Route::Settings).await;
+    for (language, name) in [(i18n::Language::Russian, "Русский"), (i18n::Language::English, "English")] {
+        i18n::set(language);
+        w.desk().extra.language = Some(language);
+        w.wait().await;
+        let button = w.node(name).expect("the language").rect;
+        w.press(button.center());
+        w.wait().await;
+        w.save(&format!("98-languages-{name}"));
+        w.press(button.center());
+        w.wait().await;
+        assert_eq!(i18n::current(), language, "a second click in the same place changes nothing");
+    }
+    css::set_theme(css::parse_css_with_stats(include_str!("../../../../themes/true-black.css")).0, false);
+    w.scroll_to("Close button should minimize the Rustify window", 300.).await;
+    w.desk().extra.eco = true;
+    w.wait().await;
+    w.save("98-true-black");
+    css::set_theme(Default::default(), false);
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

@@ -881,7 +881,8 @@ impl Desk {
     pub fn search_box(&mut self, ui: &mut Ui, w: f32, hint: &str) {
         let submit = ui.ctx.input.key(Key::Enter) && !self.dj.editing && self.v.menu.is_none();
         // The icon and the margins of the field take 50 points.
-        let short = fitted(ui, hint, &TextStyle::new(ui.ctx.theme.body_size), w - 50.);
+        // The field makes a long one a little smaller before it has to be cut.
+        let short = fitted(ui, hint, &TextStyle::new(ui.ctx.theme.body_size * 0.84), w - 50.);
         let hint = short.as_ref().map_or(hint, |t| t.as_str());
         let submit = !self.pick_suggestion(ui.ctx) && submit;
         let field = TextEdit::new(&mut self.v.query).search().hint(hint).width(w);
@@ -1085,8 +1086,10 @@ impl Desk {
                     clear = link_text_ex(ui, "clear", sub(b, b.width() - EDGE - w, 8., w, 22.), tr("Clear"), 13., Weight::Regular, MUTED).0
                 }
                 if items.is_empty() {
-                    let b = row(ui, 34.);
-                    text(ui, sub(b, EDGE, 0., b.width() - 2. * EDGE, 24.), if loading { tr("Loading…") } else { tr("What you open from the search shows up here") }, 13., Weight::Regular, MUTED)
+                    let w = ui.available_width() - 2. * EDGE;
+                    let l = clamp(ui, if loading { tr("Loading…") } else { tr("What you open from the search shows up here") }, 13., Weight::Regular, w, 2);
+                    let b = row(ui, l.size.y + 14.);
+                    ui.painter().text(b.min + vec2(EDGE, 3.), &l, MUTED)
                 }
             }
             let h = ui.available_height();
@@ -1208,7 +1211,8 @@ impl Desk {
             text(ui, sub(a, 8., 0., a.width() - 16., 28.), tr("Recent searches"), 14., Weight::Semibold, MUTED);
             if items.is_empty() {
                 let a = row(ui, LINE);
-                text(ui, sub(a, 8., 0., a.width() - 16., 32.), if loading { tr("Loading…") } else { tr("What you open from the search shows up here") }, 14., Weight::Regular, MUTED)
+                let l = clamp(ui, if loading { tr("Loading…") } else { tr("What you open from the search shows up here") }, 14., Weight::Regular, a.width() - 16., 2);
+                ui.painter().text(a.min + vec2(8., 5.), &l, MUTED)
             } else {
                 let h = ui.available_height() - 44.;
                 ScrollArea::new().id("recent").height(h).fade(4., 14.).show_rows(ui, LINE, items.len(), |ui, range| {

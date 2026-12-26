@@ -85,7 +85,7 @@ fn card_width(w: f32) -> f32 {
 }
 /// How tall [`cards`] are when they get `w`.
 pub fn cards_height(w: f32) -> f32 {
-    (card_width(w) - 24.) * 0.6 + 102.
+    (card_width(w) - 24.) * 0.6 + 106.
 }
 /// All versions next to each other. Returns the one that was pressed.
 pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
@@ -113,7 +113,7 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
         let pic = sub(b, 12., 12., w - 24., (w - 24.) * 0.6);
         preview(ui, pic, skin);
         text(ui, sub(b, 14., pic.height() + 20., w - 28., 24.), name, 16., Weight::Bold, WHITE);
-        let l = clamp(ui, what, 13., Weight::Regular, w - 28., 2);
+        let l = clamp(ui, what, 13., Weight::Regular, w - 28., 3);
         ui.painter().text(vec2(b.left() + 14., pic.bottom() + 34.), &l, muted_color());
         if r.clicked() {
             picked = Some(skin)
@@ -131,11 +131,11 @@ pub fn choose(ctx: &mut Context) -> Option<Skin> {
         let (title, note) = (tr("How should Rustify look?"), tr("You can switch at any time on the Themes page."));
         let (a, b) = (sub(area, 0., 0., w, 44.), sub(area, 0., 48., w, 24.));
         mark_heading(ui, a, title);
-        center(ui, a, title, 32., Weight::Bold, WHITE);
+        center_snug(ui, a, title, 32., Weight::Bold, WHITE);
         if let Some(n) = ui.access(ui.make_id("note"), Role::Label, b) {
             n.label(note);
         }
-        center(ui, b, note, 15., Weight::Regular, MUTED);
+        center_snug(ui, b, note, 15., Weight::Regular, MUTED);
         cards(ui, sub(area, 0., 104., w, h), None)
     })
 }

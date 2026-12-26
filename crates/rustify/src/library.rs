@@ -1071,7 +1071,7 @@ impl Desk {
             self.want_tempos(list.uri, ts.len(), ts.iter().map(|t| t.uri.as_str()))
         }
         // Tempo and key take the place of how often a song was played.
-        let tempo_w = if mix && w > 520. { 150. } else { 0. };
+        let tempo_w = if mix && w > 520. { 76. + (ui.ctx.measure(tr("Key"), 12.5, Weight::Medium).x + 16.).clamp(74., 110.) } else { 0. };
         let plays = !mix && w > 860. && ts.iter().take(30).any(|t| t.playcount.is_some());
         let flat = css::spotify();
         if self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri {
@@ -1103,21 +1103,21 @@ impl Desk {
             text(ui, sub(a, if flat { 46. } else { text_x }, 0., 120., 26.), tr("Title"), size, Weight::Medium, MUTED);
             if tempo_w > 0. {
                 text(ui, sub(a, tempo_x, 0., 60., 26.), tr("BPM"), size, Weight::Medium, MUTED);
-                text(ui, sub(a, tempo_x + 76., 0., 70., 26.), tr("Key"), size, Weight::Medium, MUTED)
+                text_snug(ui, sub(a, tempo_x + 76., 0., tempo_w - 84., 26.), tr("Key"), size, Weight::Medium, MUTED)
             }
             if album {
                 text(ui, sub(a, album_x, 0., 120., 26.), tr("Album"), size, Weight::Medium, MUTED);
             }
             if added {
-                text(ui, sub(a, date_x, 0., DATE_W, 26.), tr("Date added"), size, Weight::Medium, MUTED);
+                text_snug(ui, sub(a, date_x, 0., DATE_W - 8., 26.), tr("Date added"), size, Weight::Medium, MUTED);
             }
             if plays {
-                right(ui, sub(a, plays_x, 0., 92., 26.), tr("Plays"), size, Weight::Medium, MUTED);
+                right(ui, sub(a, plays_x - 20., 0., 112., 26.), tr("Plays"), size, Weight::Medium, MUTED);
             }
             if flat {
                 ui.painter().icon(vec2(a.left() + time_x + 42., a.top() + 13.), 17., Icon::Clock, muted_color())
             } else {
-                right(ui, sub(a, time_x, 0., 50., 26.), tr("Time"), size, Weight::Medium, MUTED)
+                right(ui, sub(a, time_x - 24., 0., 74., 26.), tr("Time"), size, Weight::Medium, MUTED)
             }
         }
         let full = ui.opacity;
@@ -1145,18 +1145,22 @@ impl Desk {
             } else {
                 item_title(&t.uri, &t.title)
             };
-            let (r, _) = hit(ui, id, b, name);
+            // Up to the next song, so that the pointer is never between two of them.
+            let all = if flat || mix { b } else { sub(b, 0., -1., w, h) };
+            let (r, _) = hit(ui, id, all, name);
             let menu_open = matches!(&self.v.menu, Some(Menu::Song(song, _)) if song.uri == t.uri);
-            let inside = r.hovered || self.over(ui, b) || menu_open;
+            let inside = r.hovered || self.over(ui, all) || menu_open;
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP);
+            // It comes at once and leaves slowly, which looks calm while the pointer goes over the songs.
+            let light = ui.ctx.animate_bool(id.with("light"), inside, Tuning::new(if inside { 0.16 } else { 0.5 }, 1.));
             let on = self.current(&t.uri);
             let pickable = offline::can_download(t);
             let picked = choosing && pickable && self.v.selected_tracks.contains(&t.uri);
             if flat {
-                let base = Color::white(0.1 * hover);
+                let base = Color::white(0.1 * light);
                 ui.painter().fill(b, 4., base.lerp(accent_color().fade(0.2), if picked { 1. } else { 0. }));
             } else {
-                let base = Color::white(0.075 * hover).lerp(accent_color().fade(0.13), if on { 1. } else { 0. });
+                let base = Color::white(0.075 * light).lerp(accent_color().fade(0.13), if on { 1. } else { 0. });
                 ui.painter().fill(b, h * 0.24, base.lerp(accent_color().fade(0.16), if picked { 1. } else { 0. }));
             }
             let index = mid(0., 42.);
@@ -1287,6 +1291,7 @@ impl Desk {
         let names = [tr("Local files"), tr("Downloads")];
         let tab = self.v.files_tab.min(1) as usize;
         page_title(ui, names[tab]);
+        ui.space(6.);
         let labels = order.map(|n: usize| names[n]);
         let mut current = order.iter().position(|n| *n == tab).unwrap_or(0);
         if ui.add(Segmented::new(&mut current, &labels).width(ui.available_width().min(280.))).changed() {
@@ -1826,9 +1831,9 @@ impl Desk {
             self.extra.plain ^= true;
             self.save()
         }
-        if let Some(b) = self.setting(ui, tr("Artwork quality")) {
+        let labels = ArtworkQuality::ALL.map(|q| tr(q.label()));
+        if let Some(b) = self.setting_of(ui, tr("Artwork quality"), &labels) {
             let mut quality = self.extra.artwork as usize;
-            let labels = ArtworkQuality::ALL.map(|q| tr(q.label()));
             if ui.in_rect("artwork-quality", b, |ui| ui.add(Segmented::new(&mut quality, &labels).width(b.width()))).changed() {
                 self.set_artwork(ui.ctx, ArtworkQuality::ALL[quality])
             }
@@ -1841,13 +1846,13 @@ impl Desk {
                 ArtworkQuality::Highest => tr("Loads the original of large covers, up to 700 KB each."),
             },
         );
-        if let Some(b) = self.setting(ui, tr("Frame rate limit")) {
+        let fps_labels = [tr("60 fps"), tr("90 fps"), tr("Adaptive")];
+        if let Some(b) = self.setting_of(ui, tr("Frame rate limit"), &fps_labels) {
             let mut limit = match self.extra.fps_limit {
                 FpsLimit::Fps60 => 0,
                 FpsLimit::Fps90 => 1,
                 FpsLimit::Adaptive => 2,
             };
-            let fps_labels = [tr("60 fps"), tr("90 fps"), tr("Adaptive")];
             if ui
                 .in_rect("fps-limit", b, |ui| {
                     ui.add(Segmented::new(&mut limit, &fps_labels).width(b.width()))
@@ -1902,8 +1907,8 @@ impl Desk {
             },
         );
         if !searching { group(ui, tr("Lyrics")); }
-        if let Some(b) = self.setting(ui, tr("Text size")) {
-            let lyric_sizes = [tr("Small"), tr("Normal"), tr("Large")];
+        let lyric_sizes = [tr("Small"), tr("Normal|size"), tr("Large")];
+        if let Some(b) = self.setting_of(ui, tr("Text size"), &lyric_sizes) {
             if ui
                 .in_rect("text-size", b, |ui| {
                     ui.add(
@@ -1916,9 +1921,9 @@ impl Desk {
                 self.save()
             }
         }
-        if let Some(b) = self.setting(ui, tr("Highlight")) {
+        let modes = LyricMode::ALL.map(|(_, label)| tr(label));
+        if let Some(b) = self.setting_of(ui, tr("Highlight"), &modes) {
             let mut mode = self.extra.lyric_mode as usize;
-            let modes = LyricMode::ALL.map(|(_, label)| tr(label));
             if ui.in_rect("lyric-mode", b, |ui| ui.add(Segmented::new(&mut mode, &modes).width(b.width()))).changed() {
                 self.extra.lyric_mode = LyricMode::ALL[mode].0;
                 self.save()
@@ -2064,8 +2069,11 @@ impl Desk {
             note(ui, &about);
             note(ui, tr("PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0."));
             let u = row(ui, 42.);
-            text(ui, sub(u, 0., 0., u.width() - 200., 42.), &debug_info::build(), 14., Weight::Medium, MUTED);
-            if pill(ui, "copy-debug-info", sub(u, u.width() - 176., 2., 176., 38.), tr("Copy debug info"), Some(Icon::Copy), false) {
+            // Both buttons below each other have one width.
+            let [copy, check] = [tr("Copy debug info"), tr("Check for updates")];
+            let wide = button_width(ui, copy, 14., 56., 176.).max(button_width(ui, check, 14., 56., 176.)).min(u.width() * 0.6);
+            text(ui, sub(u, 0., 0., u.width() - wide - 24., 42.), &debug_info::build(), 14., Weight::Medium, MUTED);
+            if pill(ui, "copy-debug-info", sub(u, u.width() - wide, 2., wide, 38.), copy, Some(Icon::Copy), false) {
                 self.v.copy_debug_info = true
             }
             note(ui, tr("For bug reports: this build, your system and how playback does. No account, file or song names."));
@@ -2079,7 +2087,7 @@ impl Desk {
                 let x = if spinning { 26. } else { 0. };
                 text(
                     ui,
-                    sub(u, x, 0., u.width() - 180. - x, 42.),
+                    sub(u, x, 0., u.width() - wide - 4. - x, 42.),
                     &self.updater.summary(),
                     14.,
                     Weight::Medium,
@@ -2088,8 +2096,8 @@ impl Desk {
                 if pill(
                     ui,
                     "check-update",
-                    sub(u, u.width() - 176., 2., 176., 38.),
-                    tr("Check for updates"),
+                    sub(u, u.width() - wide, 2., wide, 38.),
+                    check,
                     Some(Icon::Download),
                     false,
                 ) && !checking
@@ -2118,13 +2126,14 @@ impl Desk {
         let [larger, smaller, usual] = [shortcuts::Action::Larger, shortcuts::Action::Smaller, shortcuts::Action::UsualSize].map(|a| self.extra.shortcuts.caps(a).join(" "));
         let keys = [("larger", larger.as_str()), ("smaller", &smaller), ("usual", &usual)];
         let hint = if keys.iter().all(|k| !k.1.is_empty()) { tf("{larger} and {smaller} change it anywhere, {usual} goes back to 100%.", &keys) } else { String::new() };
-        let hint = ui.layout_text(&hint, &TextStyle::new(13.).wrap(w - 122.));
+        let reset = button_width(ui, tr("Reset"), 14., 32., 78.).min(w * 0.4);
+        let hint = ui.layout_text(&hint, &TextStyle::new(13.).wrap(w - reset - 44.));
         let a = row(ui, hint.size.y + 224.);
         ui.painter().fill(a, 13., Color::white(0.044));
-        text(ui, sub(a, 15., 12., w - 122., 22.), tr("Zoom level"), 15., Weight::Medium, WHITE);
+        text(ui, sub(a, 15., 12., w - reset - 44., 22.), tr("Zoom level"), 15., Weight::Medium, WHITE);
         ui.painter().text(vec2(a.left() + 15., a.top() + 36.), &hint, MUTED);
         let mut to = None;
-        if ui.add_enabled(now != 0, |ui| pill(ui, "zoom-reset", sub(a, w - 92., 12., 78., 34.), tr("Reset"), None, false)) {
+        if ui.add_enabled(now != 0, |ui| pill(ui, "zoom-reset", sub(a, w - reset - 14., 12., reset, 34.), tr("Reset"), None, false)) {
             to = Some(0)
         }
         ui.ctx.access_label(ui.make_id("zoom-reset"), tr("Reset zoom level"));
@@ -2153,7 +2162,10 @@ impl Desk {
             for i in 0..covers * ((61. - y) / z).round() as i32 {
                 tile(7. + (i % covers) as f32 * z, y + (i / covers) as f32 * z, z - 2., z - 2.)
             }
-            center(ui, rect(x(n) - 42., b.bottom() + 4., 84., 22.), name, 13., Weight::Medium, WHITE.lerp(accent_color(), t));
+            // Up to the edge of the panel, and to the name next to it.
+            let side = (w * 0.5 - 3. * step - 4.).clamp(42., (1.5 * step).max(42.));
+            let half = if n == 0 { 3. * step - side - 8. } else { side };
+            center_snug(ui, rect(x(n) - half, b.bottom() + 4., 2. * half, 22.), name, 13., Weight::Medium, WHITE.lerp(accent_color(), t));
             if r.clicked() {
                 to = Some(n)
             }
@@ -2225,6 +2237,11 @@ impl Desk {
         let size = control_width(ui);
         self.setting_with(ui, label, size)
     }
+    /// The same for a choice between these `words`, which has room for long ones.
+    pub fn setting_of(&self, ui: &mut Ui, label: &str, words: &[&str]) -> Option<Rect> {
+        let size = choice_width(ui, words);
+        self.setting_with(ui, label, size)
+    }
     /// A line with a control of width `size` at its end. A label without enough room wraps. `None`
     /// when the search hides the line: its control must not be there for the keyboard either.
     fn setting_with(&self, ui: &mut Ui, label: &str, size: f32) -> Option<Rect> {
@@ -2242,14 +2259,21 @@ impl Desk {
         let before = self.extra.glass;
         let mut done = false;
         if let Some(b) = self.setting(ui, tr("Glass")) {
-            let w = (b.width() - 8.) / 3.;
+            // Equal ones, unless a word needs more than that.
+            let room = b.width() - 8.;
+            let words = glass::GlassStyle::PRESETS.map(|(label, _)| ui.ctx.measure(tr(label), 12.5, Weight::Semibold).x + 20.);
+            let all: f32 = words.iter().sum();
+            let equal = words.iter().all(|w| *w <= room / 3.);
+            let mut x = 0.;
             for (n, (label, preset)) in glass::GlassStyle::PRESETS.into_iter().enumerate() {
+                let w = if equal { room / 3. } else if all <= room { words[n] + (room - all) / 3. } else { words[n] * room / all };
                 // How round the corners are is a matter of its own.
                 let preset = glass::GlassStyle { round: before.round, ..preset };
-                if chip(ui, label, sub(b, n as f32 * (w + 4.), 1., w, 32.), tr(label), 12.5, before == preset) {
+                if chip(ui, label, sub(b, x, 1., w, 32.), tr(label), 12.5, before == preset) {
                     self.extra.glass = preset;
                     done = true
                 }
+                x += w + 4.
             }
         }
         // Whoever looks for the glass finds all of it.
@@ -2394,13 +2418,13 @@ impl Desk {
     }
     /// The two sides of Music, in the settings and on its page among the themes.
     pub fn light_or_dark(&mut self, ui: &mut Ui) {
-        let size = control_width(ui);
+        let labels = Appearance::ALL.map(|a| tr(a.1));
+        let size = choice_width(ui, &labels);
         let b = setting_row(ui, tr("Light or dark"), size);
         // With the colors of a theme the window is dark, so they go when another side is chosen.
         let colored = css::theme_has_bg();
         let shown = if colored { Appearance::Dark } else { self.extra.appearance };
         let mut at = Appearance::ALL.iter().position(|a| a.0 == shown).unwrap_or(0);
-        let labels = Appearance::ALL.map(|a| tr(a.1));
         if ui.in_rect("appearance", b, |ui| ui.add(Segmented::new(&mut at, &labels).width(b.width()))).changed() {
             self.extra.appearance = Appearance::ALL[at].0;
             if colored {
@@ -2436,7 +2460,7 @@ fn place_moved(ui: &mut Ui, a: Rect, round: f32, i: Icon, label: &'static str, o
         }
         let b = a.translate(vec2(-gone, 0.));
         ui.painter().icon(vec2(b.left() + 22., b.center().y), 19. - down * 2., i, place_color(i, h, t));
-        text(ui, sub(b, 44., 0., b.width() - 52., b.height()), tr(label), 14.5, Weight::Semibold, muted_color().lerp(WHITE, h.max(t)));
+        text_snug(ui, sub(b, 44., 0., b.width() - 52., b.height()), tr(label), 14.5, Weight::Semibold, muted_color().lerp(WHITE, h.max(t)));
         (ui.opacity, ui.mask) = (opacity, mask)
     }
     clicked
@@ -2488,6 +2512,12 @@ fn place_color(i: Icon, hover: f32, on: f32) -> Color {
 fn control_width(ui: &Ui) -> f32 {
     (ui.available_width() * 0.47).clamp(190., 266.)
 }
+/// Width of a [`Segmented`] with these words at its usual size.
+fn choice_width(ui: &mut Ui, words: &[&str]) -> f32 {
+    let usual = control_width(ui);
+    let all: f32 = words.iter().map(|s| ui.ctx.measure(s, 12.8, Weight::Semibold).x + 16.).sum();
+    all.ceil().clamp(usual, (ui.available_width() * 0.62).max(usual))
+}
 /// A settings line with a control of `size` points at its end.
 pub fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
     let w = ui.available_width();
@@ -2505,17 +2535,18 @@ pub fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
 
 /// A settings row with a hex label, color swatch and per-color reset.
 pub fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option<u32>, fallback: Color) -> bool {
-    let control = setting_row(ui, label, 168.);
+    let words = (ui.ctx.measure(tr("Default"), 12., Weight::Medium).x + 12.).ceil().clamp(68., 120.);
+    let control = setting_row(ui, label, words + 100.);
     let mut swatch = value.map(Color::hex).unwrap_or(fallback);
     let before = *value;
     let hex = value.map(|v| format!("#{v:06X}")).unwrap_or_else(|| tr("Default").to_string());
-    let l = ui.layout_text(&hex, &TextStyle::new(12.).weight(Weight::Medium));
+    let l = clamp(ui, &hex, 12., Weight::Medium, words - 4., 1);
     ui.painter().text(
         vec2(control.left(), (control.center().y - l.size.y * 0.5).round()),
         &l,
         muted_color(),
     );
-    let pick = rect(control.left() + 68., control.top() + 2., 46., 30.);
+    let pick = rect(control.left() + words, control.top() + 2., 46., 30.);
     let r = ui.in_rect(("color-pick", key), pick, |ui| ui.add(ColorPicker::new(&mut swatch)));
     ui.ctx.access_label(r.id, label);
     if css::spotify() {

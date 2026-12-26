@@ -643,6 +643,46 @@ fn write_user_desktop(exe: &Path) {
     }
 }
 
+/// Whether the desktop has to be told about the program: no package did, or the file that one of ours
+/// starts is gone.
+#[cfg(any(target_os = "linux", test))]
+fn needs_entry(own: Option<&str>, packaged: bool) -> bool {
+    match own {
+        Some(text) => text.lines().find_map(|l| l.strip_prefix("TryExec=")).is_some_and(|p| p.starts_with('/') && !Path::new(p).exists()),
+        None => !packaged,
+    }
+}
+
+/// An AppImage or a plain program has no desktop entry. Wayland then shows a picture of its own instead
+/// of our icon, so this one goes into `base`, the data folder of the user, with the icon.
+#[cfg(target_os = "linux")]
+pub(super) fn place_entry(base: &Path) {
+    let Some(exe) = own_appimage().or_else(|| std::env::current_exe().ok()) else { return };
+    // Not for one that is just being built, and not for paths that change with every version.
+    let passing = cfg!(debug_assertions) || exe.starts_with("/nix") || exe.starts_with("/tmp") || exe.parent().is_some_and(|dir| dir.ends_with("target/release"));
+    let Some(path) = exe.to_str().filter(|p| !passing && !p.contains(['\\', '\n'])) else { return };
+    let name = format!("applications/{}.desktop", crate::APP_ID);
+    let file = base.join(&name);
+    let own = fs::read_to_string(&file).ok();
+    if own.is_none() && file.exists() {
+        return;
+    }
+    let dirs = std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let packaged = std::env::split_paths(&dirs).any(|dir| dir.join(&name).exists());
+    if !needs_entry(own.as_deref(), packaged) {
+        return;
+    }
+    // With `TryExec` it leaves the menu together with the file.
+    let start = format!("Exec={}\n", exec_quoted(path));
+    let entry = user_desktop(own.as_deref(), &exec_quoted(path)).replacen(&start, &format!("{start}TryExec={path}\n"), 1);
+    if fs::create_dir_all(base.join("applications")).and_then(|_| fs::write(&file, entry)).is_ok() {
+        let icon = base.join(format!("icons/hicolor/512x512/apps/{}.png", crate::APP_ID));
+        if let Some(dir) = icon.parent().filter(|_| !icon.exists()) {
+            let _ = fs::create_dir_all(dir).and_then(|_| fs::write(&icon, include_bytes!("../../../assets/rustify_logo_512.png")));
+        }
+    }
+}
+
 fn prune_previous() {
     // Backups are next to the .AppImage, not inside the mount.
     #[cfg(target_os = "linux")]
@@ -1251,6 +1291,11 @@ pub(super) fn update_primary(
     response.clicked()
 }
 
+/// Places below a welcome screen for [`update_secondary`] with this label, and for [`update_primary`].
+pub(super) fn two_buttons(ui: &mut Ui, a: Rect, label: &str) -> (Rect, Rect) {
+    let w = (ui.ctx.measure(label, 17., Weight::Semibold).x + 30.).ceil().clamp(130., 196.);
+    (sub(a, 0., 306., w, 58.), sub(a, w + 12., 306., a.width() - w - 12., 58.))
+}
 pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
     let id = ui.make_id("update-secondary");
     let response = ui.interact(id, slot, Sense::Click);
@@ -1633,6 +1678,20 @@ mod tests {
         let old = "[Desktop Entry]\nType=Application\nName=Rustify\nComment=Independent Spotify client\nExec=\"/x\"\nIcon=rustify\nTerminal=false\nCategories=AudioVideo;Audio;Player;\n";
         assert!(is_old_user_desktop(old));
         assert!(!is_old_user_desktop(own) && !is_old_user_desktop(&entry) && !is_old_user_desktop(&old.replace("Icon=rustify", "Icon=mine")));
+    }
+
+    #[test]
+    fn a_downloaded_program_gets_a_desktop_entry_once() {
+        assert!(needs_entry(None, false) && !needs_entry(None, true));
+        let here = std::env::temp_dir().join(format!("rustify-entry-{}", unique_suffix()));
+        fs::write(&here, "").unwrap();
+        let entry = |path: &str| format!("[Desktop Entry]\nExec=x\nTryExec={path}\n");
+        assert!(needs_entry(Some(&entry("/gone/Rustify.AppImage")), true), "the file has moved");
+        assert!(!needs_entry(Some(&entry("Rustify")), false) && !needs_entry(Some("[Desktop Entry]\nExec=x\n"), false), "one of the listener");
+        if cfg!(unix) {
+            assert!(!needs_entry(Some(&entry(here.to_str().unwrap())), false))
+        }
+        fs::remove_file(here).unwrap();
     }
 
     #[test]

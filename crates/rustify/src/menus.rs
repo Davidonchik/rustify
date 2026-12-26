@@ -1073,7 +1073,7 @@ impl Desk {
                     if i.kind == LibraryKind::Playlist {
                         list.push(Entry::new(
                             Icon::Folder,
-                            tr("Move to:"),
+                            tr("Move to folder"),
                             Do::Next(Move(u.clone())),
                         ))
                     }
@@ -1390,17 +1390,19 @@ impl Desk {
             448.
         } else if dialog {
             428.
-        } else if css::apple() {
+        } else {
             // As wide as the longest entry with what stands around it, so that none is cut off.
             let words = entries.iter().map(|e| {
                 let hint = e.hint.as_ref().map_or(0., |h| ctx.measure(h, 12.5, Weight::Medium).x + 14.);
                 ctx.measure(&e.label, MENU_TEXT, Weight::Medium).x + hint + if e.submenu.is_some() { 22. } else { 0. } + if e.on { 26. } else { 0. }
             });
-            (words.fold(0., f32::max) + MENU_INDENT + 18. + 2. * MENU_PAD).clamp(200., 380.)
-        } else if matches!(m, Song(..) | Short(..) | Record(_) | Artist { .. }) {
-            286.
-        } else {
-            278.
+            let need = words.fold(0., f32::max) + MENU_INDENT + 18. + 2. * MENU_PAD;
+            let least = match m {
+                _ if css::apple() => 200.,
+                Song(..) | Short(..) | Record(_) | Artist { .. } => 286.,
+                _ => 278.,
+            };
+            need.clamp(least, 420.)
         };
         let pad = if dialog { 22. } else { MENU_PAD };
         let content: f32 = entries
@@ -1452,11 +1454,15 @@ impl Desk {
                 } else {
                     0.
                 };
-                vec2(226., ROW_H * rows as f32 + extra + MENU_PAD * 2. + 2.)
+                let labels = ["5 minutes", "10 minutes", "15 minutes", "30 minutes", "45 minutes", "1 hour", "End of track", "Turn off timer"];
+                let words = labels.map(|l| ctx.measure(tr(l), MENU_TEXT, Weight::Medium).x).into_iter().fold(0., f32::max);
+                vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).max(226.), ROW_H * rows as f32 + extra + MENU_PAD * 2. + 2.)
             }
             Submenu::Artists(artists) => {
                 let h = ROW_H * artists.len().max(1) as f32 + MENU_PAD * 2. + 2.;
-                vec2(236., h.min((ctx.screen.height() - 24.).max(120.)))
+                let none = ctx.measure(tr("No artists listed"), MENU_TEXT, Weight::Medium).x;
+                let words = artists.iter().map(|a| ctx.measure(&a.name, MENU_TEXT, Weight::Medium).x).fold(none, f32::max);
+                vec2((words + MENU_INDENT + 10. + 2. * MENU_PAD).clamp(236., 380.), h.min((ctx.screen.height() - 24.).max(120.)))
             }
             Submenu::Share(uri) => {
                 let words = share_labels(uri).map(|l| ctx.measure(l, MENU_TEXT, Weight::Medium).x).into_iter().fold(0., f32::max);
@@ -1811,7 +1817,7 @@ impl Desk {
                             && name.trim() != original.as_str()
                             && !*saving
                             && !close;
-                        let sw = 92.;
+                        let sw = button_width(ui, tr("Save"), 14., 32., 92.).max(button_width(ui, tr("Saving…"), 14., 32., 92.)).min(bw);
                         let save_rect = sub(body, bx + bw - sw, 66., sw, 36.);
                         let old = ui.enabled;
                         ui.enabled = old && valid;
@@ -1826,14 +1832,8 @@ impl Desk {
                             ui.ctx.request_repaint();
                         }
                         if *error {
-                            text(
-                                ui,
-                                sub(body, bx, 112., bw, 24.),
-                                tr("Couldn’t update profile. Try again."),
-                                12.5,
-                                Weight::Regular,
-                                pink(),
-                            );
+                            let l = ui.layout_text(tr("Couldn’t update profile. Try again."), &TextStyle::new(12.5).wrap(bw));
+                            ui.painter().text(vec2(body.left() + bx, body.top() + 110.), &l, pink());
                         }
                         ui.space(10.);
                         para(
@@ -2623,7 +2623,9 @@ fn sign_out_dialog(
     escape: bool,
 ) -> Option<bool> {
     let screen = ctx.screen;
-    let area = Rect::from_center_size(screen.center(), vec2(506., 200.));
+    let note = tr("Playback will stop and you’ll be signed out on this device.");
+    let note = ctx.text.layout(note, &TextStyle::new(14.).weight(Weight::Medium).wrap(450.).align(TextAlign::Center));
+    let area = Rect::from_center_size(screen.center(), vec2(506., 182. + note.size.y));
     let layer = ctx.layer(Id::new("sign-out-scrim"), Order::Modal);
     ctx.interact(
         Id::new("sign-out-block"),
@@ -2650,7 +2652,7 @@ fn sign_out_dialog(
                 freeze_menu(ui);
             }
             let a = ui.available();
-            center(
+            center_snug(
                 ui,
                 sub(a, 0., 0., a.width(), 38.),
                 tr("Sign out of Rustify?"),
@@ -2658,14 +2660,7 @@ fn sign_out_dialog(
                 Weight::Bold,
                 WHITE,
             );
-            center(
-                ui,
-                sub(a, 0., 39., a.width(), 24.),
-                tr("Playback will stop and you’ll be signed out on this device."),
-                14.,
-                Weight::Medium,
-                MUTED,
-            );
+            ui.painter().text(vec2((a.center().x - note.size.x * 0.5).round(), a.top() + 42.), &note, muted_color());
             let w = (a.width() - 12.) * 0.5;
             let cancel = rect(a.left(), a.bottom() - 54., w, 54.);
             let confirm = cancel.translate(vec2(w + 12., 0.));

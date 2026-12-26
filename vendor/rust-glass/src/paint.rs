@@ -149,8 +149,37 @@ pub(crate) struct DrawData {
     pub quality: crate::gpu::Quality,
 }
 
+/// Something that was painted, see [`Context::marks`](crate::Context::marks).
+#[cfg(feature = "marks")]
+#[derive(Clone, Debug)]
+pub struct Mark {
+    /// What it is.
+    pub what: Painted,
+    /// Bounds in points.
+    pub rect: Rect,
+    /// Nothing of it shows outside of this.
+    pub clip: Rect,
+    /// Its opacity, from 0 to 1.
+    pub alpha: f32,
+    /// The layer it is in. Only marks of one layer are in the order they were painted.
+    pub layer: usize,
+}
+/// The kinds of a [`Mark`].
+#[cfg(feature = "marks")]
+#[derive(Clone, Debug)]
+pub enum Painted {
+    /// These words.
+    Text(Rc<str>),
+    /// An icon, by its name.
+    Icon(&'static str),
+    /// A fill, a picture or glass.
+    Cover,
+}
+
 #[derive(Default)]
 pub(crate) struct Paint {
+    #[cfg(feature = "marks")]
+    pub marks: Vec<Mark>,
     pub ppp: f32,
     pub layers: Vec<LayerList>,
     pub data: DrawData,
@@ -178,6 +207,8 @@ fn opposite(c: [f32; 4]) -> [f32; 4] {
 impl Paint {
     pub fn begin(&mut self, ppp: f32) {
         self.ppp = ppp;
+        #[cfg(feature = "marks")]
+        self.marks.clear();
         for l in &mut self.layers {
             l.shapes.clear();
             l.glasses.clear();
@@ -356,9 +387,19 @@ impl Painter<'_> {
         }
     }
 
+    #[cfg(feature = "marks")]
+    fn mark(&mut self, what: Painted, rect: Rect, alpha: f32) {
+        self.paint.marks.push(Mark { what, rect, clip: self.clip, alpha, layer: self.layer })
+    }
+
     fn push(&mut self, mut s: ShapeInst, image: ImageId) {
         if self.hidden || (s.color[3] <= 0.0 && s.color2[3] <= 0.0) {
             return;
+        }
+        #[cfg(feature = "marks")]
+        if matches!(s.kind, RRECT | IMAGE | NV12) && s.stroke == 0.0 && s.soft == 0.0 {
+            let [x0, y0, x1, y1] = s.rect.map(|v| v / self.paint.ppp);
+            self.mark(Painted::Cover, Rect { min: vec2(x0, y0), max: vec2(x1, y1) }, s.color[3].max(s.color2[3]));
         }
         // Pictures and shadows are the same in light and dark.
         if self.paint.negative && s.soft == 0.0 && matches!(s.kind, RRECT | GLYPH | ARC | LINE) {
@@ -599,6 +640,8 @@ impl Painter<'_> {
         if !bounds.expand(margin).intersects(&clip) {
             return;
         }
+        #[cfg(feature = "marks")]
+        self.mark(Painted::Text(l.text.clone()), bounds, c.a.max(colors[1].a) * self.opacity);
         let near = clip.expand(margin);
         // From points in the layout to pixels on the screen.
         let across = |x: f32| (about.x + (pos.x + x - about.x) * scale) * ppp;
@@ -666,6 +709,8 @@ impl Painter<'_> {
         if self.hidden || !Rect::from_center_size(center, Vec2::splat(size)).intersects(&self.clip) {
             return;
         }
+        #[cfg(feature = "marks")]
+        self.mark(Painted::Icon(icon.name()), Rect::from_center_size(center, Vec2::splat(size)), color.a * self.opacity);
         let c = color;
         let want = size * self.paint.ppp;
         // Even pixel sizes; small residual scale while animating.
@@ -768,6 +813,12 @@ impl Painter<'_> {
         }
         if let Some(face) = self.paint.flat {
             return self.flat_glass(g, face);
+        }
+        #[cfg(feature = "marks")]
+        if !self.paint.software {
+            for sh in &g.shapes {
+                self.mark(Painted::Cover, sh.rect, g.presence.min(g.opacity) * self.opacity);
+            }
         }
         let s = self.paint.ppp;
         let m: &Material = &g.material;

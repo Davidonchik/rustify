@@ -284,11 +284,22 @@ impl Desk {
             }
         }
         let x = a.left();
-        let title = tr("Edit transition");
+        let mut title = tr("Edit transition");
         let room = (right - x - 8.).max(1.);
+        let small = TextStyle::new(12.).weight(Weight::Bold);
+        let word = |ui: &mut Ui, s: &str| s.split(' ').map(|s| ui.ctx.measure(s, 12., Weight::Bold).x).fold(1., f32::max);
+        if word(ui, title) > room || ui.layout_text(title, &small.wrap(room)).size.y > ui.layout_text("A", &small).size.y * 2.5 {
+            title = tr("Mix")
+        }
         // Next to a page it has two lines.
         let lines = 1 + (ui.ctx.measure(title, 16., Weight::Bold).x > room) as usize;
-        let l = clamp(ui, title, 16., Weight::Bold, room, lines);
+        // A word is not broken.
+        let word = title.split(' ').map(|s| ui.ctx.measure(s, 16., Weight::Bold).x).fold(1., f32::max);
+        let mut size = (16. * room / word * 0.99).clamp(12., 16.);
+        while size > 12. && ui.layout_text(title, &TextStyle::new(size).weight(Weight::Bold).wrap(room)).size.y > ui.ctx.measure("A", size, Weight::Bold).y * (lines as f32 + 0.5) {
+            size = (size - 0.5).max(12.)
+        }
+        let l = clamp(ui, title, size, Weight::Bold, room, lines);
         let r = rect(x, a.top(), l.size.x, a.height());
         ui.painter()
             .text(vec2(x, r.center().y - l.size.y * 0.5), &l, WHITE);
@@ -296,8 +307,9 @@ impl Desk {
             e.expanded = false;
             self.go(Route::item(&e.list));
         }
-        if room >= l.size.x + 46. {
-            let badge = rect(r.right() + 8., r.center().y - 8., 36., 16.);
+        let beta = (ui.ctx.measure(tr("Beta"), 11., Weight::Bold).x + 10.).ceil().max(36.);
+        if room >= l.size.x + beta + 10. {
+            let badge = rect(r.right() + 8., r.center().y - 8., beta, 16.);
             ui.painter().fill(badge, 4., accent_color());
             center(ui, badge, tr("Beta"), 11., Weight::Bold, Color::BLACK);
         }

@@ -413,7 +413,7 @@ impl Desk {
         let key = (route.clone(), if search { self.v.search_filter } else { 0 });
         let column = if css::spotify() && !search {
             if *route == Route::Settings {
-                area.width()
+                area.width() - 48.
             } else {
                 spotify::page_column(area.width())
             }
@@ -1451,17 +1451,17 @@ impl Desk {
         let (b, z, line) = self.small_head(ui, (&p.image, true, Icon::User), tr("Profile"), name, (30., 22.));
         let w = b.width();
         let lists = p.total_public_playlists.max(p.public_playlists.len() as u64);
-        let facts = tf(
-            "{followers} followers, {following} following, {playlists} public playlists",
-            &[
-                ("followers", &format_count(p.followers)),
-                ("following", &format_count(p.following)),
-                ("playlists", &format_count(lists)),
-            ],
-        );
-        text(ui, sub(b, 0., line, w, 20.), &facts, 14., Weight::Regular, MUTED);
-        let about = [&p.pronouns, &p.location].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(", ");
-        text(ui, sub(b, 0., line + 20., w, 20.), &about, 14., Weight::Regular, MUTED);
+        let people = [i18n::tn("{count} Follower", "{count} Followers", p.followers), i18n::tn("{count} Following|one", "{count} Following", p.following)].join(", ");
+        let lists = i18n::tn("{count} Public Playlist", "{count} Public Playlists", lists);
+        let facts = format!("{people}, {lists}");
+        let mut about: Vec<&str> = [&p.pronouns, &p.location].into_iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
+        // What does not fit on the first line goes to the second one.
+        let fits = ui.ctx.measure(&facts, 14., Weight::Regular).x <= w;
+        if !fits {
+            about.insert(0, &lists)
+        }
+        text_snug(ui, sub(b, 0., line, w, 20.), if fits { &facts } else { &people }, 14., Weight::Regular, MUTED);
+        text(ui, sub(b, 0., line + 20., w, 20.), &about.join(", "), 14., Weight::Regular, MUTED);
         let uname = if !p.username.is_empty() {
             p.username.clone()
         } else {
@@ -2547,7 +2547,7 @@ impl Desk {
         let (r, h) = hit(ui, key, a, if on { tr("Remove from Liked Songs") } else { tr("Add to Liked Songs") });
         let c = if on { PINK.fade(0.86 + 0.14 * h) } else { muted_color().lerp(WHITE, h).fade(shown.max(h)) };
         let d = press(ui, &r);
-        ui.painter().icon(a.center(), 17. - d * 2., Icon::Heart, c);
+        ui.painter().icon(a.center(), 17. + h * 1.5 - d * 3., Icon::Heart, c);
         if r.clicked() {
             self.like(ui.ctx, t)
         }

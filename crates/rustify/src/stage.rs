@@ -331,13 +331,15 @@ impl Desk {
         section_title(ui, tr("About the artist"));
         ui.space(8.);
         let w = ui.available_width();
-        let b = row(ui, 56.);
-        let pic = sub(b, 0., 0., 56., 56.);
-        self.cover(ui, pic, &p.art, true, Icon::User);
         let on = self.saved(&p.uri);
         let label = if on { tr("Following|done") } else { tr("Follow") };
         let follow = ui.ctx.measure(label, 13., Weight::Semibold).x + 26.;
-        let name = sub(b, 68., 5., w - 76. - follow, 22.);
+        // The button goes below when the name needs its place.
+        let below = ui.ctx.measure(&p.name, 16., Weight::Semibold).x + 1. > w - 76. - follow;
+        let b = row(ui, if below { 92. } else { 56. });
+        let pic = sub(b, 0., 0., 56., 56.);
+        self.cover(ui, pic, &p.art, true, Icon::User);
+        let name = sub(b, 68., 5., if below { w - 68. } else { w - 76. - follow }, 22.);
         let (open, menu) = link_text_ex(ui, "artist", name, &p.name, 16., Weight::Semibold, WHITE);
         if open {
             self.v.expanded = false;
@@ -346,8 +348,9 @@ impl Desk {
             self.popup(ui.ctx, Menu::artist(ArtistRef { uri: p.uri.clone(), name: p.name.clone() }))
         }
         let listeners = tf("{count} monthly listeners", &[("count", &format_count(p.monthly_listeners))]);
-        text(ui, sub(b, 68., 33., w - 68., 18.), &listeners, 12.5, Weight::Regular, MUTED);
-        if chip(ui, "follow", sub(b, w - follow, 1., follow, 30.), label, 13., false) {
+        text_snug(ui, sub(b, 68., 33., w - 68., 18.), &listeners, 12.5, Weight::Regular, MUTED);
+        let follow = if below { sub(b, 68., 60., follow, 30.) } else { sub(b, w - follow, 1., follow, 30.) };
+        if chip(ui, "follow", follow, label, 13., false) {
             let item = LibraryItem { name: p.name.clone(), uri: p.uri.clone(), kind: LibraryKind::Artist, art: p.art.clone(), ..Default::default() };
             self.change(ui.ctx, Change::Save(item, !on))
         }

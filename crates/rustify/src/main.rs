@@ -326,11 +326,11 @@ impl Rustify {
         welcome_panel("sign", ctx.screen, t, 0.).show(ctx, |ui| {
             let a = ui.available();
             let w = a.width();
-            let primary = sub(a, 142., 306., w - 142., 58.);
-            let secondary = sub(a, 0., 306., 130., 58.);
+            let start = self.proxy.is_none() && matches!(self.auth, Auth::Start(_));
+            let (secondary, primary) = updater::two_buttons(ui, a, if start { tr("Retry") } else { tr("Cancel") });
             if let Some(form) = &mut self.proxy {
                 welcome_header(ui, tr("Proxy settings"), "", t, false);
-                text(ui, sub(a, 0., 124., w - 276., 36.), tr("Proxy type"), 15., Weight::Medium, WHITE);
+                text_snug(ui, sub(a, 0., 124., w - 276., 36.), tr("Proxy type"), 15., Weight::Medium, WHITE);
                 form.mode(ui, sub(a, w - 266., 124., 266., 36.));
                 // Escape first leaves the field. That happens while it is drawn, so ask before.
                 let typing = form.typing;
@@ -361,8 +361,8 @@ impl Rustify {
                     );
                     let code_box = sub(a, 80., 147., w - 160., 68.);
                     surface(ui, code_box, 21., 0.25);
-                    center(ui, code_box.shrink(8.), code, 36., Weight::Bold, ACCENT);
-                    center(
+                    center_snug(ui, code_box.shrink(8.), code, 36., Weight::Bold, ACCENT);
+                    center_snug(
                         ui,
                         sub(a, 0., 222., w, 26.),
                         base,
@@ -378,7 +378,7 @@ impl Rustify {
                             .push(rust_glass::context::HostCommand::OpenUrl(url.clone()))
                     }
                     let secs = end.saturating_duration_since(Instant::now()).as_secs();
-                    center(
+                    center_snug(
                         ui,
                         sub(a, 0., 249., w, 28.),
                         &tf(
@@ -403,7 +403,7 @@ impl Rustify {
                 Auth::Start(msg) => {
                     welcome_header(ui, tr("Welcome to Rustify"), msg, t, false);
                     let retry = !signed_out().exists();
-                    center(
+                    center_snug(
                         ui,
                         sub(a, 0., 178., w, 32.),
                         tr("Sign in through your browser"),
@@ -411,7 +411,7 @@ impl Rustify {
                         Weight::Semibold,
                         WHITE,
                     );
-                    center(
+                    center_snug(
                         ui,
                         sub(a, 0., 213., w, 28.),
                         tr("Use a one-time code to link this device to Spotify."),
@@ -592,18 +592,7 @@ impl App for Rustify {
         ctx.theme.accent = ACCENT;
         ctx.theme.body_size = 15.;
         ctx.theme.scroll_bars = true;
-        for font in [
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Regular.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Regular.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Extrabold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Extrabold.ttf").as_slice(),
-        ] {
-            ctx.text.add_font(font.to_vec());
-        }
+        load_fonts(ctx);
         self.apply_skin(ctx);
         ctx.theme.reduce_motion = self.stored_reduce;
         ctx.quality = Quality::Reduced;

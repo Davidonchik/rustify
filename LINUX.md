@@ -3,6 +3,8 @@
 Download a package for x86_64 from [Releases](https://github.com/Davidonchik/rustify/releases/latest).
 See the [installation commands](https://github.com/Davidonchik/rustify#download) for Debian, Fedora, Arch, and AppImage.
 
+The AppImage and the plain program have no installer, so at the first start they write their own desktop entry and icon to `~/.local/share`. Without it a Wayland desktop such as KDE shows its default picture instead of the Rustify icon. If you delete the program, the entry disappears from the menu.
+
 ## Building from source
 
 You need Rust (edition 2021), `pkg-config`, and the development packages:

@@ -62,9 +62,9 @@ impl Widget for Segmented<'_> {
         let h = 34.0 * k;
         let font = 12.8 * k;
         let n = self.labels.len().max(1);
-        let quiet = TextStyle::new(font).weight(Weight::Medium);
-        let loud = TextStyle::new(font).weight(Weight::Semibold);
-        let texts: Vec<_> =
+        let mut quiet = TextStyle::new(font).weight(Weight::Medium);
+        let mut loud = TextStyle::new(font).weight(Weight::Semibold);
+        let mut texts: Vec<_> =
             self.labels.iter().map(|l| (ui.layout_text(l, &quiet), ui.layout_text(l, &loud))).collect();
         let natural: Vec<f32> = texts.iter().map(|t| t.1.size.x + 36.0 * k).collect();
         let total: f32 = if self.fit {
@@ -75,6 +75,20 @@ impl Widget for Segmented<'_> {
         let w = self.width.unwrap_or(total).min(ui.available_width().max(60.0));
         let mut widths: Vec<f32> =
             if self.fit { natural.iter().map(|x| x * w / total).collect() } else { vec![w / n as f32; n] };
+        // Long labels take room from the short ones, and get smaller only after that.
+        let edge = 14.0 * k;
+        if texts.iter().zip(&widths).any(|(t, cell)| t.1.size.x + edge > *cell) {
+            let words: f32 = texts.iter().map(|t| t.1.size.x).sum();
+            let room = (w - edge * n as f32).max(1.0);
+            let small = (room / words * 0.995).clamp(0.6, 1.0);
+            if small < 1.0 {
+                (quiet.size, loud.size) = (quiet.size * small, loud.size * small);
+                texts = self.labels.iter().map(|l| (ui.layout_text(l, &quiet), ui.layout_text(l, &loud))).collect();
+            }
+            let words: f32 = texts.iter().map(|t| t.1.size.x).sum();
+            let rest = (w - words) / n as f32;
+            widths = texts.iter().map(|t| t.1.size.x + rest).collect();
+        }
         if widths.is_empty() {
             widths.push(w);
         }

@@ -173,6 +173,7 @@ pub fn is_enclosed() -> bool {
 fn everywhere(icon: AppIcon) {
     let data = user_data::data_dir();
     if let Some(base) = data.parent().filter(|p| p.is_absolute() && !is_enclosed()) {
+        updater::place_entry(base);
         place(icon, &base.join("icons/hicolor"));
     }
 }
