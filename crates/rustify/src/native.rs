@@ -61,7 +61,38 @@ fn dialog(zenity: &[&str], kdialog: &[&str]) -> Option<String> {
     None
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+/// The folder that "Add folder" adds on Android: the shared Music folder, once the app may read
+/// the audio files. Until then the answer is None and the app asks for the permission.
+#[cfg(any(target_os = "android", test))]
+fn android_music_folder(granted: bool) -> Option<&'static str> {
+    granted.then_some("/storage/emulated/0/Music")
+}
+
+#[cfg(target_os = "android")]
+pub fn pick_folder() -> Option<String> {
+    let folder = android_music_folder(rust_glass::audio_access_granted());
+    if folder.is_none() {
+        rust_glass::request_audio_access();
+    }
+    folder.map(str::to_owned)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod android_folder_tests {
+    use super::android_music_folder;
+
+    #[test]
+    fn nothing_is_chosen_before_the_permission() {
+        assert_eq!(android_music_folder(false), None);
+    }
+
+    #[test]
+    fn the_shared_music_folder_once_allowed() {
+        assert_eq!(android_music_folder(true), Some("/storage/emulated/0/Music"));
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "android")))]
 pub fn pick_folder() -> Option<String> {
     dialog(&["--file-selection", "--directory"], &["--getexistingdirectory", "."])
 }

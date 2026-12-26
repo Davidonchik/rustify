@@ -1,0 +1,89 @@
+name: Android
+
+on:
+  workflow_call:
+    outputs:
+      apk:
+        description: File name of the APK in the android artifact
+        value: ${{ jobs.apk.outputs.apk }}
+  push:
+    branches:
+      - android-port
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: APK (arm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      apk: ${{ steps.name.outputs.apk }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.90.0
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: true
+      - name: NDK toolchain for the Rust build
+        run: |
+          TC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$TC/aarch64-linux-android26-clang" || { echo "NDK clang not found in $TC"; exit 1; }
+          echo "CC_aarch64_linux_android=$TC/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$TC/llvm-ar" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$TC/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+      - name: Build librustify_app.so
+        run: cargo build --locked --release --target aarch64-linux-android -p rustify
+      - name: Put the library into the Gradle project
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/librustify_app.so android/app/src/main/jniLibs/arm64-v8a/
+          ls -lh android/app/src/main/jniLibs/arm64-v8a/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the APK
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          else
+            # No release secret (e.g. a fork): sign with a throwaway key so the APK still installs.
+            echo "::warning::ANDROID_KEYSTORE_B64 is not set; the APK is signed with a throwaway debug key."
+            keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.keystore" -storepass android \
+              -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            export ANDROID_KEYSTORE_PASSWORD=android ANDROID_KEY_ALIAS=androiddebugkey ANDROID_KEY_PASSWORD=android
+          fi
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          cd android && gradle --no-daemon :app:assembleRelease
+      - name: Name the APK
+        id: name
+        run: |
+          VERSION=$(grep '^version = "' Cargo.toml | head -1 | cut -d'"' -f2)
+          SRC=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$SRC" || { echo "APK not found"; exit 1; }
+          NAME="Rustify-${VERSION}-android-arm64.apk"
+          mkdir -p dist/android
+          cp "$SRC" "dist/android/$NAME"
+          echo "apk=$NAME" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/android/*.apk
+          if-no-files-found: error

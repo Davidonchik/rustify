@@ -356,6 +356,10 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        // Android keeps its fonts in /system/fonts, which the loader above does not scan. Without
+        // them the text engine panics with "no default font found".
+        #[cfg(target_os = "android")]
+        db.load_fonts_dir("/system/fonts");
         let has =
             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
         let pick =
@@ -373,6 +377,7 @@ impl TextEngine {
                 "Noto Sans",
                 "DejaVu Sans",
                 "Arial",
+                "Roboto",
             ],
         )
         .unwrap_or_else(|| "sans-serif".into());

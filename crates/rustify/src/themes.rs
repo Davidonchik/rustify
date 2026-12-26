@@ -1172,7 +1172,10 @@ impl Desk {
             tools.push(("Suggest for everyone", Some(Icon::Share), Act::Share));
         }
         if state.here && !state.fixed {
-            tools.push(("Open file", Some(Icon::Pencil), Act::Edit));
+            // Phones have no text editor for a theme file, so the editing tools stay on the desktop.
+            if !cfg!(target_os = "android") {
+                tools.push(("Open file", Some(Icon::Pencil), Act::Edit));
+            }
             tools.push(("Remove theme", Some(Icon::Trash), Act::Remove))
         }
         let labels: Vec<_> = tools.iter().map(|(label, i, _)| (*label, *i)).collect();
@@ -1335,11 +1338,18 @@ impl Desk {
             if self.extra.custom_css {
                 para(ui, &tf("CSS file: {path}", &[("path", &css_path.display().to_string())]))
             }
-            match buttons(ui, "own-style", false, &[("Open file", Some(Icon::Pencil)), ("Open folder", Some(Icon::Folder)), ("Copy guide for an AI", Some(Icon::Sparkles))]) {
-                Some(0) => css::open_file(&css_path),
-                Some(1) => css::open_folder(&css_path),
-                Some(_) => copied(ui.ctx, style_guide()),
-                None => (),
+            // Files open in an editor and folders in a file manager. Neither exists on a phone.
+            if cfg!(target_os = "android") {
+                if buttons(ui, "own-style", false, &[("Copy guide for an AI", Some(Icon::Sparkles))]).is_some() {
+                    copied(ui.ctx, style_guide());
+                }
+            } else {
+                match buttons(ui, "own-style", false, &[("Open file", Some(Icon::Pencil)), ("Open folder", Some(Icon::Folder)), ("Copy guide for an AI", Some(Icon::Sparkles))]) {
+                    Some(0) => css::open_file(&css_path),
+                    Some(1) => css::open_folder(&css_path),
+                    Some(_) => copied(ui.ctx, style_guide()),
+                    None => (),
+                }
             }
         }
     }

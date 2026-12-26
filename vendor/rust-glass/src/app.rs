@@ -453,9 +453,59 @@ struct Host<A: App> {
 /// # Errors
 ///
 /// Returns an error when the window or the GPU cannot be set up.
+#[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::OnceLock<crate::AndroidApp> = std::sync::OnceLock::new();
+
+/// Android only: the status bar and navigation bar heights in logical points, as the page must
+/// keep clear of them. Stored as f32 bits, updated on every frame.
+#[cfg(target_os = "android")]
+static ANDROID_BARS: [std::sync::atomic::AtomicU32; 2] =
+    [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+
+/// Android only: `(top, bottom)` heights of the system bars in logical points.
+#[cfg(target_os = "android")]
+pub fn system_bars() -> (f32, f32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (
+        f32::from_bits(ANDROID_BARS[0].load(Relaxed)),
+        f32::from_bits(ANDROID_BARS[1].load(Relaxed)),
+    )
+}
+
+#[cfg(target_os = "android")]
+fn update_system_bars(window: &winit::window::Window) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(app) = ANDROID_APP.get() else { return };
+    let rect = app.content_rect();
+    let size = window.inner_size();
+    let scale = window.scale_factor() as f32;
+    let top = (rect.top.max(0) as f32) / scale;
+    let bottom = ((size.height as i32 - rect.bottom).max(0) as f32) / scale;
+    ANDROID_BARS[0].store(top.to_bits(), Relaxed);
+    ANDROID_BARS[1].store(bottom.to_bits(), Relaxed);
+}
+
+/// Android only: the app handed over by `android_main`, once it is set.
+#[cfg(target_os = "android")]
+pub(crate) fn android_app() -> Option<&'static crate::AndroidApp> {
+    ANDROID_APP.get()
+}
+
+/// Android only: passes on the activity that `android_main` received. `run` needs it to build its event loop.
+#[cfg(target_os = "android")]
+pub fn set_android_app(app: crate::AndroidApp) {
+    let _ = ANDROID_APP.set(app);
+}
+
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     let start = Instant::now();
-    let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
+    let mut builder = EventLoop::<HostEvent>::with_user_event();
+    #[cfg(target_os = "android")]
+    if let Some(android) = ANDROID_APP.get() {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        builder.with_android_app(android.clone());
+    }
+    let el = builder.build().map_err(|e| e.to_string())?;
     let mut host = Host {
         app,
         ctx: Context::new(),
@@ -773,6 +823,8 @@ impl<A: App> Host<A> {
             return;
         }
         let Some(live) = &mut self.live else { return };
+        #[cfg(target_os = "android")]
+        update_system_bars(&live.window);
         if (width, height) != (live.config.width, live.config.height) {
             live.config.width = width;
             live.config.height = height;
@@ -1252,7 +1304,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 let p = t.location.to_logical::<f32>(ppp);
                 self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
                 match t.phase {
-                    winit::event::TouchPhase::Started => self.events.push(Event::PointerDown),
+                    winit::event::TouchPhase::Started => {
+                        self.events.push(Event::TouchDown);
+                        self.events.push(Event::PointerDown)
+                    }
                     winit::event::TouchPhase::Moved => {}
                     winit::event::TouchPhase::Ended => {
                         self.events.push(Event::PointerUp);
@@ -1477,6 +1532,13 @@ fn open_url_windows(u: &str) -> std::io::Result<()> {
 
 fn open_url(u: &str) {
     if !(u.starts_with("https://") || u.starts_with("http://")) {
+        return;
+    }
+    #[cfg(target_os = "android")]
+    {
+        if !crate::android::open_url(u) {
+            log::warn!("could not open {u}");
+        }
         return;
     }
     #[cfg(target_os = "windows")]

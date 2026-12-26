@@ -98,6 +98,12 @@ fn system() -> System {
     }
 }
 
+// Android and other targets without a probe: the report says "unknown" for every field.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn system() -> System {
+    System { os: None, cpu: None, ram: None, ram_available: None, ram_used: None, processes: None }
+}
+
 #[cfg(windows)]
 fn system() -> System {
     use windows::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};

@@ -178,8 +178,10 @@ pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bo
         );
     }
     drop(p);
-    center(ui, sub(a, 0., 66., w, 38.), title, 30., Weight::Bold, WHITE);
-    center(ui, sub(a, 0., 105., w, 24.), subtitle, 14., Weight::Medium, MUTED);
+    let title_size = fit_size(ui, title, 30., Weight::Bold, w);
+    center(ui, sub(a, 0., 66., w, 38.), title, title_size, Weight::Bold, WHITE);
+    let sub_size = fit_size(ui, subtitle, 14., Weight::Medium, w);
+    center(ui, sub(a, 0., 105., w, 24.), subtitle, sub_size, Weight::Medium, MUTED);
 }
 
 pub fn row(ui: &mut Ui, h: f32) -> Rect {
@@ -209,6 +211,16 @@ pub fn text(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) 
 }
 pub fn center(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
     draw_text(ui, a, s, size, weight, themed_text_color(c), true)
+}
+/// `size`, made smaller until `s` fits in `w`, but not below 60 % of it. A phone is narrow, so a
+/// long heading gets smaller instead of being cut at both ends.
+pub fn fit_size(ui: &mut Ui, s: &str, size: f32, weight: Weight, w: f32) -> f32 {
+    let width = ui.ctx.measure(s, size, weight).x;
+    if width <= w || width <= 0. {
+        size
+    } else {
+        (size * w / width).floor().max(size * 0.6)
+    }
 }
 /// `s` cut to `w` with an ellipsis, or nothing when it fits as it is.
 pub fn fitted(ui: &mut Ui, s: &str, style: &TextStyle, w: f32) -> Option<std::rc::Rc<String>> {

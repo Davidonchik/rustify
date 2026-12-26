@@ -5,7 +5,9 @@ use rust_glass::winit::window::ResizeDirection;
 const STRIP: f32 = 36.;
 /// Width kept free for the window controls at the right end of the strip.
 const CONTROLS: f32 = 105.;
-pub const OWN_FRAME: bool = !cfg!(target_os = "macos");
+/// Whether the app draws its own title bar and window buttons. Not on macOS (the system draws
+/// them) and not on Android (there is no window frame, only the status bar).
+pub const OWN_FRAME: bool = !cfg!(any(target_os = "macos", target_os = "android"));
 
 #[cfg(any(windows, target_os = "macos"))]
 use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -57,9 +59,48 @@ static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(10
 
 /// How far a page stays below the top of the window. `own` is the room for the controls Rustify
 /// draws itself. macOS lays its title bar over the page instead, equally tall at any zoom.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 pub fn top_inset(own: f32) -> f32 {
     own
+}
+/// Android draws edge to edge, so the page starts below the status bar, with a small gap and no
+/// title bar of its own.
+#[cfg(target_os = "android")]
+pub fn top_inset(_own: f32) -> f32 {
+    android_top_clearance(rust_glass::system_bars().0)
+}
+/// The space above the page on Android: the status bar and a gap.
+#[cfg(any(target_os = "android", test))]
+fn android_top_clearance(status_bar: f32) -> f32 {
+    const GAP: f32 = 8.0;
+    status_bar + GAP
+}
+#[cfg(test)]
+mod android_top_tests {
+    use super::android_top_clearance;
+
+    #[test]
+    fn the_page_starts_below_the_status_bar_with_a_gap() {
+        assert_eq!(android_top_clearance(24.0), 32.0);
+    }
+
+    #[test]
+    fn no_status_bar_still_leaves_the_gap() {
+        assert_eq!(android_top_clearance(0.0), 8.0);
+    }
+}
+/// Android: the screen above the navigation bar. Elsewhere the screen is unchanged.
+#[cfg(target_os = "android")]
+pub fn clear_bottom(screen: Rect) -> Rect {
+    let bottom = rust_glass::system_bars().1;
+    Rect {
+        min: screen.min,
+        max: vec2(screen.max.x, (screen.max.y - bottom).max(screen.min.y)),
+    }
+}
+#[cfg(not(target_os = "android"))]
+pub fn clear_bottom(screen: Rect) -> Rect {
+    screen
 }
 #[cfg(target_os = "macos")]
 pub fn top_inset(_own: f32) -> f32 {

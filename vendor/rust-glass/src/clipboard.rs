@@ -1,11 +1,32 @@
 use winit::event_loop::ActiveEventLoop;
 
+// Android: no arboard backend, so the clipboard goes through the activity.
+#[cfg(target_os = "android")]
+pub(crate) struct Clipboard;
+
+#[cfg(target_os = "android")]
+impl Clipboard {
+    pub fn new(_el: &ActiveEventLoop) -> Option<Self> {
+        Some(Self)
+    }
+
+    pub fn set_text(&mut self, text: String) {
+        crate::android::clipboard_set(&text);
+    }
+
+    pub fn text(&mut self) -> Option<String> {
+        crate::android::clipboard_get()
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 pub(crate) enum Clipboard {
     System(arboard::Clipboard),
     #[cfg(target_os = "linux")]
     Wayland(smithay_clipboard::Clipboard),
 }
 
+#[cfg(not(target_os = "android"))]
 impl Clipboard {
     pub fn new(el: &ActiveEventLoop) -> Option<Self> {
         #[cfg(target_os = "linux")]

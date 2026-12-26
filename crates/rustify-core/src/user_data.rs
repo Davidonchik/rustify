@@ -16,6 +16,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+/// Android: the app's private internal storage, handed over by the activity at start.
+#[cfg(target_os = "android")]
+static ANDROID_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub fn set_android_data_dir(dir: PathBuf) {
+    let _ = ANDROID_DATA_DIR.set(dir.join("rustify"));
+}
+
 pub fn data_dir() -> PathBuf {
     #[cfg(windows)]
     {
@@ -34,7 +43,11 @@ pub fn data_dir() -> PathBuf {
         }
         PathBuf::from(".rustify")
     }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        ANDROID_DATA_DIR.get().cloned().unwrap_or_else(|| PathBuf::from("/data/local/tmp/rustify"))
+    }
+    #[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "android")))]
     {
         if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
             // The specification has a relative path ignored.

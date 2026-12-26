@@ -522,8 +522,8 @@ fn stage_update(
     Ok(StagedUpdate {
         install: StagedInstall::ReplaceExe {
             stage,
-            target,
             spawn: target.clone(),
+            target,
             user_desktop: desktop,
         },
         cleanup: true,
@@ -799,7 +799,8 @@ impl Drop for Updater {
 
 impl Updater {
     pub fn check(&mut self, manual: bool) {
-        if self.check_rx.is_some() || self.transfer.is_some() {
+        // Android updates through the store, not through this app.
+        if cfg!(target_os = "android") || self.check_rx.is_some() || self.transfer.is_some() {
             return;
         }
         if self.offer.is_some() && self.closing_at.is_none() && manual {
@@ -826,7 +827,7 @@ impl Updater {
 
     /// Called from Settings. Returns true when a check was started.
     pub fn check_now(&mut self) -> bool {
-        if self.check_rx.is_some() || self.transfer.is_some() {
+        if cfg!(target_os = "android") || self.check_rx.is_some() || self.transfer.is_some() {
             return false;
         }
         self.check(true);
