@@ -71,7 +71,7 @@ jobs:
             sleep 45
             adb logcat -d > logcat.txt || true
             adb exec-out screencap -p > screen.png || true
-            if adb shell pidof dev.rustify.app; then
+            if adb shell ps -A | grep -q "dev.rustify.app$"; then
               echo "RESULT: app is running after 45 s"
             else
               echo "RESULT: app is not running after 45 s"
