@@ -777,7 +777,7 @@ impl Desk {
         let loading = self.v.history_loading;
         let (mut gone, mut clear, mut browse) = (None, false, false);
         let mut opened: Option<(RecentItem, Rect)> = None;
-        Panel::new("recent-searches", panel).presence(t).order(Order::Window).padding(12.).corner(self.look.radius).show(ctx, |ui| {
+        Panel::new("recent-searches", panel).material(ctx.theme.thick.over_text()).presence(t).order(Order::Window).padding(12.).corner(self.look.radius).show(ctx, |ui| {
             ui.opacity *= t;
             ui.enabled = open;
             ui.spacing = 0.;

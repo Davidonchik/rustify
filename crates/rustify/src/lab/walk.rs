@@ -269,6 +269,7 @@ async fn every_page() {
         ("13-episode", Route::item("spotify:episode:pod_city0")),
         ("14-song", Route::item("spotify:track:arcade1")),
         ("15-browse", Route::Search(String::new())),
+        ("15-genre", Route::Genre("spotify:page:water".into())),
         ("16-recents", Route::Recents(0)),
         ("17-folder", Route::Library("spotify:user:mira:folder:trips".into())),
         ("18-listener", Route::User("spotify:user:loop".into())),
@@ -968,6 +969,56 @@ fn the_first_start_asks_for_a_version() {
         }
         host.step(&mut app, 1. / 60., &[]);
         assert_eq!(app.0, Some(Skin::Spotify));
+    }
+}
+/// The best match for "Jazz" is the genre: it plays where it is, and opens its own page.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_genre_plays_and_opens() {
+    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify)] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let found = Route::Search("jazz".into());
+        w.go(found.clone()).await;
+        let card = w.node("Jazz").expect("the genre").rect;
+        let button = |w: &Walk, label: &str| w.host.ctx.access_nodes().iter().find(|n| n.label == label && card.contains(n.rect.center())).map(|n| n.rect.center());
+        w.at(card.center());
+        w.wait().await;
+        w.save(&format!("44-{tag}-genre-found"));
+        let play = button(&w, "Play").expect("a play button");
+        w.press(play);
+        w.wait().await;
+        assert_eq!(w.desk().route, found, "{tag}: it stays where it is");
+        assert_eq!(w.desk().v.query, "jazz");
+        let list = w.desk().audio.context_uri.clone();
+        assert!(w.desk().audio.is_playing() && list.starts_with("spotify:playlist:"), "{tag}: {list}");
+        w.press(button(&w, "Pause").expect("it plays"));
+        w.wait().await;
+        assert!(!w.desk().audio.is_playing(), "{tag}: the same button pauses");
+        w.press(button(&w, "Play").expect("it is paused"));
+        w.wait().await;
+        assert!(w.desk().audio.is_playing() && w.desk().audio.context_uri == list, "{tag}: and goes on");
+        w.press(card.min + vec2(40., 40.));
+        w.wait().await;
+        assert_eq!(w.uri(), "spotify:page:hills");
+        assert!(w.desk().v.query.is_empty(), "{tag}: opening it is no search");
+        w.save(&format!("45-{tag}-genre"));
+        w.scroll_to("City pop", 300.).await;
+        w.save(&format!("46-{tag}-genre-below"));
+        w.click("City pop");
+        w.wait().await;
+        assert_eq!(w.uri(), "spotify:page:rain");
+        w.save(&format!("47-{tag}-one-shelf"));
+        w.go(Route::Search(String::new())).await;
+        w.click("Indie");
+        w.wait().await;
+        assert_eq!(w.uri(), "spotify:page:water", "{tag}: Browse opens it too");
+        w.go(found).await;
+        w.right_press(w.find("Jazz").expect("the genre"));
+        w.wait().await;
+        w.click("Open");
+        w.wait().await;
+        assert_eq!(w.uri(), "spotify:page:hills", "{tag}: so does its menu");
     }
 }
 #[tokio::test(flavor = "multi_thread")]
@@ -2589,6 +2640,42 @@ async fn glass_layout() {
     }
 }
 
+/// A menu can be read without blur too: hardly anything of the page shows through it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn menus_read_without_blur() {
+    use crate::glass::GlassStyle;
+    let bare = GlassStyle { blur: Some(0), ..Default::default() };
+    for (style, tag) in [(GlassStyle::default(), "usual"), (GlassStyle::PRESETS[0].1, "clear"), (bare, "bare"), (GlassStyle { clear: Some(100), ..bare }, "bare-clear")] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.desk().extra.glass = style;
+        w.go(list("m_road")).await;
+        w.right_press(vec2(345., 520.));
+        w.wait().await;
+        w.save(&format!("99-{tag}-menu"));
+        // The names of the songs below lie under the empty ends of these lines.
+        let lines = w.node("Move up").expect("the menu of a song").rect.union(w.node("Move down").expect("its end").rect);
+        let (pixels, wide) = (w.host.pixels(), w.size.0 as usize);
+        let inside = (lines.top() as usize..lines.bottom() as usize).flat_map(|y| (lines.left() as usize + 145..lines.right() as usize - 40).map(move |x| (x, y)));
+        let light = inside.map(|(x, y)| pixels[(y * wide + x) * 4 + 1]).max().unwrap();
+        println!("{tag}: {light}");
+        assert!(light < 100, "{tag}: {light}");
+        w.tap(Key::Escape);
+        w.wait().await;
+        w.click("Mix");
+        w.wait().await;
+        let first = w.top("Transition: Auto");
+        w.press(first);
+        w.wait().await;
+        w.click("EQ");
+        w.wait().await;
+        w.save(&format!("99-{tag}-mix"));
+        w.desk().toggle_mix("spotify:playlist:m_road");
+        w.desk().extra.glass = Default::default();
+        w.wait().await;
+    }
+}
+
 /// Covers are as large in one version as in the other, and a page that is scrolled does not run
 /// into the search.
 #[tokio::test(flavor = "multi_thread")]
@@ -3769,6 +3856,20 @@ async fn a_song_goes_into_another_key() {
         w.wait().await;
         w.save(&format!("key-{tag}-0"));
         assert!(w.node(&own.name()).is_some(), "the piano names its keys");
+        // A press on the bar below it closes it, also where there is nothing, and next to the key.
+        let bar = w.node(&on_bar(own)).expect("the key on the bar").rect;
+        let empty = |p: &Vec2| w.host.ctx.access_nodes().iter().all(|n| !n.role.clickable() || !n.rect.expand(3.).contains(*p));
+        let player = w.desk_ref().v.floating[0];
+        let places = (0..400).map(|n| vec2(player.left() + (n % 100) as f32 * player.width() / 100., player.bottom() - 6. - (n / 100) as f32 * 8.));
+        let below = places.filter(empty).min_by(|a, b| (a.x - bar.center().x).abs().total_cmp(&(b.x - bar.center().x).abs())).expect("an empty place");
+        for at in [below, bar.min + vec2(4., 4.), bar.max - vec2(6., 6.)] {
+            assert!(w.host.ctx.popup_open(Desk::key_menu_id()));
+            w.press(at);
+            w.wait().await;
+            assert!(!w.host.ctx.popup_open(Desk::key_menu_id()), "still open after a press at {at:?}, the key is at {bar:?}");
+            w.click(&on_bar(own));
+            w.wait().await;
+        }
 
         w.click(&own.moved(2).name());
         w.wait().await;

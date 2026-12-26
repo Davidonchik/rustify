@@ -19,6 +19,8 @@ pub enum Route {
     Profile,
     Lyrics(String),
     User(String),
+    /// A page of Browse, always as `spotify:page:<id>`. Search calls the same ones genres.
+    Genre(String),
     /// A grid of cards opened from a shelf's "Show all" button.
     Cards(String),
 }
@@ -38,7 +40,7 @@ impl Route {
     }
     pub fn uri(&self) -> &str {
         match self {
-            Self::Item(u, _) | Self::Library(u) => u,
+            Self::Item(u, _) | Self::Library(u) | Self::Genre(u) => u,
             Self::Files => LOCAL,
             _ => "",
         }
@@ -78,6 +80,9 @@ impl Route {
         }
         if k == "user" && parts.next() == Some("folder") {
             return Some(Self::Library(uri));
+        }
+        if matches!(k, "genre" | "page" | "section") {
+            return Some(Self::Genre(format!("spotify:page:{id}")));
         }
         matches!(
             k,
@@ -120,6 +125,7 @@ fn person(id: &str) -> Option<String> {
 pub enum Page {
     Home(HomeData),
     Browse(Vec<BrowseCard>),
+    Genre(GenrePage),
     Search(SearchData),
     Library(LibraryV3),
     List(PlaylistPage),
@@ -181,8 +187,15 @@ impl Page {
             Self::Show(p, _) => p.show.color,
             Self::Episode(e) => e.color,
             Self::Track(t) => t.color,
+            Self::Genre(g) => g.color,
             _ => None,
         }
+    }
+    /// What the play button of a genre starts: the first list on its page.
+    pub fn first_list(&self) -> Option<&str> {
+        let Self::Genre(g) = self else { return None };
+        let mut cards = g.shelves.iter().flat_map(|s| &s.cards);
+        cards.find(|c| matches!(Route::link(&c.uri), Some(Route::Item(..)))).map(|c| c.uri.as_str())
     }
 }
 
@@ -219,8 +232,8 @@ pub fn apply_playlist_covers(page: &mut Page, covers: &HashMap<String, String>) 
                 }
             }
         }
-        Page::Home(h) => {
-            for section in &mut h.sections {
+        Page::Home(HomeData { sections, .. }) | Page::Genre(GenrePage { shelves: sections, .. }) => {
+            for section in sections {
                 for c in &mut section.cards {
                     card(c);
                 }
@@ -1231,7 +1244,7 @@ pub fn format_added_at(iso: &str) -> String {
 pub fn sidebar_index(route: &Route) -> Option<usize> {
     match route {
         Route::Home(_) => Some(0),
-        Route::Search(_) => Some(1),
+        Route::Search(_) | Route::Genre(_) => Some(1),
         Route::Item(u, _) if u == LIKED => Some(2),
         Route::Recents(_) => Some(3),
         Route::Files => Some(4),
@@ -1394,6 +1407,11 @@ mod tests {
             Some(Route::item(LIKED))
         );
         assert_eq!(Route::link("other:track:abc"), None);
+        // Search and Browse name one page in two ways.
+        let genre = Some(Route::Genre("spotify:page:0JQ5DAqbMKFC7do0jUgBzi".into()));
+        for link in ["spotify:genre:0JQ5DAqbMKFC7do0jUgBzi", "spotify:page:0JQ5DAqbMKFC7do0jUgBzi", "https://open.spotify.com/genre/0JQ5DAqbMKFC7do0jUgBzi?si=x"] {
+            assert_eq!(Route::link(link), genre, "{link}");
+        }
         let person = |name: &str| Some(Route::User(format!("spotify:user:{name}")));
         assert_eq!(Route::link("https://open.spotify.com/user/electropos%C3%A9?si=x"), person("electroposé"));
         assert_eq!(Route::link("spotify:user:electroposé"), person("electroposé"));
