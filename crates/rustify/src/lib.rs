@@ -830,6 +830,8 @@ fn report_startup_error(error: &str) {
     let dir = user_data::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join("startup-error.log"), format!("{error}\n"));
+    #[cfg(target_os = "android")]
+    android_log::error(&format!("startup error: {error}"));
     #[cfg(windows)]
     {
         use windows::core::PCWSTR;
@@ -877,6 +879,8 @@ pub fn android_main(app: rust_glass::AndroidApp) {
     if let Some(dir) = app.internal_data_path() {
         rustify_core::user_data::set_android_data_dir(dir);
     }
+    android_log::install_panic_hook(rustify_core::user_data::data_dir());
+    android_log::info("started");
     rustify_core::login::set_android_java_vm(app.vm_as_ptr());
     rust_glass::set_android_app(app);
     let _ = i18n::init_for_launch();
@@ -925,4 +929,48 @@ struct Desk {
     look: Look,
     #[cfg(feature = "lab")]
     lab: lab::Lab,
+}
+
+/// Android has no terminal, so panics and startup errors go to logcat (tag `Rustify`) and to
+/// `startup-error.log` in the app's data folder.
+#[cfg(target_os = "android")]
+mod android_log {
+    use std::ffi::{c_char, c_int, CString};
+    use std::path::PathBuf;
+
+    const ANDROID_LOG_INFO: c_int = 4;
+    const ANDROID_LOG_ERROR: c_int = 6;
+
+    extern "C" {
+        fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    }
+
+    fn write_line(prio: c_int, line: &str) {
+        let tag = CString::new("Rustify").unwrap_or_default();
+        let text = CString::new(line.replace('\0', " ")).unwrap_or_default();
+        // SAFETY: both strings are valid NUL-terminated C strings that outlive the call.
+        unsafe {
+            __android_log_write(prio, tag.as_ptr(), text.as_ptr());
+        }
+    }
+
+    pub fn info(message: &str) {
+        write_line(ANDROID_LOG_INFO, message);
+    }
+
+    pub fn error(message: &str) {
+        for line in message.lines() {
+            write_line(ANDROID_LOG_ERROR, line);
+        }
+    }
+
+    pub fn install_panic_hook(dir: PathBuf) {
+        std::panic::set_hook(Box::new(move |info| {
+            let backtrace = std::backtrace::Backtrace::force_capture();
+            let text = format!("panic: {info}\n{backtrace}");
+            error(&text);
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join("startup-error.log"), format!("{text}\n"));
+        }));
+    }
 }
