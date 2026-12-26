@@ -441,6 +441,36 @@ async fn mix_stands_with_the_buttons() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn albums_can_mix_in_every_theme() {
+    i18n::set(i18n::Language::English);
+    let album = "spotify:album:water";
+    for (skin, size, tag) in [
+        (Skin::Spotify, NORMAL, "spotify"),
+        (Skin::Glass, SMALL, "glass-small"),
+        (Skin::Apple, NORMAL, "apple"),
+    ] {
+        let mut w = Walk::new(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.mixes.remove(album);
+        w.go(Route::item(album)).await;
+        w.click("Mix");
+        w.wait().await;
+        assert!(w.desk().mixes(album), "{tag}");
+        assert!(!w.desk().mixes("spotify:playlist:m_road"), "{tag}");
+        w.save(&format!("album-mix-{tag}"));
+        if size == SMALL {
+            w.at(vec2(size.0 as f32 * 0.6, 200.));
+            w.events(&[E::Scroll(vec2(0., -240.))]);
+            w.wait().await;
+        }
+        let transition = w.top("Transition: Auto");
+        w.press(transition);
+        w.wait().await;
+        assert_eq!(w.desk().mixer.editor.as_ref().map(|e| e.list.as_str()), Some(album));
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn songs_are_mixed() {
     for (skin, size, tag) in [(Skin::Spotify, NORMAL, "sp"), (Skin::Glass, NORMAL, "glass"), (Skin::Spotify, SMALL, "sp-small"), (Skin::Glass, SMALL, "glass-small")] {
         let mut w = Walk::playing(size).await;

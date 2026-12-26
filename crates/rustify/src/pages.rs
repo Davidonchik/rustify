@@ -573,7 +573,7 @@ impl Desk {
             }
             Page::Track(t) => self.song(ui, t, h.rows),
             Page::List(l) => {
-                let above = self.mix_beside(ui, l);
+                let above = self.mix_beside(ui, &l.uri);
                 let picked = if css::apple() {
                     // The button next to the search field has the orders there.
                     self.playlist_sort_for(&l.uri, liked_list)
@@ -608,6 +608,9 @@ impl Desk {
                 self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows });
             }
             _ => {
+                if matches!(p, Page::Album(a) if a.tracks.len() > 1) && !css::apple() {
+                    self.mix_album(ui, h.rows.uri);
+                }
                 let art = h.rows.art && ui.available_width() >= TIGHT;
                 let found = self.found_in_page(ui.ctx, h.rows.tracks, order.as_deref()).or(order);
                 self.rows(ui, Rows { art, order: found.as_deref(), ..h.rows });
@@ -806,7 +809,9 @@ impl Desk {
             x += ui.ctx.measure(", ", 14., Weight::Regular).x;
         }
         text(ui, sub(b, x, y, w - x, 20.), &h.facts.join(", "), 14., Weight::Regular, MUTED);
-        self.actions(ui, sub(b, 0., z - 44., w, 44.), h, order);
+        let a = sub(b, 0., z - 44., w, 44.);
+        let end = self.actions(ui, a, h, order);
+        self.v.head_actions = Rect { min: a.min + vec2(end + 8., 0.), max: a.max };
     }
     /// The head of a page without songs: a cover and a name, in one of two `sizes`. Returns what is
     /// next to the cover, its height, and where the lines under the name begin.

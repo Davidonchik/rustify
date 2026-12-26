@@ -248,7 +248,8 @@ impl Desk {
     }
     /// The order of the songs of a record, where the listener picked one.
     pub fn album_order(&self, a: &AlbumPage) -> Option<Vec<usize>> {
-        let sort = Some(self.playlist_sort_for(&a.uri, false)).filter(|s| css::apple() && s.key != PlaylistSort::Custom)?;
+        let sort = Some(self.playlist_sort_for(&a.uri, false))
+            .filter(|s| css::apple() && !self.mixes(&a.uri) && s.key != PlaylistSort::Custom)?;
         Some(playlist_sort_order(&a.tracks, sort))
     }
     pub fn episode_sort_for(&self, uri: &str) -> EpisodeSort {

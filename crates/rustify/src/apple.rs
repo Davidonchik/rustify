@@ -2640,7 +2640,11 @@ impl Desk {
         let label = if playing { tr("Pause") } else { tr("Play") };
         let random = count > 1 && !uri.starts_with("spotify:show:");
         let more = !self.more_on_top(uri);
-        let mixes = !raw.is_empty() && self.pages.get(&self.route).is_some_and(|p| matches!(&**p, Page::List(_)));
+        let mixes = self.pages.get(&self.route).is_some_and(|p| match &**p {
+            Page::List(_) => !raw.is_empty(),
+            Page::Album(_) => raw.len() > 1,
+            _ => false,
+        });
         let rounds = [random, h.saves.is_some(), h.download.is_some(), more].into_iter().filter(|there| *there).count();
         let word = ui.ctx.measure(label, 14.5, Weight::Semibold).x;
         // At the other end, in line with the songs, where it has room for its name.
@@ -2703,7 +2707,9 @@ impl Desk {
             } else {
                 round(ui, "mix", vec2(x, mid), 36., Icon::Crossfade, tr("Mix"), on)
             };
-            if pressed {
+            if pressed && uri.starts_with("spotify:album:") {
+                self.request_mix_action(mixer::MixAction::Toggle(uri.into()), ui.ctx)
+            } else if pressed {
                 self.toggle_mix(uri)
             }
         }
