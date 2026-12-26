@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod apple;
+mod apple_devices;
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
@@ -11,6 +12,7 @@ mod credits;
 mod css;
 mod debug_info;
 mod device_names;
+mod devices;
 mod dj;
 mod equalizer;
 mod feed;

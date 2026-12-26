@@ -694,6 +694,26 @@ pub fn surface(ui: &mut Ui, a: Rect, r: f32, t: f32) {
     p.gradient(a, r, top, bottom, vec2(0.4, 1.));
     p.stroke(a, r, 1., border)
 }
+/// A card on a panel. It is a piece of glass of its own that bends the panel under it, `on` with the
+/// accent color in it, or a plain surface where the theme wants one.
+pub fn card(ui: &mut Ui, key: impl Hash, a: Rect, r: f32, on: f32) {
+    if css::spotify() || css::active().surface_bg.is_some() {
+        surface(ui, a, r, 0.18 * on);
+        let mut p = ui.painter();
+        p.fill(a, r, accent_color().fade(0.10 * on));
+        return p.stroke(a, r, 1., accent_color().fade(0.36 * on));
+    }
+    let m = Material {
+        shadow: 0.10,
+        shadow_radius: 9.,
+        shadow_y: 4.,
+        dark_range: (0.13, 0.62),
+        tint: (on > 0.).then(|| accent_color().fade(0.20 * on)),
+        ..ui.ctx.theme.regular
+    };
+    let id = ui.make_id(key);
+    ui.glass(id, a, Corner::Radius(r), m, false);
+}
 /// The three states of Spotify's round download button.
 #[derive(Clone, Copy)]
 pub enum DownloadButton {

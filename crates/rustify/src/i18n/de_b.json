@@ -118,7 +118,6 @@
  "Receiver": "Empfänger",
  "Recently played": "Zuletzt abgespielt",
  "Recents": "Zuletzt verwendet",
- "Reconnecting to Connect…": "Erneutes Verbinden mit Connect…",
  "Redo": "Wiederholen",
  "Reduce motion": "Bewegung reduzieren",
  "Refresh outputs": "Ausgänge aktualisieren",
@@ -274,7 +273,6 @@
  "Try another title or paste a Spotify link.": "Versuche einen anderen Titel oder füge einen Spotify-Link ein.",
  "Turn it on to control playback from another device.": "Schalte es ein, um die Wiedergabe von einem anderen Gerät aus zu steuern.",
  "Turn off timer": "Timer ausschalten",
- "Turn on Connect": "Connect einschalten",
  "UI tests must not start a real installation": "UI-Tests dürfen keine echte Installation starten",
  "UNSYNCED": "NICHT SYNCHRONISIERT",
  "Unavailable track": "Nicht verfügbarer Titel",
@@ -448,7 +446,6 @@
  "Older": "Älter",
  "Open library": "Bibliothek öffnen",
  "Play on Rustify to see the spectrum": "Spiele in Rustify ab, um das Spektrum zu sehen",
- "Plays here, controlled from anywhere": "Spielt hier, steuerbar von überall",
  "Preamp": "Vorverstärker",
  "Press play for Liked Songs": "Drücke Wiedergabe für „Gefällt mir“",
  "Recent searches": "Letzte Suchen",
@@ -944,5 +941,11 @@
  "Space between covers": "Abstand zwischen Covern",
  "Background at the bottom": "Hintergrund unten",
  "What you change here is saved and shown at once. The file of the theme can do even more.": "Was du hier änderst, wird sofort gespeichert und angezeigt. Die Datei des Themes kann noch mehr.",
- "Shortcuts with {key} belong to the system": "Tastenkürzel mit {key} gehören dem System"
+ "Shortcuts with {key} belong to the system": "Tastenkürzel mit {key} gehören dem System",
+ "Other devices": "Andere Geräte",
+ "Sync with Connect": "Mit Connect koppeln",
+ "One player on all devices": "Ein Player auf allen Geräten",
+ "Every device plays its own music": "Jedes Gerät spielt eigene Musik",
+ "Rustify plays on its own": "Rustify spielt für sich",
+ "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "Andere Geräte und die Spotify-App können gleichzeitig etwas anderes spielen. Schalte die Kopplung ein, um sie hier zu sehen und zu steuern."
 }

@@ -196,7 +196,7 @@ impl Walk {
     }
     /// The edge of the page, where no slider takes the wheel.
     fn margin(&self) -> Vec2 {
-        vec2(if css::spotify() { self.app.0.v.library_edge.right() + 14. } else { self.page().left() + 2. }, 200.)
+        vec2(if css::spotify() { self.app.0.v.library_edge.right() + 14. } else if css::apple() { apple::SIDE + apple::PAD + 10. } else { self.page().left() + 2. }, 200.)
     }
     /// Scrolls the page until the control is `y` below the top of the window.
     async fn scroll_to(&mut self, label: &str, y: f32) {
@@ -5708,6 +5708,89 @@ async fn devices_get_names() {
         w.tap(Key::Enter);
         w.wait().await;
         assert!(w.desk().extra.device_names.is_empty());
+    }
+    css::set_skin(Skin::Glass);
+}
+/// The switch below the devices lets Rustify play something else than they do. The song here goes
+/// on, and the settings have the same switch.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn devices_play_on_their_own() {
+    use crate::connect::{ClusterView, ConnectState, DeviceKind, DeviceView};
+    let label = |w: &Walk, s: &str| w.host.ctx.access_nodes().iter().any(|n| n.label == s);
+    let (sync, again) = ("Sync with Connect", "Try again");
+    for (skin, size, tag) in [(Skin::Glass, NORMAL, "glass"), (Skin::Spotify, NORMAL, "spotify"), (Skin::Apple, NORMAL, "music"), (Skin::Glass, SMALL, "small")] {
+        let mut w = Walk::new(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.play("water", 1, 74_000, false).await;
+        w.desk().extra.no_connect = false;
+        let me = w.desk().v.connect.local_id.clone();
+        let device = |id: &str, name: &str, kind| DeviceView { id: id.into(), name: name.into(), kind, can_play: true, can_transfer: true, ..Default::default() };
+        let devices = vec![DeviceView { is_self: true, ..device(&me, crate::connect::device_name(), DeviceKind::Computer) }, device("phone", "Phone", DeviceKind::Phone), device("tv", "Living room", DeviceKind::Tv)];
+        let cluster = ClusterView { active_device_id: me.clone(), devices, ..Default::default() };
+        let state = ConnectState { enabled: true, connected: true, local_id: me, cluster: Some(cluster), ..Default::default() };
+        w.desk().v.connect = state.clone();
+        w.desk().v.pane = Pane::Connect;
+        w.wait().await;
+        assert!(label(&w, "Phone") && label(&w, "Don't see your device?"));
+        w.save(&format!("27-sync-{tag}-on"));
+        let place = w.find(sync).expect("a switch");
+        w.press(place);
+        for n in 1..=4 {
+            w.frames(6);
+            w.save(&format!("27-sync-{tag}-goes-{n}"));
+        }
+        w.at(Vec2::ZERO);
+        w.wait().await;
+        assert!(w.desk().extra.no_connect && !label(&w, "Phone") && !label(&w, "Don't see your device?"));
+        assert!(w.desk().audio.is_playing(), "the song here goes on");
+        assert_eq!(w.find(sync), Some(place), "the switch stays under the pointer");
+        w.save(&format!("27-sync-{tag}-off"));
+        // The keyboard turns it on, and the devices are not there at once.
+        let id = w.node(sync).unwrap().id;
+        w.host.ctx.set_focus(Some(id));
+        w.tap(Key::Enter);
+        w.wait().await;
+        assert!(!w.desk().extra.no_connect && !label(&w, again));
+        assert!(w.desk().audio.is_playing(), "and still does");
+        w.save(&format!("27-sync-{tag}-connecting"));
+        w.host.ctx.set_focus(None);
+        w.desk().v.connect = ConnectState { cluster: None, connected: false, status: "Connection timed out".into(), ..state.clone() };
+        w.wait().await;
+        assert!(label(&w, again));
+        w.save(&format!("27-sync-{tag}-failed"));
+        // No translation is too long for its line.
+        for language in i18n::Language::ALL.into_iter().filter(|_| tag == "small") {
+            i18n::set(language);
+            for off in [false, true] {
+                w.desk().extra.no_connect = off;
+                w.wait().await;
+                w.save(&format!("27-sync-{tag}-{}-{off}", language.index()));
+            }
+        }
+        i18n::set(i18n::Language::English);
+        w.desk().extra.no_connect = false;
+        w.desk().v.connect = state;
+        w.wait().await;
+        assert!(label(&w, "Phone") && !label(&w, again));
+        w.desk().v.outputs = Some(["Speakers (Realtek)", "Headphones"].map(|n| (n.to_string(), n.to_string())).into());
+        w.desk().v.pane = Pane::AudioOutput;
+        w.wait().await;
+        w.click("Headphones");
+        w.wait().await;
+        assert_eq!(w.desk().extra.output.as_deref(), Some("Headphones"));
+        w.save(&format!("27-sync-{tag}-output"));
+        w.click("System default");
+        w.desk().v.pane = Pane::Connect;
+        w.wait().await;
+        // The settings say the same, whichever of the two is used.
+        w.click(sync);
+        w.go(Route::Settings).await;
+        w.scroll_to("Spotify Connect (beta)", 200.).await;
+        w.save(&format!("27-sync-{tag}-settings"));
+        w.click("Spotify Connect (beta)");
+        w.wait().await;
+        assert!(!w.desk().extra.no_connect);
     }
     css::set_skin(Skin::Glass);
 }
