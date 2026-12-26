@@ -1,9 +1,9 @@
 //! The panel on the right of the Spotify version: the song that plays, the queue with what was
-//! played before, and devices.
+//! played before, and devices. The song can be on the sheet of the Apple Music version too.
 use super::*;
 use changes::Change;
 use menus::Menu;
-use rust_glass::geometry::lerp;
+use rust_glass::{geometry::lerp, paint::Feather};
 use spotify::{card_color, panel_color};
 
 const WIDTH: f32 = 378.;
@@ -26,6 +26,19 @@ const GAP: f32 = 14.4;
 const TEXT: f32 = 14.4;
 const SMALL: f32 = 12.6;
 const PLAYED: usize = 50;
+/// The card with lyrics, as tall as in Spotify, and how much taller it gets.
+const LYRICS_TALL: f32 = 159.;
+const LYRICS_GROWS: f32 = 2.5;
+
+/// The ground of a card. On the sheet of the Apple Music version it lets that through.
+fn raised() -> Color {
+    if css::apple() { Color::white(0.075) } else { card_color() }
+}
+/// The ground of the lyrics: the color of the cover, as dark as light text needs.
+fn lyrics_ground(cover: Color) -> Color {
+    let (hue, sat, value) = cover.to_hsv();
+    Color::from_hsv(hue, if sat > 0.15 { (sat * 1.25).min(1.) } else { sat }, (value * 0.6).clamp(0.2, 0.38))
+}
 
 /// Contributors by name with all their roles, the most important first.
 fn credit_rows(c: &TrackCredits) -> Vec<CreditPerson> {
@@ -76,6 +89,15 @@ fn sliding_text(ui: &mut Ui, key: &str, a: Rect, s: &str, size: f32) {
     ui.ctx.set(id, (since, x));
     let clip = ui.clip;
     ui.clip = clip.intersect(a);
+    if css::apple() {
+        // Nothing can be painted over the end of it on glass.
+        let was = ui.mask;
+        let soft = Feather { left: 16. * (x / 16.).min(1.), right: 16., ..Feather::default() };
+        ui.mask = ui.painter().add_mask(a, 0., false, soft);
+        ui.painter().text(vec2(a.left() - x, y), &l, text_color());
+        (ui.mask, ui.clip) = (was, clip);
+        return;
+    }
     ui.painter().text(vec2(a.left() - x, y), &l, text_color());
     let edge = |x| rect(x, a.top(), 16., a.height());
     let left = (x / 16.).min(1.);
@@ -93,6 +115,11 @@ fn on_menu(ui: &Ui, b: Rect) -> bool {
     ui.ctx.input.pointer.is_some_and(|p| row_menu(b).contains(p))
 }
 
+/// Whether the pointer is on this part of the panel, eased.
+fn side_hover(ui: &mut Ui, id: &str, a: Rect) -> f32 {
+    let on = ui.enabled && ui.ctx.input.pointer.is_some_and(|p| a.contains(p));
+    ui.ctx.animate_bool(Id::new(id), on, Tuning::SNAP).clamp(0., 1.)
+}
 impl Desk {
     /// Draws `views` over one another, the last one on top.
     fn side_views(&mut self, ui: &mut Ui, a: Rect, views: [Option<(u8, f32)>; 2], draw: impl Fn(&mut Self, &mut Ui, u8)) {
@@ -174,7 +201,7 @@ impl Desk {
             self.v.pane_at = now;
             self.v.pane_seen = Some(self.v.pane)
         }
-        let t = if self.extra.reduce { 1. } else { ((now - self.v.pane_at) / OPENS).clamp(0., 1.) as f32 };
+        let t = if self.extra.reduce { 1. } else { ((now - self.v.pane_at) / motion::secs(Move::Panel, OPENS)).clamp(0., 1.) as f32 };
         let mut a = ui.available();
         if self.v.pane_prev.is_none() {
             // It comes from where the strip was.
@@ -224,20 +251,37 @@ impl Desk {
             let on = ui.ctx.animate_bool(r.id.with("on"), self.v.queue_tab == i as u8, Tuning::SNAP).clamp(0., 1.);
             text(ui, a.expand2(vec2(1., 0.)).translate(vec2(1., 0.)), label, SMALL, Weight::Bold, muted_color().lerp(text_color(), h.max(on)));
             ui.painter().fill(rect(x, head.top() + 43., w, 1.8), 0.9, SPOTIFY_GREEN.fade(on));
-            if r.clicked() && self.v.queue_tab != i as u8 {
-                self.v.queue_tab = i as u8;
-                self.v.queue_tab_at = ui.ctx.time
+            if r.clicked() {
+                self.pick_queue_tab(ui.ctx, i as u8)
             }
             x += w + 22.
         }
-        let t = if self.extra.reduce { 1. } else { ((ui.ctx.time - self.v.queue_tab_at) / 0.16).clamp(0., 1.) as f32 };
-        let tab = self.v.queue_tab;
-        let old = (t < 1.).then_some((1 - tab, 1. - t));
-        if old.is_some() {
-            ui.ctx.request_repaint()
+        self.queue_tabs(ui, body, |d, ui, n| if n == 0 { d.up_next(ui) } else { d.played_view(ui) })
+    }
+    /// Whether the sheet with the queue begins with the song that plays, as Spotify shows it.
+    pub fn song_first(&self) -> bool {
+        css::apple() && self.extra.spotify_panel
+    }
+    /// Shows what comes next (0) or what was played (1).
+    pub fn pick_queue_tab(&mut self, ctx: &Context, tab: u8) {
+        if self.v.queue_tab != tab {
+            self.v.queue_tab = tab;
+            self.v.queue_tab_at = ctx.time
         }
-        let shown = if old.is_some() { t } else { 1. };
-        self.side_views(ui, body, [old, Some((tab, shown))], |d, ui, n| if n == 0 { d.up_next(ui) } else { d.played_view(ui) })
+    }
+    /// How much the tab that was picked last is there already.
+    pub fn queue_tab_shown(&self, ctx: &mut Context) -> f32 {
+        let t = if self.extra.reduce { 1. } else { ((ctx.time - self.v.queue_tab_at) / 0.16).clamp(0., 1.) as f32 };
+        if t < 1. {
+            ctx.request_repaint()
+        }
+        t
+    }
+    /// The one of the two that is picked, which fades in over the other one.
+    pub fn queue_tabs(&mut self, ui: &mut Ui, body: Rect, draw: impl Fn(&mut Self, &mut Ui, u8)) {
+        let (t, tab) = (self.queue_tab_shown(ui.ctx), self.v.queue_tab);
+        let old = (t < 1.).then_some((1 - tab, 1. - t));
+        self.side_views(ui, body, [old, Some((tab, t))], draw)
     }
     fn up_next(&mut self, ui: &mut Ui) {
         let w = ui.available_width() - 2. * ROW_PAD;
@@ -265,15 +309,48 @@ impl Desk {
         })
     }
     /// What was played on this computer, or by the account as long as that is nothing.
-    fn played_view(&mut self, ui: &mut Ui) {
-        let mut items = self.extra.played.clone();
-        if items.is_empty() {
-            let key = Route::Recents(0);
-            self.ensure(&key);
-            if let Some(Page::Recent(r)) = self.pages.get(&key).map(AsRef::as_ref) {
-                items = r.items.iter().filter(|i| i.kind == EntityKind::Track).cloned().collect()
+    pub fn played_items(&mut self) -> Vec<RecentItem> {
+        if !self.extra.played.is_empty() {
+            return self.extra.played.clone();
+        }
+        let key = Route::Recents(0);
+        self.ensure(&key);
+        match self.pages.get(&key).map(AsRef::as_ref) {
+            Some(Page::Recent(r)) => r.items.iter().filter(|i| i.kind == EntityKind::Track).cloned().collect(),
+            _ => Vec::new(),
+        }
+    }
+    pub fn nothing_played(&mut self) -> bool {
+        self.extra.played.is_empty() && self.played_items().is_empty()
+    }
+    /// Asks once for the artists of songs that were played before their pages were kept.
+    pub fn know_played(&mut self) {
+        if !std::mem::replace(&mut self.v.played_known, true) {
+            let uris: Vec<String> = self.extra.played.iter().filter(|i| i.artists.is_empty() && i.uri.starts_with("spotify:track:")).map(|i| i.uri.clone()).collect();
+            if !uris.is_empty() {
+                self.jobs.played(uris)
             }
         }
+    }
+    /// Plays one of those, or pauses it.
+    pub fn play_played(&mut self, ctx: &mut Context, i: &RecentItem) {
+        if self.audio.now_playing.as_ref().is_some_and(|t| t.uri == i.uri) {
+            self.toggle()
+        } else if rustify_core::dj::is_uri(&i.uri) {
+            self.toggle_dj(ctx);
+        } else {
+            match Route::link(&i.uri) {
+                Some(route) => self.play_route(ctx, route),
+                None => self.open(ctx, &i.uri),
+            }
+        }
+    }
+    /// The menu of one of those.
+    pub fn played_menu(&self, i: &RecentItem) -> Menu {
+        self.card_target(&Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), art: i.art.clone(), color: i.color, round: false, track: None })
+    }
+    fn played_view(&mut self, ui: &mut Ui) {
+        let items = self.played_items();
         let w = ui.available_width() - 2. * ROW_PAD;
         ScrollArea::new().id("played").content_width(w).fade(4., 12.).show(ui, |ui| {
             ui.spacing = 0.;
@@ -290,22 +367,12 @@ impl Desk {
                 let (r, h) = hit(ui, ("played", n), b, item_title(&i.uri, &i.title));
                 let on = self.audio.now_playing.as_ref().is_some_and(|t| t.uri == i.uri);
                 self.side_row(ui, b, i, false, h, on);
-                let c = Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), art: i.art.clone(), color: i.color, round: false, track: None };
-                let menu = self.card_target(&c);
+                let menu = self.played_menu(i);
                 self.v.right_targets.push((b, menu.clone()));
                 if r.secondary_clicked || r.clicked() && on_menu(ui, b) {
                     self.popup(ui.ctx, menu)
-                } else if r.clicked() && on {
-                    self.toggle()
                 } else if r.clicked() {
-                    if rustify_core::dj::is_uri(&i.uri) {
-                        self.toggle_dj(ui.ctx);
-                    } else {
-                        match Route::link(&i.uri) {
-                            Some(route) => self.play_route(ui.ctx, route),
-                            None => self.open(ui.ctx, &i.uri),
-                        }
-                    }
+                    self.play_played(ui.ctx, i)
                 }
             }
             ui.space(12.)
@@ -317,9 +384,11 @@ impl Desk {
         let art = Rect::from_center_size(vec2(b.left() + ROW_PAD + COVER * 0.5, b.center().y), Vec2::splat(COVER));
         self.cover(ui, art, &i.art, false, Icon::Music);
         if h > 0.01 {
-            let glyph = if on && self.audio.is_playing() { Icon::Pause } else { Icon::Play };
-            ui.painter().fill(art, 3.6, Color::black(0.5 * h));
-            ui.painter().icon(art.center(), 20., glyph, WHITE.fade(h));
+            let glyph = if on && self.audio.is_on() { Icon::Pause } else { Icon::Play };
+            on_color(ui, |ui| {
+                ui.painter().fill(art, 3.6, Color::black(0.5 * h));
+                ui.painter().icon(art.center(), 20., glyph, WHITE.fade(h))
+            });
             ui.painter().icon(row_menu(b).center(), 20., Icon::Ellipsis, muted_color().fade(h))
         }
         let x = ROW_PAD + 54.5;
@@ -342,10 +411,20 @@ impl Desk {
 
     // ----- the song that plays -----
 
-    /// Where the music comes from. The pointer on the panel brings the buttons.
+    /// The song on the sheet of the Apple Music version, with the lists of the queue at its end.
+    pub fn song_view(&mut self, ui: &mut Ui) {
+        const HIGH: f32 = 46.;
+        let a = ui.available();
+        self.now_head(ui, a, sub(a, PAD, (HIGH - HEAD) * 0.5, a.width() - 2. * PAD, HEAD));
+        ui.in_rect("now", Rect { min: vec2(a.left(), a.top() + HIGH), max: a.max }, |ui| self.now_playing_view(ui))
+    }
+
+    /// Where the music comes from. The pointer on the panel brings the buttons. In the Apple Music version
+    /// those of this line wait until it is on the line.
     fn now_head(&mut self, ui: &mut Ui, a: Rect, head: Rect) {
-        let h = self.side_hover(ui, a);
+        let h = side_hover(ui, "side-hover", a);
         let y = head.center().y;
+        let h = if css::apple() { side_hover(ui, "side-head-hover", rect(a.left(), a.top(), a.width(), 2. * (y - a.top()))) } else { h };
         let place = |x: f32| Rect::from_center_size(vec2(x, y), Vec2::splat(28.));
         let label = if self.audio.context_label.is_empty() { tr("Now playing").to_string() } else { self.audio.context_label.clone() };
         let x = lerp(0., 25.2, h);
@@ -370,20 +449,15 @@ impl Desk {
         if icon(ui, "hide", place(a.left() + 21.), Icon::Sidebar, tr("Hide Now Playing view"), false) {
             self.v.pane = Pane::None
         }
-        if self.audio.now_playing.is_some() {
+        if let Some(t) = self.audio.now_playing.clone() {
             if icon(ui, "song", place(a.right() - 59.), Icon::Ellipsis, tr("Song options"), false) {
-                self.song_menu(ui.ctx)
+                self.popup(ui.ctx, if css::apple() { Menu::Short(Box::new(t), None) } else { Menu::track(t, None) })
             }
             if icon(ui, "expand", place(a.right() - 30.), Icon::ArrowsOut, tr("Expand player"), false) {
                 self.expand_player()
             }
         }
         ui.opacity = before
-    }
-    /// Whether the pointer is on the panel, eased.
-    fn side_hover(&mut self, ui: &mut Ui, a: Rect) -> f32 {
-        let on = ui.enabled && ui.ctx.input.pointer.is_some_and(|p| a.contains(p));
-        ui.ctx.animate_bool(Id::new("side-hover"), on, Tuning::SNAP).clamp(0., 1.)
     }
     fn now_playing_view(&mut self, ui: &mut Ui) {
         let Some(song) = self.audio.now_playing.clone() else {
@@ -401,17 +475,44 @@ impl Desk {
         }
         let hover: f32 = ui.ctx.try_get::<rust_glass::animation::Spring>(Id::new("side-hover")).map_or(0., |s| s.value.clamp(0., 1.));
         let view = ui.available_width();
+        let page = ui.make_id("scroll");
         ScrollArea::new().id("scroll").content_width(view - 2. * PAD).fade(4., 12.).show(ui, |ui| {
             ui.spacing = 0.;
             let w = ui.available_width();
             let a = row(ui, w);
             self.now_art(ui, a);
-            if hit(ui, "show", a, tr("Expand player")).0.clicked() {
+            if css::apple() {
+                // The buttons for the big player are above it and on the lyrics.
+                let name = song.album.as_ref().map_or(song.title.clone(), |al| al.name.clone());
+                let r = hit(ui, "source-cover", a, &name).0;
+                // Also for a press while another menu is open.
+                self.v.right_targets.push((a.intersect(ui.clip), Menu::Short(Box::new(song.clone()), None)));
+                if r.clicked() {
+                    self.open_own(ui.ctx, &song)
+                } else if r.secondary_clicked {
+                    self.popup(ui.ctx, Menu::Short(Box::new(song.clone()), None))
+                }
+            } else if hit(ui, "show", a, tr("Expand player")).0.clicked() {
                 self.expand_player()
             }
             let a = row(ui, 87.);
             let title = if song.title.is_empty() { tr("Untitled") } else { item_title(&song.uri, &song.title) };
-            sliding_text(ui, "title", sub(a, 0., 12., w - lerp(38., 70., if catalog { hover } else { 0. }), 32.), title, 21.6);
+            let line = sub(a, 0., 12., w - lerp(38., 70., if catalog { hover } else { 0. }), 32.);
+            sliding_text(ui, "title", line, title, 21.6);
+            if css::apple() {
+                // It leads to the album of the song, as the cover does. The line above the cover leads to
+                // where the song plays from.
+                let wide = ui.ctx.measure(title, 21.6, Weight::Bold).x.min(line.width());
+                let b = sub(line, 0., 0., wide, 32.);
+                let (r, h) = hit(ui, "source-title", b, title);
+                self.v.right_targets.push((b.intersect(ui.clip), Menu::Short(Box::new(song.clone()), None)));
+                ui.painter().fill(sub(line, 0., 29., wide, 1.), 0., text_color().fade(h));
+                if r.clicked() {
+                    self.open_own(ui.ctx, &song)
+                } else if r.secondary_clicked {
+                    self.popup(ui.ctx, Menu::Short(Box::new(song.clone()), None))
+                }
+            }
             self.artist_line(ui, ui.make_id("by"), sub(a, 0., 43., w - 76., 18.), &song, SMALL);
             let place = |x: f32| Rect::from_center_size(vec2(a.right() - x, a.top() + 38.6), Vec2::splat(30.));
             if catalog && hover > 0.01 {
@@ -422,7 +523,13 @@ impl Desk {
                 }
                 ui.opacity = before
             }
-            self.heart(ui, "like", place(11.), &song, 1.);
+            self.heart_spotify(ui, "like", place(11.), &song, 1.);
+            if css::apple() {
+                self.lyrics_card(ui, &song, page);
+                let a = row(ui, apple::PILLS);
+                self.pills_apple(ui, a);
+                ui.space(GAP)
+            }
             let artist = lead.as_ref().and_then(|r| self.pages.get(r).cloned());
             if let Some(Page::Artist(p)) = artist.as_deref() {
                 self.artist_card(ui, p);
@@ -432,15 +539,76 @@ impl Desk {
                 self.credits_card(ui, &song, artist.as_deref());
                 ui.space(GAP)
             }
+            if css::apple() {
+                return self.lists_apple(ui);
+            }
             if let Some(next) = self.audio.upcoming.first().cloned() {
                 self.next_card(ui, &next.track);
                 ui.space(GAP)
             }
         })
     }
+    /// A few lines of the lyrics, which go along with the song. A button makes the card taller. The wheel
+    /// moves the `page` below it as long as it is small.
+    fn lyrics_card(&mut self, ui: &mut Ui, song: &Track, page: Id) {
+        let key = Route::Lyrics(song.uri.clone());
+        if !song.uri.starts_with("spotify:track:") {
+            return;
+        }
+        self.ensure(&key);
+        if !matches!(self.pages.get(&key).map(AsRef::as_ref), Some(Page::Lyrics(l)) if !l.lines.is_empty()) {
+            return;
+        }
+        let open = self.v.lyrics_card_open;
+        let t = ui.ctx.animate_bool(Id::new("lyrics-card"), open, motion::tune(Move::Panel, shell::SLIDE)).clamp(0., 1.);
+        let a = row(ui, (LYRICS_TALL * lerp(1., LYRICS_GROWS, t)).round());
+        ui.space(GAP);
+        if !a.intersects(&ui.clip) {
+            return;
+        }
+        let ground = lyrics_ground(self.cover_color(Some((&song.art, song.color))));
+        on_color(ui, |ui| {
+            ui.painter().fill(a, 7.2, ground);
+            text(ui, sub(a, PAD, 13.6, a.width() - PAD - 84., 22.), tr("Lyrics"), TEXT, Weight::Bold, Color::WHITE);
+            let lines = Rect { min: a.min + vec2(PAD - 6., 42.), max: a.max - vec2(PAD - 6., PAD) };
+            self.verse_card(ui, lines, song, self.audio.position_ms, open);
+            ui.ctx.scroll_area_axes(page, a.intersect(ui.clip), ui.layer, false, true);
+            // Both open the big player with the lyrics, the first one on the whole screen. They are
+            // there while the pointer is on the card.
+            let near = ui.enabled && ui.ctx.input.pointer.is_some_and(|p| a.contains(p) && ui.clip.contains(p));
+            let shown = ui.ctx.animate_bool(Id::new("lyrics-buttons"), near, Tuning::SNAP).clamp(0., 1.);
+            let before = ui.opacity;
+            ui.opacity *= shown;
+            for (x, i, label, full) in [(61.3, Icon::Expand, tr("Full screen"), true), (25.3, Icon::ArrowsOut, tr("Expand player"), false)] {
+                if shown < 0.01 {
+                    break;
+                }
+                let at = Rect::from_center_size(vec2(a.right() - x, a.top() + 25.3), Vec2::splat(28.));
+                if icon(ui, ("lyrics-open", full), at, i, label, false) {
+                    self.flip(Pane::Lyrics);
+                    if full {
+                        self.full_screen();
+                        // Escape leads back to this card, and not to the big player in the window.
+                        self.v.fullscreen_once = true
+                    }
+                }
+            }
+            ui.opacity = before;
+            let label = if open { tr("Show less") } else { tr("Show more") };
+            let w = ui.ctx.measure(label, SMALL, Weight::Bold).x + 30.;
+            let b = rect(a.right() - 12.3 - w, a.bottom() - 13.7 - 30., w, 30.);
+            let (r, h) = hit(ui, "lyrics-more", b, label);
+            let d = press(ui, &r);
+            ui.painter().fill(b.expand(h * 0.6 - d), Corner::Capsule, Color::gray(lerp(0.93, 1., h)));
+            center(ui, b, label, SMALL, Weight::Bold, Color::BLACK);
+            if r.clicked() {
+                self.v.lyrics_card_open ^= true
+            }
+        })
+    }
     /// The title of a card and the link on its right. Returns whether that was pressed.
     fn card_head(&mut self, ui: &mut Ui, a: Rect, title: &str, link: Option<&str>) -> bool {
-        ui.painter().fill(a, 7.2, card_color());
+        ui.painter().fill(a, 7.2, raised());
         let line = sub(a, PAD, 17.4, a.width() - 2. * PAD, 22.);
         let size = link.map_or(0., |l| ui.ctx.measure(l, SMALL, Weight::Bold).x + 1.);
         text(ui, sub(line, 0., 0., line.width() - size - 8., 22.), title, TEXT, Weight::Bold, WHITE);
@@ -458,26 +626,35 @@ impl Desk {
         let listeners = clamp(ui, &listeners, TEXT, Weight::Regular, w - 2. * PAD - button - 10., 3);
         let more = (listeners.size.y - 20.).max(0.);
         let a = row(ui, photo + 81. + more + bio.as_ref().map_or(0., |l| l.size.y + 20.));
-        ui.painter().fill(a, 7.2, card_color());
+        ui.painter().fill(a, 7.2, raised());
         let pic = sub(a, 0., 0., w, photo);
         // Only its upper corners are round. The lower ones lie outside of the clip.
         let clip = ui.clip;
         ui.clip = clip.intersect(pic);
         self.cover(ui, sub(a, 0., 0., w, photo + 8.), &p.art, false, Icon::User);
         ui.clip = clip;
-        ui.painter().gradient(sub(a, 0., 0., w, 72.), 7.2, Color::black(0.55), Color::black(0.), vec2(0., 1.));
-        text(ui, sub(a, PAD, 12., w - 2. * PAD, 22.), tr("About the artist"), TEXT, Weight::Bold, WHITE);
-        if hit(ui, "about", pic, tr("About the artist")).0.clicked() {
+        on_color(ui, |ui| {
+            ui.painter().gradient(sub(a, 0., 0., w, 72.), 7.2, Color::black(0.55), Color::black(0.), vec2(0., 1.));
+            text(ui, sub(a, PAD, 12., w - 2. * PAD, 22.), tr("About the artist"), TEXT, Weight::Bold, WHITE)
+        });
+        let menu = Menu::artist(ArtistRef { name: p.name.clone(), uri: p.uri.clone() });
+        let r = hit(ui, "about", pic, tr("About the artist")).0;
+        if r.clicked() {
             self.open_artist_modal(&p.uri, ui.ctx.time)
+        } else if r.secondary_clicked {
+            self.popup(ui.ctx, menu.clone())
         }
         let b = sub(a, PAD, photo, w - 2. * PAD, 81.);
         if follow_button(ui, "follow", vec2(b.right(), b.top() + 55.7 + more * 0.5), true, on).1 {
             self.follow(ui.ctx, p, !on)
         }
         let name = ui.ctx.measure(&p.name, TEXT, Weight::Bold).x.min(b.width() - 24.);
-        if link_text_ex(ui, "artist", sub(b, 0., 13.4, name + 1., 22.), &p.name, TEXT, Weight::Bold, WHITE).0 {
+        let (open, asked) = link_text_ex(ui, "artist", sub(b, 0., 13.4, name + 1., 22.), &p.name, TEXT, Weight::Bold, WHITE);
+        if open {
             self.v.expanded = false;
             self.open(ui.ctx, &p.uri)
+        } else if asked {
+            self.popup(ui.ctx, menu)
         }
         if p.verified {
             verified_badge(ui, vec2(b.left() + name + 12., b.top() + 24.4), 14.)
@@ -507,7 +684,7 @@ impl Desk {
         }
         for (n, p) in people.iter().enumerate() {
             let b = sub(a, PAD, 61. + 54. * n as f32, a.width() - 2. * PAD, 44.);
-            let uri = p.uri.as_deref().filter(|u| u.starts_with("spotify:artist:"));
+            let uri = p.uri.as_deref().filter(|u| credits::performs(song, u));
             let mut w = b.width();
             if let Some(Page::Artist(page)) = lead.filter(|l| matches!(l, Page::Artist(p) if Some(p.uri.as_str()) == uri)) {
                 let on = self.saved(&page.uri);

@@ -121,6 +121,8 @@ pub struct PlayerState {
     pub shuffle: bool,
     pub repeat: RepeatMode,
     pub auto_advance: bool,
+    /// Similar songs go on after the last one of the context.
+    pub autoplay: bool,
     pub audio_loading: bool,
     pub playing: bool,
     pub paused: bool,
@@ -130,6 +132,8 @@ pub struct PlayerState {
     pub mixing_from: Option<(String, Blend)>,
     /// Progress of a temporary editor audition, independent of the queue and seek bar.
     pub mix_preview: Option<f32>,
+    /// How far the clip is that plays next to the queue, from 0 to 1.
+    pub clip: Option<f32>,
     pub position_ms: u64,
     /// Changes on every track start, even for two occurrences of the same URI.
     pub playback_generation: u64,
@@ -138,6 +142,8 @@ pub struct PlayerState {
     pub ab_repeat_available: bool,
     pub duration_ms: u64,
     pub volume: f32,
+    /// How fast podcasts are played. Songs always go at 1.
+    pub pace: f32,
     pub finished_serial: u64,
     /// Manual Next reached the end without a playable continuation.
     pub empty_next_serial: u64,
@@ -166,17 +172,20 @@ impl Default for PlayerState {
             shuffle: false,
             repeat: RepeatMode::Off,
             auto_advance: true,
+            autoplay: true,
             audio_loading: false,
             playing: false,
             paused: false,
             mixing: false,
             mixing_from: None,
             mix_preview: None,
+            clip: None,
             position_ms: 0,
             playback_generation: 0,
             ab_repeat: AbRepeat::Off,
             ab_repeat_available: false,
             duration_ms: 0,
+            pace: 1.,
             volume: 0.8,
             finished_serial: 0,
             empty_next_serial: 0,
@@ -193,8 +202,17 @@ impl Default for PlayerState {
 }
 
 impl PlayerState {
+    /// How fast what plays now goes on.
+    pub fn speed(&self) -> f32 {
+        if self.now_playing.as_ref().is_some_and(is_speech) { self.pace } else { 1. }
+    }
     pub fn is_playing(&self) -> bool {
         self.playing && !self.paused && self.now_playing.is_some()
+    }
+    /// Whether it plays, or will as soon as the song is there. This is what a button for play and pause
+    /// shows, which would tell of a stop between two songs otherwise. The clocks go by [`Self::is_playing`].
+    pub fn is_on(&self) -> bool {
+        (self.playing || self.audio_loading) && !self.paused && self.now_playing.is_some()
     }
 
     fn ab_output_available(&self, duration_ms: u64) -> bool {
@@ -244,6 +262,8 @@ pub enum PlayerCommand {
     CycleRepeat,
     SetRepeat(RepeatMode),
     SetAutoAdvance(bool),
+    /// Whether similar songs go on after the last one of the context.
+    SetAutoplay(bool),
     /// How the songs of a context go over into each other, by the uris of the outgoing and the
     /// incoming one. An empty map turns it off.
     SetMix { context_uri: String, blends: HashMap<(String, String), Blend> },
@@ -259,6 +279,10 @@ pub enum PlayerCommand {
     StopMixPreview,
     /// Silence a preview while a control is being dragged; release is played later.
     HoldMixPreview,
+    /// Plays a short MP3 file over and over, next to the queue, which it leaves alone.
+    PlayClip { data: Arc<Vec<u8>>, muted: bool },
+    MuteClip(bool),
+    StopClip,
     SetBlockedArtists(Vec<String>),
     SetOutput(Option<String>),
     ClearQueue,
@@ -270,6 +294,8 @@ pub enum PlayerCommand {
     MoveUpcoming { from: usize, to: usize },
     AppendDj { revision: u64, tracks: Vec<Track> },
     SkipDjSpeech(bool),
+    /// How fast podcasts are played.
+    SetPace(f32),
     Stop,
     /// Replaces the context/volume without starting playback (used for restore).
     Restore {
@@ -280,6 +306,11 @@ pub enum PlayerCommand {
         position_ms: u64,
         volume: f32,
     },
+}
+
+/// Whether this is an episode, which can be played faster.
+pub fn is_speech(t: &Track) -> bool {
+    t.uri.starts_with("spotify:episode:")
 }
 
 /// A handle to the background player service.
@@ -404,6 +435,10 @@ impl Player {
 
     pub fn set_auto_advance(&self, on: bool) {
         self.send(PlayerCommand::SetAutoAdvance(on));
+    }
+
+    pub fn set_autoplay(&self, on: bool) {
+        self.send(PlayerCommand::SetAutoplay(on));
     }
 
     pub fn set_blocked_artists(&self, artists: Vec<String>) {
@@ -590,6 +625,13 @@ impl QueueModel {
             added += 1;
         }
         added
+    }
+
+    /// Takes out the songs of the continuation that did not play yet.
+    fn drop_autoplay(&mut self) {
+        for t in self.autoplay_tracks.drain(self.autoplay_next.min(self.autoplay_tracks.len())..) {
+            self.seen_uris.remove(&t.uri);
+        }
     }
 
     fn reset_shuffle(&mut self, first: usize) {
@@ -1109,6 +1151,7 @@ struct Engine {
     coming: Option<ComingSong>,
     bypassed_from: Option<String>,
     preview: Option<preview::Preview>,
+    clip: Option<preview::Clip>,
     /// The preview paused the main output and has not resumed it yet.
     preview_holds_main: bool,
 }
@@ -1151,12 +1194,13 @@ impl Engine {
             coming: None,
             bypassed_from: None,
             preview: None,
+            clip: None,
             preview_holds_main: false,
         }
     }
 
     fn can_autoplay(&self) -> bool {
-        self.queue.before_dj.is_none() && self.queue.auto_advance && self.queue.repeat == RepeatMode::Off
+        self.state.autoplay && self.queue.before_dj.is_none() && self.queue.auto_advance && self.queue.repeat == RepeatMode::Off
     }
 
     /// Playback context used for autoplay resolution: the real context URI,
@@ -1200,10 +1244,15 @@ impl Engine {
         }
         let (tx, rx) = mpsc::channel();
         let (sp, api) = (self.loader.sp.clone(), self.loader.api.clone());
+        let seen = self.queue.seen_uris.clone();
         self.loader.spawn(async move {
-            let res = catalog::load_autoplay(&sp, &api, &context, &recent)
-                .await
-                .map_err(|e| e.to_string());
+            let mut res = catalog::load_autoplay(&sp, &api, &context, &recent).await;
+            // Where the context leads to nothing new, the radio of its last song goes on.
+            let new = res.as_ref().is_ok_and(|ts| ts.iter().any(|t| !seen.contains(&t.uri)));
+            if !new && context != recent {
+                res = catalog::load_autoplay(&sp, &api, &recent, &recent).await;
+            }
+            let res = res.map_err(|e| e.to_string());
             let _ = tx.send(res);
         });
         self.autoplay = Some(AutoplayJob { key, rx });
@@ -1229,6 +1278,9 @@ impl Engine {
                     if self.state.playing && self.queue.auto_advance {
                         self.prefetch_next();
                     }
+                } else {
+                    // Asking again would bring the same songs.
+                    self.autoplay_suppress = Some(key);
                 }
             }
             Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
@@ -1883,6 +1935,9 @@ impl Engine {
                 );
             }
         }
+        if self.state.pace != 1. && self.state.now_playing.as_ref().is_some_and(is_speech) {
+            player.set_pace(self.state.pace);
+        }
         if let Some(ms) = self.pending_seek.take() {
             let target = ms.min(duration_ms);
             let _ = player.seek_ms(target);
@@ -2059,6 +2114,9 @@ impl Engine {
             }
             PlayerCommand::StopMixPreview => self.stop_preview(),
             PlayerCommand::HoldMixPreview => self.hold_preview(),
+            PlayerCommand::PlayClip { data, muted } => self.play_clip(data, muted),
+            PlayerCommand::MuteClip(muted) => self.mute_clip(muted),
+            PlayerCommand::StopClip => self.stop_clip(),
             PlayerCommand::Prefetch(uri) => self.prefetch_uri(&uri),
             PlayerCommand::SkipDjSpeech(skip) => {
                 self.queue.skip_dj_speech = skip;
@@ -2122,6 +2180,13 @@ impl Engine {
                 self.sync_queue_state();
                 self.publish();
             }
+            PlayerCommand::SetPace(pace) => {
+                self.state.pace = if pace.is_finite() { pace.clamp(0.5, 3.) } else { 1. };
+                if let Some(player) = self.player.as_ref().filter(|_| self.state.now_playing.as_ref().is_some_and(is_speech)) {
+                    player.set_pace(self.state.pace);
+                }
+                self.publish();
+            }
             PlayerCommand::SetOutput(id) => {
                 if self.output == id { return false; }
                 self.output = id;
@@ -2148,6 +2213,16 @@ impl Engine {
                 self.queue.auto_advance = on;
                 self.state.auto_advance = on;
                 self.refresh_duration();
+                self.publish();
+            }
+            PlayerCommand::SetAutoplay(on) => {
+                self.state.autoplay = on;
+                self.autoplay_suppress = None;
+                if !on {
+                    self.autoplay = None;
+                    self.queue.drop_autoplay();
+                }
+                self.sync_queue_state();
                 self.publish();
             }
             PlayerCommand::AddToQueue(t) => {
@@ -2848,6 +2923,15 @@ mod tests {
     }
 
     #[test]
+    fn a_song_that_loads_is_not_stopped() {
+        let state = |playing, audio_loading, paused| PlayerState { playing, audio_loading, paused, now_playing: Some(Track::default()), ..Default::default() };
+        assert!(state(true, false, false).is_on());
+        assert!(state(false, true, false).is_on() && !state(false, true, false).is_playing());
+        assert!(!state(false, true, true).is_on() && !state(true, false, true).is_on(), "paused, also while it loads");
+        assert!(!state(false, false, false).is_on());
+        assert!(!PlayerState { audio_loading: true, ..Default::default() }.is_on(), "nothing to play");
+    }
+    #[test]
     fn blocked_artists_are_skipped_everywhere() {
         let mut q = QueueModel::new();
         q.set_blocked_artists(vec!["spotify:artist:a".into()]);
@@ -3250,6 +3334,27 @@ mod blends {
     }
 
     #[test]
+    fn a_clip_plays_over_and_over_next_to_a_paused_song() {
+        let (player, tracks) = play(0);
+        player.send(PlayerCommand::SetPaused(true));
+        let before = until(&player, "paused", |s| s.paused);
+        let path = rustify_core::local_files::path_for_uri(&tracks[1].uri).unwrap();
+        let data = Arc::new(std::fs::read(path).unwrap());
+        player.send(PlayerCommand::PlayClip { data: data.clone(), muted: true });
+        until(&player, "the clip", |s| s.clip.is_some_and(|c| c > 0.5));
+        let again = until(&player, "its start again", |s| s.clip.is_some_and(|c| c < 0.3));
+        assert!(again.paused && again.position_ms < before.position_ms + 300 && title(&again) == "a");
+        assert_eq!((again.playback_generation, again.finished_serial), (before.playback_generation, before.finished_serial));
+        player.send(PlayerCommand::StopClip);
+        assert!(until(&player, "silence", |s| s.clip.is_none()).paused);
+        // To play the song again ends the clip, and so does its own command.
+        player.send(PlayerCommand::PlayClip { data, muted: false });
+        until(&player, "the clip once more", |s| s.clip.is_some());
+        player.send(PlayerCommand::TogglePause);
+        until(&player, "the song", |s| s.clip.is_none() && s.is_playing());
+    }
+
+    #[test]
     fn live_drafts_follow_the_audible_pair_after_the_bar_changes_song() {
         let (player, tracks) = play(0);
         player.send(mix(&tracks[..2]));
@@ -3546,6 +3651,30 @@ mod blends {
         engine.queue.set_context("list".into(), "spotify:album:x".into(), tracks, 0);
         assert!(engine.skip_broken(false).is_none());
         assert_eq!(engine.skip_broken(true).unwrap().title, "b");
+    }
+
+    #[test]
+    fn without_autoplay_the_context_still_plays_to_its_end() {
+        let (mut engine, _tx) = engine();
+        engine.queue.set_context("artist".into(), "spotify:artist:x".into(), vec![track("a"), track("b")], 0);
+        assert!(engine.can_autoplay());
+        engine.queue.append_autoplay(vec![track("c"), track("d")]);
+        engine.apply_meta_command(PlayerCommand::SetAutoplay(false));
+        assert!(!engine.can_autoplay());
+        assert!(engine.queue.auto_advance, "that is another setting");
+        assert_eq!(engine.queue.next_track(true).unwrap().title, "b");
+        assert!(engine.queue.next_track(true).is_none(), "the radio is gone from the queue");
+        engine.apply_meta_command(PlayerCommand::SetAutoplay(true));
+        assert_eq!(engine.queue.append_autoplay(vec![track("c")]), 1, "and may come back");
+    }
+
+    #[test]
+    fn a_song_can_begin_in_the_middle() {
+        let (mut engine, tx, _load) = loading();
+        tx.send(PlayerCommand::PlayTrack(track("b"))).unwrap();
+        tx.send(PlayerCommand::SeekMs(12_000)).unwrap();
+        assert!(engine.drain_during_load());
+        assert_eq!((engine.pending.as_ref().unwrap().title.as_str(), engine.pending_seek), ("b", Some(12_000)));
     }
 
     #[test]

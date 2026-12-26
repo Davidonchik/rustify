@@ -455,8 +455,23 @@ impl Desk {
 
     // ----- in the playlist -----
 
-    /// Turns Mix on and off, next to what else changes the whole list.
-    pub fn mix_tools(&mut self, ui: &mut Ui, l: &PlaylistPage, own: bool) {
+    /// Mix behind the buttons at the top of the Spotify version, and whether there was room for it.
+    /// The order of the list takes what is left of that line, so this comes first.
+    pub fn mix_beside(&mut self, ui: &mut Ui, l: &PlaylistPage) -> bool {
+        let a = self.v.head_actions;
+        let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
+        if !css::spotify() || a.width() < w {
+            return false;
+        }
+        if mix_button(ui, sub(a, 0., (a.height() - 32.) * 0.5, w, 32.), self.mixes(&l.uri)) {
+            self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx)
+        }
+        self.v.head_actions.min.x += w + 12.;
+        true
+    }
+    /// Turns Mix on and off, next to what else changes the whole list. In the Spotify version it may be
+    /// `above` already, see [`Self::mix_beside`].
+    pub fn mix_tools(&mut self, ui: &mut Ui, l: &PlaylistPage, own: bool, above: bool) {
         let on = self.mixes(&l.uri);
         if !css::spotify() {
             let a = self.v.head_actions;
@@ -466,9 +481,12 @@ impl Desk {
             }
             return;
         }
+        if above && !own {
+            return;
+        }
         let a = row(ui, 32.);
         let mut x = 0.;
-        for (n, (i, label, shown)) in [(Icon::Plus, tr("Add"), own), (Icon::Sliders, tr("Mix"), true), (Icon::Pencil, tr("Name & details"), own)].into_iter().enumerate() {
+        for (n, (i, label, shown)) in [(Icon::Plus, tr("Add"), own), (Icon::Sliders, tr("Mix"), !above), (Icon::Pencil, tr("Name & details"), own)].into_iter().enumerate() {
             if !shown {
                 continue;
             }

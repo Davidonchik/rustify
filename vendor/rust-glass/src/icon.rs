@@ -1,7 +1,7 @@
 //! Built in icon set, drawn as vector paths on a 24 by 24 grid and rasterized
 //! on demand at the exact pixel size in use.
 
-use zeno::{Cap, Fill, Join, Mask, Stroke, Transform};
+use zeno::{Cap, Command, Fill, Join, Mask, Stroke, Transform, Vector};
 
 macro_rules! icons {
     ($($name:ident: $($kind:ident $path:literal),+;)*) => {
@@ -56,7 +56,10 @@ icons! {
     List: Fill "M4.5 4.5 H8.5 C9.1 4.5 9.5 4.9 9.5 5.5 V9.5 C9.5 10.1 9.1 10.5 8.5 10.5 H4.5 C3.9 10.5 3.5 10.1 3.5 9.5 V5.5 C3.5 4.9 3.9 4.5 4.5 4.5 Z M4.5 13.5 H8.5 C9.1 13.5 9.5 13.9 9.5 14.5 V18.5 C9.5 19.1 9.1 19.5 8.5 19.5 H4.5 C3.9 19.5 3.5 19.1 3.5 18.5 V14.5 C3.5 13.9 3.9 13.5 4.5 13.5 Z", Line "M13 6 H20.5 M13 9.3 H17.5 M13 15 H20.5 M13 18.3 H17.5";
     ListCompact: Line "M4 5 H20 M4 9.7 H20 M4 14.3 H20 M4 19 H20";
     Sidebar: Line "M5.5 4.5 H18.5 C20.2 4.5 21 5.3 21 7 V17 C21 18.7 20.2 19.5 18.5 19.5 H5.5 C3.8 19.5 3 18.7 3 17 V7 C3 5.3 3.8 4.5 5.5 4.5 Z M9.5 4.5 V19.5";
+    CaretUp: Fill "M12 7 L21 17 L3 17 Z";
+    CaretDown: Fill "M3 7 L21 7 L12 17 Z";
     Sort: Line "M4 6.5 H20 M4 12 H15 M4 17.5 H10";
+    Decrease: Line "M2.5 6.5 H21.5 M6 12 H18 M9 17.5 H15";
     Play: Fill "M7 4.9 C7 3.8 8.1 3.1 9.1 3.7 L20 10.6 C21 11.2 21 12.8 20 13.4 L9.1 20.3 C8.1 20.9 7 20.2 7 19.1 Z";
     Pause: Fill "M7.2 4 L8.8 4 C9.6 4 10.2 4.6 10.2 5.4 L10.2 18.6 C10.2 19.4 9.6 20 8.8 20 L7.2 20 C6.4 20 5.8 19.4 5.8 18.6 L5.8 5.4 C5.8 4.6 6.4 4 7.2 4 Z", Fill "M15.2 4 L16.8 4 C17.6 4 18.2 4.6 18.2 5.4 L18.2 18.6 C18.2 19.4 17.6 20 16.8 20 L15.2 20 C14.4 20 13.8 19.4 13.8 18.6 L13.8 5.4 C13.8 4.6 14.4 4 15.2 4 Z";
     Forward: Fill "M2.5 6.2 C2.5 5.2 3.6 4.7 4.4 5.2 L11.6 10.9 C12.3 11.5 12.3 12.5 11.6 13.1 L4.4 18.8 C3.6 19.3 2.5 18.8 2.5 17.8 Z", Fill "M12.5 6.2 C12.5 5.2 13.6 4.7 14.4 5.2 L21.6 10.9 C22.3 11.5 22.3 12.5 21.6 13.1 L14.4 18.8 C13.6 19.3 12.5 18.8 12.5 17.8 Z";
@@ -65,6 +68,7 @@ icons! {
     SkipForward: Fill "M5.5 4.9 C5.5 3.8 6.6 3.2 7.5 3.8 L17 10.8 V4.6 C17 4 17.4 3.6 18 3.6 H18.8 C19.4 3.6 19.8 4 19.8 4.6 V19.4 C19.8 20 19.4 20.4 18.8 20.4 H18 C17.4 20.4 17 20 17 19.4 V13.2 L7.5 20.2 C6.6 20.8 5.5 20.2 5.5 19.1 Z";
     SkipBack: Fill "M18.5 4.9 C18.5 3.8 17.4 3.2 16.5 3.8 L7 10.8 V4.6 C7 4 6.6 3.6 6 3.6 H5.2 C4.6 3.6 4.2 4 4.2 4.6 V19.4 C4.2 20 4.6 20.4 5.2 20.4 H6 C6.6 20.4 7 20 7 19.4 V13.2 L16.5 20.2 C17.4 20.8 18.5 20.2 18.5 19.1 Z";
     Heart: Fill "M12 20.6 C11.6 20.6 11.2 20.4 10.8 20.1 C6 16.4 2.6 13 2.6 8.9 C2.6 5.8 4.9 3.6 7.7 3.6 C9.5 3.6 11 4.5 12 6.1 C13 4.5 14.5 3.6 16.3 3.6 C19.1 3.6 21.4 5.8 21.4 8.9 C21.4 13 18 16.4 13.2 20.1 C12.8 20.4 12.4 20.6 12 20.6 Z";
+    HeartOutline: Line "M12 20.6 C11.6 20.6 11.2 20.4 10.8 20.1 C6 16.4 2.6 13 2.6 8.9 C2.6 5.8 4.9 3.6 7.7 3.6 C9.5 3.6 11 4.5 12 6.1 C13 4.5 14.5 3.6 16.3 3.6 C19.1 3.6 21.4 5.8 21.4 8.9 C21.4 13 18 16.4 13.2 20.1 C12.8 20.4 12.4 20.6 12 20.6 Z";
     Star: Fill "M11.1 3.2 C11.5 2.4 12.5 2.4 12.9 3.2 L15.1 7.8 L20.2 8.5 C21.1 8.6 21.4 9.7 20.8 10.3 L17.1 13.8 L18 18.9 C18.2 19.8 17.3 20.4 16.5 20 L12 17.6 L7.5 20 C6.7 20.4 5.8 19.8 6 18.9 L6.9 13.8 L3.2 10.3 C2.6 9.7 2.9 8.6 3.8 8.5 L8.9 7.8 Z";
     Bell: Line "M6 10 C6 6.5 8.5 4 12 4 C15.5 4 18 6.5 18 10 C18 14 19.5 15.5 20 17 L4 17 C4.5 15.5 6 14 6 10 Z M10 20 C10.5 20.8 11.2 21.2 12 21.2 C12.8 21.2 13.5 20.8 14 20";
     User: Fill "M12 11.4 C14.4 11.4 16.2 9.5 16.2 7.1 C16.2 4.7 14.4 2.8 12 2.8 C9.6 2.8 7.8 4.7 7.8 7.1 C7.8 9.5 9.6 11.4 12 11.4 Z", Fill "M12 13.2 C7.4 13.2 3.9 16 3.9 19 C3.9 20.4 4.8 21.2 6.2 21.2 L17.8 21.2 C19.2 21.2 20.1 20.4 20.1 19 C20.1 16 16.6 13.2 12 13.2 Z";
@@ -86,6 +90,7 @@ icons! {
     Bluetooth: Line "M7 7.5 L17 16.5 L12 21 L12 3 L17 7.5 L7 16.5";
     Plane: Fill "M21.5 12 C21.5 11 20.6 10.5 19.5 10.5 L15 10.5 L10.6 3.6 C10.3 3.2 9.9 3 9.4 3 L8.4 3 C8 3 7.8 3.4 7.9 3.8 L9.8 10.5 L5.8 10.7 L4.3 8.7 C4.1 8.5 3.9 8.4 3.6 8.4 L2.9 8.4 C2.5 8.4 2.3 8.7 2.4 9.1 L3.2 12 L2.4 14.9 C2.3 15.3 2.5 15.6 2.9 15.6 L3.6 15.6 C3.9 15.6 4.1 15.5 4.3 15.3 L5.8 13.3 L9.8 13.5 L7.9 20.2 C7.8 20.6 8 21 8.4 21 L9.4 21 C9.9 21 10.3 20.8 10.6 20.4 L15 13.5 L19.5 13.5 C20.6 13.5 21.5 13 21.5 12 Z";
     Volume: Fill "M11.5 5.2 L7.2 8.8 L4.6 8.8 C3.5 8.8 2.8 9.5 2.8 10.6 L2.8 13.4 C2.8 14.5 3.5 15.2 4.6 15.2 L7.2 15.2 L11.5 18.8 C12.2 19.4 13.1 19 13.1 18 L13.1 6 C13.1 5 12.2 4.6 11.5 5.2 Z", Line "M16 9 C17.6 10.7 17.6 13.3 16 15 M18.8 6.4 C21.8 9.5 21.8 14.5 18.8 17.6";
+    EyeOff: Line "M2.5 12 C5 7.6 8.3 5.5 12 5.5 C15.7 5.5 19 7.6 21.5 12 C19 16.4 15.7 18.5 12 18.5 C8.3 18.5 5 16.4 2.5 12 Z M4.5 20 L19.5 4";
     Eye: Line "M2.5 12 C5 7.6 8.3 5.5 12 5.5 C15.7 5.5 19 7.6 21.5 12 C19 16.4 15.7 18.5 12 18.5 C8.3 18.5 5 16.4 2.5 12 Z M15 12 A3 3 0 1 1 9 12 A3 3 0 1 1 15 12 Z";
     Info: Line "M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 Z M12 11 L12 16.5", Fill "M13.2 7.8 A1.2 1.2 0 1 1 10.8 7.8 A1.2 1.2 0 1 1 13.2 7.8 Z";
     Warning: Line "M10.4 4.6 C11.1 3.4 12.9 3.4 13.6 4.6 L21 17.4 C21.7 18.6 20.8 20.2 19.4 20.2 L4.6 20.2 C3.2 20.2 2.3 18.6 3 17.4 Z M12 9.5 L12 14", Fill "M13.2 16.9 A1.2 1.2 0 1 1 10.8 16.9 A1.2 1.2 0 1 1 13.2 16.9 Z";
@@ -125,11 +130,28 @@ icons! {
     Lyrics: Line "M21 8.5 A5.5 5.5 0 1 1 10 8.5 A5.5 5.5 0 1 1 21 8.5 Z M11.6 4.6 L19.4 12.4 M10.2 10 L3.8 17.8 C3.3 18.4 3.3 19 3.9 19.6 L4.4 20.1 C5 20.7 5.6 20.7 6.2 20.2 L14 13.8 M4 20 L2.5 21.5";
     MusicQueue: Line "M3 5 H20 M3 11 H12 M3 17 H9 M17 17 V10 L21 9", Fill "M18 17 C18 19.5 16 21 13.9 21 C12.2 21 11 20 11 18.5 C11 16.4 13.1 15 16 15 H18 Z";
     Connect: Line "M11 16 H4.5 C2.8 16 2 15.2 2 13.5 V6.5 C2 4.8 2.8 4 4.5 4 H17.5 C19.2 4 20 4.8 20 6.5 M9 16 V20 M6 20 H11 M16 10 H20 C21.4 10 22 10.6 22 12 V19 C22 20.4 21.4 21 20 21 H16 C14.6 21 14 20.4 14 19 V12 C14 10.6 14.6 10 16 10 Z";
+    Speaker: Line "M13.4 3 H19.1 C20.7 3 21.5 3.8 21.5 5.4 V18.6 C21.5 20.2 20.7 21 19.1 21 H13.4 C11.8 21 11 20.2 11 18.6 V5.4 C11 3.8 11.8 3 13.4 3 Z M7.4 3 H5 C3.3 3 2.5 3.8 2.5 5.5 V13 C2.5 14.7 3.3 15.5 5 15.5 H7.4 M5 20.5 H7.4", Fill "M17.5 7.2 A1.25 1.25 0 1 1 15 7.2 A1.25 1.25 0 1 1 17.5 7.2 Z", Fill "M19.35 14.2 A3.1 3.1 0 1 1 13.15 14.2 A3.1 3.1 0 1 1 19.35 14.2 Z";
+    BackBy: Line "M8.2 4.6 A8.6 8.6 0 1 0 15.8 4.6 M11.6 1.6 L8 4.7 L11.6 7.8";
+    ForwardBy: Line "M15.8 4.6 A8.6 8.6 0 1 1 8.2 4.6 M12.4 1.6 L16 4.7 L12.4 7.8";
     ArrowsOut: Line "M13 4 H20 V11 M20 4 L14 10 M11 20 H4 V13 M4 20 L10 14";
     Undo: Line "M9 5 L4 10 L9 15 M4 10 H14 C17.5 10 20 12.4 20 15.5 C20 18.6 17.5 21 14 21 H10";
     Transition: Line "M4 18 C7 9 10 9 12 12 C14 15 17 15 20 6 M16.5 6 H20 V9.5 M4 6 C7 15 10 15 12 12 C14 9 17 9 20 18 M16.5 18 H20 V14.5";
     Redo: Line "M15 5 L20 10 L15 15 M20 10 H10 C6.5 10 4 12.4 4 15.5 C4 18.6 6.5 21 10 21 H14";
     ArrowsIn: Line "M20 10 H14 V4 M14 10 L21 3 M4 14 H10 V20 M10 14 L3 21";
+    HomeOutline: Line "M2.8 11.6 L12 3.8 L21.2 11.6 M5 9.8 V18.6 C5 19.8 5.8 20.5 6.9 20.5 H17.1 C18.2 20.5 19 19.8 19 18.6 V9.8", Fill "M9.4 20.5 V15 C9.4 14.2 9.9 13.7 10.7 13.7 H13.3 C14.1 13.7 14.6 14.2 14.6 15 V20.5 Z";
+    Broadcast: Line "M8.4 8.4 A5.1 5.1 0 0 0 8.4 15.6 M15.6 8.4 A5.1 5.1 0 0 1 15.6 15.6 M5.2 5.4 A9.4 9.4 0 0 0 5.2 18.6 M18.8 5.4 A9.4 9.4 0 0 1 18.8 18.6", Fill "M14 12 A2 2 0 1 1 10 12 A2 2 0 1 1 14 12 Z";
+    Disc: Line "M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 Z M15 12 A3 3 0 1 1 9 12 A3 3 0 1 1 15 12 Z";
+    AlbumStack: Line "M6.2 8.6 H17.8 C19 8.6 19.8 9.4 19.8 10.6 V18.8 C19.8 20 19 20.8 17.8 20.8 H6.2 C5 20.8 4.2 20 4.2 18.8 V10.6 C4.2 9.4 5 8.6 6.2 8.6 Z M6 5.7 H18 M7.8 2.9 H16.2";
+    Note: Fill "M12.2 17.9 A3.4 2.9 0 1 1 5.4 17.9 A3.4 2.9 0 1 1 12.2 17.9 Z", Fill "M10.6 3.6 C10.6 3 11.1 2.7 11.7 2.9 L17.8 5 C18.3 5.2 18.6 5.5 18.6 6 V8.6 C18.6 9.2 18.1 9.5 17.5 9.3 L12.2 7.5 V18 H10.6 Z";
+    Quote: Line "M6.2 4 H17.8 C19.8 4 21 5.2 21 7.2 V14 C21 16 19.8 17.2 17.8 17.2 H12.6 L8.6 20.8 V17.2 H6.2 C4.2 17.2 3 16 3 14 V7.2 C3 5.2 4.2 4 6.2 4 Z", Fill "M11 9.4 C11 8.4 10.3 7.8 9.4 7.8 C8.5 7.8 7.8 8.4 7.8 9.3 C7.8 10.2 8.4 10.8 9.2 10.8 C9.4 10.8 9.6 10.8 9.7 10.7 C9.5 11.4 9 11.9 8.2 12.3 L8.7 13.1 C10.2 12.4 11 11.1 11 9.4 Z", Fill "M16.2 9.4 C16.2 8.4 15.5 7.8 14.6 7.8 C13.7 7.8 13 8.4 13 9.3 C13 10.2 13.6 10.8 14.4 10.8 C14.6 10.8 14.8 10.8 14.9 10.7 C14.7 11.4 14.2 11.9 13.4 12.3 L13.9 13.1 C15.4 12.4 16.2 11.1 16.2 9.4 Z";
+    ListBullet: Line "M8.8 5.8 H21 M8.8 12 H21 M8.8 18.2 H21", Fill "M5.6 5.8 A1.5 1.5 0 1 1 2.6 5.8 A1.5 1.5 0 1 1 5.6 5.8 Z", Fill "M5.6 12 A1.5 1.5 0 1 1 2.6 12 A1.5 1.5 0 1 1 5.6 12 Z", Fill "M5.6 18.2 A1.5 1.5 0 1 1 2.6 18.2 A1.5 1.5 0 1 1 5.6 18.2 Z";
+    StarOutline: Line "M12 3.4 L14.6 8.9 L20.6 9.7 L16.2 13.9 L17.3 19.9 L12 17 L6.7 19.9 L7.8 13.9 L3.4 9.7 L9.4 8.9 Z";
+    GridOutline: Line "M3.4 3.4 H7.4 V7.4 H3.4 Z M10 3.4 H14 V7.4 H10 Z M16.6 3.4 H20.6 V7.4 H16.6 Z M3.4 10 H7.4 V14 H3.4 Z M10 10 H14 V14 H10 Z M16.6 10 H20.6 V14 H16.6 Z M3.4 16.6 H7.4 V20.6 H3.4 Z M10 16.6 H14 V20.6 H10 Z M16.6 16.6 H20.6 V20.6 H16.6 Z";
+    NoteList: Line "M3 5.4 H13 M3 11 H11 M3 16.6 H8.4", Fill "M17 18.6 A3 2.5 0 1 1 11 18.6 A3 2.5 0 1 1 17 18.6 Z", Fill "M15.6 6.2 C15.6 5.6 16 5.3 16.6 5.5 L21 6.9 C21.4 7 21.6 7.3 21.6 7.7 V9.7 C21.6 10.3 21.2 10.5 20.6 10.3 L17 9.1 V18.8 H15.6 Z";
+    InfoMark: Fill "M13.6 6.4 A1.6 1.6 0 1 1 10.4 6.4 A1.6 1.6 0 1 1 13.6 6.4 Z", Line "M9.8 10.6 H12.4 V18 M9.4 18.2 H15";
+    Infinity: Line "M12 12 C10.4 9.2 8.7 7.8 6.8 7.8 C4.6 7.8 3 9.6 3 12 C3 14.4 4.6 16.2 6.8 16.2 C8.7 16.2 10.4 14.8 12 12 C13.6 9.2 15.3 7.8 17.2 7.8 C19.4 7.8 21 9.6 21 12 C21 14.4 19.4 16.2 17.2 16.2 C15.3 16.2 13.6 14.8 12 12 Z";
+    Crossfade: Line "M3.5 16.5 H6.5 C10 16.5 12 7.5 16.5 7.5 H20.5 M3.5 7.5 H6.5 C10 7.5 12 16.5 16.5 16.5 H20.5";
+    MiniPlayer: Line "M4.5 5 H19.5 C20.8 5 21.5 5.7 21.5 7 V17 C21.5 18.3 20.8 19 19.5 19 H4.5 C3.2 19 2.5 18.3 2.5 17 V7 C2.5 5.7 3.2 5 4.5 5 Z", Fill "M12.2 11.4 H18.2 C18.8 11.4 19.2 11.8 19.2 12.4 V16 C19.2 16.6 18.8 17 18.2 17 H12.2 C11.6 17 11.2 16.6 11.2 16 V12.4 C11.2 11.8 11.6 11.4 12.2 11.4 Z";
     Books: Fill "M14.5 2.134a1 1 0 0 1 1 0l6 3.464a1 1 0 0 1 .5.866V21a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1V3a1 1 0 0 1 .5-.866M16 4.732V20h4V7.041zM3 22a1 1 0 0 1-1-1V3a1 1 0 0 1 2 0v18a1 1 0 0 1-1 1m6 0a1 1 0 0 1-1-1V3a1 1 0 0 1 2 0v18a1 1 0 0 1-1 1";
     PanelClose: Fill "M 16.455 8.205 a 1.125 1.125 0 1 1 1.59 1.59 L 15.84 12 l 2.205 2.205 a 1.125 1.125 0 1 1 -1.59 1.59 l -3 -3 a 1.125 1.125 0 0 1 0 -1.59 z", Fill "M 1.5 0 a 1.5 1.5 0 0 0 -1.5 1.5 v 21 a 1.5 1.5 0 0 0 1.5 1.5 h 21 a 1.5 1.5 0 0 0 1.5 -1.5 V 1.5 a 1.5 1.5 0 0 0 -1.5 -1.5 z m 0.75 2.25 H 7.5 v 19.5 H 2.25 z m 19.5 19.5 h -12 v -19.5 h 12 z";
     PanelOpen: Fill "M14.457 15.207a1 1 0 0 1-1.414-1.414L14.836 12l-1.793-1.793a1 1 0 0 1 1.414-1.414l2.5 2.5a1 1 0 0 1 0 1.414z", Fill "M20 22a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2zM4 20V4h4v16zm16 0H10V4h10z";
@@ -177,9 +199,150 @@ impl Icon {
     }
 }
 
+/// The arrows of [`Icon::Shuffle`] on their way forward: they leave to the right along their own line,
+/// and the next ones come from the left and take their place.
+pub(crate) mod shuffle {
+    use super::*;
+
+    /// Pictures from one end of the way to the other.
+    pub(crate) const STEPS: u32 = 64;
+    /// Between the end of one arrow and the head of the next, so that neither is seen at rest.
+    const APART: f32 = 8.5;
+    /// The line of each arrow, and where the lower one goes below the other.
+    const LINES: [(&[[f32; 8]], Option<[usize; 2]>); 2] = [
+        (&[[2.5, 18.0, 3.0, 18.0, 3.5, 18.0, 4.0, 18.0], [4.0, 18.0, 10.4, 18.0, 11.6, 6.0, 18.0, 6.0], [18.0, 6.0, 19.0, 6.0, 20.0, 6.0, 21.0, 6.0]], None),
+        (
+            &[
+                [2.5, 6.0, 3.0, 6.0, 3.5, 6.0, 4.0, 6.0],
+                [4.0, 6.0, 6.0, 6.0, 7.3, 7.0, 8.7, 8.5],
+                [8.7, 8.5, 10.2, 10.8, 11.8, 13.2, 13.3, 15.5],
+                [13.3, 15.5, 14.7, 17.0, 16.0, 18.0, 18.0, 18.0],
+                [18.0, 18.0, 19.0, 18.0, 20.0, 18.0, 21.0, 18.0],
+            ],
+            Some([2, 3]),
+        ),
+    ];
+
+    /// How many pixels there are around an icon of `px`, for what is on its way in or out.
+    pub(crate) fn margin(px: u32) -> u32 {
+        px.div_ceil(6)
+    }
+
+    /// Points of a line with how far along it they are. It goes on straight at both ends.
+    struct Way {
+        points: Vec<(f32, [f32; 2])>,
+        gap: Option<[f32; 2]>,
+    }
+    impl Way {
+        fn new(curves: &[[f32; 8]], gap: Option<[usize; 2]>) -> Self {
+            const PARTS: usize = 20;
+            let mut points = vec![(0.0, [curves[0][0], curves[0][1]])];
+            for c in curves {
+                for n in 1..=PARTS {
+                    let t = n as f32 / PARTS as f32;
+                    let u = 1.0 - t;
+                    let at = |k: usize| u * u * u * c[k] + 3.0 * u * u * t * c[k + 2] + 3.0 * u * t * t * c[k + 4] + t * t * t * c[k + 6];
+                    let (far, last) = points[points.len() - 1];
+                    let p = [at(0), at(1)];
+                    points.push((far + (p[0] - last[0]).hypot(p[1] - last[1]), p));
+                }
+            }
+            let gap = gap.map(|g| g.map(|n| points[n * PARTS].0));
+            Self { points, gap }
+        }
+        fn length(&self) -> f32 {
+            self.points[self.points.len() - 1].0
+        }
+        fn at(&self, far: f32) -> [f32; 2] {
+            let (first, last) = (self.points[0], self.points[self.points.len() - 1]);
+            if far <= 0.0 {
+                return [first.1[0] + far, first.1[1]];
+            }
+            if far >= last.0 {
+                return [last.1[0] + far - last.0, last.1[1]];
+            }
+            let n = self.points.partition_point(|p| p.0 <= far);
+            let (a, b) = (self.points[n - 1], self.points[n]);
+            let t = (far - a.0) / (b.0 - a.0);
+            [a.1[0] + (b.1[0] - a.1[0]) * t, a.1[1] + (b.1[1] - a.1[1]) * t]
+        }
+        /// Draws an arrow whose line goes from `from` to `to`.
+        fn arrow(&self, from: f32, to: f32, out: &mut Vec<Command>) {
+            let mut piece = |from: f32, to: f32| {
+                if to > from {
+                    out.push(Command::MoveTo(self.at(from).into()));
+                    out.extend(self.points.iter().filter(|p| p.0 > from && p.0 < to).map(|p| Command::LineTo(p.1.into())));
+                    out.push(Command::LineTo(self.at(to).into()));
+                }
+            };
+            match self.gap {
+                Some([a, b]) => {
+                    piece(from, to.min(a));
+                    piece(from.max(b), to)
+                }
+                None => piece(from, to),
+            }
+            let (tip, before) = (self.at(to), self.at(to - 0.6));
+            let long = (tip[0] - before[0]).hypot(tip[1] - before[1]).max(1e-3);
+            let (x, y) = ((tip[0] - before[0]) / long * 3.2, (tip[1] - before[1]) / long * 3.2);
+            out.push(Command::MoveTo(Vector::new(tip[0] - x + y, tip[1] - y - x)));
+            out.push(Command::LineTo(tip.into()));
+            out.push(Command::LineTo(Vector::new(tip[0] - x - y, tip[1] - y + x)));
+        }
+    }
+
+    /// Coverage mask of the arrows after `step` of [`STEPS`], for an icon of `px` with a [`margin`].
+    pub(crate) fn rasterize(step: u32, px: u32) -> (Vec<u8>, u32, u32) {
+        let (px, around) = (px.max(1), margin(px));
+        let n = px + 2 * around;
+        let scale = px as f32 / 24.0;
+        let part = step as f32 / STEPS as f32;
+        let mut path = Vec::new();
+        for (curves, gap) in LINES {
+            let way = Way::new(curves, gap);
+            let (long, next) = (way.length(), way.length() + APART);
+            way.arrow(part * next, part * next + long, &mut path);
+            way.arrow((part - 1.0) * next, (part - 1.0) * next + long, &mut path);
+        }
+        let mut out = vec![0u8; (n * n) as usize];
+        Mask::new(&path)
+            .size(n, n)
+            .transform(Some(Transform::scale(scale, scale).then_translate(around as f32, around as f32)))
+            .style(Stroke::new(2.5).cap(Cap::Round).join(Join::Round))
+            .render_into(&mut out, None);
+        // They fade where they come from and where they go.
+        for (i, v) in out.iter_mut().enumerate() {
+            let x = ((i as u32 % n) as f32 + 0.5 - around as f32) / scale;
+            let seen = ((x + 4.0) / 4.5).min((28.0 - x) / 4.5).clamp(0.0, 1.0);
+            *v = (*v as f32 * seen).round() as u8;
+        }
+        (out, n, n)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_arrows_of_shuffle_start_and_end_as_the_icon() {
+        let px = 48;
+        let (still, ..) = Icon::Shuffle.rasterize(px);
+        let around = shuffle::margin(px);
+        let n = px + 2 * around;
+        let moved = |step| shuffle::rasterize(step, px).0;
+        let inside = |v: &[u8]| -> Vec<u8> { (0..px * px).map(|i| v[((i / px + around) * n + i % px + around) as usize]).collect() };
+        for step in [0, shuffle::STEPS] {
+            let (all, at) = (moved(step), inside(&moved(step)));
+            // The curves are cut into straight pieces at other places, which a few edges show.
+            let off: Vec<u8> = at.iter().zip(&still).map(|(a, b)| a.abs_diff(*b)).filter(|d| *d > 24).collect();
+            assert!(off.len() < 24 && off.iter().all(|d| *d < 90), "step {step} is off by {off:?}");
+            let (sum, whole) = (|v: &[u8]| v.iter().map(|v| *v as u32).sum::<u32>(), at.iter().map(|v| *v as u32).sum::<u32>());
+            assert!(sum(&all) - whole < whole / 100, "something is seen next to it");
+        }
+        let half = inside(&moved(shuffle::STEPS / 2));
+        assert!(half.iter().zip(&still).filter(|(a, b)| a.abs_diff(**b) > 128).count() > 100, "they move");
+    }
 
     #[test]
     fn every_icon_draws_something() {

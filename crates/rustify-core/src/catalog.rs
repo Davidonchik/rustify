@@ -131,11 +131,80 @@ pub struct HomeChip {
     pub label: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct HomeSection {
     pub title: String,
     pub subtitle: String,
     pub cards: Vec<Card>,
+    /// What was played last, whatever that is called in the language of the account.
+    pub recent: bool,
+    /// Where all of it is: a section, or the page of a genre. Empty where Spotify has no such place.
+    pub uri: String,
+    /// How many cards it has there, or 0 where nobody says.
+    pub total: usize,
+    /// Some of it was asked for and did not come.
+    pub cut: bool,
+}
+
+/// The page of a genre, a mood or a topic of podcasts, and also one whole section of such a page, or the
+/// books of an author.
+#[derive(Clone, Debug, Default)]
+pub struct GenrePage {
+    pub title: String,
+    pub subtitle: String,
+    /// What an author says about themselves.
+    pub about: String,
+    pub color: Option<u32>,
+    pub sections: Vec<GenreSection>,
+    /// Some of it was asked for and did not come.
+    pub cut: bool,
+}
+impl GenrePage {
+    /// The page tells its shelves apart by their names. One without a name gets that of the page, and
+    /// those with the same become one.
+    fn name_shelves(&mut self) {
+        let mut out: Vec<GenreSection> = Vec::with_capacity(self.sections.len());
+        for mut s in std::mem::take(&mut self.sections) {
+            let mut seen = std::collections::HashSet::new();
+            s.tiles.retain(|t| seen.insert(t.uri.clone()));
+            if s.whole || s.related || !s.tiles.is_empty() {
+                out.push(s);
+                continue;
+            }
+            if s.shelf.title.is_empty() {
+                s.shelf.title = self.title.clone()
+            }
+            match out.iter_mut().find(|o| !o.whole && !o.related && o.tiles.is_empty() && o.shelf.title == s.shelf.title) {
+                Some(same) => {
+                    same.shelf.cards.extend(s.shelf.cards);
+                    // Neither of the two addresses has all of them.
+                    same.shelf.uri.clear();
+                    same.shelf.total = same.shelf.cards.len()
+                }
+                None => out.push(s),
+            }
+        }
+        self.sections = out
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GenreSection {
+    pub shelf: HomeSection,
+    /// The genres among what is in it, which have tiles of their own.
+    pub tiles: Vec<BrowseCard>,
+    /// It is shown as a grid. Then `shelf.uri` is where the rest of it is, if it is not all there.
+    pub whole: bool,
+    /// Its genres are related ones, which are only named.
+    pub related: bool,
+}
+
+/// The shelves of an artist that have a page of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ArtistShelf {
+    AppearsOn,
+    Related,
+    Featuring,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -151,15 +220,6 @@ pub struct BrowseCard {
     pub title: String,
     pub color: u32,
     pub art: ImageSet,
-}
-
-/// What a tile of Browse opens: shelves of lists, and the pages below it.
-#[derive(Clone, Debug, Default)]
-pub struct GenrePage {
-    pub title: String,
-    pub color: Option<u32>,
-    pub shelves: Vec<HomeSection>,
-    pub more: Vec<BrowseCard>,
 }
 
 #[derive(Clone, Debug)]
@@ -305,6 +365,12 @@ pub struct PlaylistPage {
     pub uids: Vec<String>,
     pub total_tracks: u64,
     pub total_ms: u64,
+    /// Short previews of the songs, where Spotify has them.
+    pub feed: Option<crate::feed::FeedLink>,
+    /// The listener that Spotify made it for, by name. Empty for all others.
+    pub made_for: String,
+    /// Whether everybody can see it, when that is known.
+    pub public: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -321,6 +387,8 @@ pub struct AlbumPage {
     pub album_type: String,
     pub label: String,
     pub copyright: String,
+    /// Short previews of the songs, where Spotify has them.
+    pub feed: Option<crate::feed::FeedLink>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -334,6 +402,17 @@ pub struct ArtistCity {
     pub city: String,
     pub country: String,
     pub listeners: u64,
+}
+
+/// What is known of a record besides its card.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReleaseFacts {
+    /// `Album`, `Single`, `EP` or `Compilation`.
+    pub kind: String,
+    pub year: Option<u32>,
+    /// The day it came out, in ISO 8601. Empty when only the year is known.
+    pub date: String,
+    pub songs: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -352,6 +431,9 @@ pub struct ArtistPage {
     pub top_tracks: Vec<Track>,
     pub albums: Vec<Card>,
     pub singles: Vec<Card>,
+    pub compilations: Vec<Card>,
+    /// Those of all kinds that are played the most, in the order Spotify has.
+    pub popular: Vec<Card>,
     pub verified: bool,
     pub is_registered: bool,
     pub external_links: Vec<ArtistLink>,
@@ -360,6 +442,20 @@ pub struct ArtistPage {
     pub release_count: u64,
     pub early_year: Option<u32>,
     pub editorial_playlists: Vec<String>,
+    /// Some of the records were asked for and did not come.
+    pub cut: bool,
+    /// Playlists of Spotify with the artist: "This Is", the radio and others, with what they say of themselves.
+    pub featuring: Vec<Card>,
+    /// Artists that the listeners of this one play as well.
+    pub related: Vec<Card>,
+    /// Records of others with this artist on them. Their subtitle is who made them.
+    pub appears_on: Vec<Card>,
+    /// The record that came out last.
+    pub latest: Option<Card>,
+    /// Facts of all records on this page, by URI.
+    pub releases: HashMap<String, ReleaseFacts>,
+    /// Short previews of the songs, where Spotify has them.
+    pub feed: Option<crate::feed::FeedLink>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -763,6 +859,64 @@ pub fn parse_album_release_card(rel: &Value, artist: Option<&ArtistRef>) -> Opti
     })
 }
 
+/// New releases of the artists the account follows, each with its artists below the title, and the day
+/// it came out.
+pub async fn load_whats_new(pf: &Pathfinder) -> Result<Vec<(Card, String)>, SpotifyError> {
+    let v = pf.whats_new().await?;
+    if v.pointer("/data/whatsNewFeedItems/items").is_none() {
+        crate::pathfinder::ensure_no_errors(&v)?;
+    }
+    Ok(parse_whats_new(&v))
+}
+fn parse_whats_new(v: &Value) -> Vec<(Card, String)> {
+    let items = v.pointer("/data/whatsNewFeedItems/items").and_then(Value::as_array);
+    let mut seen = std::collections::HashSet::new();
+    let mut all: Vec<(Card, String)> = items
+        .into_iter()
+        .flatten()
+        .filter_map(|i| i.pointer("/content/data"))
+        .filter(|d| d.get("__typename").and_then(Value::as_str) == Some("Album"))
+        .filter_map(|d| {
+            let names: Vec<&str> = d.pointer("/artists/items").and_then(Value::as_array)?.iter().filter_map(|a| a.pointer("/profile/name")?.as_str()).collect();
+            let card = Card { subtitle: names.join(", "), ..parse_album_release_card(d, None)? };
+            let day = d.pointer("/date/isoString").and_then(Value::as_str).unwrap_or("").to_owned();
+            seen.insert(card.uri.clone()).then_some((card, day))
+        })
+        .collect();
+    all.sort_by(|a, b| b.1.cmp(&a.1));
+    all
+}
+
+fn release_facts(rel: &Value) -> ReleaseFacts {
+    let number = |at: &str| rel.pointer(at).and_then(Value::as_u64);
+    let iso = rel.pointer("/date/isoString").and_then(Value::as_str).unwrap_or("");
+    let precision = rel.pointer("/date/precision").and_then(Value::as_str);
+    let year = number("/date/year").and_then(|y| u32::try_from(y).ok()).or_else(|| iso.get(..4)?.parse().ok());
+    let date = match (year, number("/date/month"), number("/date/day")) {
+        _ if precision.is_some_and(|p| p != "DAY") => String::new(),
+        (Some(y), Some(m @ 1..=12), Some(d @ 1..=31)) => format!("{y:04}-{m:02}-{d:02}"),
+        _ => iso.get(..10).unwrap_or("").to_string(),
+    };
+    ReleaseFacts {
+        kind: title_case_kind(rel.get("type").and_then(Value::as_str).unwrap_or("ALBUM")),
+        year,
+        date,
+        songs: number("/tracks/totalCount"),
+    }
+}
+
+/// The records in a part of the page of an artist. Some parts keep editions of one record together.
+fn release_values(items: Option<&Value>) -> Vec<&Value> {
+    let items = items.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    items
+        .iter()
+        .flat_map(|it| match it.pointer("/releases/items").and_then(Value::as_array) {
+            Some(editions) => editions.as_slice(),
+            None => std::slice::from_ref(it),
+        })
+        .collect()
+}
+
 fn title_case_kind(kind: &str) -> String {
     match kind {
         "SINGLE" => "Single".into(),
@@ -1160,9 +1314,109 @@ fn add_shelf(shelves: &mut Vec<HomeSection>, skip: usize, new: HomeSection) {
                     shelf.cards.push(c)
                 }
             }
+            // Neither of the two places has all of them.
+            if shelf.uri != new.uri {
+                shelf.uri.clear();
+                shelf.total = shelf.cards.len()
+            }
+            shelf.recent |= new.recent;
+            shelf.cut |= new.cut
         }
         None => shelves.push(new),
     }
+}
+
+/// The cards in a section of Home or of the page of a genre.
+fn section_cards(section: &Value) -> Vec<Card> {
+    let mut cards = Vec::new();
+    for item in section.pointer("/sectionItems/items").and_then(Value::as_array).into_iter().flatten() {
+        let Some(content) = item.get("content") else { continue };
+        if content.get("__typename").and_then(Value::as_str) == Some("ListResponseWrapper") {
+            let list = content.pointer("/data/items/items").and_then(Value::as_array);
+            cards.extend(list.into_iter().flatten().filter_map(parse_recent_entity))
+        } else {
+            cards.extend(parse_card(content))
+        }
+    }
+    cards
+}
+
+fn section_total(section: &Value) -> usize {
+    section.pointer("/sectionItems/totalCount").and_then(Value::as_u64).unwrap_or(0) as usize
+}
+
+/// Where the next piece of a list begins, or nothing at its end.
+fn next_offset(list: Option<&Value>) -> Option<u64> {
+    list?.pointer("/pagingInfo/nextOffset").and_then(Value::as_u64).filter(|n| *n > 0)
+}
+
+/// A playlist in a shelf that is about music says what is in it, and not who made it.
+fn told_card(content: &Value) -> Option<Card> {
+    let card = parse_card(content).filter(|c| !c.uri.is_empty())?;
+    let about = content.pointer("/data/description").and_then(Value::as_str).map(strip_html).filter(|s| !s.is_empty());
+    Some(Card { subtitle: about.filter(|_| card.kind == EntityKind::Playlist).unwrap_or(card.subtitle), ..card })
+}
+
+/// A genre among the items of a page. Those that open something else than such a page are left out.
+fn browse_tile(item: &Value) -> Option<BrowseCard> {
+    let content = item.get("content").unwrap_or(item);
+    let data = content.pointer("/data/data").filter(|d| d.get("cardRepresentation").is_some()).or_else(|| content.get("data")).unwrap_or(content);
+    let text = |v: &Value, at: &str| v.pointer(at).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+    let color = |v: &Value| v.pointer("/backgroundColor/hex").and_then(Value::as_str).and_then(parse_hex_color).unwrap_or(0x3B3B5C);
+    if let Some(rep) = data.get("cardRepresentation") {
+        let uri = item.get("uri").or_else(|| content.get("uri")).and_then(Value::as_str).unwrap_or("").to_string();
+        let art = image_set_from_sources(rep.get("artwork").unwrap_or(&Value::Null));
+        return Some(BrowseCard { uri, title: text(rep, "/title/transformedLabel")?, color: color(rep), art });
+    }
+    if data.get("__typename").and_then(Value::as_str) == Some("BrowseClientFeature") {
+        let uri = text(data, "/featureUri").filter(|u| u.starts_with("spotify:page:") || u.starts_with("spotify:genre:"))?;
+        let art = image_set_from_sources(data.get("artwork").or_else(|| data.get("iconOverlay")).unwrap_or(&Value::Null));
+        return Some(BrowseCard { uri, title: text(data, "/title/transformedLabel")?, color: color(data), art });
+    }
+    None
+}
+
+/// A section of the page of a genre. Nothing where there is nothing in it that can be shown.
+fn parse_genre_section(section: &Value) -> Option<GenreSection> {
+    let data = section.get("data").unwrap_or(&Value::Null);
+    let label = |at: &str| data.pointer(at).and_then(Value::as_str).unwrap_or("").to_string();
+    let kind = data.get("__typename").and_then(Value::as_str).unwrap_or("");
+    let items: Vec<&Value> = section.pointer("/sectionItems/items").and_then(Value::as_array).into_iter().flatten().collect();
+    let tiles: Vec<BrowseCard> = items.iter().filter_map(|i| browse_tile(i)).collect();
+    let cards: Vec<Card> = items.iter().filter_map(|i| told_card(i.get("content")?)).collect();
+    // A grid may have a page of its own for all of it.
+    let uri = section.get("targetLocation").and_then(Value::as_str).filter(|u| !u.is_empty()).or_else(|| section.get("uri").and_then(Value::as_str));
+    (!tiles.is_empty() || !cards.is_empty()).then(|| GenreSection {
+        shelf: HomeSection {
+            title: label("/title/transformedLabel"),
+            subtitle: label("/subtitle/transformedLabel"),
+            cards,
+            recent: false,
+            uri: uri.unwrap_or("").to_string(),
+            total: section_total(section),
+            cut: false,
+        },
+        tiles,
+        whole: kind == "BrowseGridSectionData",
+        related: kind == "BrowseRelatedSectionData",
+    })
+}
+
+/// One piece of the page of a genre, and where the next one begins.
+pub fn parse_genre(v: &Value) -> (GenrePage, Option<u64>) {
+    let page = v.pointer("/data/browse").unwrap_or(&Value::Null);
+    let label = |at: &str| page.pointer(at).and_then(Value::as_str).unwrap_or("").to_string();
+    let sections = page.get("sections");
+    let items = sections.and_then(|s| s.get("items")).and_then(Value::as_array);
+    let found = GenrePage {
+        title: label("/header/title/transformedLabel"),
+        subtitle: label("/header/subtitle/transformedLabel"),
+        about: String::new(),
+        color: page.pointer("/header/color/hex").and_then(Value::as_str).and_then(parse_hex_color),
+        cut: false,
+        sections: items.into_iter().flatten().filter_map(parse_genre_section).collect(),
+    };
+    (found, next_offset(sections))
 }
 
 pub fn parse_home(v: &Value) -> HomeData {
@@ -1209,35 +1463,25 @@ pub fn parse_home(v: &Value) -> HomeData {
                 .and_then(|s| s.as_str())
                 .unwrap_or("")
                 .to_string();
-            let mut cards = Vec::new();
-            if let Some(items) = section
-                .pointer("/sectionItems/items")
-                .and_then(|i| i.as_array())
-            {
-                for item in items {
-                    if let Some(content) = item.get("content") {
-                        if content.get("__typename").and_then(Value::as_str)
-                            == Some("ListResponseWrapper")
-                        {
-                            if let Some(list) = content
-                                .pointer("/data/items/items")
-                                .and_then(Value::as_array)
-                            {
-                                for entry in list {
-                                    if let Some(card) = parse_recent_entity(entry) {
-                                        cards.push(card);
-                                    }
-                                }
-                            }
-                        } else if let Some(card) = parse_card(content) {
-                            cards.push(card);
-                        }
-                    }
-                }
-            }
+            let cards = section_cards(section);
             if !cards.is_empty() {
                 // The first one is the grid at the top, which has no name.
-                add_shelf(&mut sections, 1, HomeSection { title, subtitle, cards });
+                add_shelf(&mut sections, 1, HomeSection {
+                    title,
+                    subtitle,
+                    cards,
+                    cut: false,
+                    recent: data.get("__typename").and_then(Value::as_str) == Some("HomeRecentlyPlayedSectionData"),
+                    uri: data
+                        .pointer("/headerEntity/data")
+                        .filter(|d| d.get("__typename").and_then(Value::as_str) == Some("Genre"))
+                        .or(Some(section))
+                        .and_then(|v| v.get("uri"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    total: section_total(section),
+                });
             }
         }
     }
@@ -1245,45 +1489,6 @@ pub fn parse_home(v: &Value) -> HomeData {
         greeting,
         chips,
         sections,
-    }
-}
-
-fn browse_cards(items: &[Value], out: &mut Vec<BrowseCard>) {
-    for it in items {
-        let content = it.get("content").unwrap_or(it);
-        let rep = match content
-            .pointer("/data/data/cardRepresentation")
-            .or_else(|| content.pointer("/data/cardRepresentation"))
-        {
-            Some(r) => r,
-            None => continue,
-        };
-        let title = rep
-            .pointer("/title/transformedLabel")
-            .and_then(|t| t.as_str())
-            .unwrap_or("")
-            .to_string();
-        if title.is_empty() {
-            continue;
-        }
-        let color = rep
-            .pointer("/backgroundColor/hex")
-            .and_then(|h| h.as_str())
-            .and_then(parse_hex_color)
-            .unwrap_or(0x3B3B5C);
-        let art = image_set_from_sources(rep.get("artwork").unwrap_or(&Value::Null));
-        let uri = it
-            .get("uri")
-            .and_then(|u| u.as_str())
-            .or_else(|| content.get("uri").and_then(|u| u.as_str()))
-            .unwrap_or("")
-            .to_string();
-        out.push(BrowseCard {
-            uri,
-            title,
-            color,
-            art,
-        });
     }
 }
 
@@ -1299,40 +1504,11 @@ pub fn parse_browse(v: &Value) -> Vec<BrowseCard> {
                 .or_else(|| s.pointer("/data/sectionItems/items"))
                 .and_then(|i| i.as_array())
             {
-                browse_cards(items, &mut out);
+                out.extend(items.iter().filter_map(browse_tile));
             }
         }
     }
     out
-}
-
-pub fn parse_genre(v: &Value) -> Option<GenrePage> {
-    let label = |v: &Value| v.pointer("/title/transformedLabel").and_then(Value::as_str).unwrap_or_default().to_string();
-    let root = v.pointer("/data/browse").filter(|b| b.get("sections").is_some())?;
-    let head = root.get("header")?;
-    let mut page = GenrePage {
-        title: label(head),
-        color: head.pointer("/color/hex").and_then(Value::as_str).and_then(parse_hex_color),
-        ..Default::default()
-    };
-    for section in root.pointer("/sections/items").and_then(Value::as_array)? {
-        let Some(items) = section.pointer("/sectionItems/items").and_then(Value::as_array) else {
-            continue;
-        };
-        browse_cards(items, &mut page.more);
-        let cards: Vec<Card> = items.iter().filter_map(|i| parse_card(i.get("content")?)).collect();
-        let mut title = label(section.get("data").unwrap_or(&Value::Null));
-        if title.is_empty() {
-            title = page.title.clone()
-        }
-        if cards.is_empty() {
-            continue;
-        }
-        add_shelf(&mut page.shelves, 0, HomeSection { title, subtitle: String::new(), cards });
-    }
-    let mut seen = std::collections::HashSet::new();
-    page.more.retain(|c| seen.insert(c.uri.clone()));
-    Some(page)
 }
 
 /// Finds the first image `sources` set anywhere inside a nested value.
@@ -1562,6 +1738,9 @@ pub fn parse_playlist_page(v: &Value, uri: &str) -> PlaylistPage {
         uids: Vec::new(),
         total_tracks,
         total_ms: 0,
+        feed: None,
+        made_for: String::new(),
+        public: None,
     }
 }
 
@@ -1664,6 +1843,7 @@ pub fn parse_album(v: &Value, uri: &str) -> AlbumPage {
         album_type,
         label,
         copyright,
+        feed: crate::feed::link(au),
     }
 }
 
@@ -1791,6 +1971,31 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
         best
     }
     let early_year = min_year(a.pointer("/discography").unwrap_or(&Value::Null));
+    let related = a
+        .pointer("/relatedContent/relatedArtists/items")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|it| {
+                    let it = it.get("data").unwrap_or(it);
+                    let uri = it.get("uri").and_then(Value::as_str)?;
+                    let name = it.pointer("/profile/name").and_then(Value::as_str)?;
+                    let avatar = it.pointer("/visuals/avatarImage").unwrap_or(&Value::Null);
+                    Some(Card {
+                        uri: uri.to_string(),
+                        kind: EntityKind::Artist,
+                        title: name.to_string(),
+                        subtitle: "Artist".into(),
+                        art: image_set_from_sources(avatar),
+                        color: deep_color(avatar),
+                        round: true,
+                        track: None,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let editorial_playlists = a
         .pointer("/relatedContent/featuringV2/items")
         .and_then(Value::as_array)
@@ -1808,8 +2013,17 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
                 .collect()
         })
         .unwrap_or_default();
+    let featuring = a
+        .pointer("/relatedContent/featuringV2/items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(told_card)
+        .filter(|c| c.kind == EntityKind::Playlist)
+        .collect();
     let color = deep_color(a);
-    let mut top_tracks = Vec::new();
+    let mut top_tracks: Vec<Track> = Vec::new();
+    let mut top_albums: Vec<Option<&str>> = Vec::new();
     if let Some(items) = a
         .pointer("/discography/topTracks/items")
         .and_then(|i| i.as_array())
@@ -1824,49 +2038,78 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
                 });
                 track.artist_names = name.clone();
             }
+            top_albums.push(track_val.pointer("/albumOfTrack/uri").and_then(Value::as_str));
             top_tracks.push(track);
         }
     }
     let mut albums: Vec<Card> = Vec::new();
     let mut singles: Vec<Card> = Vec::new();
+    let mut compilations: Vec<Card> = Vec::new();
+    let mut releases: HashMap<String, ReleaseFacts> = HashMap::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let artist_ref = ArtistRef {
         uri: uri.to_string(),
         name: name.clone(),
     };
-    for (ptr, target_singles) in [
-        ("/discography/albums/items", false),
-        ("/discography/popularReleasesAlbums/items", false),
-        ("/discography/singles/items", true),
-        ("/discography/compilations/items", false),
+    // The popular ones are of all kinds, so each record goes by its own.
+    for (ptr, usual) in [
+        ("/discography/albums/items", "Album"),
+        ("/discography/singles/items", "Single"),
+        ("/discography/compilations/items", "Compilation"),
+        ("/discography/popularReleasesAlbums/items", "Album"),
     ] {
-        if let Some(items) = a.pointer(ptr).and_then(|i| i.as_array()) {
-            for it in items {
-                if let Some(rels) = it.pointer("/releases/items").and_then(|r| r.as_array()) {
-                    for rel in rels {
-                        if let Some(card) = parse_album_release_card(rel, Some(&artist_ref)) {
-                            if seen.insert(card.uri.clone()) {
-                                if target_singles {
-                                    singles.push(card);
-                                } else {
-                                    albums.push(card);
-                                }
-                            }
-                        }
-                    }
-                } else if let Some(card) = parse_album_release_card(it, Some(&artist_ref)) {
-                    if seen.insert(card.uri.clone()) {
-                        if target_singles {
-                            singles.push(card);
-                        } else {
-                            albums.push(card);
-                        }
-                    }
+        for rel in release_values(a.pointer(ptr)) {
+            let Some(card) = parse_album_release_card(rel, Some(&artist_ref)) else {
+                continue;
+            };
+            if seen.insert(card.uri.clone()) {
+                let mut facts = release_facts(rel);
+                if rel.get("type").and_then(Value::as_str).is_none() {
+                    facts.kind = usual.into();
                 }
+                let key = card.uri.clone();
+                match facts.kind.as_str() {
+                    "Single" | "EP" => singles.push(card),
+                    "Compilation" => compilations.push(card),
+                    _ => albums.push(card),
+                }
+                releases.insert(key, facts);
             }
         }
     }
+    // Also where the popular ones came in between.
+    for group in [&mut albums, &mut singles, &mut compilations] {
+        newest_first(group, &releases)
+    }
+    let popular = release_values(a.pointer("/discography/popularReleasesAlbums/items")).into_iter().filter_map(|rel| parse_album_release_card(rel, Some(&artist_ref))).collect();
+    let latest = a.pointer("/discography/latest").and_then(|rel| {
+        let card = parse_album_release_card(rel, Some(&artist_ref))?;
+        releases.entry(card.uri.clone()).or_insert_with(|| release_facts(rel));
+        Some(card)
+    });
+    let mut appears_on: Vec<Card> = Vec::new();
+    for rel in release_values(a.pointer("/relatedContent/appearsOn/items")) {
+        let Some(mut card) = parse_album_release_card(rel, None) else {
+            continue;
+        };
+        if seen.insert(card.uri.clone()) {
+            releases.insert(card.uri.clone(), release_facts(rel));
+            let by = parse_artists(rel);
+            if !by.is_empty() {
+                card.subtitle = by.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+            }
+            appears_on.push(card);
+        }
+    }
+    // The songs come without the names of their albums, which are on this page as well.
+    for (track, album) in top_tracks.iter_mut().zip(top_albums) {
+        if track.album.is_none() {
+            let own = albums.iter().chain(&singles).chain(&compilations).chain(&latest).find(|c| Some(c.uri.as_str()) == album);
+            track.album = own.map(|c| AlbumRef { uri: c.uri.clone(), name: c.title.clone() });
+        }
+    }
     ArtistPage {
+        cut: false,
         uri: uri.to_string(),
         name,
         bio,
@@ -1880,6 +2123,8 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
         top_tracks,
         albums,
         singles,
+        compilations,
+        popular,
         verified,
         is_registered,
         external_links,
@@ -1888,6 +2133,12 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
         release_count,
         early_year,
         editorial_playlists,
+        featuring,
+        related,
+        appears_on,
+        latest,
+        releases,
+        feed: crate::feed::link(a),
     }
 }
 
@@ -2027,6 +2278,7 @@ pub fn ellipsize(text: &str, max_chars: usize) -> String {
 // ---------------------------------------------------------------------------
 // Async catalog loaders
 
+use crate::pathfinder::SECTION_PAGE;
 use crate::{ApiClient, Pathfinder, SpClient, SpotifyError};
 
 /// Fetches a single track through persisted GraphQL (`getTrack`).
@@ -2060,12 +2312,184 @@ pub async fn load_browse(pf: &Pathfinder) -> Result<Vec<BrowseCard>, SpotifyErro
     Ok(parse_browse(&v))
 }
 
+/// Most pieces of a list that are asked for, so that no page goes on for ever.
+const MOST_PIECES: usize = 8;
+/// How long it takes until a piece that failed is asked for once more.
+const AGAIN_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// The answer to `ask`, which gets a second chance.
+async fn twice<T, F: std::future::Future<Output = Result<T, SpotifyError>>>(ask: impl Fn() -> F) -> Result<T, SpotifyError> {
+    if let Ok(v) = ask().await {
+        return Ok(v);
+    }
+    tokio::time::sleep(AGAIN_AFTER).await;
+    ask().await
+}
+
+/// The page of a genre, or one section of such a page with all that is in it.
 pub async fn load_genre(pf: &Pathfinder, uri: &str) -> Result<GenrePage, SpotifyError> {
-    let v = pf.browse_page(uri).await?;
-    parse_genre(&v).ok_or_else(|| SpotifyError::Status {
-        status: 404,
-        body: "browsePage returned no page".into(),
+    if uri.starts_with("spotify:section:") {
+        let section = load_genre_section(pf, uri).await?;
+        return Ok(GenrePage { title: section.shelf.title.clone(), subtitle: section.shelf.subtitle.clone(), cut: section.shelf.cut, sections: vec![section], ..Default::default() });
+    }
+    let (mut page, mut next) = parse_genre(&pf.browse_page(uri, 0).await?);
+    for _ in 1..MOST_PIECES {
+        let Some(at) = next else { break };
+        // Without an answer the sections that are there already have to do.
+        let Ok(v) = twice(|| pf.browse_page(uri, at)).await else {
+            page.cut = true;
+            break;
+        };
+        let (more, then) = parse_genre(&v);
+        page.sections.extend(more.sections);
+        next = then.filter(|n| *n > at);
+    }
+    if let [only] = &mut page.sections[..] {
+        // Nothing else is on the page, so all of that section is.
+        if !only.whole && !only.related {
+            if let Ok(all) = load_genre_section(pf, &only.shelf.uri).await {
+                page.cut |= all.shelf.cut;
+                *only = all
+            }
+        }
+    }
+    if page.sections.is_empty() && page.title.is_empty() {
+        return Err(nothing_there());
+    }
+    page.name_shelves();
+    Ok(page)
+}
+
+fn nothing_there() -> SpotifyError {
+    SpotifyError::Status { status: 404, body: "nothing is on this page".into() }
+}
+
+async fn load_genre_section(pf: &Pathfinder, uri: &str) -> Result<GenreSection, SpotifyError> {
+    let piece = |v: &Value| v.pointer("/data/browseSection").and_then(parse_genre_section);
+    let mut all = piece(&pf.browse_section(uri, 0).await?).ok_or_else(nothing_there)?;
+    // Some have hundreds of cards, so the rest is asked for at the same time.
+    let mut asked = tokio::task::JoinSet::new();
+    for n in 1..(all.shelf.total as u64).div_ceil(SECTION_PAGE).min(MOST_PIECES as u64) {
+        let (pf, uri) = (pf.clone(), uri.to_string());
+        asked.spawn(async move { (n, twice(|| pf.browse_section(&uri, n * SECTION_PAGE)).await) });
+    }
+    let mut rest: Vec<(u64, GenreSection)> = Vec::new();
+    while let Some(done) = asked.join_next().await {
+        // Without one of the answers the others have to do.
+        match done {
+            Ok((n, Ok(v))) => rest.extend(piece(&v).map(|s| (n, s))),
+            _ => all.shelf.cut = true,
+        }
+    }
+    rest.sort_by_key(|p| p.0);
+    for (_, s) in rest {
+        all.tiles.extend(s.tiles);
+        all.shelf.cards.extend(s.shelf.cards)
+    }
+    all.shelf.uri.clear();
+    Ok(GenreSection { whole: true, related: false, ..all })
+}
+
+/// The strings in field `n` of an answer of `extended-metadata` for one entity.
+fn trait_string(raw: &Result<Vec<u8>, SpotifyError>, n: u32) -> Option<String> {
+    let entries = crate::mix::entries(raw.as_ref().ok()?).ok()?;
+    let fields = parse_fields(entries.first()?.1).ok()?;
+    first_bytes(&fields, n).map(|b| String::from_utf8_lossy(b).into_owned()).filter(|s| !s.is_empty())
+}
+
+/// The addresses of the books in the list of what an author has released.
+fn released_books(raw: &[u8]) -> Result<Vec<String>, SpotifyError> {
+    let mut out = Vec::new();
+    for (_, value) in crate::mix::entries(raw)? {
+        for book in parse_fields(value)?.into_iter().filter(|f| f.num == 1 && f.wire == 2) {
+            let fields = parse_fields(book.bytes)?;
+            let uri = fields.iter().filter(|f| f.wire == 2).filter_map(|f| std::str::from_utf8(f.bytes).ok()).find(|s| s.starts_with("spotify:"));
+            out.extend(uri.map(str::to_string))
+        }
+    }
+    Ok(out)
+}
+
+/// An author with all of their audiobooks.
+pub async fn load_author(sp: &SpClient, pf: &Pathfinder, uri: &str) -> Result<GenrePage, SpotifyError> {
+    /// Kinds of `extended-metadata`.
+    const IDENTITY: u64 = 178;
+    const RELEASES: u64 = 189;
+    let who = [uri];
+    let (identity, releases) = tokio::join!(sp.extended_metadata(&who, IDENTITY), sp.extended_metadata(&who, RELEASES));
+    let title = trait_string(&identity, 2).unwrap_or_default();
+    let books = releases.and_then(|r| released_books(&r)).unwrap_or_default();
+    let (mut cards, mut cut): (Vec<Card>, bool) = (Vec::new(), false);
+    for some in books.chunks(SECTION_PAGE as usize).take(MOST_PIECES) {
+        // Without one of the answers the others have to do.
+        let Ok(v) = twice(|| pf.audiobooks(some)).await else {
+            cut = true;
+            continue;
+        };
+        cards.extend(v.pointer("/data/podcasts").and_then(Value::as_array).into_iter().flatten().filter_map(parse_card))
+    }
+    if cards.is_empty() && !title.is_empty() {
+        // Spotify has no list for many authors, but the search finds what they wrote.
+        let name = title.to_lowercase();
+        let found = load_search(pf, &title).await.map(|s| s.audiobooks).unwrap_or_default();
+        cards.extend(found.into_iter().filter(|c| c.subtitle.to_lowercase().contains(&name)))
+    }
+    if cards.is_empty() && title.is_empty() {
+        return Err(nothing_there());
+    }
+    let shelf = HomeSection { total: cards.len(), cards, ..Default::default() };
+    Ok(GenrePage {
+        title,
+        subtitle: String::new(),
+        about: trait_string(&identity, 3).map(|s| strip_html(&s)).unwrap_or_default(),
+        color: None,
+        sections: vec![GenreSection { shelf, whole: true, ..Default::default() }],
+        cut,
     })
+}
+
+/// A shelf of Home with all that is in it.
+pub async fn load_home_section(pf: &Pathfinder, uri: &str) -> Result<HomeSection, SpotifyError> {
+    let zone = crate::time_zone::local();
+    let zone = zone.as_deref().unwrap_or(DEFAULT_TIME_ZONE);
+    let mut all = HomeSection::default();
+    let mut at = 0;
+    for _ in 0..MOST_PIECES {
+        let v = match twice(|| pf.home_section(uri, zone, at)).await {
+            Err(e) if all.cards.is_empty() => return Err(e),
+            Err(_) => {
+                all.cut = true;
+                break;
+            }
+            Ok(v) => v,
+        };
+        let Some(section) = v.pointer("/data/homeSections/sections/0") else { break };
+        let label = |at: &str| section.pointer(at).and_then(Value::as_str).unwrap_or("").to_string();
+        if all.title.is_empty() {
+            all.title = label("/data/title/transformedLabel");
+            all.subtitle = label("/data/subtitle/transformedLabel")
+        }
+        all.cards.extend(section_cards(section));
+        match next_offset(section.get("sectionItems")).filter(|n| *n > at) {
+            Some(next) => at = next,
+            None => break,
+        }
+    }
+    if all.cards.is_empty() {
+        return Err(nothing_there());
+    }
+    Ok(HomeSection { uri: uri.to_string(), total: all.cards.len(), ..all })
+}
+
+/// All that is in a shelf of an artist, and the name of the artist.
+pub async fn load_artist_shelf(pf: &Pathfinder, uri: &str, shelf: ArtistShelf) -> Result<(String, Vec<Card>), SpotifyError> {
+    let page = parse_artist(&pf.artist_shelf(uri, shelf).await?, uri);
+    let cards = match shelf {
+        ArtistShelf::AppearsOn => page.appears_on,
+        ArtistShelf::Related => page.related,
+        ArtistShelf::Featuring => page.featuring,
+    };
+    if cards.is_empty() { Err(nothing_there()) } else { Ok((page.name, cards)) }
 }
 
 pub async fn load_search(pf: &Pathfinder, query: &str) -> Result<SearchData, SpotifyError> {
@@ -2156,6 +2580,69 @@ where
 pub async fn load_artist(pf: &Pathfinder, uri: &str) -> Result<ArtistPage, SpotifyError> {
     let v = pf.artist_overview(uri).await?;
     Ok(parse_artist(&v, uri))
+}
+
+fn newest_first(cards: &mut [Card], releases: &HashMap<String, ReleaseFacts>) {
+    cards.sort_by_cached_key(|c| std::cmp::Reverse(releases.get(&c.uri).map(|f| (f.year, f.date.clone()))))
+}
+
+/// The page of an artist with all of the records, of which it usually has only the first ones.
+pub async fn load_artist_records(pf: &Pathfinder, uri: &str) -> Result<ArtistPage, SpotifyError> {
+    const PIECE: u64 = 50;
+    /// Some have thousands of records, and those are not all asked for at the same time.
+    const AT_ONCE: usize = 4;
+    let ask = |at: u64| async move { twice(|| pf.artist_discography_all(uri, at, PIECE)).await };
+    let (page, first) = tokio::join!(load_artist(pf, uri), ask(0));
+    let mut page = page?;
+    // Without an answer those that are there already have to do.
+    let Ok(first) = first else {
+        page.cut = true;
+        return Ok(page);
+    };
+    let total = add_records(&mut page, &first);
+    let rest: Vec<u64> = (1..total.div_ceil(PIECE)).map(|n| n * PIECE).collect();
+    for some in rest.chunks(AT_ONCE) {
+        let at = |n: usize| async move { Some(ask(*some.get(n)?).await) };
+        let answers: [_; AT_ONCE] = tokio::join!(at(0), at(1), at(2), at(3)).into();
+        let mut more = false;
+        for answer in answers.into_iter().flatten() {
+            match answer {
+                Ok(v) => more |= add_records(&mut page, &v) > 0,
+                Err(_) => page.cut = true,
+            }
+        }
+        // Nobody answers any more, or there are fewer than was said.
+        if !more {
+            break;
+        }
+    }
+    Ok(page)
+}
+/// Adds the records of `v` that are not on the page yet. Returns how many the artist has in all, or 0
+/// where there are none in it.
+fn add_records(page: &mut ArtistPage, v: &Value) -> u64 {
+    let Some(all) = v.pointer("/data/artistUnion/discography/all") else { return 0 };
+    let records = release_values(all.get("items"));
+    if records.is_empty() {
+        return 0;
+    }
+    let by = ArtistRef { uri: page.uri.clone(), name: page.name.clone() };
+    let mut seen: std::collections::HashSet<String> = page.albums.iter().chain(&page.singles).chain(&page.compilations).map(|c| c.uri.clone()).collect();
+    for rel in records {
+        let Some(card) = parse_album_release_card(rel, Some(&by)).filter(|c| seen.insert(c.uri.clone())) else { continue };
+        let facts = release_facts(rel);
+        let group = match facts.kind.as_str() {
+            "Single" | "EP" => &mut page.singles,
+            "Compilation" => &mut page.compilations,
+            _ => &mut page.albums,
+        };
+        page.releases.insert(card.uri.clone(), facts);
+        group.push(card)
+    }
+    for group in [&mut page.albums, &mut page.singles, &mut page.compilations] {
+        newest_first(group, &page.releases)
+    }
+    all.get("totalCount").and_then(Value::as_u64).unwrap_or(0)
 }
 
 /// Finds the earliest release year by reading the tail page of the artist's
@@ -2321,6 +2808,19 @@ fn normalize_playlist_owner(page: &mut PlaylistPage, viewer: Option<&str>) {
     }
 }
 
+/// The account a playlist of Spotify was made for, as it is written in the attributes of the list.
+fn made_for(pl: &Value) -> String {
+    let all = pl.get("attributes").and_then(Value::as_array);
+    let text = |a: &Value, key: &str| a.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+    let of = |key: &str| all.into_iter().flatten().find(|a| text(a, "key") == key).map(|a| text(a, "value")).unwrap_or_default();
+    if of("madeFor.displayed") == "0" { String::new() } else { of("madeFor.username") }
+}
+/// Nobody else sees a list whose other visitors are blocked.
+fn is_public(pl: &Value) -> Option<bool> {
+    let level = pl.get("basePermission")?.as_str()?;
+    Some(!level.eq_ignore_ascii_case("BLOCKED"))
+}
+
 fn graphql_playlist_meta(pl: &Value, uri: &str) -> PlaylistPage {
     let title = pl
         .get("name")
@@ -2354,13 +2854,18 @@ fn graphql_playlist_meta(pl: &Value, uri: &str) -> PlaylistPage {
         uids: Vec::new(),
         total_tracks,
         total_ms: 0,
+        feed: crate::feed::link(pl),
+        made_for: made_for(pl),
+        public: is_public(pl),
     }
 }
 
-/// Extracts the ISO timestamp from a GraphQL playlist/library item's `addedAt`.
+/// Extracts the ISO timestamp from a GraphQL playlist/library item's `addedAt`. The songs of a radio
+/// were never added by anybody, and come with the first second of 1970.
 fn parse_added_at(item: &Value) -> String {
     item.pointer("/addedAt/isoString")
         .and_then(|s| s.as_str())
+        .filter(|s| !s.starts_with("1970-01-01"))
         .unwrap_or("")
         .to_string()
 }
@@ -2417,7 +2922,7 @@ async fn fetch_graphql_playlist_page(
                     "uri": gql_uri,
                     "offset": offset,
                     "limit": limit,
-                    "enableWatchFeedEntrypoint": false,
+                    "enableWatchFeedEntrypoint": true,
                     "includeEpisodeContentRatingsV2": false
                 }),
             )
@@ -2737,6 +3242,8 @@ pub struct LibraryItem {
     /// When it was saved and last played, in ISO 8601. Empty when Spotify does not tell.
     pub added_at: String,
     pub played_at: String,
+    /// When an album came out, if Spotify tells.
+    pub year: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2856,6 +3363,16 @@ pub fn parse_library_v3_page(v: &Value, viewer: Option<&str>) -> LibraryV3 {
                     entry.art = image_set_from_sources(cover);
                     entry.color = deep_color(cover);
                 }
+                entry.year = data
+                    .pointer("/date/year")
+                    .and_then(|y| y.as_u64())
+                    .and_then(|y| u32::try_from(y).ok())
+                    .or_else(|| {
+                        data.pointer("/date/isoString")
+                            .and_then(|s| s.as_str())
+                            .and_then(|s| s.get(..4))
+                            .and_then(|s| s.parse().ok())
+                    });
             }
             "Folder" => {
                 entry.kind = LibraryKind::Folder;
@@ -2968,6 +3485,9 @@ pub struct RecentItem {
     pub art: ImageSet,
     pub color: Option<u32>,
     pub added_at: String,
+    /// Of a song, with their pages.
+    #[serde(default)]
+    pub artists: Vec<ArtistRef>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -3045,6 +3565,11 @@ pub async fn load_recents(
                     .join(", ")
             })
             .unwrap_or_default();
+        let artists = ident.pointer("/contributors/items").and_then(Value::as_array).into_iter().flatten().filter_map(|c| {
+            let part = |key: &str| c.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+            Some(ArtistRef { uri: part("uri").filter(|u| u.starts_with("spotify:artist:"))?, name: part("name")? })
+        });
+        let artists = if kind == EntityKind::Track { artists.collect() } else { Vec::new() };
         let square = data
             .pointer("/visualIdentityTrait/squareCoverImage/image/data")
             .unwrap_or(&Value::Null);
@@ -3067,6 +3592,7 @@ pub async fn load_recents(
             art,
             color,
             added_at,
+            artists,
         });
     }
     let total_count = lst
@@ -3432,7 +3958,92 @@ pub fn parse_recent_search_item(wrapper: &Value) -> Option<RecentItem> {
         art: card.art,
         color: card.color,
         added_at: String::new(),
+        artists: Vec::new(),
     })
+}
+
+/// What Spotify offers while a search is typed.
+#[derive(Clone, Debug, Default)]
+pub struct Suggestions {
+    pub query: String,
+    /// Searches that begin like this one.
+    pub words: Vec<String>,
+    /// What can be opened at once, and whether it is explicit.
+    pub items: Vec<(RecentItem, bool)>,
+}
+
+/// Reads suggestions out of the reply to `searchSuggestions`, or out of that of a whole search, which
+/// has the same list on top.
+pub fn parse_suggestions(v: &Value, query: &str) -> Suggestions {
+    let mut out = Suggestions { query: query.to_string(), ..Default::default() };
+    let mut seen = std::collections::HashSet::new();
+    let search = v.pointer("/data/searchV2").unwrap_or(&Value::Null);
+    let group = |at: &str| search.pointer(at).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    // The groups only fill up what the list on top leaves free.
+    let all = group("/topResultsV2/itemsV2")
+        .iter()
+        .chain(group("/topResults/itemsV2"))
+        .chain(group("/artists/items").iter().take(2))
+        .chain(group("/tracksV2/items").iter().take(5))
+        .chain(group("/albumsV2/items").iter().take(2));
+    for it in all {
+        let item = it.get("item").unwrap_or(it);
+        let data = item.get("data").filter(|d| d.is_object()).unwrap_or(item);
+        let kind = |v: &Value| v.get("__typename").and_then(Value::as_str).unwrap_or("").to_owned();
+        if kind(item).contains("AutoComplete") || kind(data).contains("AutoComplete") {
+            let word = ["text", "title", "name"].iter().find_map(|k| data.get(*k).and_then(Value::as_str));
+            let word = word.map(|w| w.trim().to_string()).filter(|w| !w.is_empty());
+            if let Some(word) = word.filter(|w| seen.insert(w.to_lowercase())) {
+                out.words.push(word);
+            }
+            continue;
+        }
+        if is_video_track(data) {
+            continue;
+        }
+        if let Some(found) = parse_recent_search_item(it).filter(|i| seen.insert(i.uri.clone())) {
+            let explicit = data.pointer("/contentRating/label").and_then(Value::as_str) == Some("EXPLICIT");
+            out.items.push((found, explicit));
+        }
+    }
+    out
+}
+
+/// Loads suggestions for a search that is being typed. Where Spotify has none, what a whole search
+/// finds first takes their place.
+pub async fn load_suggestions(pf: &Pathfinder, query: &str) -> Result<Suggestions, SpotifyError> {
+    let asked = pf
+        .web(
+            "searchSuggestions",
+            serde_json::json!({
+                "query": query,
+                "searchTerm": query,
+                "offset": 0,
+                "limit": 30,
+                "numberOfTopResults": 30,
+                "includeAuthors": true,
+                "includeAlbumPreReleases": false,
+                "includeEpisodeContentRatingsV2": false
+            }),
+        )
+        .await;
+    let mut found = match asked {
+        Ok(v) => parse_suggestions(&v, query),
+        // Without a connection the search would fail as well.
+        Err(e @ SpotifyError::Http(_)) => return Err(e),
+        Err(_) => Suggestions::default(),
+    };
+    // The search has much more to answer, so it is only asked when there is nothing else.
+    if found.items.is_empty() {
+        let words = std::mem::take(&mut found.words);
+        found = parse_suggestions(&pf.search_desktop(query).await?, query);
+        if found.words.is_empty() {
+            found.words = words;
+        }
+    }
+    found.words.truncate(4);
+    found.items.truncate(9);
+    Ok(found)
 }
 
 /// Loads Spotify's search history (recently clicked/searched entities) through
@@ -3576,7 +4187,7 @@ mod tests {
         let list = |id: &str| json!({"uri": id, "content": {"__typename": "PlaylistResponseWrapper", "data": {"__typename": "Playlist", "uri": id, "name": id}}});
         let tile = |id: &str| json!({"uri": id, "content": {"__typename": "BrowseSectionContainerWrapper", "data": {"__typename": "BrowseSectionContainer", "data": {"cardRepresentation": {"title": {"transformedLabel": id}, "backgroundColor": {"hex": "#1f1f1f"}, "artwork": null}}}}});
         let section = |title: Value, items: Vec<Value>| json!({"data": {"title": title}, "sectionItems": {"items": items}});
-        let page = parse_genre(&json!({"data": {"browse": {
+        let (mut page, _) = parse_genre(&json!({"data": {"browse": {
             "header": {"title": {"transformedLabel": "Jazz"}, "color": {"hex": "#DC148C"}},
             "sections": {"items": [
                 section(Value::Null, vec![list("spotify:playlist:a")]),
@@ -3585,12 +4196,14 @@ mod tests {
                 section(Value::Null, vec![list("spotify:playlist:c")]),
                 section(json!({"transformedLabel": "Browse all"}), vec![tile("spotify:page:p"), tile("spotify:page:p"), tile("spotify:page:q")]),
             ]},
-        }}})).expect("a page");
+        }}}));
+        page.name_shelves();
         assert_eq!((page.title.as_str(), page.color), ("Jazz", Some(0xDC148C)));
-        let shelves: Vec<_> = page.shelves.iter().map(|s| (s.title.as_str(), s.cards.len())).collect();
+        let shelves: Vec<_> = page.sections.iter().filter(|s| s.tiles.is_empty()).map(|s| (s.shelf.title.as_str(), s.shelf.cards.len())).collect();
         assert_eq!(shelves, [("Jazz", 2), ("New", 1)]);
-        assert_eq!(page.more.iter().map(|c| c.uri.as_str()).collect::<Vec<_>>(), ["spotify:page:p", "spotify:page:q"]);
-        assert!(parse_genre(&json!({"data": {"browse": {"__typename": "GenericError"}}})).is_none());
+        let below: Vec<_> = page.sections.iter().flat_map(|s| &s.tiles).map(|c| c.uri.as_str()).collect();
+        assert_eq!(below, ["spotify:page:p", "spotify:page:q"]);
+        assert!(parse_genre(&json!({"data": {"browse": {"__typename": "GenericError"}}})).0.sections.is_empty());
     }
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "Uses a signed-in Spotify session"]
@@ -3601,13 +4214,19 @@ mod tests {
         let mut bare = Vec::new();
         for c in &all {
             let g = load_genre(&pf, &c.uri).await.unwrap_or_else(|e| panic!("{} {}: {e}", c.title, c.uri));
-            println!("{}: {:?}, {} below", g.title, g.shelves.iter().map(|s| (s.title.as_str(), s.cards.len())).collect::<Vec<_>>(), g.more.len());
-            if g.shelves.is_empty() && g.more.is_empty() {
+            println!("{}: {:?}", g.title, g.sections.iter().map(|s| (s.shelf.title.as_str(), s.shelf.cards.len(), s.tiles.len())).collect::<Vec<_>>());
+            if g.sections.is_empty() {
                 bare.push(&c.title)
             }
         }
         println!("{} pages, with nothing: {bare:?}", all.len());
         assert!(bare.len() * 5 < all.len());
+    }
+    #[test]
+    fn songs_that_nobody_added_have_no_date() {
+        let at = |s: &str| parse_added_at(&json!({"addedAt": {"isoString": s}}));
+        assert_eq!(at("1970-01-01T00:00:00Z"), "");
+        assert_eq!(at("2026-01-02T03:04:05Z"), "2026-01-02T03:04:05Z");
     }
 
     #[test]
@@ -3636,6 +4255,25 @@ mod tests {
         assert_eq!(ImageSet::default().best_url(), None);
     }
 
+    #[test]
+    fn a_genre_has_shelves_tiles_and_related_ones() {
+        let tile = |uri: &str, title: &str| json!({"uri": uri, "content": {"__typename": "BrowseSectionContainerWrapper", "data": {"__typename": "BrowseSectionContainer",
+            "data": {"cardRepresentation": {"title": {"transformedLabel": title}, "backgroundColor": {"hex": "#112233"}}}}}});
+        let list = json!({"uri": "spotify:playlist:a", "content": {"__typename": "PlaylistResponseWrapper", "data": {"__typename": "Playlist", "uri": "spotify:playlist:a", "name": "A", "description": "What is <b>in</b> it"}}});
+        let feature = json!({"uri": "spotify:xlink:c", "content": {"__typename": "BrowseXlinkResponseWrapper", "data": {"__typename": "BrowseClientFeature", "featureUri": "spotify:concerts", "title": {"transformedLabel": "Live Events"}}}});
+        let v = json!({"data": {"browse": {"__typename": "BrowseSectionContainer", "header": {"title": {"transformedLabel": "Music"}}, "sections": {"pagingInfo": {"nextOffset": 10}, "items": [
+            {"uri": "spotify:section:a", "data": {"__typename": "BrowseGenericSectionData", "title": {"transformedLabel": "Lists"}}, "sectionItems": {"totalCount": 23, "items": [list]}},
+            {"uri": "spotify:section:b", "targetLocation": "spotify:page:all", "data": {"__typename": "BrowseGridSectionData", "title": {"transformedLabel": "Browse all"}}, "sectionItems": {"totalCount": 53, "items": [tile("spotify:page:pop", "Pop"), feature]}},
+            {"uri": "spotify:section:c", "data": {"__typename": "BrowseRelatedSectionData"}, "sectionItems": {"totalCount": 1, "items": [tile("spotify:page:rock", "Rock")]}},
+            {"uri": "spotify:section:d", "data": {"__typename": "BrowseGenericSectionData"}, "sectionItems": {"totalCount": 0, "items": []}}
+        ]}}}});
+        let (page, next) = parse_genre(&v);
+        assert_eq!((page.title.as_str(), next, page.sections.len()), ("Music", Some(10), 3));
+        let [lists, all, related] = &page.sections[..] else { panic!("three sections") };
+        assert_eq!((lists.shelf.cards[0].subtitle.as_str(), lists.shelf.total, lists.shelf.uri.as_str(), lists.whole), ("What is in it", 23, "spotify:section:a", false));
+        assert_eq!((all.tiles.len(), all.tiles[0].color, all.shelf.uri.as_str(), all.whole), (1, 0x112233, "spotify:page:all", true));
+        assert!(related.related && related.tiles[0].title == "Rock");
+    }
     #[test]
     fn parses_home_sections_and_cards() {
         let v = json!({
@@ -3743,6 +4381,7 @@ mod tests {
             }}
         });
         let home = parse_home(&v);
+        assert!(home.sections[0].recent);
         let cards = &home.sections[0].cards;
         assert_eq!(cards.len(), 2);
         assert_eq!(cards[0].kind, EntityKind::Artist);
@@ -3850,6 +4489,55 @@ mod tests {
     }
 
     #[test]
+    fn suggestions_are_words_and_things_to_open() {
+        let v = json!({"data": {"searchV2": {
+            "topResultsV2": {"itemsV2": [
+                {"item": {"__typename": "SearchAutoCompleteEntityResponseWrapper", "data": {"__typename": "SearchAutoCompleteEntity", "text": "cupsize"}}},
+                {"item": {"__typename": "ArtistResponseWrapper", "data": {"__typename": "Artist", "uri": "spotify:artist:a", "profile": {"name": "CUPSIZE"}}}},
+            ]},
+            "tracksV2": {"items": [{"item": {"__typename": "TrackResponseWrapper", "uri": "spotify:track:t", "data": {"__typename": "Track", "uri": "spotify:track:t", "name": "Cups",
+                "contentRating": {"label": "EXPLICIT"}, "artists": {"items": [{"profile": {"name": "Anna"}, "uri": "spotify:artist:b"}]}}}}]}
+        }}});
+        let s = parse_suggestions(&v, "cup");
+        assert_eq!((s.query.as_str(), s.words), ("cup", vec!["cupsize".to_string()]));
+        let names: Vec<_> = s.items.iter().map(|(i, e)| (i.title.as_str(), *e)).collect();
+        assert_eq!(names, [("CUPSIZE", false), ("Cups", true)]);
+    }
+
+    #[test]
+    fn popular_records_go_where_they_belong() {
+        let rel = |id: &str, kind: &str, year: u32| json!({"uri": format!("spotify:album:{id}"), "name": id, "type": kind, "date": {"year": year}});
+        let v = json!({"data": {"artistUnion": {"uri": "spotify:artist:a1", "profile": {"name": "Artist"}, "discography": {
+            "albums": {"items": [{"releases": {"items": [rel("old", "ALBUM", 2019)]}}]},
+            "singles": {"items": [{"releases": {"items": [rel("one", "SINGLE", 2021)]}}]},
+            "popularReleasesAlbums": {"items": [rel("two", "SINGLE", 2024), rel("ep", "EP", 2020), rel("new", "ALBUM", 2025), rel("best", "COMPILATION", 2022), rel("old", "ALBUM", 2019)]}
+        }}}});
+        let a = parse_artist(&v, "spotify:artist:a1");
+        let names = |cards: &[Card]| cards.iter().map(|c| c.title.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&a.albums), ["new", "old"]);
+        assert_eq!(names(&a.singles), ["two", "one", "ep"]);
+        assert_eq!(names(&a.compilations), ["best"]);
+        assert_eq!(names(&a.popular), ["two", "ep", "new", "best", "old"], "in the order of Spotify");
+    }
+
+    #[test]
+    fn all_records_join_those_of_the_page() {
+        let rel = |id: &str, kind: &str, year: u32| json!({"uri": format!("spotify:album:{id}"), "name": id, "type": kind, "date": {"year": year}});
+        let v = json!({"data": {"artistUnion": {"uri": "spotify:artist:a1", "profile": {"name": "Artist"}, "discography": {
+            "albums": {"items": [{"releases": {"items": [rel("new", "ALBUM", 2025)]}}]}
+        }}}});
+        let mut a = parse_artist(&v, "spotify:artist:a1");
+        let more = json!({"data": {"artistUnion": {"discography": {"all": {"totalCount": 70, "items": [
+            {"releases": {"items": [rel("new", "ALBUM", 2025)]}}, {"releases": {"items": [rel("first", "ALBUM", 2010)]}},
+            {"releases": {"items": [rel("mid", "ALBUM", 2018)]}}, {"releases": {"items": [rel("one", "SINGLE", 2021)]}}
+        ]}}}}});
+        assert_eq!(add_records(&mut a, &more), 70);
+        let names = |cards: &[Card]| cards.iter().map(|c| c.title.clone()).collect::<Vec<_>>();
+        assert_eq!((names(&a.albums), names(&a.singles)), (vec!["new".into(), "mid".into(), "first".into()], vec!["one".into()]));
+        assert_eq!(add_records(&mut a, &json!({"errors": []})), 0, "nothing more to ask for");
+    }
+
+    #[test]
     fn parses_artist_about_fields_and_decodes_entities() {
         let v = json!({"data": {"artistUnion": {
             "uri": "spotify:artist:a1",
@@ -3862,8 +4550,15 @@ mod tests {
                 "topCities": {"items": [{"city": "Berlin", "country": "DE", "numberOfListeners": 5}]}},
             "visuals": {"gallery": {"items": [{"sources": [{"url": "https://img/g1", "width": 640}]}]}},
             "onPlatformReputationTrait": {"verification": {"isRegistered": true, "isVerified": true}},
-            "relatedContent": {"featuringV2": {"items": [{"data": {"__typename": "Playlist", "name": "This Is Slowboy"}}]}},
+            "relatedContent": {
+                "featuringV2": {"items": [{"data": {"__typename": "Playlist", "uri": "spotify:playlist:s1", "name": "This Is Slowboy"}}]},
+                "relatedArtists": {"items": [{"uri": "spotify:artist:a3", "profile": {"name": "Near"}, "visuals": {"avatarImage": {"sources": [{"url": "https://img/n", "width": 640}]}}}]},
+                "appearsOn": {"items": [{"releases": {"items": [{"uri": "spotify:album:g", "name": "Guest", "type": "SINGLE", "date": {"year": 2020},
+                    "artists": {"items": [{"uri": "spotify:artist:a4", "profile": {"name": "Host"}}]}}]}}]}
+            },
             "discography": {
+                "latest": {"uri": "spotify:album:l", "name": "Last", "type": "EP", "date": {"year": 2026, "month": 7, "day": 17, "precision": "DAY"}, "tracks": {"totalCount": 2}},
+                "topTracks": {"items": [{"track": {"uri": "spotify:track:t", "name": "T", "albumOfTrack": {"uri": "spotify:album:l"}}}]},
                 "albums": {"totalCount": 1, "items": []},
                 "singles": {"totalCount": 166, "items": []},
                 "compilations": {"totalCount": 0, "items": []},
@@ -3882,6 +4577,12 @@ mod tests {
         assert_eq!(a.release_count, 167);
         assert_eq!(a.early_year, Some(2022));
         assert_eq!(a.editorial_playlists, vec!["This Is Slowboy"]);
+        assert_eq!(a.featuring.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["This Is Slowboy"]);
+        assert!(a.related.len() == 1 && a.related[0].title == "Near" && a.related[0].round);
+        assert!(a.appears_on.len() == 1 && a.appears_on[0].subtitle == "Host");
+        assert_eq!(a.latest.as_ref().map(|c| c.title.as_str()), Some("Last"));
+        assert_eq!(a.releases["spotify:album:l"], ReleaseFacts { kind: "EP".into(), year: Some(2026), date: "2026-07-17".into(), songs: Some(2) });
+        assert_eq!(a.top_tracks[0].album.as_ref().map(|a| a.name.as_str()), Some("Last"));
     }
 
     #[test]
@@ -4291,5 +4992,25 @@ mod tests {
         assert_eq!(cards[0].kind, EntityKind::Artist);
         assert!(cards[0].round);
         assert_eq!(cards[0].art.sources[0].url, "https://i.scdn.co/image/abc");
+    }
+
+    #[test]
+    fn new_releases_of_followed_artists_come_with_their_day() {
+        let album = |id: &str, day: &str| {
+            json!({ "content": { "__typename": "AlbumResponseWrapper", "data": {
+                "__typename": "Album", "albumType": "SINGLE", "name": id, "uri": format!("spotify:album:{id}"),
+                "artists": { "items": [{ "profile": { "name": "One" } }, { "profile": { "name": "Two" } }] },
+                "coverArt": { "sources": [{ "height": 300, "url": "https://i.scdn.co/image/x", "width": 300 }] },
+                "date": { "isoString": day, "precision": "DAY" }
+            } } })
+        };
+        let episode = json!({ "content": { "data": { "__typename": "Episode", "uri": "spotify:episode:e" } } });
+        let v = json!({ "data": { "whatsNewFeedItems": { "items": [
+            album("old", "2026-12-18T00:00:00Z"), episode, album("new", "2026-12-25T00:00:00Z"), album("old", "2026-12-18T00:00:00Z"),
+        ] } } });
+        let all = parse_whats_new(&v);
+        let said: Vec<_> = all.iter().map(|(c, day)| (c.title.as_str(), c.subtitle.as_str(), &day[..10])).collect();
+        assert_eq!(said, [("new", "One, Two", "2026-12-25"), ("old", "One, Two", "2026-12-18")]);
+        assert!(parse_whats_new(&json!({})).is_empty());
     }
 }

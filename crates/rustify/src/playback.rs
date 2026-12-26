@@ -3,6 +3,10 @@ use menus::Menu;
 use rust_glass::widgets::popup::{popup_cover, popup_progress, PopupFrom};
 use rustify_player::{UpcomingItem, UpcomingSource};
 use std::hash::{Hash, Hasher};
+/// Where the cover is in a line of the queue.
+pub fn queue_cover(b: Rect) -> Rect {
+    sub(b, 4., 5., 38., 38.)
+}
 struct QueueEntry {
     snapshot: usize,
     key: String,
@@ -160,7 +164,7 @@ impl Movie {
             self.video_retry_at = now + canvas_retry_delay(self.video_failures);
         }
     }
-    pub fn draw(&mut self, ui: &mut Ui, a: Rect, playing: bool) {
+    pub fn draw(&mut self, ui: &mut Ui, a: Rect, corner: f32, playing: bool) {
         if self.frames.is_empty() {
             return;
         }
@@ -185,7 +189,7 @@ impl Movie {
         }
         if let Some(id) = self.tex {
             let mut p = ui.painter();
-            let mask = p.add_mask(a, 30., false, Default::default());
+            let mask = p.add_mask(a, corner, false, Default::default());
             p.with_mask(mask, |p| p.video_nv12(a, id, VW, VH))
         }
     }
@@ -858,10 +862,32 @@ impl Desk {
     }
     /// Opens `pane` in the inspector, or closes it when it is open already.
     pub fn flip(&mut self, pane: Pane) {
+        if pane == Pane::Lyrics && self.song_first() && !self.v.expanded {
+            // The sheet has some of the lyrics already, so here they get the whole window.
+            if let Some(t) = &self.audio.now_playing {
+                self.errors.remove(&Route::Lyrics(t.uri.clone()));
+            }
+            self.v.pane = Pane::None;
+            self.show_mode(1);
+            self.v.expanded = true;
+            return;
+        }
+        // Over the settings there is no room for the sheet in Music. They open on the main page then.
+        if css::apple() && self.route == Route::Settings && !self.v.expanded && matches!(pane, Pane::Lyrics | Pane::Queue) {
+            self.go(Route::home());
+            self.v.pane = Pane::None
+        }
         self.v.pane = if self.v.pane == pane { Pane::None } else { pane };
         match self.v.pane {
             Pane::Connect => self.connect.refresh(),
-            Pane::AudioOutput if self.v.outputs.is_none() => self.jobs.outputs(),
+            // The Apple Music version has no button to look for new ones, and does so each time.
+            Pane::AudioOutput if css::apple() || self.v.outputs.is_none() => self.jobs.outputs(),
+            // This version has no button to ask for lyrics once more, so opening them does.
+            Pane::Lyrics if css::apple() => {
+                if let Some(t) = &self.audio.now_playing {
+                    self.errors.remove(&Route::Lyrics(t.uri.clone()));
+                }
+            }
             _ => (),
         }
     }
@@ -892,6 +918,13 @@ impl Desk {
     pub fn more_button(&mut self, ui: &mut Ui, a: Rect, volume: bool) {
         self.v.more = a;
         self.v.more_has_volume = volume;
+        if css::apple() {
+            let at = a.center();
+            if apple::glyph(ui, "more", at, a.height() * 0.72, Icon::Ellipsis, tr("More controls"), 0.8, false).clicked() {
+                self.popup(ui.ctx, Menu::Controls)
+            }
+            return;
+        }
         let on = ui.ctx.popup_open(Self::more_id());
         if icon(ui, "more", a, Icon::Ellipsis, tr("More controls"), on) {
             ui.ctx.toggle_popup(Self::more_id())
@@ -981,6 +1014,7 @@ impl Desk {
     }
     pub fn full_screen(&mut self) {
         self.v.fullscreen ^= true;
+        self.v.fullscreen_once = false;
         if self.v.fullscreen {
             self.v.searching = false;
             self.v.search_history_open = false;
@@ -990,7 +1024,9 @@ impl Desk {
                 self.show_mode(1)
             }
             self.v.pane = Pane::None;
-            self.v.expanded = true
+            self.v.expanded = true;
+            // The window grows already, which is one motion. Two of them looked torn in halves.
+            (self.v.player_at_once, self.v.player_rests) = (true, 0)
         }
     }
     /// The column on the right: queue, lyrics, song details, devices, audio output.
@@ -1030,6 +1066,31 @@ impl Desk {
             },
         }
     }
+    /// A song in the queue or the history: cover, title, artists and what is written at the end. `h` is how
+    /// much of the pointer is on it, and then come whether it is picked and whether it plays.
+    #[allow(clippy::too_many_arguments)]
+    pub fn queue_row(&mut self, ui: &mut Ui, id: Id, b: Rect, i: &RecentItem, explicit: bool, end: &str, h: f32, (picked, on): (bool, bool)) {
+        let negative = if picked { ui.ctx.set_negative(false) } else { ui.ctx.negative() };
+        let muted = if picked { Color::white(0.8) } else { MUTED };
+        ui.painter().fill(b, if css::apple() { 8. } else { 12. }, if picked { apple::picked_color(self.v.apple.bright) } else { Color::white(0.085 * h) });
+        self.cover(ui, queue_cover(b), &i.art, false, Icon::Music);
+        if css::apple() {
+            self.cover_play(ui, queue_cover(b), h, on)
+        }
+        let room = if end.is_empty() { 8. } else { 54. };
+        let title = if i.title.is_empty() { tr("Untitled") } else { item_title(&i.uri, &i.title) };
+        text(ui, sub(b, 54., 4., b.width() - 54. - room, 22.), title, 14.5, Weight::Semibold, WHITE);
+        let x = if explicit { 54. + explicit_badge(ui, sub(b, 54., 25., 17., 18.)) } else { 54. };
+        let by = sub(b, x, 25., (b.width() - x - room + 2.).max(10.), 18.);
+        if i.artists.is_empty() || !css::apple() {
+            text(ui, by, i18n::label(&strip_html(&i.subtitle)), 13.5, Weight::Regular, muted)
+        } else {
+            let t = Track { artists: i.artists.clone(), artist_names: i.subtitle.clone(), ..Default::default() };
+            self.artist_line_in(ui, id, by, &t, 13.5, Weight::Regular, muted);
+        }
+        right(ui, sub(b, b.width() - 52., 0., 46., 48.), end, 13.5, Weight::Regular, muted);
+        ui.ctx.set_negative(negative);
+    }
     fn queue_group(
         &mut self,
         ui: &mut Ui,
@@ -1051,6 +1112,8 @@ impl Desk {
             }
         }
         let b = if flat { Rect::default() } else { row(ui, 32.) };
+        // Music has none next to what comes.
+        let clear = clear && !css::apple();
         if !flat && b.intersects(&ui.clip) {
             text(
                 ui,
@@ -1077,8 +1140,12 @@ impl Desk {
         if entries.is_empty() {
             return;
         }
+        // As in the lists of that version: the cover plays, and a click elsewhere only picks the line.
+        let picks = css::apple();
         let before: Vec<usize> = entries.iter().map(|e| e.snapshot).collect();
         let old_keys: Vec<String> = entries.iter().map(|e| e.key.clone()).collect();
+        // The names of artists in the lines, which lie below what drags a line.
+        let mut names: Vec<(String, Rect, ArtistRef)> = Vec::new();
         let (changed, responses) = ui.reorder_with_responses(id, entries, |ui, entry| {
             let b = row(ui, if flat { sidebar::ROW_HEIGHT } else { 48. });
             if !b.intersects(&ui.clip) {
@@ -1096,42 +1163,27 @@ impl Desk {
             if flat {
                 return self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
             }
-            ui.painter().fill(b, 12., Color::white(0.085 * h));
-            self.cover(ui, sub(b, 4., 5., 38., 38.), &t.art, false, Icon::Music);
-            text(
-                ui,
-                sub(b, 54., 4., b.width() - 108., 22.),
-                if t.title.is_empty() {
-                    tr("Untitled")
-                } else {
-                    item_title(&t.uri, &t.title)
-                },
-                14.5,
-                Weight::Semibold,
-                WHITE,
-            );
-            let artist_x = if t.explicit {
-                54. + explicit_badge(ui, sub(b, 54., 25., 17., 18.))
-            } else {
-                54.
-            };
-            text(
-                ui,
-                sub(b, artist_x, 25., (b.width() - artist_x - 52.).max(10.), 18.),
-                i18n::label(&t.artist_names),
-                13.5,
-                Weight::Regular,
-                MUTED,
-            );
-            right(
-                ui,
-                sub(b, b.width() - 52., 0., 46., 48.),
-                &format_ms(t.duration_ms),
-                13.5,
-                Weight::Regular,
-                MUTED,
-            );
+            let picked = picks && self.v.apple.line.as_ref().is_some_and(|l| l.0 == id && l.1 == entry.key);
+            let by = ui.make_id((id, &entry.key, "by"));
+            let from = self.v.right_targets.len();
+            self.queue_row(ui, by, b, &recent_item_from_track(t), t.explicit, &format_ms(t.duration_ms), h, (picked, false));
+            names.extend(self.v.right_targets[from..].iter().filter_map(|(a, menu)| match menu {
+                Menu::Artist { uri, name } => Some((entry.key.clone(), *a, ArtistRef { uri: uri.clone(), name: name.clone() })),
+                _ => None,
+            }));
         });
+        if !changed && ui.ctx.dragged_id().is_none() {
+            for (n, (line, a, artist)) in names.into_iter().enumerate() {
+                // The name is there already. This adds what it looks like under the pointer.
+                let (open, menu) = link_text_ex(ui, (id, "artist", line, n), a, &artist.name, 13.5, Weight::Regular, Color::white(0.));
+                if open {
+                    self.v.expanded = false;
+                    return self.open(ui.ctx, &artist.uri);
+                } else if menu {
+                    return self.popup(ui.ctx, Menu::artist(artist));
+                }
+            }
+        }
         if changed {
             let mut from_local = 0usize;
             let mut to_local = 0usize;
@@ -1158,20 +1210,34 @@ impl Desk {
                 ) {
                     if from != to {
                         self.player.move_upcoming(from, to);
+                        // Shown at once, as the player takes a few frames.
+                        let mut items = (*self.queue_shown(ui.ctx)).clone();
+                        if from.max(to) < items.len() {
+                            let item = items.remove(from);
+                            items.insert(to, item);
+                            self.v.queue_moved = Some((Arc::new(items), ui.ctx.time + 0.6))
+                        }
                     }
                 }
             }
             return;
         }
+        // One that was dragged and put back is not clicked.
+        let still = ui.ctx.input.pointer.is_none_or(|p| (p - ui.ctx.input.press_origin).length() <= 6.);
         for (entry, r) in entries.iter().zip(responses.iter()) {
             let t = &entry.item.track;
+            let clicked = r.clicked() && (still || !r.released);
             if r.rect.intersects(&ui.clip) {
                 self.v
                     .right_targets
                     .push((r.rect, Menu::track(t.clone(), None)));
             }
-            let menu = flat && r.clicked() && sidebar::pressed_menu(ui, r.rect);
-            if r.clicked() && !menu {
+            let menu = flat && clicked && sidebar::pressed_menu(ui, r.rect);
+            // The keyboard and screen readers play at once.
+            let on_cover = !r.released || ui.ctx.input.pointer.is_some_and(|p| queue_cover(r.rect).contains(p));
+            if picks && clicked && !r.double_clicked && !on_cover {
+                self.v.apple.line = Some((id.into(), entry.key.clone(), entry.snapshot))
+            } else if (clicked || picks && r.double_clicked) && !menu {
                 if self.remote_target().is_some() {
                     ui.ctx.toast(
                         Some(Icon::Info),
@@ -1197,12 +1263,26 @@ impl Desk {
             self.queue_groups(ui)
         })
     }
+    /// What comes next, with songs already where they were just dragged to.
+    fn queue_shown(&mut self, ctx: &mut Context) -> Arc<Vec<UpcomingItem>> {
+        let real = self.audio.upcoming.clone();
+        if let Some((moved, until)) = &self.v.queue_moved {
+            let order = |list: &[UpcomingItem]| list.iter().map(|i| i.track.uri.clone()).collect::<Vec<_>>();
+            if ctx.time < *until && moved.len() == real.len() && order(moved) != order(&real) {
+                ctx.request_repaint();
+                return moved.clone();
+            }
+            self.v.queue_moved = None
+        }
+        real
+    }
     /// The coming songs by where they come from.
     pub fn queue_groups(&mut self, ui: &mut Ui) {
         let audio = self.audio.clone();
         let mut counts: HashMap<String, usize> = HashMap::new();
-        let mut entries = Vec::with_capacity(audio.upcoming.len());
-        for (n, item) in audio.upcoming.iter().enumerate() {
+        let upcoming = self.queue_shown(ui.ctx);
+        let mut entries = Vec::with_capacity(upcoming.len());
+        for (n, item) in upcoming.iter().enumerate() {
             let count = counts.entry(item.track.uri.clone()).or_default();
             let key = format!("{}#{}", item.track.uri, *count);
             *count += 1;

@@ -127,6 +127,10 @@ impl Desk {
         let (mut change, mut done) = (None, false);
         for (n, name) in SIZES.into_iter().enumerate() {
             let (var, _, least, most) = css::SIZES[n];
+            // The panels, the sidebar and the lines of Music have sizes that belong together.
+            if skin == Skin::Apple && !matches!(var, "--button-radius" | "--cover-radius" | "--cover-size" | "--cover-space") {
+                continue;
+            }
             // The settings of the glass have a slider for this one, which goes before.
             let round = self.extra.glass.radius().filter(|_| n == 0 && skin == Skin::Glass);
             let usual = usual[n].unwrap_or(least);

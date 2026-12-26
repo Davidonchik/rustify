@@ -450,5 +450,7 @@
  "Episode / Chapter": "Odcinek / rozdział",
  "Version {version}  ·  {status}": "Wersja {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Wyczyść pamięć podręczną  ·  {size} MB",
- "Source: {sources}": "Źródło: {sources}"
+ "Source: {sources}": "Źródło: {sources}",
+ "AutoPlay": "Autoodtwarzanie",
+ "Continue Playing": "Odtwarzaj dalej"
 }

@@ -450,5 +450,7 @@
  "Episode / Chapter": "Episode / Kapitel",
  "Version {version}  ·  {status}": "Version {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Cache leeren  ·  {size} MB",
- "Source: {sources}": "Quelle: {sources}"
+ "Source: {sources}": "Quelle: {sources}",
+ "AutoPlay": "Autoplay",
+ "Continue Playing": "Wiedergabe fortsetzen"
 }

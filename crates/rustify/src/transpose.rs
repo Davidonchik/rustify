@@ -80,6 +80,8 @@ fn piano(ui: &mut Ui, a: Rect, own: i8, now: MusicKey) -> Option<i8> {
         keys.push((root, b, dark, h, press(ui, &r), on))
     }
     let (accent, ink) = (accent_color(), ink_color());
+    // White keys are white in a light window as well.
+    let negative = ui.ctx.set_negative(false);
     for (root, b, dark, h, down, on) in keys {
         let (rest, lit) = if dark { (Color::hex(0x17161c), Color::hex(0x34323d)) } else { (Color::hex(0xe9e7f0), Color::WHITE) };
         let b = Rect { max: b.max - vec2(0., down * 2.), ..b };
@@ -94,6 +96,7 @@ fn piano(ui: &mut Ui, a: Rect, own: i8, now: MusicKey) -> Option<i8> {
             p.fill(Rect::from_center_size(vec2(b.center().x, b.bottom() - 9.), vec2(5., 5.)), Corner::Capsule, c.lerp(ink, on))
         }
     }
+    ui.ctx.set_negative(negative);
     picked
 }
 

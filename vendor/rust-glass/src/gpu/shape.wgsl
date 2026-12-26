@@ -12,7 +12,7 @@ struct Shape {
     kind: u32,
     mask: u32,
     power: f32,
-    pad: f32,
+    turn: f32,          // around the center, fills and images only
 };
 
 @group(0) @binding(3) var<storage, read> shapes: array<Shape>;
@@ -30,6 +30,8 @@ const LINE: u32 = 5u;
 const HALF: u32 = 6u;
 const NV12: u32 = 7u;
 const WAVES: u32 = 8u;
+// An image that leans in space. color2 is how far around both axes, the distance of the eye and the light.
+const LEANING: u32 = 9u;
 
 // Same palette and resting curves as the software wallpaper. Only the
 // wave geometry and the position of the highlights change over time.
@@ -68,6 +70,7 @@ struct VOut {
     @location(0) p: vec2f,
     @location(1) t: vec2f,
     @location(2) @interpolate(flat) i: u32,
+    @location(3) q: vec2f,   // where p is on the screen
 };
 
 @vertex
@@ -88,7 +91,36 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
     var o: VOut;
     o.p = mix(lo, hi, c);
     o.t = mix(s.uv.xy, s.uv.zw, c);
-    o.pos = to_ndc(o.p);
+    o.q = o.p;
+    if (s.turn != 0.0) {
+        if (s.kind == IMAGE) {
+            // Room for the soft edge, which no longer runs along the pixels.
+            let e = (c * 2.0 - 1.0) * 1.0;
+            o.p += e;
+            o.t += e * (s.uv.zw - s.uv.xy) / max(s.rect.zw - s.rect.xy, vec2f(1.0));
+        }
+        let m = (s.rect.xy + s.rect.zw) * 0.5;
+        let d = o.p - m;
+        let r = vec2f(cos(s.turn), sin(s.turn));
+        o.q = m + vec2f(d.x * r.x - d.y * r.y, d.x * r.y + d.y * r.x);
+    }
+    o.pos = to_ndc(o.q);
+    if (s.kind == LEANING) {
+        let e = c * 2.0 - 1.0;
+        o.p += e;
+        o.t += e * (s.uv.zw - s.uv.xy) / max(s.rect.zw - s.rect.xy, vec2f(1.0));
+        let m = (s.rect.xy + s.rect.zw) * 0.5;
+        let d = o.p - m;
+        // Around the vertical axis first, and then around the horizontal one, as in CSS.
+        let x = d.x * cos(s.color2.y);
+        let back = -d.x * sin(s.color2.y);
+        let y = d.y * cos(s.color2.x) - back * sin(s.color2.x);
+        let z = d.y * sin(s.color2.x) + back * cos(s.color2.x);
+        let w = max(1.0 - z / max(s.color2.z, 1.0), 0.05);
+        // With `w` the GPU spreads the picture as a plate in space needs.
+        o.q = m + vec2f(x, y) / w;
+        o.pos = vec4f(to_ndc(o.q).xy * w, 0.0, w);
+    }
     o.i = ii;
     return o;
 }
@@ -162,7 +194,8 @@ fn fs(in: VOut) -> @location(0) vec4f {
         }
         color = mix(s.color, s.color2, at);
     } else {
-        let d = sd_squircle(p - center, half, s.radius, s.power).x;
+        let leans = s.kind == LEANING;
+        let d = sd_squircle(p - center, half, select(s.radius, vec2f(0.0), leans), s.power).x;
         if (s.stroke > 0.0) {
             cov = edge_aa(abs(d + s.stroke * 0.5) - s.stroke * 0.5);
         } else if (s.soft > 0.0) {
@@ -170,7 +203,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
         } else {
             cov = edge_aa(d);
         }
-        if (s.kind == IMAGE) {
+        if (s.kind == IMAGE || leans) {
             let texels = abs(s.uv.zw - s.uv.xy) * vec2f(textureDimensions(image));
             let ratio = texels / max(half * 2.0, vec2f(1.0));
             let lod = max(log2(max(max(ratio.x, ratio.y), 0.001)), 0.0);
@@ -185,12 +218,26 @@ fn fs(in: VOut) -> @location(0) vec4f {
                     + textureSampleLevel(image, samp, in.t + r, fine) + textureSampleLevel(image, samp, in.t - r, fine)) * 0.25;
             }
             color = vec4f(t.rgb * s.color.rgb, t.a * s.color.a);
+            if (leans && s.color2.w > 0.0) {
+                // A little brighter as a whole, and a soft light that wanders against the pointer.
+                let lit = clamp(color.rgb * (1.0 + 0.05 * min(s.color2.w / 0.3, 1.0)), vec3f(0.0), vec3f(1.0));
+                let spot = 1.0 - 0.5 * vec2f(s.color2.y, s.color2.x) / max(s.radius.x, 1e-3);
+                let at = (p - s.rect.xy) / max(half * 2.0, vec2f(1.0));
+                let far = length(max(abs(spot), abs(1.0 - spot)) * half * 2.0);
+                let r = length((at - spot) * half * 2.0) / max(far, 1.0);
+                let light = select(mix(0.1, 0.0, clamp((r - 0.4) / 0.2, 0.0, 1.0)),
+                    select(mix(0.2, 0.1, (r - 0.2) / 0.2), mix(0.4, 0.2, r / 0.2), r < 0.2), r < 0.4);
+                let soft = select(sqrt(lit), ((16.0 * lit - 12.0) * lit + 4.0) * lit, lit <= vec3f(0.25));
+                color = vec4f(mix(lit, soft, light * s.color2.w), color.a);
+            }
         } else {
             let t = clamp(dot((p - s.rect.xy) / max(half * 2.0, vec2f(1.0)), s.uv.xy), 0.0, 1.0);
             color = mix(s.color, s.color2, t);
         }
     }
 
-    let a = color.a * cov * clip_coverage(s.clip, p) * mask_coverage(s.mask, p);
+    // Between the corners of a leaning one only its own place is known, and not that on the screen.
+    let q = select(in.q, in.pos.xy, s.kind == LEANING);
+    let a = color.a * cov * clip_coverage(s.clip, q) * mask_coverage(s.mask, q);
     return vec4f(color.rgb * a, a);
 }

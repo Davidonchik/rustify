@@ -15,7 +15,7 @@ const INSIDE: f32 = 17.;
 /// Where the words begin.
 const WORDS: f32 = 66.;
 
-fn icon_of(kind: DeviceKind) -> Icon {
+pub fn icon_of(kind: DeviceKind) -> Icon {
     use DeviceKind as K;
     match kind {
         K::Computer | K::Chromebook | K::Observer => Icon::Desktop,
@@ -26,6 +26,23 @@ fn icon_of(kind: DeviceKind) -> Icon {
         K::Automobile | K::CarThing => Icon::PointerArrow,
         _ => Icon::Devices,
     }
+}
+/// Whether the music can go to `dev`.
+pub fn ready(snap: &connect::ConnectState, dev: &DeviceView) -> bool {
+    snap.connected && dev.can_play && !dev.is_offline && dev.can_transfer
+}
+/// The same for one that was clicked, and says why not.
+pub fn can_go(ui: &mut Ui, snap: &connect::ConnectState, dev: &DeviceView) -> bool {
+    if !snap.connected {
+        ui.ctx.toast(Some(Icon::Warning), tr("Spotify Connect is offline."))
+    } else if !ready(snap, dev) {
+        ui.ctx.toast(Some(Icon::Info), tr("This device can't receive playback."))
+    } else if snap.cluster.as_ref().is_none_or(|c| c.active_device_id.is_empty()) {
+        ui.ctx.toast(Some(Icon::Info), tr("There is no active playback to transfer."))
+    } else {
+        return true;
+    }
+    false
 }
 /// The round sign in front of a device. `on` fills it with the accent color.
 fn badge(ui: &mut Ui, mid: Vec2, size: f32, i: Icon, c: Color, on: f32) {
@@ -61,6 +78,9 @@ impl Desk {
         self.save()
     }
     pub fn devices(&mut self, ui: &mut Ui) {
+        if css::apple() {
+            return self.outputs_apple(ui);
+        }
         let a = row(ui, ACTIVE);
         card(ui, "this-computer", a, ROUND, 0.);
         badge(ui, vec2(a.left() + 38., a.center().y), 46., Icon::Desktop, WHITE, 1.);
@@ -99,12 +119,15 @@ impl Desk {
             }
         });
         if let Some(output) = change {
-            self.extra.switch_eq_output(output);
-            self.v.eq = Default::default();
-            self.player.equalizer().configure(self.extra.eq_config());
-            self.player.send(PlayerCommand::SetOutput(self.extra.output.clone()));
-            self.save();
+            self.pick_output(output)
         }
+    }
+    pub fn pick_output(&mut self, output: Option<String>) {
+        self.extra.switch_eq_output(output);
+        self.v.eq = Default::default();
+        self.player.equalizer().configure(self.extra.eq_config());
+        self.player.send(PlayerCommand::SetOutput(self.extra.output.clone()));
+        self.save()
     }
     pub fn connect_pane(&mut self, ui: &mut Ui) {
         self.renaming_began(ui.ctx);
@@ -141,13 +164,19 @@ impl Desk {
         let mut target = None;
         ui.in_rect("connect-body", list, |ui| {
             ScrollArea::new().id("connect-scroll").height(list.height()).fade(6., 18.).show(ui, |ui| {
-                ui.spacing = 10.;
-                self.active_device(ui, &active);
+                ui.spacing = if css::apple() { 8. } else { 10. };
+                let top = css::apple().then(|| row(ui, apple_devices::DEVICE));
+                if top.is_none() {
+                    self.active_device(ui, &active)
+                }
                 if synced > 0. {
                     ui.opacity = opacity * synced;
                     self.connect_status(ui, &snap);
                     ui.opacity = opacity * synced.min(there);
-                    target = self.other_devices(ui, &snap);
+                    target = match top {
+                        Some(top) => self.others_apple(ui, &snap, &active, top),
+                        None => self.other_devices(ui, &snap),
+                    }
                 } else {
                     ui.opacity = opacity * alone;
                     ui.space(6.);
@@ -155,7 +184,10 @@ impl Desk {
                     text(ui, b, tr("Rustify plays on its own"), 15.5, Weight::Semibold, text_color());
                     para(ui, tr("Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them."));
                 }
-                ui.opacity = opacity
+                ui.opacity = opacity;
+                if let Some(top) = top {
+                    self.active_apple(ui, top, &active)
+                }
             });
         });
         if synced > 0. {
@@ -256,7 +288,7 @@ impl Desk {
         for (n, dev) in others.iter().enumerate() {
             let b = sub(g, 0., n as f32 * LINE, g.width(), LINE);
             let pending = self.v.connect_pending.as_ref().is_some_and(|(id, _)| *id == dev.id);
-            let ready = snap.connected && dev.can_play && !dev.is_offline && dev.can_transfer;
+            let ready = ready(snap, dev);
             let id = ui.make_id(("connect-row", &dev.id));
             let sel = ui.ctx.animate_bool(id.with("sel"), pending, Tuning::new(0.34, 0.88)).clamp(0., 1.);
             let name = self.extra.device_name(dev).to_owned();
@@ -279,16 +311,7 @@ impl Desk {
                 self.rename_device(ui, b, dev, end, aside)
             }
             self.line_end(ui, b, sel, if ready { h } else { 0. }, aside);
-            if !r.clicked() || pending || aside.t >= 0.01 {
-                continue;
-            }
-            if !snap.connected {
-                ui.ctx.toast(Some(Icon::Warning), tr("Spotify Connect is offline."))
-            } else if !ready {
-                ui.ctx.toast(Some(Icon::Info), tr("This device can't receive playback."))
-            } else if snap.cluster.as_ref().is_none_or(|c| c.active_device_id.is_empty()) {
-                ui.ctx.toast(Some(Icon::Info), tr("There is no active playback to transfer."))
-            } else {
+            if r.clicked() && !pending && aside.t < 0.01 && can_go(ui, snap, dev) {
                 target = Some(dev.id.clone())
             }
         }
@@ -318,7 +341,11 @@ impl Desk {
     }
     /// The switch stays in its place, whatever is above it. `t` is how far it is on.
     fn sync_switch(&mut self, ui: &mut Ui, a: Rect, t: f32) {
-        card(ui, "sync", a, ROUND, 0.);
+        if css::apple() {
+            apple_devices::plate(ui, a, 0.)
+        } else {
+            card(ui, "sync", a, ROUND, 0.)
+        }
         let (label, w) = (tr("Sync with Connect"), a.width() - 36.);
         text(ui, sub(a, 18., 13., w - 62., 32.), label, 15., Weight::Semibold, text_color());
         let opacity = ui.opacity;

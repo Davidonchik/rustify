@@ -6,7 +6,7 @@ so find out first which one it is:
 
 | | What it is | Who gets it |
 | --- | --- | --- |
-| **A theme** | A whole look, like Spotify and Liquid Glass: where things are, how they are drawn and how they move. It is **written in Rust** and becomes part of the app. | Everyone, with the next version of Rustify, once its pull request is merged. [Part one](#part-one-a-theme) |
+| **A theme** | A whole look, like Spotify, Liquid Glass and Music: where things are, how they are drawn and how they move. It is **written in Rust** and becomes part of the app. | Everyone, with the next version of Rustify, once its pull request is merged. [Part one](#part-one-a-theme) |
 | **A color theme** | One CSS file that only names colors. It goes with every theme. | Everyone, in the gallery, once its pull request is merged. [Part two](#part-two-a-color-theme) |
 | **A change for oneself** | Other corners and sizes, which are sliders on the page of the theme in use, or Custom CSS, which lies over every theme. | Only the person who made it. No pull request. [CUSTOM_CSS.md](https://github.com/Davidonchik/rustify/blob/main/themes/CUSTOM_CSS.md) |
 
@@ -25,7 +25,7 @@ Do not start with ideas of your own. Ask this in one message, and leave out what
   for oneself.
 - **What is it about?** A mood, a place, a season, a film, a picture, an app they like, or a palette that
   exists.
-- For a theme: **what is in another place, or works in another way**, than in Spotify and Liquid Glass? If
+- For a theme: **what is in another place, or works in another way**, than in Spotify, Liquid Glass and Music? If
   the answer is only colors, corners and sizes, it is no theme.
 - **Which colors must be in it**, and which must not? One main color is enough.
 - **What should it be called?**
@@ -43,8 +43,9 @@ except for the themes folder. They hold the account.
 
 Read the [Rustify skill](https://github.com/Davidonchik/rustify/blob/main/.agents/skills/rustify/SKILL.md):
 it has the map of the code, how to build and test it, and the rules every change follows. Then look at how
-the two themes are made. `shell.rs`, `library.rs`, `pages.rs`, `playback.rs` and `stage.rs` draw Liquid
-Glass, `spotify.rs`, `sidebar.rs` and `toolbar.rs` what is different in Spotify.
+the three themes are made. `shell.rs`, `library.rs`, `pages.rs`, `playback.rs` and `stage.rs` draw Liquid
+Glass, `spotify.rs`, `sidebar.rs` and `toolbar.rs` what is different in Spotify, and `apple.rs` what is
+different in Music.
 
 Show the idea before the work: an [issue](https://github.com/Davidonchik/rustify/issues) with a picture or
 a sketch and a few sentences. Then nobody writes thousands of lines for something that does not fit.
@@ -58,17 +59,17 @@ In the code a theme is a `Skin`. All paths are in `crates/rustify/src`, unless t
 | Place | What goes there |
 | --- | --- |
 | `model.rs` | A new `Skin`, and its name in `Skin::ALL`. The settings keep it by the name in the code. |
-| `<name>.rs` | A new module with the layout, as `spotify_layout` is in `spotify.rs`. What only your theme has is in there, and not between the lines of the others. |
+| `<name>.rs` | A new module with the layout, as `spotify_layout` is in `spotify.rs` and `apple_layout` in `apple.rs`. What only your theme has is in there, and not between the lines of the others. |
 | `shell.rs` | `shell` calls the layout of the theme that is on. |
 | `css.rs` | The colors, as `CustomTheme::spotify()` has them, for `resolve_in`. And a function like `css::spotify()` that tells whether yours is on. |
 | `ui_kit.rs` | The sizes, in `Look::usual`. Widgets are shared: reuse them, and add what is missing there. |
 | `skin.rs` | The small picture and the sentence for the first start, where everybody chooses a theme. |
 | `themes/<name>.css` | Not the theme, only what the Themes page and the gallery say about it: the name, the author, a description, `@base` with a name of its own, and the sizes of `Look::usual` in numbers. A test compares the two. |
-| `themes.rs` | The theme in `OFFICIAL`, the list of all themes. The Themes page and its sliders follow from that. |
-| `lab/walk.rs` | The walks that go through both themes, so that they go through yours too. |
+| `themes.rs` | The theme in `OFFICIAL`, the list of all themes. The Themes page and its sliders follow from that. `shape_editor` in `themes/editor.rs` leaves out those that change nothing in your theme. |
+| `lab/walk.rs` | The walks that go through all themes, so that they go through yours too. |
 
-About a hundred places ask `css::spotify()`. Whatever is not Spotify is drawn there as in Liquid Glass, so
-go through all of them and decide for yours.
+Many places ask `css::spotify()` or `css::apple()`. Whatever is neither is drawn there as in Liquid Glass,
+so go through all of them and decide for yours.
 
 ### What a theme has to do
 
@@ -92,8 +93,8 @@ go through all of them and decide for yours.
   and the settings, what does not work yet, on which systems you tried it, and that an assistant wrote it,
   if one did.
 - `cargo test --locked --workspace` passes, and so does the **Test** workflow on all three systems.
-- The **Official** mark is for Spotify and Liquid Glass. Everything in `OFFICIAL` gets it so far, so take it
-  off yours: a theme of somebody else is shown with the name of its author.
+- The **Official** mark is for Spotify and Liquid Glass. A theme of somebody else, such as Music, is shown
+  with the name of its author.
 
 Ask the person before you publish anything in their name. A theme comes to everybody with the next version
 of Rustify, not on the day it is merged.
@@ -162,7 +163,7 @@ Save the file in the themes folder. It appears on the Themes page at once, and a
 then on the app changes with every save. The pencil on its card leads to its page, which lists lines without
 effect and colors that are hard to read. Nothing may be left there.
 
-Then look at these, in Spotify and in Liquid Glass, and with the background from the theme: **Home**, a
+Then look at these, in every theme, and with the background from the theme: **Home**, a
 **playlist** with a song playing, the **lyrics**, the **queue**, a **menu** by right click and the
 **settings**. Ask yourself:
 
@@ -181,7 +182,7 @@ Every variable may be left out, and then that part stays as the theme has it. Co
 | Variable | Value | What it colors |
 | --- | --- | --- |
 | `--bg-top` | color | Top of the window. The gaps between panels in Spotify. |
-| `--bg-bottom` | color | Bottom of the window, Liquid Glass. |
+| `--bg-bottom` | color | Bottom of the window. Spotify has only `--bg-top`. |
 | `--bg-color` | color or `linear-gradient(a, b)` | Both of them at once. |
 | `--bg-glow` | color | A soft light at the top right, Liquid Glass. |
 | `--wallpaper-opacity` | 0 to 1 | How much of the blurred cover is seen over the background of the theme, Liquid Glass. Nothing of it without this. |
@@ -215,6 +216,7 @@ Other names are fine when `var()` uses them, such as `--pink: #ff7ab8; --accent:
 A test checks these, and a file that breaks one cannot join the gallery:
 
 1. The background is dark. Lines and lights are drawn in white over it, so a light one does not work.
+   Music has a light side, which is only seen without a color theme.
 2. `--text` has a contrast of at least 4.5:1 against the background, the panels and the cards.
 3. `--muted`, `--accent`, `--icon-color`, `--button-color` and the pairs `--button-active-color` on
    `--button-active-bg` and `--play-color` on `--play-bg` have at least 3:1.

@@ -166,22 +166,90 @@ fn connect_toast(message: &str) -> String {
     }
 }
 
+/// What was asked to play. The player fades out the song before it first, and tells of the new one a
+/// moment later. Until then the interface shows it as if it had begun, and no stop in between.
+pub struct Starts {
+    track: Track,
+    label: String,
+    uri: String,
+    /// Of the player when it was asked.
+    generation: u64,
+    errors: u64,
+    at: Instant,
+}
+impl Starts {
+    /// After this the player is believed, whatever it says.
+    const LIMIT: Duration = Duration::from_secs(2);
+
+    /// Whether the player tells of it by itself now, or of what went wrong.
+    fn is_over(&self, now: &PlayerState, waited: Duration) -> bool {
+        let begun = now.playback_generation != self.generation
+            && now.context_uri == self.uri
+            && now.now_playing.as_ref().is_some_and(|t| t.uri == self.track.uri);
+        begun || now.error_serial != self.errors || waited > Self::LIMIT
+    }
+    /// `now` with it on.
+    fn over(&self, now: &PlayerState) -> PlayerState {
+        PlayerState {
+            now_playing: Some(self.track.clone()),
+            context_uri: self.uri.clone(),
+            context_label: self.label.clone(),
+            audio_loading: true,
+            playing: false,
+            paused: false,
+            position_ms: 0,
+            duration_ms: self.track.duration_ms,
+            format_label: String::new(),
+            stream_format: None,
+            sample_rate: 0,
+            error: None,
+            ..now.clone()
+        }
+    }
+}
+#[test]
+fn what_was_asked_for_is_on_until_the_player_tells_of_it() {
+    let track = |uri: &str| Track { uri: uri.into(), ..Default::default() };
+    let starts = Starts { track: track("b"), label: "List".into(), uri: "list".into(), generation: 4, errors: 1, at: Instant::now() };
+    let old = PlayerState { now_playing: Some(track("a")), paused: true, playback_generation: 4, error_serial: 1, ..Default::default() };
+    let soon = Duration::from_millis(100);
+    assert!(!old.is_on() && !starts.is_over(&old, soon));
+    let shown = starts.over(&old);
+    assert!(shown.is_on() && !shown.is_playing() && shown.is_context_active("list"));
+    // One that was asked for before it comes first.
+    let other = PlayerState { playback_generation: 5, ..old.clone() };
+    assert!(!starts.is_over(&other, soon));
+    let begun = PlayerState { now_playing: Some(track("b")), context_uri: "list".into(), playback_generation: 6, ..old.clone() };
+    assert!(starts.is_over(&begun, soon));
+    assert!(starts.is_over(&PlayerState { error_serial: 2, ..old.clone() }, soon), "it failed");
+    assert!(starts.is_over(&old, Duration::from_secs(3)), "nothing came");
+}
+/// The order of a list before the listener picks one.
+fn usual_sort(liked: bool) -> PlaylistSortSetting {
+    if liked { PlaylistSortSetting::new(PlaylistSort::Added) } else { PlaylistSortSetting::default() }
+}
 impl Desk {
     pub fn playlist_sort_for(&self, uri: &str, liked: bool) -> PlaylistSortSetting {
         if css::spotify() && self.mixes(uri) {
             return PlaylistSortSetting::new(PlaylistSort::Custom);
         }
-        self.extra
-            .playlist_sort
-            .get(uri)
-            .copied()
-            .unwrap_or_else(|| {
-                if liked {
-                    PlaylistSortSetting::new(PlaylistSort::Added)
-                } else {
-                    PlaylistSortSetting::default()
-                }
-            })
+        self.extra.playlist_sort.get(uri).copied().unwrap_or_else(|| usual_sort(liked))
+    }
+    /// Takes the next order after a press on the name of the column `key` of this list.
+    pub fn sort_by_column(&mut self, uri: &str, liked: bool, key: PlaylistSort) {
+        let usual = usual_sort(liked);
+        let next = self.playlist_sort_for(uri, liked).after_press(key, usual);
+        if next == usual {
+            self.extra.playlist_sort.remove(uri);
+        } else {
+            self.extra.playlist_sort.insert(uri.into(), next);
+        }
+        self.save()
+    }
+    /// The order of the songs of a record, where the listener picked one.
+    pub fn album_order(&self, a: &AlbumPage) -> Option<Vec<usize>> {
+        let sort = Some(self.playlist_sort_for(&a.uri, false)).filter(|s| css::apple() && s.key != PlaylistSort::Custom)?;
+        Some(playlist_sort_order(&a.tracks, sort))
     }
     pub fn episode_sort_for(&self, uri: &str) -> EpisodeSort {
         self.extra.show_sort.get(uri).copied().unwrap_or_default()
@@ -237,6 +305,9 @@ impl Desk {
                 ..Default::default()
             },
         };
+        if user_data::OWN_NAME.is_some() {
+            extra.skin.get_or_insert(Skin::Apple);
+        }
         let language_first = extra.language.is_none();
         if language_first {
             extra.language = Some(crate::i18n::Language::detect());
@@ -299,9 +370,11 @@ impl Desk {
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
+        player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
         player.equalizer().configure(extra.eq_config());
         player.send(PlayerCommand::SetOutput(extra.output.clone()));
         player.set_auto_advance(prefs.auto_advance);
+        player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
         player.set_shuffle(prefs.shuffle);
@@ -360,7 +433,7 @@ impl Desk {
             mixer: Default::default(),
             themes: Default::default(),
             updater: Default::default(),
-            news: updater::News::startup(),
+            news: if user_data::OWN_NAME.is_none() { updater::News::startup() } else { None },
             v: View::default(),
             #[cfg(not(feature = "lab"))]
             look: Look::of(skin, &glass),
@@ -402,12 +475,17 @@ impl Desk {
                 d.v.restore = Some(r)
             }
         }
+        if d.extra.skin == Some(Skin::Apple) {
+            d.v.pane = d.extra.side_open.unwrap_or_default()
+        }
         d.v.history_loading = true;
         d.v.transition = Transition::Reveal;
         d.v.transition_at = -1.;
         d.v.entered = -1.;
         d.jobs.history();
-        d.updater.check(false);
+        if user_data::OWN_NAME.is_none() {
+            d.updater.check(false)
+        }
         d
     }
     pub fn history_items(&self) -> Vec<RecentItem> {
@@ -508,6 +586,7 @@ impl Desk {
         let p = &mut self.prefs;
         if self.v.snapshot_ready {
             p.volume = a.volume;
+            p.autoplay = a.autoplay;
             if a.context_uri != rustify_core::dj::URI {
                 p.shuffle = a.shuffle;
                 p.auto_advance = a.auto_advance;
@@ -569,6 +648,11 @@ impl Desk {
             self.reload(Route::Profile);
             return;
         }
+        if apple::Place::of(&r).is_some() {
+            // Made of what is here already, so Spotify is not asked for it.
+            self.pages.insert(r, Arc::new(Page::Cards(CardPage::default())));
+            return;
+        }
         self.serial += 1;
         self.errors.remove(&r);
         self.loading.insert(r.clone(), self.serial);
@@ -595,6 +679,8 @@ impl Desk {
             return;
         }
         if r != self.route {
+            // A radio that was asked for on the page before does not take the listener away from this one.
+            self.v.radio_seq = self.v.radio_seq.wrapping_add(1);
             self.v.past.push(self.route.clone());
             if self.v.past.len() > 100 {
                 self.v.past.remove(0);
@@ -603,13 +689,17 @@ impl Desk {
             self.switch(r)
         } else {
             self.v.expanded = false;
-            self.uncover()
+            self.uncover(&r)
         }
     }
-    /// Closes the lyrics where they lie over the page.
-    fn uncover(&mut self) {
-        if css::spotify() && self.v.pane == Pane::Lyrics {
-            self.v.pane = Pane::None
+    /// Closes the lyrics where they lie over the page that opens. In the Apple Music version the settings
+    /// have their switches at the edge that the sheet takes, so they close whatever lies there.
+    fn uncover(&mut self, r: &Route) {
+        let settings = css::apple() && *r == Route::Settings;
+        if self.v.pane == Pane::Lyrics && css::spotify() || settings {
+            self.v.pane = Pane::None;
+            // Not sliding away over the settings.
+            self.v.pane_at_once = settings
         }
     }
     pub fn switch(&mut self, r: Route) {
@@ -617,14 +707,31 @@ impl Desk {
         // only to go.
         let covered = self.v.expanded || css::spotify() && self.v.pane == Pane::Lyrics;
         self.v.menu = None;
+        self.v.cover_view = None;
         self.v.selecting = false;
         self.v.selected_tracks.clear();
         self.v.selection_uri.clear();
         self.v.selection_anchor = None;
+        self.v.apple.line = None;
+        self.v.apple.mark = None;
+        if r.uri() == LIKED || apple::Place::of(&r) == Some(apple::Place::Songs) {
+            // All songs again, and the page that is left keeps its own until it is gone.
+            (self.v.moods.on, self.v.moods.asked) = (None, None)
+        }
+        self.v.people.retain(|_, p| p.known);
+        if r == Route::Files {
+            // It begins with the downloads on each visit of the Music version.
+            if css::apple() {
+                self.v.files_tab = 1
+            }
+        }
         self.v.search_history_open = false;
+        self.v.suggest_open = false;
         self.v.editing = false;
         self.v.expanded = false;
-        self.uncover();
+        // What it says about itself is short again on each visit.
+        self.v.opened.remove(r.uri());
+        self.uncover(&r);
         // The field may be gone from the next page, and only it could clear this.
         self.v.searching = false;
         self.v.search_at = None;
@@ -649,6 +756,13 @@ impl Desk {
                 _ => false,
             })
             .unwrap_or(Transition::Reveal);
+        // Music does not slide its pages or fly covers; pages hold and cross-dissolve.
+        let transition = match transition {
+            Transition::Slide(_) | Transition::SlideX(_) | Transition::Morph if css::apple() => {
+                Transition::Reveal
+            }
+            t => t,
+        };
         if !(matches!(transition, Transition::None)
             && matches!((&old_route, &r), (Route::Home(_), Route::Home(_))))
         {
@@ -669,6 +783,18 @@ impl Desk {
         {
             self.v.prev_route = Some(old_route.clone());
             self.v.prev_page = old_page;
+        } else if css::apple() && !covered && matches!(transition, Transition::Reveal) {
+            // The page that is left stays until the next one is there. One that never came does not
+            // take the place of what is still seen.
+            if old_page.is_some()
+                || old_route == Route::Settings
+                || apple::Place::of(&old_route).is_some()
+                || self.v.prev_route.is_none()
+            {
+                self.v.apple.held = 1.;
+                self.v.prev_route = Some(old_route.clone());
+                self.v.prev_page = old_page;
+            }
         } else {
             self.v.prev_route = None;
             self.v.prev_page = None;
@@ -727,6 +853,9 @@ impl Desk {
         self.go(r);
     }
     fn reverse_morph_for(&self, target: &Route, old: &Route) -> Option<CoverMorph> {
+        if css::apple() {
+            return None;
+        }
         let b = self
             .v
             .morph_back
@@ -752,6 +881,9 @@ impl Desk {
         })
     }
     fn forward_morph_for(&self, target: &Route, old: &Route) -> Option<CoverMorph> {
+        if css::apple() {
+            return None;
+        }
         let b = self
             .v
             .morph_back
@@ -780,6 +912,9 @@ impl Desk {
             return;
         };
         self.v.forward.push(self.route.clone());
+        if self.step_artist(&r, false) {
+            return;
+        }
         let old = self.v.side_index;
         let target = sidebar_index(&r);
         if let Some(index) = target {
@@ -813,6 +948,9 @@ impl Desk {
             return;
         };
         self.v.past.push(self.route.clone());
+        if self.step_artist(&r, true) {
+            return;
+        }
         let old = self.v.side_index;
         let target = sidebar_index(&r);
         if let Some(index) = target {
@@ -892,6 +1030,35 @@ impl Desk {
                 matches!(r, Route::Library(_))
                     && matches!(p.as_ref(),Page::Library(l) if l.items.iter().any(|i|i.uri==u))
             })
+        }
+    }
+    /// Asks once what can be done with a listener, before the menu on their page is opened.
+    pub fn know_person(&mut self, username: &str) {
+        if !self.v.people.contains_key(username) {
+            self.v.people.insert(username.into(), Person::default());
+            self.jobs.person(username.into())
+        }
+    }
+    fn person_changed(&mut self, ctx: &mut Context, username: String, name: &str, change: PersonChange, done: bool) {
+        if !done {
+            return ctx.toast(Some(Icon::Warning), tr("Couldn’t save changes. Refreshing from Spotify."));
+        }
+        let person = self.v.people.entry(username.clone()).or_default();
+        let name = &[("name", name)];
+        match change {
+            PersonChange::Hide(hide) => {
+                person.hidden = Some(hide);
+                ctx.toast(Some(Icon::Info), if hide { tf("{name}’s activity is hidden.", name) } else { tf("{name}’s activity will be shown in your feed when they’re sharing.", name) })
+            }
+            PersonChange::Block(block) => {
+                person.blocked = block;
+                ctx.toast(Some(Icon::Info), if block { tr("You have blocked this account.") } else { tr("You have unblocked this account.") });
+                // They no longer follow each other.
+                let gone: Vec<Route> = self.pages.iter().filter(|(_, p)| matches!(&***p, Page::User(u) if u.username == username)).map(|(r, _)| r.clone()).collect();
+                for r in gone {
+                    self.reload(r)
+                }
+            }
         }
     }
     pub fn artist_blocked(&self, uri: &str) -> bool {
@@ -1017,7 +1184,7 @@ impl Desk {
             run = SeekRun { song: song.clone(), to: self.audio.position_ms, at: ctx.time, sent: f64::NEG_INFINITY, waits: false }
         }
         if by != 0 {
-            let played = if self.audio.is_playing() { ((ctx.time - run.at) * 1000.) as u64 } else { 0 };
+            let played = if self.audio.is_playing() { ((ctx.time - run.at) * 1000. * self.audio.speed() as f64) as u64 } else { 0 };
             run.to = seek_target(run.to + played, by, duration);
             run.at = ctx.time;
             run.waits = true
@@ -1198,6 +1365,7 @@ impl Desk {
             RepeatMode::Off
         };
         state.auto_advance = local.auto_advance;
+        state.autoplay = local.autoplay;
         state.audio_loading = remote.is_buffering;
         state.playing = remote.is_active_playing() && state.now_playing.is_some();
         state.paused = remote.is_paused;
@@ -1445,6 +1613,21 @@ impl Desk {
         };
         tray::status(&tip, a.is_playing());
     }
+    /// `state`, or what it will be as soon as the player begins with what was asked for.
+    fn with_start(&self, state: Arc<PlayerState>) -> Arc<PlayerState> {
+        self.v.starts.as_ref().map_or(state.clone(), |s| Arc::new(s.over(&state)))
+    }
+    fn expect_start(&mut self, label: &str, uri: &str, track: &Track) {
+        let now = self.player.snapshot();
+        self.v.starts = Some(Starts {
+            track: track.clone(),
+            label: label.to_owned(),
+            uri: uri.to_owned(),
+            generation: now.playback_generation,
+            errors: now.error_serial,
+            at: Instant::now(),
+        })
+    }
     pub fn start(&mut self, label: &str, uri: &str, ts: &[Track], idx: usize) {
         if ts.is_empty() {
             return;
@@ -1468,8 +1651,11 @@ impl Desk {
         }
         // By place, not by song: a list may have the same one twice.
         let start = ts.iter().take(idx).filter(|t| !self.track_blocked(t)).count().min(tracks.len() - 1);
+        self.expect_start(label, uri, &tracks[start]);
+        let first = tracks[start].uri.clone();
         self.player
-            .play_context(label.into(), uri.into(), tracks, start)
+            .play_context(label.into(), uri.into(), tracks, start);
+        self.go_on_from(&first)
     }
     pub fn single(&mut self, t: &Track) {
         if self.track_blocked(t) {
@@ -1481,7 +1667,9 @@ impl Desk {
         self.v.started = true;
         self.v.pending_play = None;
         self.v.restore = None;
-        self.player.play_track(t.clone())
+        self.expect_start("Single", "", t);
+        self.player.play_track(t.clone());
+        self.go_on_from(&t.uri)
     }
     pub fn choose_playlist_cover(&mut self, ctx: &mut Context, uri: &str) {
         if self.can_pick(ctx) {
@@ -1592,11 +1780,21 @@ impl Desk {
         // A genre is no list itself.
         let list = self.pages.get(&r).and_then(|p| p.first_list()).and_then(Route::link);
         let r = list.unwrap_or(r);
+        // The second press of a double click.
+        if self.v.recent_start.as_ref().is_some_and(|(uri, at)| uri == r.uri() && ctx.time - *at < 0.45) {
+            return;
+        }
         self.dj.cancel();
+        // Its button says Pause while the page loads.
+        if self.v.pending_play.as_ref() == Some(&r) {
+            self.v.pending_play = None;
+            return;
+        }
         if self.audio.is_context_active(r.uri()) && self.audio.error.is_none() {
             self.toggle();
             return;
         }
+        self.v.recent_start = Some((r.uri().to_owned(), ctx.time));
         self.v.restore = None;
         self.v.pending_play = Some(r.clone());
         if self.errors.contains_key(&r) {
@@ -1606,9 +1804,24 @@ impl Desk {
         }
         self.resolve(ctx)
     }
+    /// Opens the radio of an artist or a song, which is a playlist of Spotify.
+    pub fn open_radio(&mut self, seed: &str) {
+        match self.v.radios.get(seed).cloned() {
+            Some(list) => self.go(Route::item(&list)),
+            None => {
+                self.v.radio_seq = self.v.radio_seq.wrapping_add(1);
+                self.jobs.radio(seed.to_owned(), self.v.radio_seq)
+            }
+        }
+    }
     pub fn toggle(&mut self) {
+        self.v.starts = None;
+        // What waits for its page has not begun yet, so there is only the song before it to stop.
+        if self.v.pending_play.take().is_some() && !self.audio.is_on() {
+            return;
+        }
         if let Some(id) = self.remote_target().map(str::to_owned) {
-            let pause = self.audio.is_playing();
+            let pause = self.audio.is_on();
             self.connect.set_paused(&id, pause);
             return;
         }
@@ -1720,7 +1933,11 @@ impl Desk {
         let local = self.player.snapshot();
         self.local = local.clone();
         self.mix_tick();
-        let remote_id = self.active_remote_id(local.as_ref());
+        if self.v.starts.as_ref().is_some_and(|s| s.is_over(&local, s.at.elapsed())) {
+            self.v.starts = None
+        }
+        // What starts now plays here.
+        let remote_id = self.active_remote_id(local.as_ref()).filter(|_| self.v.starts.is_none());
         if remote_id.is_some() && self.v.connect_remote.is_empty() && local.ab_repeat != rustify_player::AbRepeat::Off {
             self.player.send(PlayerCommand::SetAbRepeat {
                 generation: local.playback_generation,
@@ -1745,10 +1962,12 @@ impl Desk {
         } else {
             local.clone()
         };
+        let display = self.with_start(display);
         self.track_transition(ctx, &display);
         self.audio = display;
         self.touch_library();
         self.remember_played();
+        self.remember_heard();
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
         ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
@@ -1854,6 +2073,7 @@ impl Desk {
                                                 || self.v.forward.contains(k)))
                                         || Some(k) == self.v.restore.as_ref()
                                         || Some(k) == self.v.pending_play.as_ref()
+                                        || self.v.apple.wants.contains(k)
                                 });
                             }
                             if self.v.edit_when_ready.as_deref() == Some(r.uri()) && self.route == r
@@ -1901,6 +2121,17 @@ impl Desk {
                             };
                             // A search shows folders too, so any of them can change it.
                             let (library, any) = (r == Route::library(), matches!(r, Route::Library(_)));
+                            self.learn_heard(&p);
+                            // The way back to the shelf that it was opened from.
+                            let from = match self.pages.get(&r).map(|p| &**p) {
+                                Some(Page::Cards(c)) => c.from.clone(),
+                                _ => None,
+                            };
+                            if from.is_some() {
+                                if let Page::Cards(c) = Arc::make_mut(&mut p) {
+                                    c.from = from
+                                }
+                            }
                             self.pages.insert(r, p);
                             if any {
                                 self.v.found = Default::default()
@@ -1957,7 +2188,16 @@ impl Desk {
                         }
                     }
                 }
-                Event::Movie(u, token, frames) => {
+                Event::Feed(uri, offset, result) => {
+                    self.feed_arrived(&uri, offset, result);
+                    ctx.request_repaint()
+                }
+                Event::Clip(url, data) => {
+                    self.clip_arrived(url, data);
+                    ctx.request_repaint()
+                }
+                Event::Movie(u, token, mut frames) => {
+                    self.feed_movie(&u, token, ctx.time, &mut frames);
                     if self.movie.uri == u && self.movie.token == token && self.movie.task.is_some()
                     {
                         self.movie.task = None;
@@ -1974,6 +2214,13 @@ impl Desk {
                     }
                     self.v.history_loading = false;
                     self.v.history_at = ctx.time;
+                }
+                Event::Suggestions(found) => {
+                    // An answer to what is not in the field any more comes too late.
+                    if found.query == self.v.query.trim() {
+                        self.v.suggest_pick = None;
+                        self.v.suggestions = found
+                    }
                 }
                 Event::Changed(result) => self.finish_change(ctx, result),
                 Event::Picked(Some(path)) => self.add_folder(path),
@@ -2010,26 +2257,16 @@ impl Desk {
                 Event::ArtistYear(uri, year) => {
                     self.v.artist_years.insert(uri, year);
                 }
-                Event::Radio(label, context, request, result) => {
+                Event::Radio(seed, request, result) => {
                     if request != self.v.radio_seq {
                         continue;
                     }
                     match result {
-                    Ok(tracks) => {
-                        let tracks: Vec<Track> = tracks
-                            .into_iter()
-                            .filter(|t| !self.track_blocked(t))
-                            .collect();
-                        if tracks.is_empty() {
-                            ctx.toast(
-                                Some(Icon::Warning),
-                                tr("No playable tracks for this radio."),
-                            );
-                        } else {
-                            self.start(&label, &context, &tracks, 0);
+                        Ok(list) => {
+                            self.go(Route::item(&list));
+                            self.v.radios.insert(seed, list);
                         }
-                    }
-                    Err(msg) => ctx.toast(Some(Icon::Warning), msg),
+                        Err(msg) => ctx.toast(Some(Icon::Warning), msg),
                     }
                 }
                 Event::LibraryFolder(folder, request, result) => {
@@ -2055,6 +2292,20 @@ impl Desk {
                 Event::Readings(uri, found) => {
                     self.v.readings.insert(uri, Some(Arc::new(found)));
                     ctx.request_repaint()
+                }
+                Event::Played(songs) => {
+                    for i in self.extra.played.iter_mut().filter(|i| i.artists.is_empty()) {
+                        if let Some(t) = songs.iter().find(|t| t.uri == i.uri) {
+                            i.artists = recent_item_from_track(t).artists
+                        }
+                    }
+                    self.save()
+                }
+                Event::Transcript(uri, result) => {
+                    if self.v.words.uri == uri {
+                        self.v.words.said = Some(result.map(Arc::new));
+                        ctx.request_repaint()
+                    }
                 }
                 Event::Credits(uri, result) => {
                     if self.v.side_credits.0 == uri {
@@ -2105,6 +2356,30 @@ impl Desk {
                 Event::PickedDownloadFolder(path) => {
                     self.picked_download_folder(ctx, path);
                 }
+                Event::Person(username, person) => {
+                    self.v.people.insert(username, person);
+                }
+                Event::Moods(chips) => (self.v.moods.chips, self.v.moods.since) = (chips, Some(Instant::now())),
+                Event::Tags(tags) => self.v.moods.tags.extend(tags),
+                Event::Ignored(Some(songs)) => {
+                    self.v.ignored.get_or_insert_default().extend(songs);
+                }
+                // The next menu asks again.
+                Event::Ignored(None) => self.v.ignored = None,
+                Event::IgnoreChanged(uri, ignore, done) => {
+                    let songs = self.v.ignored.get_or_insert_default();
+                    if ignore == done {
+                        songs.insert(uri);
+                    } else {
+                        songs.remove(&uri);
+                    }
+                    if done {
+                        ctx.toast(Some(Icon::Check), if ignore { tr("Excluded from your taste profile") } else { tr("Included in your taste profile") })
+                    } else {
+                        ctx.toast(Some(Icon::Warning), tr("Couldn’t save changes. Refreshing from Spotify."))
+                    }
+                }
+                Event::PersonChanged(username, name, change, done) => self.person_changed(ctx, username, &name, change, done),
                 Event::ProfileSaved(username, name, result) => {
                     match result {
                         Ok(()) => {
@@ -2145,6 +2420,13 @@ impl Desk {
         self.art.trim(ctx);
         self.sync_canvas(ctx);
         self.resolve(ctx);
+        if self.v.starts.is_some() {
+            // The page came in this frame, which shows the new song already.
+            let display = self.with_start(self.audio.clone());
+            self.track_transition(ctx, &display);
+            self.audio = display;
+            ctx.request_repaint()
+        }
         if self.local.error_serial != self.v.error_serial {
             self.v.error_serial = self.local.error_serial;
             ctx.toast(
@@ -2251,10 +2533,19 @@ impl Desk {
         if let Some(m) = &mut self.media {
             self.v.media_error = m.sync(&self.audio).is_err()
         }
-        if self.v.fullscreen != w.fullscreen().is_some() {
-            chrome::native_frame(w, !self.v.fullscreen);
-            w.set_fullscreen(self.v.fullscreen.then_some(Fullscreen::Borderless(None)))
+        // macOS shows a still picture of the window while it goes to the whole screen or back. The player has
+        // to be in that picture, and this runs before the frame is shown, so one more has to follow.
+        let waits = css::apple() && self.v.player_rests < 2;
+        if !waits {
+            let (to, has) = self.v.screen.step(self.v.fullscreen, w.fullscreen().is_some());
+            self.v.fullscreen = has;
+            if let Some(whole) = to {
+                #[cfg(not(target_os = "macos"))]
+                chrome::native_frame(w, !whole);
+                w.set_fullscreen(whole.then_some(Fullscreen::Borderless(None)))
+            }
         }
+        self.v.whole_screen = w.fullscreen().is_some()
     }
 }
 

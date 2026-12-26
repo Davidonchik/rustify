@@ -14,8 +14,101 @@ pub(super) struct Preview {
     lead_in: bool,
 }
 
+/// A short sound of its own, such as the preview of a song. It begins again at its end.
+pub(super) struct Clip {
+    data: Arc<Vec<u8>>,
+    output: AudioOutput,
+    muted: bool,
+    /// How often it may still begin again. Its window may be hidden, and nobody would stop it.
+    left: u8,
+}
+/// How often a clip begins again.
+const REPEATS: u8 = 10;
+
 impl Engine {
+    /// Plays `data`, an MP3 file, in place of the clip before it. What plays in the queue goes on.
+    pub(super) fn play_clip(&mut self, data: Arc<Vec<u8>>, muted: bool) {
+        self.stop_clip();
+        match self.open_clip(&data, muted) {
+            Ok(output) => {
+                self.clip = Some(Clip { data, output, muted, left: REPEATS });
+                self.state.clip = Some(0.)
+            }
+            Err(message) => {
+                self.state.error = Some(message);
+                self.state.error_serial = self.state.error_serial.wrapping_add(1)
+            }
+        }
+        self.publish()
+    }
+
+    fn open_clip(&self, data: &Arc<Vec<u8>>, muted: bool) -> Result<AudioOutput, String> {
+        let volume = if muted { 0. } else { self.state.volume };
+        AudioOutput::play_decoder(StreamDecoder::bytes(data.clone(), "mp3")?, 0, self.output.as_deref(), self.eq.clone(), volume, "Rustify Preview")
+    }
+
+    pub(super) fn stop_clip(&mut self) {
+        if let Some(clip) = self.clip.take() {
+            clip.output.fade_out(Duration::from_millis(140))
+        }
+        if self.state.clip.take().is_some() {
+            self.publish()
+        }
+    }
+
+    pub(super) fn mute_clip(&mut self, muted: bool) {
+        let volume = if muted { 0. } else { self.state.volume };
+        if let Some(clip) = &mut self.clip {
+            clip.muted = muted;
+            clip.output.set_volume(volume)
+        }
+    }
+
+    /// Whether there is one that plays.
+    pub(super) fn clip_tick(&mut self) -> bool {
+        let Some(clip) = &self.clip else { return false };
+        if clip.output.is_finished() || clip.output.is_lost() {
+            let (data, muted, left) = (clip.data.clone(), clip.muted, clip.left);
+            match self.open_clip(&data, muted).ok().filter(|_| left > 0 && !clip.output.is_lost()) {
+                Some(output) => self.clip = Some(Clip { data, output, muted, left: left - 1 }),
+                None => {
+                    self.stop_clip();
+                    return false;
+                }
+            }
+        }
+        let Some(clip) = &self.clip else { return false };
+        // In steps of a tenth of a second, which is enough for a line that fills up.
+        let at = clip.output.position_ms() / 100 * 100;
+        let share = (at as f32 / clip.output.total_ms().max(1) as f32).min(1.);
+        if self.state.clip != Some(share) {
+            self.state.clip = Some(share);
+            self.publish()
+        }
+        true
+    }
+
+    fn before_clip(&mut self, command: &PlayerCommand) {
+        let Some(clip) = &self.clip else { return };
+        match command {
+            PlayerCommand::SetVolume(v) if !clip.muted => clip.output.set_volume(v.clamp(0., 1.5)),
+            // What the listener wants to hear now is something else.
+            PlayerCommand::PlayContext { .. }
+            | PlayerCommand::PlayTrack(_)
+            | PlayerCommand::PlayUpcoming(_)
+            | PlayerCommand::TogglePause
+            | PlayerCommand::SetPaused(false)
+            | PlayerCommand::Next
+            | PlayerCommand::Previous
+            | PlayerCommand::Transfer { .. }
+            | PlayerCommand::Stop
+            | PlayerCommand::PreviewMix { .. } => self.stop_clip(),
+            _ => (),
+        }
+    }
+
     pub(super) fn before_command(&mut self, command: &PlayerCommand) {
+        self.before_clip(command);
         if self.preview.is_none() {
             return;
         }
@@ -158,8 +251,9 @@ impl Engine {
     /// Also driven by the idle loop, so minimizing or closing the editor cannot leave
     /// a timer running against a different song. Progress comes from the audio clock.
     pub(super) fn preview_tick(&mut self) -> bool {
+        let clip = self.clip_tick();
         let Some(preview) = &mut self.preview else {
-            return false;
+            return clip;
         };
         let result = preview.tick(
             &self.cache,

@@ -274,6 +274,12 @@ impl StreamDecoder {
         Self::open(Box::new(Cursor::new(AudioBytes(data, range))), ext)
     }
 
+    /// A whole file in memory. `ext` is a hint, as for [`decode_file_bytes`].
+    pub fn bytes(data: Arc<Vec<u8>>, ext: &str) -> Result<Self, String> {
+        let all = 0..data.len();
+        Self::open(Box::new(Cursor::new(AudioBytes(data, all))), ext)
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.rate
     }
@@ -1119,5 +1125,15 @@ mod tests {
                 assert!((count as u64 / 2).abs_diff(220500 - frame) < 2500);
             }
         }
+    }
+    /// `RUSTIFY_REAL` is an MP3 file, such as a preview of Spotify.
+    #[test]
+    #[ignore = "needs a file of Spotify"]
+    fn real_previews_can_be_played() {
+        let bytes = std::fs::read(std::env::var("RUSTIFY_REAL").unwrap()).unwrap();
+        let audio = decode_file_bytes(bytes, "mp3").unwrap();
+        let loud = audio.samples.iter().fold(0f32, |a, s| a.max(s.abs()));
+        println!("{} ms, loudest {loud}", audio.frames() as u64 * 1000 / audio.sample_rate as u64);
+        assert!(loud > 0.01);
     }
 }

@@ -21,6 +21,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::paint::{ANY_IMAGE, Cmd, DrawData, GShapeInst, GlassInst, ImageId, MaskInst, ShapeInst};
 use crate::text::{ATLAS_SIZE, SPRITE_ATLAS_SIZE, TextEngine};
 
+/// Format of the scene. With its two bits of alpha the scene is opaque.
 const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
 const MIPS: u32 = 6;
 const PAD: u32 = 32;
@@ -150,7 +151,8 @@ struct Globals {
     ppp: f32,
     /// The quality step: 0 full, 1 reduced, 2 low.
     quality: f32,
-    pad: [f32; 3],
+    /// The clear color, for glass over what is not opaque.
+    behind: [f32; 3],
 }
 
 /// How far the renderer may simplify glass to keep up with the display.
@@ -271,7 +273,7 @@ struct StatInfo {
     tex_size: [f32; 2],
     size: [f32; 2],
     first: u32,
-    pad: [u32; 3],
+    behind: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -749,12 +751,24 @@ struct GlassUse {
     /// The first level of the blur chain it reads, see [`first_level`].
     first: u32,
 }
+impl GlassUse {
+    /// The first level of the blur chain that has to be there for it.
+    fn first(&self) -> u32 {
+        self.first.min(self.lod)
+    }
+}
 
 #[derive(Default)]
 struct Pass {
     items: Vec<Item>,
     /// The glass items of the pass, in the same order.
     glass: Vec<GlassUse>,
+}
+impl Pass {
+    /// The first level of the blur chain that any of its glass reads.
+    fn base(&self) -> u32 {
+        self.glass.iter().map(GlassUse::first).min().unwrap_or(0)
+    }
 }
 
 #[derive(Default)]
@@ -894,6 +908,9 @@ struct Targets {
 /// a mip chain.
 struct Level {
     backdrop: wgpu::Texture,
+    /// The level of the blur chain that the texture starts with: 1 where no glass reads the full size
+    /// copy, which would be three quarters of the memory.
+    base: u32,
     mip_views: Vec<wgpu::TextureView>,
     mip_groups: Vec<wgpu::BindGroup>,
     glass_group: wgpu::BindGroup,
@@ -935,7 +952,10 @@ impl Growable {
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// Format of the scene and of the backdrops made of it.
+    scene_format: wgpu::TextureFormat,
     shape_pipe: wgpu::RenderPipeline,
+    clear_pipe: wgpu::RenderPipeline,
     glass_pipe: wgpu::RenderPipeline,
     half_pipe: wgpu::RenderPipeline,
     blur_pipe: wgpu::RenderPipeline,
@@ -996,7 +1016,9 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(gpu: &Gpu, output: wgpu::TextureFormat) -> Self {
+    /// With `see_through` the clear color keeps its opacity, down to the window.
+    pub fn new(gpu: &Gpu, output: wgpu::TextureFormat, see_through: bool) -> Self {
+        let scene_format = if see_through { HALF_FORMAT } else { SCENE_FORMAT };
         let device = gpu.device.clone();
         let queue = gpu.queue.clone();
 
@@ -1118,13 +1140,8 @@ impl Renderer {
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend,
-                        // The scene keeps no alpha; the half target needs it.
-                        // The output needs it for rounded window corners.
-                        write_mask: if format == SCENE_FORMAT {
-                            wgpu::ColorWrites::COLOR
-                        } else {
-                            wgpu::ColorWrites::ALL
-                        },
+                        // What is opaque stays so when more is painted on it.
+                        write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
                 multiview_mask: None,
@@ -1138,8 +1155,19 @@ impl Renderer {
             &shape_mod,
             ("vs", "fs"),
             TriangleStrip,
-            SCENE_FORMAT,
+            scene_format,
             Some(premultiplied),
+            &[],
+        );
+        // Takes the place of what was there, for the clear color.
+        let clear_pipe = pipe(
+            "clear",
+            &pipe_layout(&[Some(&shape_layout), Some(&atlas_layout), Some(&image_layout)]),
+            &shape_mod,
+            ("vs", "fs"),
+            TriangleStrip,
+            scene_format,
+            None,
             &[],
         );
         let glass_pl = pipe_layout(&[Some(&glass_layout), Some(&backdrop_layout)]);
@@ -1149,7 +1177,7 @@ impl Renderer {
             &glass_mod,
             ("vs", "fs"),
             TriangleStrip,
-            SCENE_FORMAT,
+            scene_format,
             Some(premultiplied),
             &[],
         );
@@ -1165,7 +1193,7 @@ impl Renderer {
         );
         let blur_pl = pipe_layout(&[Some(&blur_layout)]);
         let blur_pipe =
-            pipe("blur", &blur_pl, &blur_mod, ("vs", "fs"), TriangleList, SCENE_FORMAT, None, &[]);
+            pipe("blur", &blur_pl, &blur_mod, ("vs", "fs"), TriangleList, scene_format, None, &[]);
         let present_pipe =
             pipe("present", &blur_pl, &blur_mod, ("vs", "present"), TriangleList, output, None, &[]);
         let stats_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -1249,7 +1277,9 @@ impl Renderer {
         let mut r = Self {
             device,
             queue,
+            scene_format,
             shape_pipe,
+            clear_pipe,
             glass_pipe,
             half_pipe,
             blur_pipe,
@@ -1527,7 +1557,7 @@ impl Renderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: SCENE_FORMAT,
+            format: self.scene_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
@@ -1587,27 +1617,28 @@ impl Renderer {
     }
 
     /// Makes the backdrop of pass `pass`. Each pass with glass keeps its own,
-    /// so glass that reads nothing new keeps what it captured before.
-    fn ensure_level(&mut self, pass: usize) {
+    /// so glass that reads nothing new keeps what it captured before. `base` is the
+    /// first level of the blur chain that its glass reads.
+    fn ensure_level(&mut self, pass: usize, base: u32) {
         let t = self.targets.as_ref().expect("targets exist");
-        if t.levels.get(pass).is_some_and(Option::is_some) {
+        if t.levels.get(pass).is_some_and(|l| l.as_ref().is_some_and(|l| l.base <= base)) {
             return;
         }
         let d = &self.device;
         let backdrop = d.create_texture(&wgpu::TextureDescriptor {
             label: Some("backdrop"),
-            size: wgpu::Extent3d { width: t.tex.0, height: t.tex.1, depth_or_array_layers: 1 },
-            mip_level_count: MIPS,
+            size: wgpu::Extent3d { width: t.tex.0 >> base, height: t.tex.1 >> base, depth_or_array_layers: 1 },
+            mip_level_count: MIPS - base,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: SCENE_FORMAT,
+            format: self.scene_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let full = backdrop.create_view(&Default::default());
-        let mip_views: Vec<_> = (0..MIPS)
+        let mip_views: Vec<_> = (0..MIPS - base)
             .map(|i| {
                 backdrop.create_view(&wgpu::TextureViewDescriptor {
                     base_mip_level: i,
@@ -1643,7 +1674,7 @@ impl Renderer {
                 },
             ],
         });
-        let level = Level { backdrop, mip_views, mip_groups, glass_group, stats_group };
+        let level = Level { backdrop, base, mip_views, mip_groups, glass_group, stats_group };
         let t = self.targets.as_mut().expect("targets exist");
         while t.levels.len() <= pass {
             t.levels.push(None);
@@ -1653,18 +1684,21 @@ impl Renderer {
         self.damage.valid = false;
     }
 
-    /// Frees the backdrops of passes that have had no glass for a while. Each is as large as the
-    /// window, and a menu over a dialog needs several that the window alone does not.
+    /// Frees the backdrops of passes that have had no glass for a while, or none that reads the full
+    /// size copy they hold. Each is as large as the window, and a menu over a dialog needs several
+    /// that the window alone does not.
     fn release_levels(&mut self, plan: &Plan) {
         const KEEP: std::time::Duration = std::time::Duration::from_secs(10);
         let levels = &mut self.targets.as_mut().expect("targets exist").levels;
-        let spare = |i: usize| plan.passes.get(i).is_none_or(|p| p.glass.is_empty());
-        if !levels.iter().enumerate().any(|(i, l)| l.is_some() && spare(i)) {
+        let spare = |i: usize, l: &Level| plan.passes.get(i).is_none_or(|p| p.glass.is_empty() || l.base < p.base());
+        if !levels.iter().enumerate().any(|(i, l)| l.as_ref().is_some_and(|l| spare(i, l))) {
             self.spare_since = None;
         } else if self.spare_since.get_or_insert_with(std::time::Instant::now).elapsed() > KEEP {
             self.spare_since = None;
-            for (_, l) in levels.iter_mut().enumerate().filter(|(i, _)| spare(*i)) {
-                *l = None;
+            for (i, l) in levels.iter_mut().enumerate() {
+                if l.as_ref().is_some_and(|l| spare(i, l)) {
+                    *l = None
+                }
             }
             if levels.iter().all(Option::is_none) {
                 self.targets.as_mut().expect("targets exist").half = None;
@@ -1858,13 +1892,13 @@ impl Renderer {
         let mut plan = std::mem::take(&mut self.plan);
         Self::plan_into(data, screen, &mut grid, &mut plan);
         self.grid = grid;
+        self.release_levels(&plan);
         // Backdrops for the passes with glass. A new one makes the frame full.
         for (pi, pass) in plan.passes.iter().enumerate() {
             if !pass.glass.is_empty() {
-                self.ensure_level(pi);
+                self.ensure_level(pi, pass.base());
             }
         }
-        self.release_levels(&plan);
         if self.full_redraw {
             self.damage.valid = false;
         }
@@ -1909,14 +1943,18 @@ impl Renderer {
             areas.iter().any(|a| a.x0 <= 0.0 && a.y0 <= 0.0 && a.x1 >= screen.x1 && a.y1 >= screen.y1);
         // A part of the window is cleared by a rectangle in the clear color,
         // drawn first in the first pass.
+        let mut backing = data.clear;
+        if self.scene_format == SCENE_FORMAT {
+            backing[3] = 1.0;
+        }
         let clear = (!whole && !nothing).then(|| {
-            let c = data.clear;
+            let c = backing;
             let r = area.grow(4.0);
             plan.shapes.push(ShapeInst {
                 rect: [r.x0, r.y0, r.x1, r.y1],
                 uv: [0.0; 4],
-                color: [c[0], c[1], c[2], 1.0],
-                color2: [c[0], c[1], c[2], 1.0],
+                color: c,
+                color2: c,
                 radius: [0.0; 2],
                 stroke: 0.0,
                 soft: 0.0,
@@ -1924,7 +1962,7 @@ impl Renderer {
                 kind: 0,
                 mask: 0,
                 power: 2.0,
-                pad: 0.0,
+                turn: 0.0,
             });
             plan.shapes.len() as u32 - 1
         });
@@ -1967,7 +2005,7 @@ impl Renderer {
                     kind: HALF_SHAPE,
                     mask: g.mask,
                     power: 2.0,
-                    pad: 0.0,
+                    turn: 0.0,
                 });
             }
         }
@@ -1996,7 +2034,7 @@ impl Renderer {
                     continue;
                 }
                 // All it reads is in one of the areas.
-                add_capture(caps, Capture { rect: u.reads, first: u.first.min(u.lod) });
+                add_capture(caps, Capture { rect: u.reads, first: u.first() });
                 lod = lod.max(u.lod);
                 if u.probe != u32::MAX && probe_list.len() < MAX_PROBES as usize {
                     probe_list.push(u.probe);
@@ -2043,7 +2081,7 @@ impl Renderer {
                 time: data.time,
                 ppp: data.ppp,
                 quality: self.quality_step() as f32,
-                pad: [0.0; 3],
+                behind: [data.clear[0], data.clear[1], data.clear[2]],
             }),
         );
         let n_probes = probe_list.len();
@@ -2057,7 +2095,7 @@ impl Renderer {
         infos.clear();
         infos.resize(passes.len().min(MAX_PASSES as usize) * INFO_STRIDE as usize, 0);
         for (i, r) in probe_ranges.iter().take(passes.len().min(MAX_PASSES as usize)).enumerate() {
-            let info = StatInfo { tex_size, size, first: r.start, pad: [0; 3] };
+            let info = StatInfo { tex_size, size, first: r.start, behind: [data.clear[0], data.clear[1], data.clear[2]] };
             let at = i * INFO_STRIDE as usize;
             infos[at..at + std::mem::size_of::<StatInfo>()].copy_from_slice(bytemuck::bytes_of(&info));
         }
@@ -2123,7 +2161,7 @@ impl Renderer {
                         let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: Some("blur"),
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: &lv.mip_views[lod as usize],
+                                view: &lv.mip_views[(lod - lv.base) as usize],
                                 depth_slice: None,
                                 resolve_target: None,
                                 ops: wgpu::Operations {
@@ -2142,7 +2180,7 @@ impl Renderer {
                             if from_scene != Some(scene) {
                                 from_scene = Some(scene);
                                 let src =
-                                    if scene { &t.present_group } else { &lv.mip_groups[lod as usize - 1] };
+                                    if scene { &t.present_group } else { &lv.mip_groups[(lod - 1 - lv.base) as usize] };
                                 rp.set_bind_group(0, src, &[]);
                             }
                             let (sx0, sx1) = level_span(x0, x1, t.tex.0, lod);
@@ -2201,8 +2239,8 @@ impl Renderer {
                 }
             }
             let load = if pi == 0 && whole {
-                let c = data.clear;
-                wgpu::LoadOp::Clear(wgpu::Color { r: c[0] as f64, g: c[1] as f64, b: c[2] as f64, a: 1.0 })
+                let c = backing.map(f64::from);
+                wgpu::LoadOp::Clear(wgpu::Color { r: c[0] * c[3], g: c[1] * c[3], b: c[2] * c[3], a: c[3] })
             } else {
                 wgpu::LoadOp::Load
             };
@@ -2231,8 +2269,8 @@ impl Renderer {
                 if let (0, Some(c)) = (pi, clear)
                     && let Some((_, g)) = self.images.get(&0)
                 {
-                    mode = 1;
-                    rp.set_pipeline(&self.shape_pipe);
+                    mode = 0;
+                    rp.set_pipeline(&self.clear_pipe);
                     rp.set_bind_group(0, &self.shape_group, &[]);
                     rp.set_bind_group(1, &self.atlas_group, &[]);
                     rp.set_bind_group(2, g, &[]);

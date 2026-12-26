@@ -1,10 +1,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod apple;
+mod apple_devices;
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
 mod chrome;
 mod connect;
 mod cover_cache;
+mod cover_view;
 mod credits;
 mod css;
 mod debug_info;
@@ -12,6 +15,7 @@ mod device_names;
 mod devices;
 mod dj;
 mod equalizer;
+mod feed;
 mod glass;
 mod hotkeys;
 mod i18n;
@@ -33,6 +37,7 @@ mod changes;
 mod library;
 mod memory;
 mod menus;
+mod motion;
 mod native;
 mod offline;
 mod pace;
@@ -40,12 +45,14 @@ mod pages;
 mod playback;
 mod proxy;
 mod session;
+mod shows;
 #[cfg(windows)]
 mod setup;
 mod shell;
 mod shortcuts;
 mod sidebar;
 mod skin;
+mod sparks;
 #[cfg(test)]
 mod smoke;
 mod spotify;
@@ -57,6 +64,7 @@ mod ui_kit;
 mod updater;
 mod worker;
 
+use motion::Move;
 use i18n::{format_count, format_duration_long, label, subtitle, tf, tr};
 use model::*;
 use rust_glass::{context::HostCommand, input::Key, prelude::*, widgets::press::PressEffect};
@@ -447,6 +455,7 @@ impl Rustify {
     fn apply_skin(&self, ctx: &mut Context) {
         let skin = self.skin().unwrap_or_default();
         css::set_skin(skin);
+        fonts(ctx, skin);
         Look::of(skin, &Default::default()).apply(ctx)
     }
 }
@@ -456,8 +465,17 @@ fn chosen_limit(d: &Desk) -> Option<Duration> {
 }
 impl App for Rustify {
     fn zoom(&self) -> f32 {
+        // The mini player is small whatever the size of everything else.
+        if self.mini.active() {
+            return 1.;
+        }
         // Spotify's 100 % is about a step smaller than the glass layout's usual size.
-        let usual = if self.skin() == Some(Skin::Spotify) { USUAL * 0.9 } else { USUAL };
+        let usual = match self.skin() {
+            Some(Skin::Spotify) => USUAL * 0.9,
+            // As large as everything else on a Mac.
+            Some(Skin::Apple) => 1.,
+            _ => USUAL,
+        };
         usual
             * self.display.unwrap_or(1.)
             * self
@@ -475,6 +493,9 @@ impl App for Rustify {
         } else {
             14.
         }
+    }
+    fn see_through(&self) -> bool {
+        cfg!(target_os = "macos") && self.skin() == Some(Skin::Apple)
     }
     fn minimized_interval(&self) -> Option<Duration> {
         Some(Duration::from_millis(if self.desk.as_ref().is_some_and(Desk::remote_ab_active) { 125 } else { 400 }))
@@ -526,6 +547,8 @@ impl App for Rustify {
     }
     fn host_window(&mut self, w: Arc<Window>) {
         chrome::native_frame(&w, true);
+        chrome::follow_screen(&w);
+        chrome::window_menu();
         tray::init(w.clone());
         tray::set_visible(true);
         #[cfg(windows)]
@@ -574,10 +597,6 @@ impl App for Rustify {
         ] {
             ctx.text.add_font(font.to_vec());
         }
-        ctx.text.sans = "Spotify Mix UI".into();
-        ctx.text.title = "Spotify Mix UI Title".into();
-        ctx.text.sans_cyrillic = "Spotify Mix UI Cyrillic".into();
-        ctx.text.title_cyrillic = "Spotify Mix UI Title Cyrillic".into();
         self.apply_skin(ctx);
         ctx.theme.reduce_motion = self.stored_reduce;
         ctx.quality = Quality::Reduced;
@@ -605,8 +624,16 @@ impl App for Rustify {
             .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
         self.css.poll();
         css::apply_to_context(ctx, ACCENT);
+        ctx.clear_color = ctx.clear_color.alpha(1.);
         if let Some(w) = self.window.as_deref() {
             self.mini.observe(w);
+            if !self.mini.active() {
+                chrome::match_skin(w)
+            }
+            if let Some(d) = self.desk.as_ref() {
+                let side = if css::apple() && !self.mini.active() { apple::SIDE * ctx.pixels_per_point / w.scale_factor() as f32 } else { 0. };
+                chrome::see_through(w, side, !d.v.apple.bright)
+            }
         }
         let mut drew_mini = false;
         if self.skin().is_none() {
@@ -630,6 +657,14 @@ impl App for Rustify {
             }
             if self.mini.active() {
                 drew_mini = true;
+                if let Some(w) = self.window.as_deref() {
+                    if !ctx.input.down {
+                        chrome::compact_controls(w, mini::on_corner(ctx))
+                    }
+                    if self.mini.settle(w) {
+                        ctx.request_repaint_after(Duration::from_millis(50))
+                    }
+                }
                 d.apply_look(ctx);
                 if let Some(action) = d.mini_ui(ctx, self.glow.unwrap(), self.mini.lyrics_open()) {
                     if action == mini::MiniAction::Restore {
@@ -638,6 +673,12 @@ impl App for Rustify {
                         d.v.mini_lyrics.clear();
                         ctx.set_focus(None);
                         ctx.request_repaint();
+                    } else if action == mini::MiniAction::Move {
+                        if let Some(w) = self.window.as_deref().filter(|_| ctx.hand_off_press()) {
+                            let _ = w.drag_window();
+                        }
+                    } else if let mini::MiniAction::Pull(corner) = action {
+                        if let Some(w) = self.window.as_deref() { self.mini.pull(w, corner) }
                     } else if action == mini::MiniAction::Lyrics {
                         if let Some(w) = self.window.as_deref() { self.mini.toggle_lyrics(w); }
                         ctx.request_repaint();
@@ -660,6 +701,7 @@ impl App for Rustify {
             }
             d.windows(self.window.as_deref());
             d.copy_debug_info(ctx, self.window.as_deref(), info);
+            d.share(ctx, self.window.as_deref());
             if d.v.logout {
                 if std::fs::write(signed_out(), b"").is_ok() && login::logout().is_ok() {
                     if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
@@ -805,14 +847,14 @@ fn run_app() -> Result<(), String> {
         display: None,
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
-        stored_skin: stored.as_ref().and_then(|e| e.skin),
+        stored_skin: stored.as_ref().and_then(|e| e.skin).or(user_data::OWN_NAME.map(|_| Skin::Apple)),
         mini: mini::MiniWindow::default(),
     };
     let result = run(
         Options {
             #[cfg(windows)]
             visible: !app.start_minimized,
-            title: tr("Rustify").into(),
+            title: user_data::OWN_NAME.unwrap_or(tr("Rustify")).into(),
             app_id: APP_ID.into(),
             icon: Some(chrome::app_icon()),
             size: (1340. * USUAL, 844. * USUAL),

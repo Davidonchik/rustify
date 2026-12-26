@@ -177,8 +177,18 @@ fn gauss(x: f32) -> f32 {
     return exp(-x * x);
 }
 
+// Levels of the whole blur chain. The texture leaves out the full size one where
+// no glass reads it, see `Level::base`.
+const MIPS: u32 = 6u;
+
+// The backdrop at level `lod` of the blur chain, on what shows through it.
+fn seen(uv: vec2f, lod: f32) -> vec3f {
+    let t = textureSampleLevel(backdrop, samp, uv, lod - f32(MIPS - textureNumLevels(backdrop)));
+    return t.rgb + (1.0 - t.a) * vec3f(G.behind_r, G.behind_g, G.behind_b);
+}
+
 fn bicubic(uv: vec2f, lod: f32) -> vec3f {
-    let dim = vec2f(textureDimensions(backdrop, i32(lod)));
+    let dim = vec2f(textureDimensions(backdrop, max(i32(lod) - i32(MIPS - textureNumLevels(backdrop)), 0)));
     let x = uv * dim - 0.5;
     let f = fract(x);
     let i = floor(x);
@@ -190,10 +200,10 @@ fn bicubic(uv: vec2f, lod: f32) -> vec3f {
     let g1 = w2 + w3;
     let h0 = (i - 0.5 + w1 / g0) / dim;
     let h1 = (i + 1.5 + w3 / g1) / dim;
-    let a = textureSampleLevel(backdrop, samp, vec2f(h0.x, h0.y), lod).rgb;
-    let b = textureSampleLevel(backdrop, samp, vec2f(h1.x, h0.y), lod).rgb;
-    let c = textureSampleLevel(backdrop, samp, vec2f(h0.x, h1.y), lod).rgb;
-    let d = textureSampleLevel(backdrop, samp, vec2f(h1.x, h1.y), lod).rgb;
+    let a = seen(vec2f(h0.x, h0.y), lod);
+    let b = seen(vec2f(h1.x, h0.y), lod);
+    let c = seen(vec2f(h0.x, h1.y), lod);
+    let d = seen(vec2f(h1.x, h1.y), lod);
     return mix(mix(d, c, g0.x), mix(b, a, g0.x), g0.y);
 }
 
@@ -202,11 +212,11 @@ fn sample_bg(p: vec2f, r: f32) -> vec3f {
     let q = clamp(p, vec2f(0.5), G.size - 0.5);
     let uv = q / G.tex_size;
     if (r < 0.35) {
-        return textureSampleLevel(backdrop, samp, uv, 0.0).rgb;
+        return seen(uv, 0.0);
     }
     let lod = clamp(log2(1.0 + r * 0.75), 0.0, 5.0);
     if (G.quality > 1.5) {
-        return textureSampleLevel(backdrop, samp, uv, lod).rgb;
+        return seen(uv, lod);
     }
     let l0 = floor(lod);
     let a = bicubic(uv, l0);
@@ -215,7 +225,7 @@ fn sample_bg(p: vec2f, r: f32) -> vec3f {
     }
     var first = a;
     if (l0 < 0.5) {
-        first = textureSampleLevel(backdrop, samp, uv, 0.0).rgb;
+        first = seen(uv, 0.0);
     }
     return mix(first, bicubic(uv, min(l0 + 1.0, 5.0)), lod - l0);
 }
@@ -225,7 +235,7 @@ fn sample_wide(p: vec2f, r: f32) -> vec3f {
     let q = clamp(p, vec2f(0.5), G.size - 0.5);
     let lod = clamp(round(log2(1.0 + r * 0.75)), 0.0, 5.0);
     if (G.quality > 1.5) {
-        return textureSampleLevel(backdrop, samp, q / G.tex_size, lod).rgb;
+        return seen(q / G.tex_size, lod);
     }
     return bicubic(q / G.tex_size, lod);
 }

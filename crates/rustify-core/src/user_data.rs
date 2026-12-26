@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+/// What a copy built for oneself is called, from `RUSTIFY_OWN_NAME` at compile time. It keeps its
+/// files and keys apart from those of Rustify, and does not replace itself with a release of it.
+pub const OWN_NAME: Option<&str> = option_env!("RUSTIFY_OWN_NAME");
+
 pub fn data_dir() -> PathBuf {
     #[cfg(windows)]
     {
@@ -29,7 +33,7 @@ pub fn data_dir() -> PathBuf {
                 return PathBuf::from(home)
                     .join("Library")
                     .join("Application Support")
-                    .join("rustify");
+                    .join(OWN_NAME.unwrap_or("rustify"));
             }
         }
         PathBuf::from(".rustify")
@@ -113,6 +117,8 @@ pub struct Preferences {
     /// "off" | "context" | "track"
     pub repeat: String,
     pub auto_advance: bool,
+    /// Similar songs go on after the last one of what was played.
+    pub autoplay: bool,
     /// Maximum size of the decrypted audio cache in MiB.
     pub audio_cache_limit_mb: u64,
     pub last_context_uri: String,
@@ -136,6 +142,7 @@ impl Default for Preferences {
             shuffle: false,
             repeat: "off".into(),
             auto_advance: true,
+            autoplay: true,
             audio_cache_limit_mb: 512,
             last_context_uri: String::new(),
             last_context_label: String::new(),

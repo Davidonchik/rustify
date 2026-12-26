@@ -28,7 +28,9 @@ pub struct ScrollArea {
     inset_top: f32,
     inset_bottom: f32,
     bar_inset: f32,
+    bars: bool,
     follow: Option<(f32, bool)>,
+    speed: f32,
     id: &'static str,
 }
 
@@ -74,7 +76,9 @@ impl ScrollArea {
             inset_top: 0.0,
             inset_bottom: 0.0,
             bar_inset: 0.0,
+            bars: true,
             follow: None,
+            speed: 1.0,
             id: "scroll",
         }
     }
@@ -121,9 +125,19 @@ impl ScrollArea {
         self
     }
     /// Distance of the scroll bars from the edges of the area, in points.
-    /// The default is 4.
+    /// The default is 0. Below that they lie outside of it, as far as the clip of the `Ui` goes.
     pub fn bar_inset(mut self, inset: f32) -> Self {
-        self.bar_inset = inset.max(0.0);
+        self.bar_inset = inset;
+        self
+    }
+    /// How many times as fast as usual it goes to where it was scrolled.
+    pub fn speed(mut self, speed: f32) -> Self {
+        self.speed = speed;
+        self
+    }
+    /// Whether the area has scroll bars at all.
+    pub fn bars(mut self, on: bool) -> Self {
+        self.bars = on;
         self
     }
     /// Dissolve content over this distance at the top and bottom.
@@ -238,11 +252,11 @@ impl ScrollArea {
             let over = ax.target - end;
             if over != 0.0 {
                 let over =
-                    if wheel[a] != 0.0 { rubber_band(over, limit) } else { over * (-dt * RETURN).exp() };
+                    if wheel[a] != 0.0 { rubber_band(over, limit) } else { over * (-dt * RETURN * self.speed).exp() };
                 ax.target = end + if over.abs() < 0.4 { 0.0 } else { over };
                 ui.ctx.request_repaint();
             }
-            if ax.offset.step_within(ax.target, Tuning::new(0.17, 1.0), dt, POINTS) {
+            if ax.offset.step_within(ax.target, Tuning::new(0.17, 1.0).paced(self.speed), dt, POINTS) {
                 s.last_move = ui.ctx.time;
                 ui.ctx.request_repaint();
             }
@@ -321,11 +335,11 @@ impl ScrollArea {
         }
 
         // Scroll bars.
-        let shown = ui.ctx.theme.scroll_bars && self.y;
+        let shown = ui.ctx.theme.scroll_bars && self.y && self.bars;
         let pointer = ui.ctx.input.pointer;
         if pointer != s.last_pointer {
             s.last_pointer = pointer;
-            if shown && pointer.is_some_and(|p| view.intersect(ui.clip).contains(p)) {
+            if shown && !ui.ctx.theme.quiet_scroll_bars && pointer.is_some_and(|p| view.intersect(ui.clip).contains(p)) {
                 s.last_move = ui.ctx.time;
                 ui.ctx.request_repaint();
             }
@@ -353,10 +367,11 @@ impl ScrollArea {
             let len = (len - over * 0.6).max(12.0);
             let start = t0 + (track - len) * (off[a] / max[a]).clamp(0.0, 1.0);
             let reach = 10.0 + self.bar_inset;
+            let edge = view.max - Vec2::splat(self.bar_inset.min(0.0));
             let hit = if a == 1 {
-                Rect { min: vec2(view.max.x - reach, start), max: vec2(view.max.x, start + len) }
+                Rect { min: vec2(view.max.x - reach, start), max: vec2(edge.x, start + len) }
             } else {
-                Rect { min: vec2(start, view.max.y - reach), max: vec2(start + len, view.max.y) }
+                Rect { min: vec2(start, view.max.y - reach), max: vec2(start + len, edge.y) }
             };
             let r = ui.interact(id.with(("bar", a)), hit, Sense::Drag);
             let p0 = if a == 1 { ui.ctx.input.press_origin.y } else { ui.ctx.input.press_origin.x };
