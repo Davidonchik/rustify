@@ -1,12 +1,13 @@
 ---
 name: rustify
-description: Map of the Rustify code, how to build and test it, and the rules its UI, languages, settings and pull requests follow. Use before changing or reviewing anything in this repository. For a theme read themes/AGENTS.md instead.
+description: Map of the Rustify code, how to build and test it, and the rules its UI, languages, settings and pull requests follow. Use before changing or reviewing anything in this repository. For a theme or a color theme read themes/AGENTS.md first.
 ---
 
 # Rustify
 
 A desktop app for Spotify on Windows, Linux and macOS, written in Rust with a UI library of its own.
-Somebody who asked for a theme needs [themes/AGENTS.md](../../../themes/AGENTS.md) and nothing from here.
+Somebody who asked for a theme needs [themes/AGENTS.md](../../../themes/AGENTS.md) first. A theme is written
+in Rust, so what is here goes for it too. A color theme is one CSS file and needs nothing from here.
 
 ## Where things are
 
@@ -19,7 +20,7 @@ Somebody who asked for a theme needs [themes/AGENTS.md](../../../themes/AGENTS.m
 | `crates/rustify-proto` | Definitions of Spotify's messages |
 | `crates/rustify-cli` | Command line client, also for live checks |
 | `vendor/rust-glass` | UI library: windows, drawing, widgets, text. Change it for a missing part or a bug, not for the look of one page |
-| `themes` | Files of the theme gallery |
+| `themes` | Color themes of the gallery, and the guides for themes |
 
 In `crates/rustify/src`:
 

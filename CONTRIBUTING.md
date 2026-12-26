@@ -21,7 +21,7 @@ request.
 | `crates/rustify-core` | Sign-in, Spotify requests, and the audio cache |
 | `crates/rustify-proto` | Spotify message definitions |
 | `vendor/rust-glass` | UI library |
-| `themes` | Themes and color themes of the gallery, see its [README](themes/README.md) |
+| `themes` | Color themes of the gallery and the guides for themes, see its [README](themes/README.md) |
 
 Please add a test for a bug you fix, and keep tokens, account names, and device
 IDs out of issues and logs. New text in the app needs a translation in every
@@ -33,8 +33,9 @@ and saves pictures of it, and `scripts/ui-lab.sh run` opens it in a window.
 
 ## With an AI assistant
 
-- For a theme, give it [themes/AGENTS.md](themes/AGENTS.md).
-- For the code, give it the
+- For a theme, which is written in Rust, or a color theme, which is a CSS file
+  with colors, give it [themes/AGENTS.md](themes/AGENTS.md).
+- For the rest of the code, give it the
   [Rustify skill](.agents/skills/rustify/SKILL.md). Assistants that know skills
   find it on their own. It has the map of the code and the rules a change has to
   follow.

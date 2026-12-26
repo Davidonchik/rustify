@@ -1,86 +1,121 @@
 # How to make a theme for Rustify
 
 This guide is for an AI assistant that somebody asked for a theme, and for people who write one
-themselves. Rustify is a desktop app that plays Spotify. There are two kinds of files, and both are for
-everyone: a finished one is proposed as a pull request, and once that is merged, all listeners find it on
-the **Themes** page of the app with the name of its author.
+themselves. Rustify is a desktop app that plays Spotify, written in Rust. Three things are easily mixed up,
+so find out first which one it is:
 
-- A **theme** decides how the app looks. It starts from one of the two versions of the interface, changes
-  its shape, such as corners, gaps, sizes and glass, and may bring its own colors along. The gallery shows
-  it with pictures.
-- A **color theme** only changes colors. It goes with every theme, and listeners switch between them.
+| | What it is | Who gets it |
+| --- | --- | --- |
+| **A theme** | A whole look, like Spotify and Liquid Glass: where things are, how they are drawn and how they move. It is **written in Rust** and becomes part of the app. | Everyone, with the next version of Rustify, once its pull request is merged. [Part one](#part-one-a-theme) |
+| **A color theme** | One CSS file that only names colors. It goes with every theme. | Everyone, in the gallery, once its pull request is merged. [Part two](#part-two-a-color-theme) |
+| **A change for oneself** | CSS that changes a theme: its corners, sizes, glass or colors. | Only the person who made it. No pull request. [CUSTOM_CSS.md](https://github.com/Davidonchik/rustify/blob/main/themes/CUSTOM_CSS.md) |
 
-This text comes with the app, and a test compares it with what the app reads, so it always fits the
-version it was copied from. Whatever is not named here has no effect.
+**CSS does not make a theme.** A file that gives Liquid Glass other corners, sizes and colors is a change
+for oneself, however good it looks. It is not taken into the project, and a test turns it down. Its colors
+alone can be proposed as a color theme.
 
-The way there: ask, write, look, propose. Answer in the language the person writes in.
+Answer in the language the person writes in.
 
-## 1. Ask first
+## Ask first
 
 Do not start with ideas of your own. Ask this in one message, and leave out what you know already:
 
-- **A theme or only colors?** Say what the difference is.
+- **Which of the three is it?** Say what the difference is, and that a theme is a lot of work: thousands of
+  lines of Rust, a build of the app, and every page to look at. Most wishes are a color theme or a change
+  for oneself.
 - **What is it about?** A mood, a place, a season, a film, a picture, an app they like, or a palette that
   exists.
-- For a theme: **which version does it start from**, Liquid Glass (panels of glass over the cover of the
-  song) or Spotify (flat panels)? **What should be different?** Sharp or round, tight or airy, large or
-  small covers, clear or milky glass.
-- **Which colors must be in it**, and which must not? One main color is enough. A theme can also use a
-  color theme that is there already, or leave the colors as they are.
+- For a theme: **what is in another place, or works in another way**, than in Spotify and Liquid Glass? If
+  the answer is only colors, corners and sizes, it is no theme.
+- **Which colors must be in it**, and which must not? One main color is enough.
 - **What should it be called?**
 - **What is their user name on GitHub?** It is shown under the theme with their picture. `gh api user`
   knows it when they are signed in.
-- **Is it for everyone?** If it stays with them, stop after step 3. If they only want one or two things
-  changed, this is the wrong guide: **Themes > Only for you > Copy guide for an AI** has the right one.
 
 If they say "surprise me", decide yourself and tell them the idea in one sentence before you write.
-Look through the other files in [`themes`](https://github.com/Davidonchik/rustify/tree/main/themes)
-too: a new one needs a name of its own and should not look like one of them.
 
-If they want something that is not listed below, such as a picture in the background, another font or a
-button in another place, say that a theme cannot do it yet. They can ask for it in an
-[issue](https://github.com/Davidonchik/rustify/issues). Do not change the code of the app for a theme.
+Never ask for a password, a token or a code, and do not open the files Rustify keeps on their computer,
+except for the themes folder. They hold the account.
 
-## 2. What you need
+## Part one: a theme
+
+### Before you write
+
+Read the [Rustify skill](https://github.com/Davidonchik/rustify/blob/main/.agents/skills/rustify/SKILL.md):
+it has the map of the code, how to build and test it, and the rules every change follows. Then look at how
+the two themes are made. `shell.rs`, `library.rs`, `pages.rs`, `playback.rs` and `stage.rs` draw Liquid
+Glass, `spotify.rs`, `sidebar.rs` and `toolbar.rs` what is different in Spotify.
+
+Show the idea before the work: an [issue](https://github.com/Davidonchik/rustify/issues) with a picture or
+a sketch and a few sentences. Then nobody writes thousands of lines for something that does not fit.
+
+You need Rust, a computer that can run the app, and a way to look at its window.
+
+### Where a theme is in the code
+
+In the code a theme is a `Skin`. All paths are in `crates/rustify/src`, unless they say something else.
+
+| Place | What goes there |
+| --- | --- |
+| `model.rs` | A new `Skin`, and its name in `Skin::ALL`. The settings keep it by the name in the code. |
+| `<name>.rs` | A new module with the layout, as `spotify_layout` is in `spotify.rs`. What only your theme has is in there, and not between the lines of the others. |
+| `shell.rs` | `shell` calls the layout of the theme that is on. |
+| `css.rs` | The colors, as `CustomTheme::spotify()` has them, for `resolve_in`. And a function like `css::spotify()` that tells whether yours is on. |
+| `ui_kit.rs` | The sizes, in `Look::usual`. Widgets are shared: reuse them, and add what is missing there. |
+| `skin.rs` | The small picture and the sentence for the first start, where everybody chooses a theme. |
+| `themes/<name>.css` | The name, the author, a description, `@base` with a name of its own, and the sizes of `Look::usual` in numbers. A test compares the two. |
+| `themes.rs` | The theme in `OFFICIAL`, the list of those that come with the app, and its `@base` in `Theme::read` and `copy_of`. |
+| `lab/walk.rs` | The walks that go through both themes, so that they go through yours too. |
+
+About a hundred places ask `css::spotify()`. Whatever is not Spotify is drawn there as in Liquid Glass, so
+go through all of them and decide for yours.
+
+### What a theme has to do
+
+1. **All of the app works in it**: Home, search, playlists, albums, artists, profiles, the library, local
+   files, the queue, lyrics, devices, DJ, Mix with its editor, the equalizer, settings, menus, dialogs, the
+   big player, full screen and the mini player.
+2. **The other themes stay as they are.** Take the same pictures before and after, and compare them.
+3. **Color themes and Custom CSS go on working.** Take colors from `css::active()`, `accent_color()`,
+   `text_color()` and `muted_color()`, never as fixed numbers in a page.
+4. Text is easy to read, at least 4.5:1, and everything works at the smallest size of the window, with the
+   keyboard and in every language. New text needs a translation in every language.
+5. It draws only when something changes, like the rest of the app.
+6. No logos, fonts or pictures that you may not pass on.
+
+### Propose it
+
+- **One pull request with the theme and nothing else.** New features, fixes and other changes that came up
+  on the way get their own. A theme is large enough to read as it is.
+- **Title**: `Theme: Night Drive`.
+- **Description**: what it is about in a few sentences, pictures of Home, a playlist, the lyrics, the queue
+  and the settings, what does not work yet, on which systems you tried it, and that an assistant wrote it,
+  if one did.
+- `cargo test --locked --workspace` passes, and so does the **Test** workflow on all three systems.
+- The **Official** mark is for Spotify and Liquid Glass. Everything in `OFFICIAL` gets it so far, so take it
+  off yours: a theme of somebody else is shown with the name of its author.
+
+Ask the person before you publish anything in their name. A theme comes to everybody with the next version
+of Rustify, not on the day it is merged.
+
+## Part two: a color theme
+
+### What you need
 
 | What | Why | Without it |
 | --- | --- | --- |
-| The themes folder on their computer | To save the file. **Themes > Open folder** shows it | Answer with the whole file in one code block. They save it as `name.css` and drop it on the window |
-| Rustify, open and signed in, with a song on | To see the theme on real pages | Ask them to open it |
-| A look at its window, by screenshots or control of the computer | To judge the result | Ask them for screenshots of the pages in step 3 |
-| GitHub, by `gh` or a browser they are signed in to | To propose the theme | They press **Suggest for everyone** on the page of the theme, which opens GitHub with the file filled in |
+| The themes folder on their computer | To save the file. **Open folder** on the Themes page, under **Only for you**, shows it | Answer with the whole file in one code block. They save it as `name.css` and drop it on the window |
+| Rustify, open and signed in, with a song on | To see the colors on real pages | Ask them to open it |
+| A look at its window, by screenshots or control of the computer | To judge the result | Ask them for screenshots of the pages below |
+| GitHub, by `gh` or a browser they are signed in to | To propose it | They press **Suggest for everyone** on the page of the color theme, which opens GitHub with the file filled in |
 
-You need nothing from their Spotify account. Never ask for a password, a token or a code, and do not
-open the other files Rustify keeps next to the themes folder.
+Look through the other files in [`themes`](https://github.com/Davidonchik/rustify/tree/main/themes) too: a
+new one needs a name of its own and should not look like one of them.
 
-## 3. Write it, and look at it
+### Write it, and look at it
 
-Either kind is one CSS file with a comment in front and variables in `:root`. Rustify does not draw a web
-page: there are no elements to select, no layout, no fonts, no images, no `url()`, no `@import`, no
-scripts.
-
-A theme has a line with `@base`, and that is what makes it one:
-
-```css
-/**
- * @name Night Drive
- * @author your name
- * @description One or two sentences about it.
- * @version 1.0.0
- * @base glass
- * @colors tokyo-night
- */
-:root {
-  --radius: 14px;
-  --button-radius: 10px;
-  --cover-radius: 4px;
-  --gap: 8px;
-  --cover-size: 180px;
-  --glass-tint: 0.34;
-}
-```
-
-A color theme has none, and only names colors:
+It is one CSS file with a comment in front and variables in `:root`. Rustify does not draw a web page:
+there are no elements to select, no layout, no fonts, no images, no `url()`, no `@import`, no scripts.
 
 ```css
 /**
@@ -110,82 +145,42 @@ A color theme has none, and only names colors:
 }
 ```
 
-- `@name` has up to 32 letters. The file has the same name in small letters with hyphens:
-  `night-drive.css`.
+- `@name` has up to 32 letters. The file has the same name in small letters with hyphens: `neon-rain.css`.
 - `@author` is a user name on GitHub, without `@`.
 - `@description` says what it is about, in one or two sentences and up to 300 letters.
 - `@version` starts at `1.0.0` and grows with every change that is proposed.
-- `@base` is `glass` for Liquid Glass or `spotify` for Spotify. The theme is only shown on this version.
-- `@colors` is for a theme that comes with a color theme from the gallery: the name of its file without
-  `.css`.
 - `@needs` is only for a file that uses something the last release does not have yet: the version that
-  has it, such as `0.3.0`. Older ones then ask for an update instead of showing half of the theme.
+  has it, such as `0.3.0`. Older ones then ask for an update instead of showing half of the colors.
+- There is no `@base`. That line is for the themes that come with the app, and for changes for oneself.
 
-**The colors a theme comes with.** There are three ways, and the author decides:
+**The background.** In Liquid Glass the blurred cover of the song lies over the background by default.
+**Background of the window > From the theme** on the Themes page shows the one of the color theme. In
+Spotify the gaps between the panels have the color of `--bg-top`, and the panels that of `--surface-bg`
+over it.
 
-1. Leave them out. The version keeps its usual colors, and so does what the listener chose.
-2. Name a color theme with `@colors`. That is the best way when one of them fits, or when you propose your
-   own together with the theme, as a second file in the same pull request.
-3. Write color variables into the theme itself. They lie over those of `@colors`, if there is that too.
+Save the file in the themes folder. It appears on the Themes page at once, and a press puts it on. From
+then on the app changes with every save. The page of the color theme lists lines without effect and colors
+that are hard to read, and so does the Themes page under **Suggest a theme**. Nothing may be left there.
 
-With 2 or 3 the colors are put on together with the theme, and **Default** under **Color themes** stands
-for them. Listeners can still choose another color theme: it takes the place of all colors of the theme,
-and the shape stays.
-
-**The background.** In Liquid Glass the blurred cover of the song lies over the background of a theme by
-default. **Background of the window > From the theme** on the Themes page shows the one of the theme, or a
-dark violet one when the theme has none. In the Spotify version the gaps between the panels have the color
-of `--bg-top`, and the panels that of `--surface-bg` over it.
-
-Save the file in the themes folder. It appears on the Themes page at once: **Use theme** puts a theme on,
-and a press on a color theme does the same. From then on the app changes with every save. The page of the
-theme lists lines without effect and colors that are hard to read, and so does the Themes page under
-**Suggest a theme**. Nothing may be left there.
-
-The sliders under **Settings > Glass** lie over the theme. If they were moved, press **Default** there
-before you judge it.
-
-Then look at these: **Home**, a **playlist** with a song playing, the **lyrics**, the **queue**, a
-**menu** by right click, the **settings**, and the window at its smallest size. Look at a color theme in
-both versions and with the background from the theme. Ask yourself:
+Then look at these, in Spotify and in Liquid Glass, and with the background from the theme: **Home**, a
+**playlist** with a song playing, the **lyrics**, the **queue**, a **menu** by right click and the
+**settings**. Ask yourself:
 
 - Is every line of text easy to read, the grey ones too?
 - Does the song that is playing stand out in its list?
 - Can the main button be told from the others?
-- Does nothing touch or cover something else?
 - Is it still what they asked for?
 
 Show it to them, and go on when they like it.
 
-## All variables
+### All colors
 
-Every variable may be left out, and then that part stays as the version has it.
-
-### Shape, not in a color theme
-
-Sizes are in `px`. A value beyond the two ends is cut.
-
-| Variable | Value | What it changes | Liquid Glass | Spotify |
-| --- | --- | --- | --- | --- |
-| `--radius` | 0 to 42 | Corners of the panels. Spotify goes up to 24. | 20 | 8 |
-| `--button-radius` | 0 to 24 | Corners of buttons and chips. 24 is fully round. The play button is always a circle. | 24 | 24 |
-| `--cover-radius` | 0 to 40 | Corners of a cover in a row of covers. Others follow by their size. | 12 | 6 |
-| `--gap` | 4 to 28 | Space around and between the panels. | 12 | 8 |
-| `--library-width` | 240 to 420 | Width of the library until the listener drags its edge. | 304 | 320 |
-| `--row-height` | 38 to 72 | Height of a song in a list. | 48 | 50 |
-| `--cover-size` | 110 to 260 | Width of a cover in a row of covers. | 155 | 155 |
-| `--cover-space` | 8 to 40 | Space between those covers. | 18 | 20 |
-| `--blur` | pixels | Blur behind the glass. | 28 | none |
-| `--refraction` | 0 to 2, without `px` | How much the edges of the glass bend what is behind them. | 1 | none |
-| `--edge-light` | 0 to 2, without `px` | How bright the edges of the glass shine. | 1 | none |
-
-### Colors, in both kinds
-
-Colors are `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()` or `hsla()`.
+Every variable may be left out, and then that part stays as the theme has it. Colors are `#rgb`,
+`#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()` or `hsla()`. Whatever is not named here has no effect.
 
 | Variable | Value | What it colors |
 | --- | --- | --- |
-| `--bg-top` | color | Top of the window. The gaps between panels in the Spotify version. |
+| `--bg-top` | color | Top of the window. The gaps between panels in Spotify. |
 | `--bg-bottom` | color | Bottom of the window, Liquid Glass. |
 | `--bg-color` | color or `linear-gradient(a, b)` | Both of them at once. |
 | `--bg-glow` | color | A soft light at the top right, Liquid Glass. |
@@ -196,7 +191,7 @@ Colors are `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()` or `hsla()
 | `--muted` | color | Second lines: artists, notes. |
 | `--faint` | color | The least important text. |
 | `--ink` | color | Words on a chip filled with `--text`, so nearly the background. |
-| `--surface-bg` | color or `linear-gradient(a, b)` | Cards and lines on the glass. The panels of the Spotify version. Best half transparent. |
+| `--surface-bg` | color or `linear-gradient(a, b)` | Cards and lines on the glass. The panels of Spotify. Best half transparent. |
 | `--surface-border` | color | The edge of cards. |
 | `--surface-opacity` | 0 to 1 | Opacity of both. |
 | `--button-bg` | color or `linear-gradient(a, b)` | Buttons. Without it the buttons of Liquid Glass stay real glass, which looks best. |
@@ -215,25 +210,19 @@ Colors are `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()` or `hsla()
 
 Other names are fine when `var()` uses them, such as `--pink: #ff7ab8; --accent: var(--pink);`.
 
-## Rules
+### Rules
 
 A test checks these, and a file that breaks one cannot join the gallery:
 
-1. The background is dark. Lines and lights are drawn in white over it, so a light theme does not
-   work.
+1. The background is dark. Lines and lights are drawn in white over it, so a light one does not work.
 2. `--text` has a contrast of at least 4.5:1 against the background, the panels and the cards.
 3. `--muted`, `--accent`, `--icon-color`, `--button-color` and the pairs `--button-active-color` on
    `--button-active-bg` and `--play-color` on `--play-bg` have at least 3:1.
-4. Nothing in the file is without effect, no size is beyond its ends, and a color theme has no variables
-   of the shape.
-5. `@colors` names a color theme that is in the gallery or in the same pull request.
-6. The file is not larger than 16 KB.
+4. Nothing in the file is without effect, and it has no `@base` and no corners, sizes, gaps or blur.
+5. The file is not larger than 16 KB.
 
 And some advice:
 
-- A theme needs one idea that shows in several places. Sharp corners look right when the panels, the
-  buttons and the covers all have them.
-- Large `--radius` wants a large `--gap`, and the other way round.
 - Take three or four colors that belong together: a dark one, one a little lighter for the cards, a
   bright one for `--accent`, and maybe a second bright one for `--play-bg`.
 - Give `--muted` and `--faint` a touch of the color of the background instead of plain grey.
@@ -241,32 +230,29 @@ And some advice:
 - Leave `--wallpaper-opacity` out, or keep it at 0.1 or less. Covers have any color, and more of them
   hides the colors of the theme.
 - Set `--bg-top`, `--bg-bottom`, `--accent`, `--text`, `--muted`, `--ink`, `--surface-bg`,
-  `--button-active-bg`, `--button-active-color`, `--play-bg` and `--play-color`. That is enough for a
-  whole color theme.
+  `--button-active-bg`, `--button-active-color`, `--play-bg` and `--play-color`. That is enough.
 
-## 4. Propose it
+### Propose it
 
-Ask them before you publish anything in their name. Then open **one pull request with one file**, or two
-when a theme comes with a new color theme:
+Ask them before you publish anything in their name. Then open **one pull request with one file**:
 
 ```sh
 gh repo fork Davidonchik/rustify --clone
 cd rustify
-git switch -c theme/night-drive
-cp /path/to/themes/night-drive.css themes/
-git add themes/night-drive.css
-git commit -m "Theme: Night Drive"
-git push -u origin theme/night-drive
-gh pr create --repo Davidonchik/rustify --title "Theme: Night Drive" --body-file description.md
+git switch -c color-theme/neon-rain
+cp /path/to/themes/neon-rain.css themes/
+git add themes/neon-rain.css
+git commit -m "Color theme: Neon Rain"
+git push -u origin color-theme/neon-rain
+gh pr create --repo Davidonchik/rustify --title "Color theme: Neon Rain" --body-file description.md
 ```
 
-- **Title**: `Theme: Night Drive`, or `Color theme: Neon Rain`. For a change to one that is there already,
-  with the new version: `Theme: Night Drive 1.1.0`.
+- **Title**: `Color theme: Neon Rain`. For a change to one that is there already, with the new version:
+  `Color theme: Neon Rain 1.1.0`.
 - **Description**: two to four plain sentences. What it is about, where its colors come from, with a link
   if it is a palette of somebody else, and that an assistant wrote it, if one did. For a change, what is
   different and why.
-- Nothing else belongs into the pull request: no pictures and no changes to the app. The project takes
-  the pictures of a theme itself, and adds the picture of the author and the dates.
+- Nothing else belongs into the pull request: no pictures and no changes to the app.
 - With Rust installed, `cargo test -p rustify themes` runs the same checks as GitHub.
 
 Give them the link to the pull request. If a check fails there, its message names the line that is wrong:

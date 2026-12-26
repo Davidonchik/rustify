@@ -3450,10 +3450,12 @@ async fn themes_are_a_page() {
     w.go(Route::Themes).await;
     w.click("All");
     w.wait().await;
-    // A theme of the listener's own begins with what is shown. It follows the file, and says what is
-    // wrong with it.
-    w.scroll_to("New theme", 700.).await;
-    w.click("New theme");
+    // The listener's own version of a theme begins with what is shown. It follows the file, and says what
+    // is wrong with it.
+    w.scroll_to("New color theme", 400.).await;
+    w.save("63-themes-suggest");
+    w.scroll_to("Customize this theme", 700.).await;
+    w.click("Customize this theme");
     w.wait().await;
     let mine = folder.join("my-theme.css");
     let text = std::fs::read_to_string(&mine).expect("a file to write in");
@@ -3482,7 +3484,7 @@ async fn themes_are_a_page() {
         w.wait().await;
     }
     assert_eq!((w.desk().look.radius, w.desk().look.gap, w.desk().look.row, w.desk().look.card), (4., 6., 60., 210.), "the app follows the file");
-    w.scroll_to("New theme", 560.).await;
+    w.scroll_to("Customize this theme", 560.).await;
     w.save("63-themes-own-faults");
     std::fs::write(&mine, &sharp).unwrap();
     for _ in 0..3 {
@@ -3512,7 +3514,7 @@ async fn themes_are_a_page() {
     w.save("63-themes-own");
     w.click("My theme");
     w.wait().await;
-    assert!(label(&w, "Suggest for everyone") && label(&w, "Open file"));
+    assert!(!label(&w, "Suggest for everyone") && label(&w, "Open file"), "it is only for oneself");
     w.save("63-theme-page-own");
     for (name, route, pane) in [("list", list("m_rain"), Pane::Queue), ("home", Route::home(), Pane::None), ("settings", Route::Settings, Pane::None)] {
         w.go(route).await;
@@ -3586,6 +3588,7 @@ async fn themes_are_a_page() {
     w.click("New color theme");
     w.wait().await;
     assert!(w.desk().route == Route::Theme("my-colors".into()) && css::active() == shown, "{}", std::fs::read_to_string(folder.join("my-colors.css")).unwrap());
+    assert!(label(&w, "Suggest for everyone"));
     w.desk().extra.custom = None;
     w.app.0.use_theme_named(&mut w.host.ctx, "spotify-2");
     w.wait().await;
@@ -3614,7 +3617,7 @@ async fn themes_are_a_page() {
     w.click("Themes");
     w.wait().await;
     w.save("63-themes-small");
-    w.scroll_to("New theme", 300.).await;
+    w.scroll_to("New color theme", 300.).await;
     w.save("63-themes-small-below");
     w.go(Route::Theme("spotify".into())).await;
     w.save("63-theme-page-small");
