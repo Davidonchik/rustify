@@ -129,6 +129,16 @@ impl Pace {
         // A little less than whole refreshes, or a late timer would miss the one it is meant for.
         ((self.every > 1 || self.half) && self.refresh > 0.).then(|| Duration::from_secs_f32(self.gap() - 0.3 / self.refresh))
     }
+    /// The least time to the next frame while something small moves on and on, as the light in the lyrics.
+    /// It leaves out what only a very fast display shows. A fixed time would not go into the refreshes of
+    /// most displays, and some frames would be seen for longer than others.
+    pub fn calm(&self) -> Duration {
+        if self.refresh <= 0. {
+            return Duration::from_millis(8);
+        }
+        let every = (self.refresh / SEEN).floor();
+        if every > 1. { Duration::from_secs_f32((every - 0.3) / self.refresh) } else { Duration::ZERO }
+    }
     /// Seconds from one frame to the next.
     fn gap(&self) -> f32 {
         let gap = self.every as f32 / self.refresh;
@@ -279,6 +289,18 @@ mod tests {
         p.feed(&FrameInfo::default(), None, p.fed + 1.);
         assert_eq!((p.interval(), p.simple()), (None, false), "nothing is known about this display");
         assert_eq!(p.summary(), "refresh rate unknown, fine glass");
+    }
+    #[test]
+    fn light_in_the_lyrics_keeps_step_with_the_display() {
+        let refreshes = |hz: f32| Pace { refresh: hz, ..Default::default() }.calm().as_secs_f32() * hz;
+        for hz in [59.94, 60., 75., 100., 120., 144., 165.] {
+            assert_eq!(refreshes(hz), 0., "{hz} Hz shows all of them")
+        }
+        for (hz, every) in [(240., 2.), (360., 3.), (540., 4.)] {
+            let gap = refreshes(hz);
+            assert!(gap < every && gap > every - 0.5, "{gap} refreshes at {hz} Hz")
+        }
+        assert_eq!(Pace::default().calm(), Duration::from_millis(8), "nothing is known about this display");
     }
     #[test]
     fn it_comes_back_and_does_not_waver() {

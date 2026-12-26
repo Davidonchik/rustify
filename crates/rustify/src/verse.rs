@@ -34,6 +34,20 @@ fn steady(shown: f64, passed: f64, told: f64) -> f64 {
     if off.abs() > 250. { told } else { (shown + passed + off * 0.12).min(told + 60.).max(shown) }
 }
 
+/// Asks for the next frame of words that light up, in `ms` and not before `least`.
+pub fn next_light(ctx: &mut Context, ms: u64, least: Duration) {
+    match Duration::from_millis(ms).max(least) {
+        Duration::ZERO => ctx.request_repaint(),
+        wait => ctx.request_repaint_after(wait),
+    }
+}
+impl Desk {
+    /// The least time between two frames of them.
+    pub fn light_gap(&self) -> Duration {
+        if self.extra.eco { Duration::from_millis(33) } else { self.pace.calm() }
+    }
+}
+
 /// A line with what stands above and below it.
 struct Stack {
     main: Rc<TextLayout>,
@@ -423,7 +437,7 @@ impl Desk {
                 ui.space(tail);
             });
             if let Some(ms) = next.filter(|_| synced && playing) {
-                ui.ctx.request_repaint_after(Duration::from_millis(ms.max(if self.extra.eco { 33 } else { 8 })))
+                next_light(ui.ctx, ms, self.light_gap())
             }
             true
         });
