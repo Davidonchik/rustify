@@ -2,7 +2,7 @@
 //! this computer, by playlist and pair of songs; tempo, key and beats come from Spotify.
 use super::*;
 use rustify_core::mix::{plan, Beatmatch, FxStyle, Grid, LoopStyle, Preset, Song, Tempo, Transition};
-use rustify_player::{Blend, Curve, EqBlend};
+use rustify_player::{Blend, Curve, EqBlend, UpcomingSource};
 
 /// Height a transition takes under its song.
 pub const GAP: f32 = 36.;
@@ -422,12 +422,7 @@ impl Desk {
         let audio = self.local.clone();
         // The timer waits for the end of a song, which a mixed one never reaches.
         let whole = matches!(self.v.sleep, Some(SleepTimer::EndOfTrack { .. }));
-        // Only the gaps visible in this playlist have transitions. A queued song,
-        // autoplay or repeat wrapping to the first song gets its full duration.
-        let next = audio.upcoming.iter().find(|i| i.track.is_playable())
-            .filter(|i| matches!(i.source, rustify_player::UpcomingSource::Context(n) if n == audio.context_index + 1))
-            .map(|i| &i.track);
-        let next = audio.now_playing.as_ref().zip(next).filter(|_| !whole).filter(|(a, b)| self.mixes(&audio.context_uri) && mixable(a) && mixable(b));
+        let next = next_in_mix(&audio).filter(|_| !whole).filter(|(a, b)| self.mixes(&audio.context_uri) && mixable(a) && mixable(b));
         let context = &audio.context_uri;
         let blend = next.and_then(|(a, b)| {
             if self.tempo(&a.uri).is_none() || self.tempo(&b.uri).is_none() {
@@ -570,9 +565,40 @@ impl Desk {
         self.player.send(PlayerCommand::PreviewMix { songs, blend });
     }
 }
+/// The song that plays, and the one a mixed playlist takes it into. A queued song or repeat wrapping
+/// to the first song gets its full duration. What autoplay brings after the last song goes on as the
+/// playlist did, unless shuffle has taken that out of its order.
+fn next_in_mix(audio: &PlayerState) -> Option<(&Track, &Track)> {
+    let next = audio.upcoming.iter().find(|i| i.track.is_playable())?;
+    let follows = match next.source {
+        UpcomingSource::Context(n) => n == audio.context_index + 1,
+        UpcomingSource::Autoplay(_) => !audio.shuffle,
+        UpcomingSource::UserQueue(_) => false,
+    };
+    audio.now_playing.as_ref().zip(follows.then_some(&next.track))
+}
 pub(crate) fn mixable(track: &Track) -> bool {
     track.is_playable() && track.narration.is_none() && track.duration_ms >= 1250
         && (track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:local:"))
+}
+#[test]
+fn a_mix_goes_on_into_autoplay() {
+    use rustify_player::UpcomingItem;
+    use UpcomingSource::*;
+    let track = |id: &str| Track { uri: format!("spotify:track:{id}"), playable: true, ..Default::default() };
+    let next = |source: UpcomingSource, shuffle: bool| {
+        let audio = PlayerState {
+            now_playing: Some(track("a")),
+            context_index: 3,
+            shuffle,
+            upcoming: Arc::new(vec![UpcomingItem { source, track: track("b") }]),
+            ..Default::default()
+        };
+        next_in_mix(&audio).map(|(a, b)| (a.uri.clone(), b.uri.clone())) == Some((track("a").uri, track("b").uri))
+    };
+    assert!(next(Context(4), false) && next(Autoplay(0), false) && next(Autoplay(7), false));
+    assert!(!next(Context(0), false), "repeat begins the list again");
+    assert!(!next(UserQueue(0), false) && !next(Autoplay(0), true));
 }
 #[test]
 fn a_transition_is_named_by_what_it_does() {
