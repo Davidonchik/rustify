@@ -1262,8 +1262,15 @@ impl Desk {
             self.kept_mark(ui, list.unwrap_or_default(), b.right() - 20. - taken, b.center().y);
         }
         let words = sub(a, 55., 0., room - if kept { 16. } else { 0. }, LINE);
+        let weight = if on { Weight::Semibold } else { Weight::Medium };
         let size = if named { 13. } else { snug(ui, label, TextStyle::new(13.).weight(Weight::Semibold), words.width()).size };
-        text(ui, words, label, size, if on { Weight::Semibold } else { Weight::Medium }, WHITE);
+        if !named && ui.ctx.measure(label, size, Weight::Semibold).x > words.width() + 0.5 {
+            // Still too long for one line, as "Liked Songs" is in Croatian.
+            let l = clamp(ui, label, 11., weight, words.width(), 2);
+            ui.painter().text(vec2(words.left(), (words.center().y - l.size.y * 0.5).round()), &l, WHITE)
+        } else {
+            text(ui, words, label, size, weight, WHITE)
+        }
         if plays {
             bars(ui, vec2(b.right() - 14., b.center().y), 11., self.audio.is_on())
         }
