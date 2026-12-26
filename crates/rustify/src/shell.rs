@@ -884,7 +884,8 @@ impl Desk {
         let short = fitted(ui, hint, &TextStyle::new(ui.ctx.theme.body_size), w - 50.);
         let hint = short.as_ref().map_or(hint, |t| t.as_str());
         let submit = !self.pick_suggestion(ui.ctx) && submit;
-        let r = ui.add(TextEdit::new(&mut self.v.query).search().hint(hint).width(w));
+        let field = TextEdit::new(&mut self.v.query).search().hint(hint).width(w);
+        let r = ui.add(if css::apple() { field.bare() } else { field });
         ui.ctx.access_label(r.id, tr("Search"));
         (self.v.search_rect, self.v.search_id) = (r.rect, Some(r.id));
         let sent = std::mem::take(&mut self.v.focus_search);
@@ -1032,7 +1033,10 @@ impl Desk {
         let top = field.bottom() + 6.;
         // It ends above the player.
         let room = ctx.screen.bottom() - top - 92.;
-        let panel = rect(field.left() - 2., top, field.width() + 4., tall.min(room));
+        // A narrow field has less room than it needs.
+        let wide = (field.width() + 4.).max(340.);
+        let left = (field.left() - 2.).min(ctx.screen.right() - wide - 8.);
+        let panel = rect(left, top, wide, tall.min(room));
         if open {
             let i = &ctx.input;
             let outside = i.pressed && i.pointer.is_some_and(|p| !panel.contains(p) && !field.contains(p));

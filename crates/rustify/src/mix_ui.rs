@@ -286,7 +286,9 @@ impl Desk {
         let x = a.left();
         let title = tr("Edit transition");
         let room = (right - x - 8.).max(1.);
-        let l = clamp(ui, title, 16., Weight::Bold, room, 1);
+        // Next to a page it has two lines.
+        let lines = 1 + (ui.ctx.measure(title, 16., Weight::Bold).x > room) as usize;
+        let l = clamp(ui, title, 16., Weight::Bold, room, lines);
         let r = rect(x, a.top(), l.size.x, a.height());
         ui.painter()
             .text(vec2(x, r.center().y - l.size.y * 0.5), &l, WHITE);

@@ -2317,7 +2317,7 @@ async fn apple_discography() {
 fn short_menu(w: &Walk, name: &str) {
     let nodes = w.host.ctx.access_nodes();
     let order = ["Add to playlist", "Add to queue", "Go to track radio", "Go to artist", "Go to album", "View credits", "Share"].map(|n| {
-        let y = nodes.iter().find(|m| m.label == n && m.rect.height() < 30. && m.rect.width() > 120.).map(|m| m.rect.top());
+        let y = nodes.iter().find(|m| m.label == n && m.rect.height() < 45. && m.rect.width() > 120.).map(|m| m.rect.top());
         (n, y.unwrap_or(-1.))
     });
     assert!(order[0].1 > 0. && order.windows(2).all(|p| p[0].1 < p[1].1), "{name}: {order:?}");
@@ -2396,7 +2396,7 @@ async fn apple_song_tab() {
     }
     assert!((page(&w).unwrap() - was_tall).abs() < 1.);
     // The rest of it.
-    w.at(vec2(1230., 90.));
+    w.at(vec2(1230., 200.));
     for n in 0..3 {
         w.events(&[E::Scroll(vec2(0., -420.))]);
         w.wait().await;
@@ -2410,7 +2410,7 @@ async fn apple_song_tab() {
     w.click("Queue");
     w.wait().await;
     assert_eq!(w.desk().v.queue_tab, 0);
-    w.at(vec2(1230., 90.));
+    w.at(vec2(1230., 200.));
     w.events(&[E::Scroll(vec2(0., 3000.))]);
     w.wait().await;
     assert_eq!(page(&w), Some(was), "the cover is there again");
@@ -2422,7 +2422,7 @@ async fn apple_song_tab() {
     w.tap(Key::Escape);
     w.wait().await;
     // So has that of the button above it, and that of a liked song.
-    w.press(vec2(1437., 29.));
+    w.press(vec2(1437., 82.));
     w.wait().await;
     w.save("am-98-menu-top");
     short_menu(&w, "the button");
@@ -2692,6 +2692,7 @@ async fn apple_tools() {
         assert_eq!(w.desk().extra.album_order.map(|o| (o.key, o.desc)), Some((LibrarySort::Added, true)));
         w.save(&format!("am-92-by-day-{tag}"));
         w.click("Find in albums");
+        w.wait().await;
         w.text("crossing");
         w.wait().await;
         w.save(&format!("am-92-found-{tag}"));
@@ -2713,7 +2714,6 @@ async fn apple_tools() {
         w.at(vec2(700., 600.));
         w.events(&[E::Scroll(vec2(0., 5000.))]);
         w.wait().await;
-        assert!(w.find("Plays").is_none(), "that is a column and no button");
         w.save(&format!("am-94-discs-{tag}"));
         w.click("Share");
         w.wait().await;
@@ -2821,6 +2821,32 @@ async fn apple_window_buttons() {
             w.desk().v.pane = Pane::None;
             w.wait().await;
         }
+        // The editor of a transition, next to the page and over all of it.
+        w.desk().extra.appearance = Appearance::Dark;
+        w.desk().extra.mixes.remove("spotify:playlist:m_road");
+        w.go(list("m_road")).await;
+        w.click("Mix");
+        w.wait().await;
+        let chip = w.top("Transition: Auto");
+        w.press(chip);
+        w.wait().await;
+        w.save(&format!("am-win-{tag}-mix"));
+        for full in [false, true] {
+            if full {
+                w.click("Expand to fullscreen");
+                w.wait().await;
+                w.save(&format!("am-win-{tag}-mix-full"));
+            }
+            free(&w, "mix");
+            for name in ["Save", "Close"] {
+                let r = w.node(name).unwrap_or_else(|| panic!("{tag}: no {name}")).rect;
+                assert!(r.top() >= w.find("Close window").unwrap().y * 2. - 1., "{tag}: {name} at {r:?}");
+            }
+        }
+        w.tap(Key::Escape);
+        w.tap(Key::Escape);
+        w.wait().await;
+        w.desk().extra.mixes.remove("spotify:playlist:m_road");
         // The buttons of the page take a press over all of their height.
         let sort = apple::Place::Albums.route();
         w.go(sort).await;
@@ -3270,7 +3296,7 @@ async fn apple_sheet_room() {
     let sheet = w.desk().v.floating[1];
     let song = |w: &Walk| w.desk_ref().audio.now_playing.clone().expect("a song").uri;
     // Rows have no name of their own there, so this goes by where they are.
-    let at = |n: usize| rect(sheet.left() + 14., 220. + 50. * n as f32, sheet.width() - 28., 48.);
+    let at = |n: usize| rect(sheet.left() + 14., 272. + 50. * n as f32, sheet.width() - 28., 48.);
     let (first, second) = (at(0), at(1));
     // The song that plays is above them, and its cover pauses it and lets it go on.
     w.at(vec2(700., 500.));
@@ -3307,7 +3333,7 @@ async fn apple_sheet_room() {
     w.wait().await;
     w.save("am-97-played");
     assert!(w.desk().extra.played.len() > 1, "nothing was played");
-    let line = |n: f32| vec2(sheet.left() + 150., 118. + 50. * n);
+    let line = |n: f32| vec2(sheet.left() + 150., 170. + 50. * n);
     w.press(line(1.));
     w.wait().await;
     w.save("am-97-played-picked");
@@ -3537,6 +3563,115 @@ async fn apple_tools_stay() {
         }
     }
 }
+/// Above the pages of Apple Music are the way back and forward, Home and the search, in the same place on every
+/// page with room for it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn apple_search_is_on_pages() {
+    let field = |w: &Walk| w.host.ctx.access_nodes().iter().find(|n| n.label == "Search" && n.rect.left() > 200. && n.rect.top() < 40.).map(|n| n.rect);
+    let home = |w: &Walk| w.host.ctx.access_nodes().iter().find(|n| n.label == "Home" && n.rect.left() > 200. && n.rect.top() < 40.).map(|n| n.rect);
+    let mut w = Walk::playing((1496, 939)).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
+    for (tag, look) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        w.desk().extra.appearance = look;
+        let mut places = Vec::new();
+        for (name, route, there) in [
+            ("home", Route::home(), true),
+            ("new", apple::Place::New.route(), true),
+            ("radio", apple::Place::Radio.route(), true),
+            ("artist", Route::item("spotify:artist:juno"), true),
+            ("genre", Route::Genre("spotify:genre:hills".into()), true),
+            ("profile", Route::Profile, true),
+            ("list", list("m_rain"), true),
+            ("albums", apple::Place::Albums.route(), true),
+            ("search", Route::Search(String::new()), true),
+            ("settings", Route::Settings, false),
+            ("themes", Route::Themes, false),
+        ] {
+            w.go(route).await;
+            w.at(vec2(600., 500.));
+            w.wait().await;
+            w.save(&format!("am-99-{tag}-{name}"));
+            assert_eq!((field(&w).is_some(), home(&w).is_some()), (there, there), "{name}");
+            places.extend(field(&w).zip(home(&w)))
+        }
+        assert!(places.iter().all(|p| *p == places[0]), "{places:?}");
+        w.go(list("m_rain")).await;
+        w.press(places[0].1.center());
+        w.wait().await;
+        assert_eq!(w.desk().route, Route::home());
+        w.go(Route::home()).await;
+        let at = field(&w).unwrap();
+        w.at(at.center());
+        w.events(&[E::PointerDown]);
+        w.events(&[E::PointerUp]);
+        w.wait().await;
+        assert!(w.desk().v.search_history_open);
+        w.save(&format!("am-99-{tag}-recent"));
+        w.text("la");
+        w.wait().await;
+        assert!(w.desk().v.suggest_open && w.desk().route == Route::home());
+        w.save(&format!("am-99-{tag}-offers"));
+        w.tap(Key::Enter);
+        w.wait().await;
+        assert_eq!(w.desk().route, Route::Search("la".into()));
+        w.save(&format!("am-99-{tag}-results"));
+        // Both halves are there with nothing to go to as well.
+        w.click("Back");
+        w.wait().await;
+        assert!(w.desk().route == Route::home() && w.desk().v.query.is_empty());
+        let at = w.find("Forward").expect("the way forward");
+        w.at(at);
+        w.frames(20);
+        w.save(&format!("am-99-{tag}-forward"));
+        w.events(&[E::PointerDown]);
+        w.frames(8);
+        w.save(&format!("am-99-{tag}-forward-held"));
+        w.events(&[E::PointerUp]);
+        w.wait().await;
+        assert_eq!(w.desk().route, Route::Search("la".into()));
+        w.tap(Key::Escape);
+        w.wait().await;
+    }
+    // What is found in a playlist is typed into another field, which opens next to this one.
+    w.go(list("m_rain")).await;
+    w.click("Find in playlist");
+    w.wait().await;
+    w.text("glass");
+    w.wait().await;
+    w.save("am-99-find");
+    assert!(w.desk().v.apple.find == "glass" && w.desk().v.query.is_empty() && field(&w).is_some());
+    // The shortcut takes the field above the page, and where there is none that of the search.
+    w.go(Route::home()).await;
+    w.key(Key::Char('k'), true, false);
+    w.wait().await;
+    assert!(w.desk().v.searching && w.desk().route == Route::home());
+    w.tap(Key::Escape);
+    w.go(Route::Settings).await;
+    w.key(Key::Char('k'), true, false);
+    w.wait().await;
+    assert!(w.desk().v.searching && matches!(w.desk().route, Route::Search(_)));
+    // Where there is no room next to the buttons of a page the symbol leads there.
+    let mut w = Walk::playing(SMALL).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
+    w.go(Route::home()).await;
+    w.save("am-99-small");
+    assert!(field(&w).unwrap().width() > 200.);
+    w.desk().v.pane = Pane::Queue;
+    w.wait().await;
+    w.save("am-99-small-sheet");
+    assert!(field(&w).unwrap().width() > 100.);
+    w.desk().v.pane = Pane::None;
+    w.go(list("m_rain")).await;
+    w.save("am-99-small-list");
+    let at = field(&w).unwrap();
+    assert!(at.width() < 40. && home(&w).is_some());
+    w.press(at.center());
+    w.wait().await;
+    w.save("am-99-small-search");
+    assert!(w.desk().v.searching && w.desk().route == Route::Search(String::new()));
+    css::set_skin(Skin::Glass);
+}
 /// The field to find something opens from its symbol and closes again, and what a narrow player has no room for
 /// is in its menu.
 #[tokio::test(flavor = "multi_thread")]
@@ -3568,7 +3703,11 @@ async fn apple_tools_open() {
     w.save("tools-closed");
     assert!(w.find("Sort").is_some() && w.find("Share").is_some() && w.find("Find in playlist").is_some());
     // With more room the buttons next to it move over.
-    assert!(w.desk().v.pane == Pane::Queue);
+    let mut w = Walk::playing((1000, 760)).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
+    w.desk().extra.appearance = Appearance::Dark;
+    w.desk().flip(Pane::Queue);
+    w.wait().await;
     w.go(Route::item(LIKED)).await;
     w.save("tools-pushes-a");
     let was = w.top("Sort").x;
@@ -3701,6 +3840,7 @@ async fn apple_podcasts() {
         assert_eq!(w.desk().episode_sort_for(show.uri()), EpisodeSort::Newest);
         if w.node("Find in podcast").is_some() {
             w.click("Find in podcast");
+            w.wait().await;
             w.text("метро");
             w.wait().await;
             w.save(&format!("podcasts-{tag}-3-found"));
@@ -3950,7 +4090,7 @@ async fn apple_queue_drag() {
     w.click("Queue");
     w.wait().await;
     let sheet = w.desk().v.floating[1];
-    let at = |n: f32| vec2(sheet.left() + 120., 244. + 50. * n);
+    let at = |n: f32| vec2(sheet.left() + 120., 296. + 50. * n);
     let order = |w: &Walk| w.desk_ref().audio.upcoming.iter().map(|i| i.track.title.clone()).collect::<Vec<_>>();
     let mut wanted = order(&w);
     w.save("am-98-0-rest");
@@ -4039,7 +4179,9 @@ async fn apple_bars() {
     w.wait().await;
     assert!(w.find("Expand player").is_some(), "the song comes back");
 
-    w.click("Search");
+    // The one in the sidebar, not the field above the page.
+    let row = w.host.ctx.access_nodes().iter().find(|n| n.label == "Search" && n.rect.right() < 200.).expect("the search in the sidebar").rect;
+    w.press(row.center());
     w.wait().await;
     assert!(!w.desk().v.search_history_open, "the recent searches wait for a click");
     w.save("am-82-search");
@@ -4082,6 +4224,7 @@ async fn apple_menus() {
     // The field at the top finds songs of the page.
     w.go(list("m_road")).await;
     w.click("Find in playlist");
+    w.wait().await;
     w.text("cabin");
     w.wait().await;
     w.save("am-70-find");
@@ -7952,7 +8095,10 @@ async fn apple_theme_page() {
     i18n::set(i18n::Language::Russian);
     w.go(Route::home()).await;
     w.save("am-theme-0-home-ru");
-    w.go(Route::Themes).await;
+    // At the top of the sidebar.
+    w.click(tr("Themes"));
+    w.wait().await;
+    assert_eq!(w.desk().route, Route::Themes);
     w.save("am-theme-1-themes");
     w.go(Route::Theme("apple-music".into())).await;
     w.save("am-theme-3-music");

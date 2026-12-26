@@ -84,6 +84,8 @@ pub struct State {
     pictured: f32,
     /// Where the page ends on the right: at the sheet, or at the edge of the window.
     pub free: f32,
+    /// Whether the field that searches Spotify is above the page, and not only its symbol or nothing.
+    pub asks: bool,
     /// Width of the sheet, which the listener can pull.
     wide: f32,
     /// Where the sheet begins, also in a narrow window, where the page does not end there.
@@ -960,8 +962,10 @@ impl Desk {
         let id = Id::new("apple-mix");
         let layer = ctx.layer(id, Order::Bar);
         ctx.interact(id.with("block"), a, Rect::EVERYTHING, layer, Sense::Hover);
-        let mut ui = Ui::new(ctx, layer, id, a);
-        ui.clip = ui.clip.intersect(a);
+        // Its buttons are below those of the window, where Rustify has its own.
+        let head = chrome::buttons(ctx, self.v.whole_screen).height();
+        let mut ui = Ui::new(ctx, layer, id, Rect { min: a.min + vec2(0., head), ..a });
+        ui.clip = a;
         ui.surface = Surface::Content { dark: true };
         ui.painter().glass(&Glass::new(a, 0., Material::blur(VEIL_BLUR)));
         ui.painter().fill(a, 0., Color::gray(0.12).alpha(0.86));
@@ -1421,6 +1425,7 @@ impl Desk {
             entry(Icon::HomeOutline, "Home", Route::home(), home),
             at(Icon::GridOutline, "New", Place::New),
             at(Icon::Broadcast, "Radio", Place::Radio),
+            entry(Icon::Palette, "Themes", Route::Themes, matches!(here, Route::Themes | Route::Theme(_))),
         ];
         open(1, self.side_group(ui, "top", top, false));
 
@@ -1495,43 +1500,23 @@ impl Desk {
 
     // ----- what floats over the page -----
 
-    /// Back and forward on the left, and on the right a field where the page has something to find.
-    /// `free` is what the sheet on the right leaves of the page.
+    /// Back and forward on the left, Home and the search in the middle, and on the right what the page has: a
+    /// field to find something in it, how it is sorted, and its own buttons. `free` is what the sheet on the
+    /// right leaves of the page.
     fn tools_apple(&mut self, ctx: &mut Context, main: Rect, free: Rect, shown: f32) {
         const FIELD: f32 = 218.;
         /// What is left free next to that field at least.
         const SPARE: f32 = 40.;
+        /// The widest and the narrowest field for all of Spotify.
+        const SEARCH: f32 = 440.;
+        const LEAST: f32 = 120.;
         let glass = Material { dark_range: (0.07, 0.34), shadow: 0.12, ..ctx.theme.regular };
         let bar = |id: &str, a: Rect, shown: f32| Panel::new(id, a).corner(Corner::Capsule).material(glass).presence(shown);
-        let (back, forward) = (!self.v.past.is_empty(), !self.v.forward.is_empty());
         // The column of the artists has its title at the top.
         let column = if Place::of(&self.route) == Some(Place::Artists) { artists_width(self.extra.artists_width, main.width()) } else { 0. };
-        let history = rect(main.left() + column + 9., TOOLS - 18., if forward { 70. } else if back { 36. } else { 0. }, 36.);
+        let history = rect(main.left() + column + 9., TOOLS - 18., 72., 36.);
         // With the sheet open the window buttons are above that.
         let right = (free.right() - 10.).min(chrome::buttons(ctx, self.v.whole_screen).left() - 8.);
-        if matches!(self.route, Route::Search(_)) {
-            self.history_apple(ctx, history, bar("apple-history", history, shown));
-            // In the middle, and between the two ends where the page is too narrow for that.
-            let left = history.right() + 8.;
-            let w = (free.width() - 180.).min(440.).min(right - left).max((right - left).min(200.));
-            let a = rect((free.center().x - w * 0.5).min(right - w).max(left), TOOLS - 18., w, 36.);
-            // In Music this is no glass: one color with a fine line around it, and a ring while one types.
-            Panel::new("apple-find", a).corner(Corner::Capsule).material(Material::blur(0.)).presence(shown).padding(2.).show(ctx, |ui| {
-                let bright = self.v.apple.bright;
-                let ring = ui.ctx.animate_bool(Id::new("apple-find-ring"), self.v.searching, Tuning::SNAP).clamp(0., 1.);
-                on_color(ui, |ui| {
-                    // The field puts a veil of its own on this, and together they are the gray of Music.
-                    ui.painter().fill(a, Corner::Capsule, Color::gray(if bright { 1. } else { 0.07 }));
-                    ui.painter().stroke(a, Corner::Capsule, 1., if bright { Color::black(0.12) } else { Color::white(0.17) });
-                    let ink = if bright { accent_color().alpha(0.45) } else { Color::hex(0x3c6891) };
-                    ui.painter().stroke(a.expand(3.5), Corner::Capsule, 3.5, ink.fade(ring))
-                });
-                let usual = std::mem::replace(&mut ui.ctx.theme.control_height, 32.);
-                self.search_box(ui, w - 4., tr("Search"));
-                ui.ctx.theme.control_height = usual
-            });
-            return;
-        }
         let held = self.pages.get(&self.route).cloned();
         let (place, page) = (Place::of(&self.route), held.as_deref());
         let hint = match (place, page) {
@@ -1570,8 +1555,28 @@ impl Desk {
         let word = ctx.measure(tr("Search"), ctx.theme.body_size, Weight::Regular).x + 56.;
         // Where even that symbol has no room next to the column of the artists it is at the end of that.
         let inside = searches && column > 0. && right - history.right() < 44.;
+        // Home and the search are in the middle, or as close to it as the buttons of the page allow. The search
+        // is a symbol where there is not much room, and without any both are only in the sidebar.
+        let own = Tools { field: 0., gap: 0., share: shares, previews: previews.is_some() }.wide();
+        let least = 44. * (searches as u8 + what.is_some() as u8) as f32 + if subject.is_some() { own + 8. } else { 0. };
+        let room = right - least - history.right() - 52.;
+        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files);
+        // While something is to be found on the page, the search of Spotify makes room for that.
+        let gives = if searches && self.v.apple.find_asked { (room - 36.).clamp(0., FIELD - 36.) } else { 0. };
+        let (least, fits) = (least + gives, room - gives >= LEAST);
+        let line = |least: f32, roomy: f32| {
+            let (from, to) = (history.right() + 8., right - least);
+            let whole = 44. + lerp(36., (to - from - 44.).clamp(36., SEARCH), roomy);
+            rect((free.center().x - whole * 0.5).min(to - whole).max(from), TOOLS - 18., whole, 36.)
+        };
         let moved = ctx.animate_bool(Id::new("apple-find-inside"), inside, SHEET).clamp(0., 1.);
-        let left = if inside { main.left() + 8. } else { history.right() };
+        let left = if inside { main.left() + 8. } else if asks { line(least, fits as u8 as f32).right() } else { history.right() };
+        let search = {
+            // On another page they go to their place there.
+            let least = ctx.animate(Id::new("apple-search-least"), least, SHEET);
+            let roomy = ctx.animate_bool(Id::new("apple-search-room"), fits, SHEET).clamp(0., 1.);
+            line(least, roomy)
+        };
         let right = lerp(right, main.left() + column - 9., moved);
         let tools = tool_places(right - left, searches, what.is_some(), subject.map(|_| (previews.is_some(), shares)));
         self.v.apple.share_folded = shares && !tools.share;
@@ -1623,7 +1628,19 @@ impl Desk {
         let seen = |a: Rect| if a.left() >= right { shown } else { shown * (1. - (a.right() + 2. - field) / 20.).clamp(0., 1.) };
         let clear = seen(history);
         if clear > 0.01 {
-            self.history_apple(ctx, history, bar("apple-history", history, clear))
+            toolbar::afloat(ctx, "history", history, clear, |ui| self.history_pair(ui, history, glass))
+        }
+        let clear = if asks { seen(search) } else { 0. };
+        let (home, a) = (sub(search, 0., 0., 36., 36.), sub(search, 44., 0., search.width() - 44., 36.));
+        self.v.apple.asks = clear > 0.01 && a.width() >= 37.;
+        if clear > 0.01 {
+            toolbar::afloat(ctx, "home", home, clear, |ui| self.home_button(ui, home, glass));
+            if self.v.apple.asks {
+                bar("apple-search", a, clear).padding(2.).show(ctx, |ui| self.search_apple(ui, a))
+            } else if bar("apple-search", a, clear).padding(0.).show(ctx, |ui| tool(ui, "search", a, 30., Icon::Search, tr("Search"))) {
+                self.v.focus_search = true;
+                self.go(Route::Search(String::new()))
+            }
         }
         if let Some(what) = what {
             let a = rect(end - 36., TOOLS - 18., 36., 36.);
@@ -1675,19 +1692,18 @@ impl Desk {
             self.popup_from(ctx, menu, Some(right))
         }
     }
-    /// The button for the way back, or that and the one for the way forward, on their glass.
-    fn history_apple(&mut self, ctx: &mut Context, a: Rect, glass: Panel) {
-        if a.width() < 1. {
-            return;
+    /// The field that searches Spotify, on the glass `a`. It has a ring while one types.
+    fn search_apple(&mut self, ui: &mut Ui, a: Rect) {
+        let ring = ui.ctx.animate_bool(Id::new("apple-find-ring"), self.v.searching, Tuning::SNAP).clamp(0., 1.);
+        if ring > 0.001 {
+            let ink = if self.v.apple.bright { accent_color().alpha(0.45) } else { Color::hex(0x3c6891) };
+            on_color(ui, |ui| ui.painter().stroke(a.expand(3.5), Corner::Capsule, 3.5, ink.fade(ring)))
         }
-        let forward = !self.v.forward.is_empty();
-        glass.padding(0.).show(ctx, |ui| {
-            if forward {
-                self.history_buttons(ui, a)
-            } else if glyph(ui, "Back", a.center(), 18., Icon::ChevronLeft, tr("Back"), 0.92, false).clicked() {
-                self.history_back()
-            }
-        })
+        let usual = std::mem::replace(&mut ui.ctx.theme.control_height, 32.);
+        let w = a.width() - 4.;
+        let hint = if w < 200. { tr("Search") } else if w < 380. { tr("Search or paste a link") } else { tr("Search songs, artists, podcasts or paste a link") };
+        self.search_box(ui, w, hint);
+        ui.ctx.theme.control_height = usual
     }
     /// What the button with three lines sorts on this page, if anything.
     fn sorted_here(&self, place: Option<Place>, page: Option<&Page>) -> Option<Sorted> {

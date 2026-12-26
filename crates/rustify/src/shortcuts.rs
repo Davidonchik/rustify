@@ -327,8 +327,8 @@ impl Desk {
                 self.v.focus_search = true;
                 self.v.expanded = false;
                 self.v.fullscreen = false;
-                // There the field is only on the page of the search.
-                if css::apple() && !matches!(self.route, Route::Search(_)) {
+                // Not every page has room for the field there.
+                if css::apple() && !matches!(self.route, Route::Search(_)) && !self.v.apple.asks {
                     self.go(Route::Search(String::new()))
                 }
             }
