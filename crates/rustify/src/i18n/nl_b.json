@@ -949,5 +949,11 @@
  "Open cover": "Hoes openen",
  "Some of this page couldn’t be loaded.": "Een deel van deze pagina kan niet worden geladen.",
  "{time} left": "Nog {time}",
- "Finished": "Voltooid"
+ "Finished": "Voltooid",
+ "App icon": "App-pictogram",
+ "Graphite": "Grafiet",
+ "Silver": "Zilver",
+ "Midnight": "Middernacht",
+ "Classic": "Klassiek",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Het pictogram in het appmenu blijft hetzelfde, omdat dit pakket het niet kan wijzigen."
 }

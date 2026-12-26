@@ -949,5 +949,11 @@
  "Open cover": "Mở ảnh bìa",
  "Some of this page couldn’t be loaded.": "Không thể tải một phần của trang này.",
  "{time} left": "Còn {time}",
- "Finished": "Đã nghe xong"
+ "Finished": "Đã nghe xong",
+ "App icon": "Biểu tượng ứng dụng",
+ "Graphite": "Than chì",
+ "Silver": "Bạc",
+ "Midnight": "Nửa đêm",
+ "Classic": "Cổ điển",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Biểu tượng trong menu ứng dụng vẫn giữ nguyên vì gói này không thể thay đổi nó."
 }

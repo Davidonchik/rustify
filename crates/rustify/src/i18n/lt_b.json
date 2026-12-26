@@ -949,5 +949,11 @@
  "Open cover": "Atidaryti viršelį",
  "Some of this page couldn’t be loaded.": "Dalies šio puslapio įkelti nepavyko.",
  "{time} left": "Liko {time}",
- "Finished": "Išklausyta"
+ "Finished": "Išklausyta",
+ "App icon": "Programos piktograma",
+ "Graphite": "Grafitas",
+ "Silver": "Sidabras",
+ "Midnight": "Vidurnaktis",
+ "Classic": "Klasikinė",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Programų meniu piktograma lieka ta pati, nes šis paketas negali jos pakeisti."
 }

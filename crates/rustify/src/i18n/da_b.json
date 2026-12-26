@@ -949,5 +949,11 @@
  "Open cover": "Åbn cover",
  "Some of this page couldn’t be loaded.": "Noget af siden kunne ikke indlæses.",
  "{time} left": "{time} tilbage",
- "Finished": "Afspillet"
+ "Finished": "Afspillet",
+ "App icon": "Appikon",
+ "Graphite": "Grafit",
+ "Silver": "Sølv",
+ "Midnight": "Midnat",
+ "Classic": "Klassisk",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Ikonet i appmenuen forbliver det samme, da denne pakke ikke kan ændre det."
 }

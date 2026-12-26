@@ -949,5 +949,11 @@
  "Open cover": "Buksan ang cover",
  "Some of this page couldn’t be loaded.": "Hindi ma-load ang ilang bahagi ng page na ito.",
  "{time} left": "{time} na lang",
- "Finished": "Tapos na"
+ "Finished": "Tapos na",
+ "App icon": "Icon ng app",
+ "Graphite": "Grapayt",
+ "Silver": "Pilak",
+ "Midnight": "Hatinggabi",
+ "Classic": "Klasiko",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Hindi magbabago ang icon sa menu ng mga app dahil hindi ito mababago ng package na ito."
 }

@@ -112,7 +112,7 @@ impl DiscordPresence {
 pub const DEFAULT_CLIENT_ID: &str = "1583970475883626640";
 const GITHUB_URL: &str = "https://github.com/Davidonchik/rustify";
 const RUSTIFY_LOGO: &str =
-    "https://raw.githubusercontent.com/Davidonchik/rustify/v0.1.2/assets/rustify_logo.png";
+    "https://raw.githubusercontent.com/Davidonchik/rustify/5ccb0c341df56d99595b188a97925e73994fabb7/assets/rustify_logo_512.png";
 
 pub fn configured_client_id() -> Option<String> {
     if let Ok(id) = std::env::var("RUSTIFY_DISCORD_CLIENT_ID") {

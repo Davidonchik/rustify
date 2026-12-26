@@ -949,5 +949,11 @@
  "Open cover": "Відкрити обкладинку",
  "Some of this page couldn’t be loaded.": "Не вдалося завантажити частину цієї сторінки.",
  "{time} left": "Залишилося {time}",
- "Finished": "Прослухано"
+ "Finished": "Прослухано",
+ "App icon": "Іконка застосунку",
+ "Graphite": "Графіт",
+ "Silver": "Срібло",
+ "Midnight": "Опівніч",
+ "Classic": "Класика",
+ "The menu of apps keeps its icon, since this package can’t change it.": "У меню застосунків іконка залишиться тією самою: цей пакет не може її змінити."
 }

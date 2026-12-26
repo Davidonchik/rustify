@@ -949,5 +949,11 @@
  "Open cover": "Otvoriť obal",
  "Some of this page couldn’t be loaded.": "Časť tejto stránky sa nepodarilo načítať.",
  "{time} left": "Zostáva {time}",
- "Finished": "Vypočuté"
+ "Finished": "Vypočuté",
+ "App icon": "Ikona aplikácie",
+ "Graphite": "Grafitová",
+ "Silver": "Strieborná",
+ "Midnight": "Polnočná",
+ "Classic": "Klasická",
+ "The menu of apps keeps its icon, since this package can’t change it.": "V ponuke aplikácií zostane pôvodná ikona, tento balík ju nemôže zmeniť."
 }

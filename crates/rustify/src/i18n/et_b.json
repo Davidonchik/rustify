@@ -949,5 +949,11 @@
  "Open cover": "Ava kaanepilt",
  "Some of this page couldn’t be loaded.": "Osa sellest lehest ei saanud laadida.",
  "{time} left": "{time} jäänud",
- "Finished": "Kuulatud"
+ "Finished": "Kuulatud",
+ "App icon": "Rakenduse ikoon",
+ "Graphite": "Grafiit",
+ "Silver": "Hõbe",
+ "Midnight": "Kesköö",
+ "Classic": "Klassikaline",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Rakenduste menüüs jääb ikoon samaks, sest see pakett ei saa seda muuta."
 }

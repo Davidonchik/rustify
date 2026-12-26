@@ -1786,6 +1786,12 @@ impl Desk {
                 self.visit(Route::Themes)
             }
         }
+        if icons::TO_CHOOSE && (!searching || settings_hit_any(&q, &["App icon", "icon", "logo", "Glass", "Dark", "Graphite", "Silver", "Midnight", "Classic"])) {
+            if searching {
+                settings_mark();
+            }
+            self.app_icon(ui)
+        }
         if css::apple() && (!searching || settings_hit_any(&q, &["Light or dark", "Light", "Dark", "theme"])) {
             if searching {
                 settings_mark();

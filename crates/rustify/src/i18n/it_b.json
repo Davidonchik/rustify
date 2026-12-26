@@ -949,5 +949,11 @@
  "Open cover": "Apri copertina",
  "Some of this page couldn’t be loaded.": "Impossibile caricare una parte di questa pagina.",
  "{time} left": "{time} rimanenti",
- "Finished": "Terminato"
+ "Finished": "Terminato",
+ "App icon": "Icona dell’app",
+ "Graphite": "Grafite",
+ "Silver": "Argento",
+ "Midnight": "Mezzanotte",
+ "Classic": "Classica",
+ "The menu of apps keeps its icon, since this package can’t change it.": "L’icona nel menu delle app resta la stessa, perché questo pacchetto non può cambiarla."
 }

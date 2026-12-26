@@ -1134,37 +1134,6 @@ pub fn controls(ctx: &mut Context, w: &Window) {
     }
 }
 
-/// Rounded five-bar mark matching the native title strip.
-pub fn app_icon() -> rust_glass::WindowIcon {
-    let mut rgba = Vec::with_capacity(64 * 64 * 4);
-    for y in 0..64 {
-        for x in 0..64 {
-            let dx = (x as f32 - 31.5).abs();
-            let dy = (y as f32 - 31.5).abs();
-            let dist = ((dx - 14.).max(0.)).hypot((dy - 14.).max(0.));
-            let alpha = ((17.5 - dist).clamp(0., 1.) * 255.) as u8;
-            let bar = [6., 12., 18., 10., 5.]
-                .into_iter()
-                .enumerate()
-                .any(|(i, h)| {
-                    let col = 11.5 + i as f32 * 10.;
-                    (x as f32 - col).hypot((dy - h).max(0.)) < 3.2
-                });
-            let pixel = if bar {
-                [248, 240, 255, 255]
-            } else {
-                [75 + y / 2, 36 + y / 2, 156 + y, alpha]
-            };
-            rgba.extend_from_slice(&pixel);
-        }
-    }
-    rust_glass::WindowIcon {
-        width: 64,
-        height: 64,
-        rgba,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -949,5 +949,11 @@
  "Open cover": "Otvori omot",
  "Some of this page couldn’t be loaded.": "Dio ove stranice nije moguće učitati.",
  "{time} left": "Preostalo: {time}",
- "Finished": "Preslušano"
+ "Finished": "Preslušano",
+ "App icon": "Ikona aplikacije",
+ "Graphite": "Grafit",
+ "Silver": "Srebro",
+ "Midnight": "Ponoć",
+ "Classic": "Klasična",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Ikona u izborniku aplikacija ostaje ista jer je ovaj paket ne može promijeniti."
 }

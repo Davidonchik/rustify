@@ -949,5 +949,11 @@
  "Open cover": "เปิดภาพปก",
  "Some of this page couldn’t be loaded.": "โหลดบางส่วนของหน้านี้ไม่ได้",
  "{time} left": "เหลือ {time}",
- "Finished": "ฟังจบแล้ว"
+ "Finished": "ฟังจบแล้ว",
+ "App icon": "ไอคอนแอป",
+ "Graphite": "กราไฟต์",
+ "Silver": "สีเงิน",
+ "Midnight": "เที่ยงคืน",
+ "Classic": "คลาสสิก",
+ "The menu of apps keeps its icon, since this package can’t change it.": "ไอคอนในเมนูแอปจะยังเหมือนเดิม เพราะแพ็กเกจนี้เปลี่ยนไม่ได้"
 }

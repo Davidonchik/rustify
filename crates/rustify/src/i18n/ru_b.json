@@ -947,5 +947,11 @@
  "One player on all devices": "Один плеер на всех устройствах",
  "Every device plays its own music": "На каждом устройстве своя музыка",
  "Rustify plays on its own": "Rustify играет сам по себе",
- "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "На других устройствах и в приложении Spotify в это время может играть другое. Включите синхронизацию, чтобы видеть их здесь и управлять ими."
+ "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "На других устройствах и в приложении Spotify в это время может играть другое. Включите синхронизацию, чтобы видеть их здесь и управлять ими.",
+ "App icon": "Иконка приложения",
+ "Graphite": "Графит",
+ "Silver": "Серебро",
+ "Midnight": "Полночь",
+ "Classic": "Классика",
+ "The menu of apps keeps its icon, since this package can’t change it.": "В меню приложений иконка останется прежней: этот пакет не может её поменять."
 }

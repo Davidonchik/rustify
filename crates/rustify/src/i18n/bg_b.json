@@ -949,5 +949,11 @@
  "Open cover": "Отваряне на обложката",
  "Some of this page couldn’t be loaded.": "Част от тази страница не можа да се зареди.",
  "{time} left": "Остават {time}",
- "Finished": "Изслушан"
+ "Finished": "Изслушан",
+ "App icon": "Икона на приложението",
+ "Graphite": "Графит",
+ "Silver": "Сребро",
+ "Midnight": "Полунощ",
+ "Classic": "Класическа",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Иконата в менюто с приложения остава същата, защото този пакет не може да я промени."
 }

@@ -949,5 +949,11 @@
  "Open cover": "打开封面",
  "Some of this page couldn’t be loaded.": "此页面的部分内容无法加载。",
  "{time} left": "剩余 {time}",
- "Finished": "已听完"
+ "Finished": "已听完",
+ "App icon": "应用图标",
+ "Graphite": "石墨",
+ "Silver": "银色",
+ "Midnight": "午夜",
+ "Classic": "经典",
+ "The menu of apps keeps its icon, since this package can’t change it.": "应用菜单中的图标保持不变，因为此软件包无法更改它。"
 }

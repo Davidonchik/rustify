@@ -949,5 +949,11 @@
  "Open cover": "Åpne omslaget",
  "Some of this page couldn’t be loaded.": "Deler av denne siden kunne ikke hentes.",
  "{time} left": "{time} igjen",
- "Finished": "Ferdig"
+ "Finished": "Ferdig",
+ "App icon": "Appikon",
+ "Graphite": "Grafitt",
+ "Silver": "Sølv",
+ "Midnight": "Midnatt",
+ "Classic": "Klassisk",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Ikonet i appmenyen forblir det samme, siden denne pakken ikke kan endre det."
 }
