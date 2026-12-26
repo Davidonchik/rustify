@@ -3119,6 +3119,14 @@ mod blends {
         assert_eq!(next(&q, &a), None, "c comes next, and nothing is known about that");
         q.blends.insert((a.uri.clone(), tracks[2].uri.clone()), blend(1500));
         assert_eq!(next(&q, &a).as_deref(), Some("c"));
+        // After the last song it goes on into what autoplay found.
+        let mut q = queue();
+        q.context_index = 3;
+        q.append_autoplay(vec![track("more"), track("and more")]);
+        q.blends = pairs(&[tracks[3].clone(), track("more"), track("and more")]);
+        assert_eq!(next(&q, &tracks[3]).as_deref(), Some("more"));
+        q.advance_to("spotify:track:more");
+        assert_eq!(next(&q, &track("more")).as_deref(), Some("and more"));
     }
 
     #[test]
