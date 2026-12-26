@@ -1357,6 +1357,106 @@ async fn pointer_and_menus() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn the_inspector_resizes() {
+    let mut w = Walk::playing(NORMAL).await;
+    w.go(list("m_rain")).await;
+    assert!(w.find("Panel width").is_none(), "nothing to drag while it is closed");
+    w.desk().v.pane = Pane::Queue;
+    w.wait().await;
+    let usual = w.desk().look.side;
+    let drag = |w: &mut Walk, dx: f32| {
+        let p = w.find("Panel width").expect("an edge to drag");
+        w.at(p);
+        w.events(&[E::PointerDown]);
+        for n in 1..=12 {
+            w.at(p + vec2(dx * n as f32 / 12., 0.))
+        }
+        w.events(&[E::PointerUp]);
+    };
+    w.at(w.find("Panel width").unwrap());
+    w.wait().await;
+    w.save("64-inspector-edge");
+    assert!(w.host.ctx.cursor == rust_glass::context::Cursor::ResizeHorizontal);
+    let page = w.page();
+    drag(&mut w, -60.);
+    w.wait().await;
+    assert!((w.desk().extra.side_width - (usual + 60.)).abs() < 1.5, "it follows the pointer: {}", w.desk().extra.side_width);
+    assert!((page.right() - w.page().right() - 60.).abs() < 1.5, "and the page makes room");
+    for (dx, width, name) in [(-900., 420., "wide"), (900., 280., "narrow")] {
+        drag(&mut w, dx);
+        w.wait().await;
+        assert_eq!(w.desk().extra.side_width, width, "{name}");
+        for (pane, tag) in [(Pane::Queue, "queue"), (Pane::Lyrics, "lyrics"), (Pane::Details, "details"), (Pane::Connect, "devices")] {
+            w.desk().v.pane = pane;
+            w.wait().await;
+            w.save(&format!("65-inspector-{name}-{tag}"));
+        }
+        w.desk().v.pane = Pane::Queue;
+        w.wait().await;
+    }
+    let edge = w.node("Panel width").expect("an edge").id;
+    w.host.ctx.set_focus(Some(edge));
+    for (key, width) in [(Key::Left, 300.), (Key::Right, 280.), (Key::Right, 280.)] {
+        w.tap(key);
+        w.frames(2);
+        assert_eq!(w.desk().extra.side_width, width, "{key:?}");
+    }
+    // The library next to it can still be as wide as the page allows.
+    w.host.ctx.set_focus(None);
+    drag(&mut w, -900.);
+    w.wait().await;
+    w.pull(1200.).await;
+    assert!((w.page().width() - 420.).abs() < 1.5, "the page keeps its share: {:?}", w.page());
+    w.save("66-inspector-and-library");
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_card_is_dragged_to_the_library() {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp")] {
+        for fold in [false, true] {
+            let mut w = Walk::playing(NORMAL).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.desk().extra.compact = fold;
+            w.go(Route::home()).await;
+            let card = w.find("Daily Mix 2").expect("a card");
+            let has = |w: &mut Walk| w.desk().library().iter().any(|i| i.name == "Daily Mix 2");
+            assert!(!has(&mut w));
+            let go = |w: &mut Walk, from: Vec2, to: Vec2| {
+                for n in 1..=16 {
+                    w.at(from + (to - from) * (n as f32 / 16.));
+                }
+                w.frames(30);
+            };
+            // Let go of on the page, it does nothing, and it does not open either.
+            w.at(card);
+            w.events(&[E::PointerDown]);
+            go(&mut w, card, card + vec2(90., 40.));
+            w.save(&format!("67-card-{tag}-{fold}-drag"));
+            w.events(&[E::PointerUp]);
+            w.wait().await;
+            assert!(!has(&mut w) && w.desk().route == Route::home(), "{tag}: {:?}", w.desk().route);
+            // The row stays where it was: a drag moves the card and not what it lies in.
+            assert_eq!(w.find("Daily Mix 2"), Some(card), "{tag}");
+            let shelf = vec2(40., 420.);
+            w.at(card);
+            w.events(&[E::PointerDown]);
+            go(&mut w, card, shelf);
+            w.save(&format!("67-card-{tag}-{fold}-over"));
+            w.events(&[E::PointerUp]);
+            w.frames(6);
+            w.save(&format!("67-card-{tag}-{fold}-dropped"));
+            // The made-up Spotify refuses it a moment later, and it goes again.
+            assert!(has(&mut w) && w.desk().route == Route::home(), "{tag}: it is in the library");
+            w.wait().await;
+            w.click("Daily Mix 3");
+            w.wait().await;
+            assert!(w.desk().route != Route::home(), "{tag}: a click still opens a card");
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn the_library_resizes() {
     let mut w = Walk::playing(NORMAL).await;
     w.go(list("m_rain")).await;
