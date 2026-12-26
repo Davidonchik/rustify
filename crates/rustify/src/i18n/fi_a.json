@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Tarkistetaan soittolistaa…",
+ "Add anyway": "Lisää silti",
+ "Add “{track}” to “{playlist}” anyway?": "Lisätäänkö ”{track}” silti soittolistalle ”{playlist}”?",
+ "Already in playlist": "Jo soittolistalla",
+ "Couldn’t check playlist": "Tarkistus epäonnistui",
+ "Don’t add": "Älä lisää",
  "## What’s new": "## Mitä uutta",
  ", selected": ", valittu",
  "0 dB": "0 dB",

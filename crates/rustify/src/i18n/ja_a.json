@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "プレイリストを確認中…",
+ "Add anyway": "このまま追加",
+ "Add “{track}” to “{playlist}” anyway?": "「{track}」を「{playlist}」に追加しますか？",
+ "Already in playlist": "プレイリストに追加済み",
+ "Couldn’t check playlist": "プレイリストを確認できません",
+ "Don’t add": "追加しない",
  "## What’s new": "## 新機能",
  ", selected": ", 選択中",
  "0 dB": "0 dB",

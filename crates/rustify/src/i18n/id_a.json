@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Memeriksa playlist…",
+ "Add anyway": "Tetap tambahkan",
+ "Add “{track}” to “{playlist}” anyway?": "Tetap tambahkan “{track}” ke “{playlist}”?",
+ "Already in playlist": "Sudah ada di playlist",
+ "Couldn’t check playlist": "Gagal memeriksa playlist",
+ "Don’t add": "Jangan tambahkan",
  "## What’s new": "## Yang baru",
  ", selected": ", dipilih",
  "0 dB": "0 dB",

@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "בודקים את הפלייליסט…",
+ "Add anyway": "להוסיף בכל זאת",
+ "Add “{track}” to “{playlist}” anyway?": "להוסיף את ״{track}״ ל״{playlist}״ בכל זאת?",
+ "Already in playlist": "כבר בפלייליסט",
+ "Couldn’t check playlist": "לא ניתן לבדוק את הפלייליסט",
+ "Don’t add": "לא להוסיף",
  "## What’s new": "## מה חדש",
  ", selected": ", נבחר",
  "0 dB": "0 dB",

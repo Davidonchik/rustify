@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Kontrola playlistu…",
+ "Add anyway": "Napriek tomu pridať",
+ "Add “{track}” to “{playlist}” anyway?": "Napriek tomu pridať „{track}“ do „{playlist}“?",
+ "Already in playlist": "Už je v playliste",
+ "Couldn’t check playlist": "Playlist sa nedá overiť",
+ "Don’t add": "Nepridávať",
  "## What’s new": "## Čo je nové",
  ", selected": ", vybrané",
  "0 dB": "0 dB",

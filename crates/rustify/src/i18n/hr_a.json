@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Provjera popisa za reprodukciju…",
+ "Add anyway": "Ipak dodaj",
+ "Add “{track}” to “{playlist}” anyway?": "Želiš li ipak dodati „{track}” na popis „{playlist}”?",
+ "Already in playlist": "Već je na popisu",
+ "Couldn’t check playlist": "Provjera nije uspjela",
+ "Don’t add": "Nemoj dodati",
  "## What’s new": "## Što je novo",
  ", selected": ", odabrano",
  "0 dB": "0 dB",

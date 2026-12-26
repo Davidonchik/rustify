@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Afspeellijst controleren…",
+ "Add anyway": "Toch toevoegen",
+ "Add “{track}” to “{playlist}” anyway?": "‘{track}’ toch aan ‘{playlist}’ toevoegen?",
+ "Already in playlist": "Staat al in de afspeellijst",
+ "Couldn’t check playlist": "Controle mislukt",
+ "Don’t add": "Niet toevoegen",
  "## What’s new": "## Wat is er nieuw",
  ", selected": ", geselecteerd",
  "0 dB": "0 dB",

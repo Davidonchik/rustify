@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Çalma listesi kontrol ediliyor…",
+ "Add anyway": "Yine de ekle",
+ "Add “{track}” to “{playlist}” anyway?": "“{track}” yine de “{playlist}” listesine eklensin mi?",
+ "Already in playlist": "Zaten çalma listesinde",
+ "Couldn’t check playlist": "Çalma listesi kontrol edilemedi",
+ "Don’t add": "Ekleme",
  "## What’s new": "## Yenilikler",
  ", selected": ", seçili",
  "0 dB": "0 dB",

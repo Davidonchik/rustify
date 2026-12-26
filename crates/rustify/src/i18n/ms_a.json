@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Menyemak senarai main…",
+ "Add anyway": "Tambah juga",
+ "Add “{track}” to “{playlist}” anyway?": "Tambah “{track}” ke “{playlist}” juga?",
+ "Already in playlist": "Sudah dalam senarai main",
+ "Couldn’t check playlist": "Gagal menyemak senarai main",
+ "Don’t add": "Jangan tambah",
  "## What’s new": "## Apa yang baharu",
  ", selected": ", dipilih",
  "0 dB": "0 dB",

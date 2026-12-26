@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Se verifică playlistul…",
+ "Add anyway": "Adaugă oricum",
+ "Add “{track}” to “{playlist}” anyway?": "Adaugi totuși „{track}” în „{playlist}”?",
+ "Already in playlist": "Este deja în playlist",
+ "Couldn’t check playlist": "Verificarea a eșuat",
+ "Don’t add": "Nu adăuga",
  "## What’s new": "## Noutăți",
  ", selected": ", selectat",
  "0 dB": "0 dB",

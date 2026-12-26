@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Tikrinamas grojaraštis…",
+ "Add anyway": "Vis tiek pridėti",
+ "Add “{track}” to “{playlist}” anyway?": "Vis tiek pridėti „{track}“ prie „{playlist}“?",
+ "Already in playlist": "Jau yra grojaraštyje",
+ "Couldn’t check playlist": "Nepavyko patikrinti grojaraščio",
+ "Don’t add": "Nepridėti",
  "## What’s new": "## Kas naujo",
  ", selected": ", pasirinkta",
  "0 dB": "0 dB",

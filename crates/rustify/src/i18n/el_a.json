@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Έλεγχος λίστας…",
+ "Add anyway": "Προσθήκη παρ’ όλα αυτά",
+ "Add “{track}” to “{playlist}” anyway?": "Να προστεθεί το «{track}» στη λίστα «{playlist}» παρ’ όλα αυτά;",
+ "Already in playlist": "Υπάρχει ήδη στη λίστα",
+ "Couldn’t check playlist": "Αποτυχία ελέγχου λίστας",
+ "Don’t add": "Να μην προστεθεί",
  "## What’s new": "## Τι νέο υπάρχει",
  ", selected": ", επιλεγμένο",
  "0 dB": "0 dB",

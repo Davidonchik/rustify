@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Pārbauda atskaņošanas sarakstu…",
+ "Add anyway": "Tomēr pievienot",
+ "Add “{track}” to “{playlist}” anyway?": "Vai tomēr pievienot “{track}” sarakstam “{playlist}”?",
+ "Already in playlist": "Jau ir sarakstā",
+ "Couldn’t check playlist": "Neizdevās pārbaudīt sarakstu",
+ "Don’t add": "Nepievienot",
  "## What’s new": "## Kas jauns",
  ", selected": ", atlasīts",
  "0 dB": "0 dB",

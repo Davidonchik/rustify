@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "플레이리스트 확인 중…",
+ "Add anyway": "그래도 추가",
+ "Add “{track}” to “{playlist}” anyway?": "‘{track}’ 곡을 ‘{playlist}’에 그래도 추가할까요?",
+ "Already in playlist": "이미 플레이리스트에 있음",
+ "Couldn’t check playlist": "플레이리스트 확인 실패",
+ "Don’t add": "추가 안 함",
  "## What’s new": "## 새로운 기능",
  ", selected": ", 선택됨",
  "0 dB": "0 dB",

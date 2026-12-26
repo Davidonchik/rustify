@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Провера плејлисте…",
+ "Add anyway": "Ипак додај",
+ "Add “{track}” to “{playlist}” anyway?": "Ипак додати „{track}“ у „{playlist}“?",
+ "Already in playlist": "Већ је на плејлисти",
+ "Couldn’t check playlist": "Провера није успела",
+ "Don’t add": "Немој да додаш",
  "## What’s new": "## Šta je novo",
  ", selected": ", izabrano",
  "0 dB": "0 dB",

@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Проверяем плейлист…",
+ "Add anyway": "Всё равно добавить",
+ "Add “{track}” to “{playlist}” anyway?": "Всё равно добавить «{track}» в «{playlist}»?",
+ "Already in playlist": "Уже в плейлисте",
+ "Couldn’t check playlist": "Не удалось проверить плейлист",
+ "Don’t add": "Не добавлять",
  "## What’s new": "## Что нового",
  ", selected": ", выбран",
  "0 dB": "0 dB",
