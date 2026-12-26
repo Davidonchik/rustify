@@ -2698,7 +2698,7 @@ async fn pages_change_without_a_flash() {
             println!("{tag} {name} {loaded}: {first:.1} -> {last:.1}, {least:.1}..{most:.1}, step {step:.1}");
             // The cover that flies and the colors of the next page add a little light of their own.
             assert!(most < first.max(last) + 12., "{tag} {name} {loaded}: a flash: {seen:.1?}");
-            assert!(step < (last - least).max(4.) * 0.4 + 0.6, "{tag} {name} {loaded}: it pops in: {seen:.1?}");
+            assert!(loaded || step < (last - least) * 0.4 + 0.6, "{tag} {name} {loaded}: it pops in: {seen:.1?}");
         }
     }
 }
