@@ -565,7 +565,7 @@ pub struct Extras {
     pub library_sort: LibrarySort,
     /// Width the listener gave the library. 0 is the usual one.
     pub library_width: f32,
-    /// Width the listener gave the panel on the right of the Spotify version. 0 is the usual one.
+    /// Width the listener gave the panel on the right. 0 is the usual one.
     pub side_width: f32,
     /// Steps larger or smaller than usual, for [`zoom`].
     pub zoom: i8,
@@ -871,8 +871,9 @@ pub struct View {
     pub pane_seen: Option<Pane>,
     pub pane_prev: Option<Pane>,
     pub pane_at: f64,
-    /// The pointer is on the strip that opens the song, and how far a drag has pulled the panel.
+    /// The pointer is on the strip that opens the song, where the right edge is drawn, and how far a drag has pulled the panel.
     pub side_peek: bool,
+    pub inspector_edge: Rect,
     pub side_pull: f32,
     /// 0 for the queue, 1 for what was played before.
     pub queue_tab: u8,
