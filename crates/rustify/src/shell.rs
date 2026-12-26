@@ -7,6 +7,9 @@ use rust_glass::geometry::lerp;
 pub const RAIL: f32 = 70.;
 /// The narrowest library with names. How wide it gets is up to the page.
 const SHELF_MIN: f32 = 280.;
+/// Narrowest and widest the inspector may be dragged.
+const INSPECTOR_MIN: f32 = 280.;
+const INSPECTOR_MAX: f32 = 420.;
 /// The page next to the library keeps this, however far the edge between them is dragged.
 pub const PAGE_MIN: f32 = 420.;
 /// Between a panel and the page next to it, on top of the margin.
@@ -23,6 +26,18 @@ const ZOOM_NEEDS_ROOM: &str = "Make the window larger to zoom in further.";
 /// is nothing between covers and names, so it goes to the closest.
 fn shelf_at(w: f32, room: f32) -> Option<f32> {
     (w > (RAIL + SHELF_MIN) * 0.5).then(|| w.clamp(SHELF_MIN, room.max(SHELF_MIN)))
+}
+
+/// Maximum width the inspector may take in a window with `most` left over after `PAGE_MIN`.
+fn inspector_max_for(most: f32, gap: f32, usual: f32) -> f32 {
+    let floor = usual.clamp(INSPECTOR_MIN, INSPECTOR_MAX);
+    (most - RAIL - gap).clamp(floor, INSPECTOR_MAX)
+}
+
+/// Clamped inspector width for saved preference `saved` (0 uses `usual`).
+fn inspector_width_for(saved: f32, usual: f32, max: f32) -> f32 {
+    let w = if saved > 0. { saved } else { usual };
+    w.clamp(INSPECTOR_MIN, max.max(INSPECTOR_MIN))
 }
 
 impl Desk {
@@ -137,6 +152,7 @@ impl Desk {
     /// Starts a frame: shortcuts and the release notes. Returns whether the notes are up.
     fn begin(&mut self, ctx: &mut Context) -> bool {
         self.v.right_targets.clear();
+        self.v.library_drop_over = false;
         let show_news = self.news.as_ref().is_some_and(|news| {
             news.visible()
                 || (matches!(self.route, Route::Home(_))
@@ -247,11 +263,19 @@ impl Desk {
         let (mix_t, mix_full) = if editing { self.mix_panel_motion(ctx) } else { (0., 0.) };
         // Expanded, the editor has the window for itself and the player.
         let alone = mix_full >= 0.999;
-        let most = s.width() - 3. * gap - 2. * GUTTER - PAGE_MIN;
-        let (edge, room) = self.fit_library(ctx, most, (side_open || editing).then_some(t.side + gap));
         let slide = |ctx: &mut Context, name: &str, on: bool| ctx.animate_bool(Id::new(name), on, SLIDE).clamp(0., 1.);
-        let fold = slide(ctx, "library-fold", self.v.rail);
         let pane = slide(ctx, "inspector", side_open);
+        let most = s.width() - 3. * gap - 2. * GUTTER - PAGE_MIN;
+        let inspector_max = inspector_max_for(most, gap, t.side);
+        let ins_edge = (side_open && pane >= 0.999 && !alone && !editing)
+            .then(|| self.pull_inspector(ctx, inspector_max));
+        let inspector_w = self.inspector_width(inspector_max);
+        let (edge, room) = self.fit_library(
+            ctx,
+            most,
+            side_open.then_some(inspector_w + gap).or_else(|| editing.then_some(t.side + gap)),
+        );
+        let fold = slide(ctx, "library-fold", self.v.rail);
         let away = slide(ctx, "library-away", self.v.fullscreen && self.v.expanded);
         let expand = slide(ctx, "expand", self.v.expanded);
         let lang_ease = if self.v.lang_at > 0. && !self.extra.reduce {
@@ -274,7 +298,7 @@ impl Desk {
         let h = lerp(bar.top(), s.bottom(), expand) - gap - top;
         let w = lerp(self.library_width(room), RAIL, fold);
         let shelf = rect(gap - (w + gap) * away, top, w, h);
-        let inspector = rect(s.right() - (t.side + gap) * pane, top, t.side, h);
+        let inspector = rect(s.right() - (inspector_w + gap) * pane, top, inspector_w, h);
         let mix = self.mix_place(s, shelf.right(), (top, top + h), mix_t, mix_full);
         // In a small window it lies over the page, which would have no room left next to it.
         let free = if editing { mix.docked.left().min(inspector.left()) } else { inspector.left() };
@@ -290,6 +314,7 @@ impl Desk {
                 if fold > 0.5 { self.rail(ui) } else { self.shelf(ui) }
                 ui.opacity = opacity;
             });
+            self.library_drop_target(ctx, shelf, t.radius);
         }
         self.library_edge(ctx, shelf, edge.filter(|_| mix_full < 0.001), room);
         let bare = (1. - expand * 2.).max(0.);
@@ -327,7 +352,7 @@ impl Desk {
             let area = |left: f32, right: f32| Rect { min: vec2(left, top), max: vec2(right, s.bottom() - gap) };
             // The same once the library and the panel have come to rest.
             let left = if self.v.fullscreen { 0. } else { gap + if self.v.rail { RAIL } else { self.library_width(room) } };
-            let right = s.right() - if side_open { t.side + gap } else { 0. };
+            let right = s.right() - if side_open { inspector_w + gap } else { 0. };
             self.stage(ctx, area(page.left(), page.right()), area(left + gap + GUTTER, right - gap - GUTTER), expand)
         }
         if editing && mix_t > 0.001 && expand < 0.999 {
@@ -349,6 +374,7 @@ impl Desk {
                 ui.opacity = opacity;
             });
         }
+        self.inspector_edge(ctx, inspector, ins_edge, inspector_max);
         self.recent_searches(ctx);
         self.library_menu(ctx);
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar.width() });
@@ -374,6 +400,63 @@ impl Desk {
     pub fn library_width(&self, room: f32) -> f32 {
         let w = if self.extra.library_width > 0. { self.extra.library_width } else { self.look.side };
         w.clamp(SHELF_MIN, room.max(SHELF_MIN))
+    }
+    /// Width of the inspector when it is open.
+    pub fn inspector_width(&self, max: f32) -> f32 {
+        inspector_width_for(self.extra.side_width, self.look.side, max)
+    }
+    /// Resizes the inspector while its edge is held, or with the arrow keys. Never folds to a strip.
+    fn pull_inspector(&mut self, ctx: &mut Context, max: f32) -> Response {
+        let id = Id::new("inspector-edge");
+        let layer = ctx.layer(id, Order::Bar);
+        let r = ctx.interact(id, self.v.inspector_edge, Rect::EVERYTHING, layer, Sense::Drag);
+        let now = self.inspector_width(max);
+        let mut to = ctx.take_access_number(id).map(|w| w as f32);
+        if r.pressed {
+            self.v.side_pull = now
+        } else if r.held && r.delta.x != 0. {
+            self.v.side_pull -= r.delta.x;
+            to = Some(self.v.side_pull)
+        }
+        if r.focused {
+            if ctx.input.take_key(Key::Left) {
+                to = Some(now + 20.)
+            } else if ctx.input.take_key(Key::Right) {
+                to = Some(now - 20.)
+            }
+        }
+        if let Some(w) = to {
+            self.extra.side_width = w.round().clamp(INSPECTOR_MIN, max);
+            ctx.request_repaint()
+        }
+        if r.released || to.is_some() && !r.held {
+            self.save()
+        }
+        if r.hovered || r.held {
+            ctx.cursor = rust_glass::context::Cursor::ResizeHorizontal
+        }
+        r
+    }
+    /// The gap between the page and the inspector. Shows a grip matching the library edge.
+    fn inspector_edge(&mut self, ctx: &mut Context, inspector: Rect, r: Option<Response>, max: f32) {
+        let gap = self.look.gap;
+        let a = rect(inspector.left() - gap, inspector.top(), gap + 4., inspector.height());
+        self.v.inspector_edge = if r.is_some() { a } else { Rect::default() };
+        let Some(r) = r else { return };
+        let layer = ctx.layer(r.id, Order::Bar);
+        let mut ui = Ui::new(ctx, layer, r.id, a);
+        let t = ui.ctx.animate_bool(r.id.with("hover"), r.hovered || r.held, Tuning::SNAP);
+        let tall = (a.height() - 2. * self.look.radius).max(0.);
+        let line = Rect::from_center_size(
+            vec2(inspector.left() - gap * 0.5, a.center().y),
+            vec2(3., lerp(44f32.min(tall), tall, t)),
+        );
+        ui.painter().fill(line, Corner::Capsule, Color::white(lerp(0.16, 0.32, t)));
+        ui.focus_ring(r.id, line, 5.);
+        if let Some(n) = ui.access(r.id, rust_glass::accessibility::Role::Slider, a) {
+            n.label(tr("Panel width")).numeric(inspector.width().into(), INSPECTOR_MIN.into(), max.into(), None);
+        }
+        ui.focusable(r.id)
     }
     /// Resizes the library while its edge is held, or with the arrow keys. A press without a drag
     /// folds it to covers and opens it again. The Spotify version has a button for the first.
@@ -464,6 +547,7 @@ impl Desk {
             self.updater.show(ctx, self.extra.reduce);
         }
         self.dj_dismiss(ctx);
+        self.drag_preview(ctx);
     }
     /// The page of the current route with its transitions. `insets` keep room for bars that
     /// float over `body`, `fade` dissolves the edges.
@@ -920,5 +1004,21 @@ mod tests {
         assert_eq!(shelf_at(200., 900.), Some(SHELF_MIN));
         assert_eq!(shelf_at(150., 900.), None);
         assert_eq!(shelf_at(-40., 900.), None);
+    }
+    #[test]
+    fn the_inspector_stops_at_its_limits_and_never_folds() {
+        let wide_max = inspector_max_for(900., 12., 304.);
+        assert_eq!(wide_max, INSPECTOR_MAX);
+        assert_eq!(inspector_width_for(0., 304., wide_max), 304.);
+        assert_eq!(inspector_width_for(120., 304., wide_max), INSPECTOR_MIN);
+        assert_eq!(inspector_width_for(600., 304., wide_max), INSPECTOR_MAX);
+        assert_eq!(inspector_width_for(350., 304., wide_max), 350.);
+
+        // At 760px wide (SMALL), `most = 760 - 36 - 24 - 420 = 280`.
+        let small_max = inspector_max_for(280., 12., 304.);
+        assert_eq!(small_max, 304., "keeps the usual width even in a narrow window");
+        assert_eq!(inspector_width_for(0., 304., small_max), 304.);
+        assert_eq!(inspector_width_for(200., 304., small_max), INSPECTOR_MIN);
+        assert_eq!(inspector_width_for(400., 304., small_max), 304.);
     }
 }

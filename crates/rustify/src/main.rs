@@ -590,6 +590,7 @@ impl App for Rustify {
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
         ctx.request_repaint_after(Duration::from_millis(400));
+        ctx.text.set_locale(i18n::current().glyphs());
         if self.measure_display() {
             ctx.request_repaint()
         }

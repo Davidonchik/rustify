@@ -11,7 +11,10 @@ use crate::text::{TextStyle, Weight};
 use crate::ui::{Ui, Widget};
 use crate::widgets::popup::{PopupFrom, popup, popup_cover, popup_presence, popup_progress, popup_shown};
 use crate::widgets::press::PressEffect;
-use crate::widgets::scroll::ScrollArea;
+use crate::widgets::scroll::{ScrollArea, restore_scroll_offset};
+
+/// Height of a [`MenuItem`].
+const ITEM: f32 = 36.0;
 
 /// Row inside a menu.
 pub struct MenuItem<'a> {
@@ -52,7 +55,7 @@ impl<'a> MenuItem<'a> {
 impl Widget for MenuItem<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let w = ui.available_width();
-        let mut r = ui.allocate_response(vec2(w, 36.0), Sense::Click);
+        let mut r = ui.allocate_response(vec2(w, ITEM), Sense::Click);
         ui.focusable(r.id);
         if let Some(n) = ui.access(r.id, Role::MenuItem, r.rect) {
             n.label(self.label);
@@ -254,7 +257,8 @@ impl<'a> ComboBox<'a> {
         self.width = width;
         self
     }
-    /// Caps the height of the option list; longer lists scroll inside it.
+    /// Caps the height of the option list; longer lists scroll inside it and
+    /// open at the selected option.
     pub fn max_height(mut self, height: f32) -> Self {
         self.max_height = Some(height);
         self
@@ -266,6 +270,7 @@ impl<'a> ComboBox<'a> {
         let label = self.options.get(now).copied().unwrap_or("");
         let mut pick = None;
         let max_height = self.max_height;
+        let placed = ui.make_id("combo-placed");
         let r =
             MenuButton::new(label).chevron().min_width(self.width).menu_width(self.width).show(ui, |ui| {
                 let mut draw = |ui: &mut Ui| {
@@ -276,6 +281,13 @@ impl<'a> ComboBox<'a> {
                     }
                 };
                 if let Some(height) = max_height {
+                    if !ui.ctx.get::<bool>(placed) {
+                        ui.ctx.set(placed, true);
+                        let row = ITEM + ui.spacing;
+                        let end = self.options.len() as f32 * row - ui.spacing - height;
+                        let at = now as f32 * row - (height - ITEM) * 0.5;
+                        restore_scroll_offset(ui, "combo-options", vec2(0.0, at.min(end).max(0.0)));
+                    }
                     ScrollArea::new()
                         .id("combo-options")
                         .height(height)
@@ -286,6 +298,9 @@ impl<'a> ComboBox<'a> {
                     draw(ui);
                 }
             });
+        if !popup_shown(ui.ctx, r.id) {
+            ui.ctx.set(placed, false);
+        }
         if let Some(i) = pick {
             ui.ctx.set_popup(r.id, false);
             *self.selected = i;
@@ -349,6 +364,42 @@ mod tests {
         frames(&mut ctx, &rest);
         let slide = [Event::PointerMoved(first.center()), Event::PointerDown, Event::PointerMoved(third.center()), Event::PointerUp];
         assert_eq!(frames(&mut ctx, &slide), 2);
+    }
+
+    #[test]
+    fn a_long_list_opens_at_what_is_selected() {
+        let names: Vec<String> = (0..40).map(|i| format!("Item {i}")).collect();
+        let options: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (mut ctx, mut selected) = (Context::new(), 0);
+        ctx.set_accessibility(true);
+        for want in [0, 20, 39] {
+            selected = want;
+            let mut frames = |ctx: &mut Context, events: &[Event]| {
+                for ev in events {
+                    ctx.begin_frame(vec2(400.0, 400.0), 1.0, ctx.time + 1.0 / 60.0, std::slice::from_ref(ev));
+                    region(ctx, "page", crate::geometry::rect(0.0, 0.0, 400.0, 400.0), |ui| {
+                        ComboBox::new(&mut selected, &options).max_height(180.0).show(ui);
+                    });
+                    ctx.end_frame();
+                }
+            };
+            let rest = vec![Event::Focus(true); 90];
+            frames(&mut ctx, &rest);
+            frames(&mut ctx, &[Event::PointerMoved(vec2(60.0, 15.0)), Event::PointerDown, Event::PointerUp]);
+            frames(&mut ctx, &rest);
+            let at = |ctx: &Context, i: usize| {
+                let label = format!("Item {i}");
+                ctx.access_nodes().iter().rfind(|n| n.role == Role::MenuItem && n.label == label).unwrap().rect
+            };
+            let (row, first) = (at(&ctx, want), at(&ctx, 0));
+            assert!(row.min.y > 0.0 && row.max.y < 240.0, "{want}: {row:?}");
+            // The wheel moves it from there, and it stays where the hand left it.
+            frames(&mut ctx, &[Event::PointerMoved(row.center()), Event::Scroll(vec2(0.0, if want == 0 { -72.0 } else { 72.0 }))]);
+            frames(&mut ctx, &rest);
+            assert!((at(&ctx, 0).min.y - first.min.y).abs() > 40.0, "{want}: the list scrolls");
+            frames(&mut ctx, &[Event::Key(Key::Escape)]);
+            frames(&mut ctx, &rest);
+        }
     }
 
     #[test]
