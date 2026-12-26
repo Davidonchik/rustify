@@ -23,6 +23,9 @@ use crate::text::{ATLAS_SIZE, SPRITE_ATLAS_SIZE, TextEngine};
 
 /// Format of the scene. With its two bits of alpha the scene is opaque.
 const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
+/// Format of a see-through scene: full 8-bit alpha matching the window surface
+/// at half the bandwidth of [`HALF_FORMAT`].
+const CLEAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const MIPS: u32 = 6;
 const PAD: u32 = 32;
 const MAX_PROBES: u64 = 512;
@@ -327,12 +330,23 @@ struct Capture {
     first: u32,
 }
 
-/// Adds `c` to a list of captures, merged with the ones it touches. Glass far
-/// apart gets separate captures, so two small controls in opposite corners do
-/// not copy the whole window between them.
+/// Adds `c` to a list of captures, merged with the ones it touches when that
+/// does not pull in a large empty area between them or force a large capture
+/// to copy the sharp level. Glass far apart, or meeting at a corner (such as
+/// a floating bar beside a full-height sheet), keeps separate captures.
 fn add_capture(list: &mut Vec<Capture>, c: Capture) {
     let mut c = c;
-    while let Some(i) = list.iter().position(|o| o.rect.grow(PAD as f32).intersects(&c.rect)) {
+    while let Some(i) = list.iter().position(|o| {
+        if !o.rect.grow(PAD as f32).intersects(&c.rect) {
+            return false;
+        }
+        let joined = o.rect.union(&c.rect).area();
+        let sum = o.rect.area() + c.rect.area();
+        if joined > JOIN * sum {
+            return false;
+        }
+        o.first == c.first || joined <= 262_144.0
+    }) {
         let o = list.swap_remove(i);
         c = Capture { rect: c.rect.union(&o.rect), first: c.first.min(o.first) };
     }
@@ -1087,7 +1101,7 @@ pub struct Renderer {
 impl Renderer {
     /// With `see_through` the clear color keeps its opacity, down to the window.
     pub fn new(gpu: &Gpu, output: wgpu::TextureFormat, see_through: bool) -> Self {
-        let scene_format = if see_through { HALF_FORMAT } else { SCENE_FORMAT };
+        let scene_format = if see_through { CLEAR_FORMAT } else { SCENE_FORMAT };
         let device = gpu.device.clone();
         let queue = gpu.queue.clone();
 
@@ -2820,6 +2834,21 @@ mod tests {
             add_capture(&mut caps, Capture { rect: u.reads, first: u.first });
         }
         assert_eq!(caps.len(), 2);
+    }
+
+    #[test]
+    fn l_shaped_glass_does_not_capture_the_empty_middle() {
+        let mut caps = Vec::new();
+        // Bottom floating bar + full-height right sheet meeting at the bottom-right corner.
+        let bar = Px { x0: 400.0, y0: 1950.0, x1: 3250.0, y1: 2272.0 };
+        let sheet = Px { x0: 3200.0, y0: 0.0, x1: 4096.0, y1: 2272.0 };
+        let clear = Px { x0: 3220.0, y0: 20.0, x1: 3320.0, y1: 120.0 };
+        add_capture(&mut caps, Capture { rect: bar, first: 1 });
+        add_capture(&mut caps, Capture { rect: sheet, first: 1 });
+        add_capture(&mut caps, Capture { rect: clear, first: 0 });
+        assert_eq!(caps.len(), 3, "bar, sheet and clear button must stay separate: {caps:?}");
+        let total_px: f32 = caps.iter().map(|c| c.rect.area() / (1u32 << (2 * c.first)) as f32).sum();
+        assert!(total_px < 1_000_000.0, "captured {total_px:.0} px instead of skipping the empty middle");
     }
 
     /// What [`Damage::find`] found, with the glass that reads again.
