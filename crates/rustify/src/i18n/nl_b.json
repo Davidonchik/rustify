@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify heeft je niet toegelaten tot deze Jam.",
  "Spotify didn’t let you start a Jam.": "Spotify heeft je geen Jam laten starten.",
  "Invite friends": "Vrienden uitnodigen",
- "Link copied. Send it to {name}.": "Link gekopieerd. Stuur hem naar {name}."
+ "Invitation sent to {name}.": "Uitnodiging verstuurd naar {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "De uitnodiging kon niet worden verstuurd. In plaats daarvan is de link gekopieerd."
 }

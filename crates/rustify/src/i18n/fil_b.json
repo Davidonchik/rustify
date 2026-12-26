@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Hindi ka pinapasok ng Spotify sa Jam na ito.",
  "Spotify didn’t let you start a Jam.": "Hindi ka pinayagan ng Spotify na magsimula ng Jam.",
  "Invite friends": "Mag-imbita ng mga kaibigan",
- "Link copied. Send it to {name}.": "Nakopya ang link. Ipadala ito kay {name}."
+ "Invitation sent to {name}.": "Naipadala ang imbitasyon kay {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Hindi naipadala ang imbitasyon. Kinopya na lang ang link."
 }

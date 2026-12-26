@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify ไม่ให้คุณเข้าร่วม Jam นี้",
  "Spotify didn’t let you start a Jam.": "Spotify ไม่ให้คุณเริ่ม Jam",
  "Invite friends": "ชวนเพื่อน",
- "Link copied. Send it to {name}.": "คัดลอกลิงก์แล้ว ส่งให้ {name} ได้เลย"
+ "Invitation sent to {name}.": "ส่งคำชวนถึง {name} แล้ว",
+ "Couldn’t send the invitation. The link is copied instead.": "ส่งคำชวนไม่ได้ จึงคัดลอกลิงก์ให้แทน"
 }

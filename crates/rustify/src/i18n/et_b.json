@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify ei lubanud sul selle Jamiga liituda.",
  "Spotify didn’t let you start a Jam.": "Spotify ei lubanud sul Jami alustada.",
  "Invite friends": "Kutsu sõpru",
- "Link copied. Send it to {name}.": "Link on kopeeritud. Saada see: {name}."
+ "Invitation sent to {name}.": "Kutse on saadetud: {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Kutset ei saanud saata. Selle asemel kopeeriti link."
 }

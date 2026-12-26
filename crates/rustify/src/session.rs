@@ -1975,7 +1975,7 @@ impl Desk {
             self.v.loading_since = Some(ctx.time);
         }
         self.sync_connect(ctx);
-        self.pump_jam(ctx);
+        self.pump_jam();
         let local = self.player.snapshot();
         self.local = local.clone();
         self.mix_tick();
@@ -2412,6 +2412,7 @@ impl Desk {
                 }
                 // The next menu asks again.
                 Event::Ignored(None) => self.v.ignored = None,
+                Event::JamInvited(friend, link, sent) => self.jam_invited(ctx, friend, link, sent),
                 Event::IgnoreChanged(uri, ignore, done) => {
                     let songs = self.v.ignored.get_or_insert_default();
                     if ignore == done {

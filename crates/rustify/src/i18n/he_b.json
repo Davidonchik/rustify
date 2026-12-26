@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify לא אפשרה לכם להצטרף ל-Jam הזה.",
  "Spotify didn’t let you start a Jam.": "Spotify לא אפשרה לכם להתחיל Jam.",
  "Invite friends": "הזמנת חברים",
- "Link copied. Send it to {name}.": "הקישור הועתק. אפשר לשלוח אותו אל {name}."
+ "Invitation sent to {name}.": "ההזמנה נשלחה אל {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "לא ניתן היה לשלוח את ההזמנה. הקישור הועתק במקום זאת."
 }

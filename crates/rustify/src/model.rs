@@ -162,8 +162,9 @@ pub enum Page {
     Records(ArtistPage),
 }
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct JamFriend {
-    pub id: String,
+    pub user: String,
     pub name: String,
     pub image: Option<String>,
 }
@@ -1287,6 +1288,7 @@ pub struct View {
     pub jam_friends: Option<Vec<JamFriend>>,
     pub jam_invited: Option<(String, Instant)>,
     pub jam_waits: Option<(JamFriend, Instant)>,
+    pub jam_sending: Option<String>,
     /// Track export to a folder the listener can open in any player.
     pub export: Option<offline::ActiveExport>,
     pub export_queue: Vec<offline::ExportRequest>,

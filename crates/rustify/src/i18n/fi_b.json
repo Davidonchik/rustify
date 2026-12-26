@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify ei päästänyt sinua tähän Jamiin.",
  "Spotify didn’t let you start a Jam.": "Spotify ei antanut sinun aloittaa Jamia.",
  "Invite friends": "Kutsu ystäviä",
- "Link copied. Send it to {name}.": "Linkki kopioitu. Lähetä se: {name}."
+ "Invitation sent to {name}.": "Kutsu lähetetty: {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Kutsua ei voitu lähettää. Linkki kopioitiin sen sijaan."
 }

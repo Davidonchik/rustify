@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify 未允许你加入此 Jam。",
  "Spotify didn’t let you start a Jam.": "Spotify 未允许你发起 Jam。",
  "Invite friends": "邀请好友",
- "Link copied. Send it to {name}.": "链接已复制。发送给 {name} 吧。"
+ "Invitation sent to {name}.": "邀请已发送给 {name}。",
+ "Couldn’t send the invitation. The link is copied instead.": "无法发送邀请，已改为复制链接。"
 }

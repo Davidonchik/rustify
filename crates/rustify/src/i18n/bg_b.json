@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify не ви допусна до този Jam.",
  "Spotify didn’t let you start a Jam.": "Spotify не ви позволи да започнете Jam.",
  "Invite friends": "Покани приятели",
- "Link copied. Send it to {name}.": "Връзката е копирана. Изпратете я на {name}."
+ "Invitation sent to {name}.": "Поканата е изпратена на {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Поканата не можа да се изпрати. Вместо това връзката е копирана."
 }

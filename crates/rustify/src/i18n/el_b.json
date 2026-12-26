@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Το Spotify δεν σας επέτρεψε να μπείτε σε αυτό το Jam.",
  "Spotify didn’t let you start a Jam.": "Το Spotify δεν σας επέτρεψε να ξεκινήσετε Jam.",
  "Invite friends": "Πρόσκληση φίλων",
- "Link copied. Send it to {name}.": "Ο σύνδεσμος αντιγράφηκε. Στείλτε τον: {name}."
+ "Invitation sent to {name}.": "Η πρόσκληση στάλθηκε: {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Δεν ήταν δυνατή η αποστολή της πρόσκλησης. Αντ’ αυτού αντιγράφηκε ο σύνδεσμος."
 }

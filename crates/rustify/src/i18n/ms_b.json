@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify tidak membenarkan anda menyertai Jam ini.",
  "Spotify didn’t let you start a Jam.": "Spotify tidak membenarkan anda memulakan Jam.",
  "Invite friends": "Jemput rakan",
- "Link copied. Send it to {name}.": "Pautan disalin. Hantarkannya kepada {name}."
+ "Invitation sent to {name}.": "Jemputan dihantar kepada {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Jemputan tidak dapat dihantar. Pautan disalin sebagai ganti."
 }

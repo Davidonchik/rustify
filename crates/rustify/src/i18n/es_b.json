@@ -976,5 +976,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify no te ha dejado entrar en este Jam.",
  "Spotify didn’t let you start a Jam.": "Spotify no te ha dejado iniciar un Jam.",
  "Invite friends": "Invitar a amigos",
- "Link copied. Send it to {name}.": "Enlace copiado. Envíaselo a {name}."
+ "Invitation sent to {name}.": "Invitación enviada a {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "No se pudo enviar la invitación. En su lugar se ha copiado el enlace."
 }

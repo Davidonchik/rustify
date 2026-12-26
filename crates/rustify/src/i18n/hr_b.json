@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify vas nije pustio u ovaj Jam.",
  "Spotify didn’t let you start a Jam.": "Spotify vam nije dopustio da pokrenete Jam.",
  "Invite friends": "Pozovi prijatelje",
- "Link copied. Send it to {name}.": "Poveznica je kopirana. Pošalji je: {name}."
+ "Invitation sent to {name}.": "Pozivnica je poslana: {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Pozivnicu nije bilo moguće poslati. Umjesto toga kopirana je poveznica."
 }

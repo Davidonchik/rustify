@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "A Spotify nem engedett be ebbe a Jambe.",
  "Spotify didn’t let you start a Jam.": "A Spotify nem engedte, hogy Jamet indíts.",
  "Invite friends": "Barátok meghívása",
- "Link copied. Send it to {name}.": "Link másolva. Küldd el neki: {name}."
+ "Invitation sent to {name}.": "Meghívó elküldve neki: {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "A meghívót nem sikerült elküldeni. Helyette a link lett kimásolva."
 }

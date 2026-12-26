@@ -978,5 +978,6 @@
  "Spotify didn’t let you into this Jam.": "Spotify släppte inte in dig i detta Jam.",
  "Spotify didn’t let you start a Jam.": "Spotify lät dig inte starta ett Jam.",
  "Invite friends": "Bjud in vänner",
- "Link copied. Send it to {name}.": "Länken har kopierats. Skicka den till {name}."
+ "Invitation sent to {name}.": "Inbjudan har skickats till {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Det gick inte att skicka inbjudan. Länken har kopierats i stället."
 }
