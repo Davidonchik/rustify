@@ -25,11 +25,15 @@ jobs:
         with:
           ndk-version: r27c
           add-to-path: true
+      - name: Locate NDK toolchain
+        run: |
+          TC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$TC/aarch64-linux-android24-clang" || { echo "NDK clang not found in $TC"; ls "$TC" | head; exit 1; }
+          echo "$TC" >> "$GITHUB_PATH"
+          echo "CC_aarch64_linux_android=$TC/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$TC/llvm-ar" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$TC/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
       - name: Check core crates for Android
-        env:
-          CC_aarch64_linux_android: aarch64-linux-android24-clang
-          AR_aarch64_linux_android: llvm-ar
-          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: aarch64-linux-android24-clang
         run: |
           cargo check --target aarch64-linux-android \
             -p rustify-proto -p rustify-core -p rustify-audio -p rustify-player 2>&1 | tee check.log
