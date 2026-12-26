@@ -1,5 +1,6 @@
 //! The icon of the app. The listener picks one, and the system shows it wherever it shows Rustify: on the
-//! window, in the tray or the Dock, and on what starts it.
+//! window, in the tray, and on what starts it. A Mac has a setting of its own for the look of all icons,
+//! which `assets/macos/Rustify.icon` follows.
 use super::*;
 use rust_glass::{accessibility::Role, WindowIcon};
 use std::cell::Cell;
@@ -25,6 +26,9 @@ pub fn known<'de, D: serde::Deserializer<'de>>(from: D) -> Result<AppIcon, D::Er
     Ok(serde_json::from_value(name).unwrap_or_default())
 }
 
+/// Whether there is a choice.
+pub const TO_CHOOSE: bool = !cfg!(target_os = "macos");
+
 impl AppIcon {
     pub const ALL: [(Self, &'static str); 6] = [
         (Self::Glass, "Glass"),
@@ -47,7 +51,7 @@ impl AppIcon {
         }
     }
     /// 512 pixels.
-    #[cfg(not(windows))]
+    #[cfg(all(unix, any(target_os = "linux", test)))]
     fn large(self) -> &'static [u8] {
         match self {
             Self::Glass => include_bytes!("../../../assets/rustify_logo_512.png"),
@@ -84,18 +88,17 @@ pub fn chosen() -> AppIcon {
     AppIcon::ALL.map(|i| i.0).into_iter().find(|i| *i as u8 == n).unwrap_or_default()
 }
 
-/// Sets the icon, also outside of the window. `picked` is false for the one from the last time, which has
-/// to be put back only where an update or Setup has replaced it.
-pub fn set(icon: AppIcon, picked: bool) {
+/// Sets the icon, also outside of the window.
+pub fn set(icon: AppIcon) {
     CHOSEN.store(icon as u8, Ordering::Relaxed);
-    if cfg!(test) {
+    if cfg!(test) || !TO_CHOOSE {
         return;
     }
     let _ = std::thread::Builder::new().name("rustify-icon".into()).spawn(move || {
         // One after the other, so that the last one stays.
         static TURN: Mutex<()> = Mutex::new(());
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-        everywhere(chosen(), picked);
+        everywhere(chosen());
         tray::refresh_icon()
     });
 }
@@ -109,7 +112,7 @@ pub fn follow(window: &Window) {
     let now = (window.id(), chosen(), (window.scale_factor() * 100.) as u32);
     let before = SHOWN.replace(Some(now));
     if before != Some(now) {
-        show(window, now.1, before.is_some())
+        show(window, now.1)
     }
 }
 
@@ -120,7 +123,7 @@ fn window_icon(icon: AppIcon, size: f64) -> Option<rust_glass::winit::window::Ic
 }
 
 #[cfg(windows)]
-fn show(window: &Window, icon: AppIcon, _again: bool) {
+fn show(window: &Window, icon: AppIcon) {
     use rust_glass::winit::platform::windows::WindowExtWindows;
     let scale = window.scale_factor();
     window.set_window_icon(window_icon(icon, 16. * scale));
@@ -131,56 +134,16 @@ fn show(window: &Window, icon: AppIcon, _again: bool) {
 
 /// X11 only. Wayland takes the icon of the desktop entry.
 #[cfg(not(any(windows, target_os = "macos")))]
-fn show(window: &Window, icon: AppIcon, _again: bool) {
+fn show(window: &Window, icon: AppIcon) {
     window.set_window_icon(window_icon(icon, 64.))
 }
 
-/// The Dock, while the app runs.
 #[cfg(target_os = "macos")]
-fn show(_window: &Window, icon: AppIcon, again: bool) {
-    use objc2_app_kit::NSApplication;
-    let Some(mtm) = objc2_foundation::MainThreadMarker::new() else { return };
-    if again || icon != AppIcon::default() {
-        // Without a picture it is the one of the app, which has a look for every setting of the system.
-        unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(dock_picture(icon).as_deref()) }
-    }
-}
-
-/// `None` for the one the app has anyway.
-#[cfg(target_os = "macos")]
-fn dock_picture(icon: AppIcon) -> Option<objc2::rc::Retained<objc2_app_kit::NSImage>> {
-    use objc2::AnyThread;
-    if icon == AppIcon::default() {
-        return None;
-    }
-    // Icons on a Mac have room around them.
-    let body = image::load_from_memory(icon.large()).ok()?.resize_exact(412, 412, image::imageops::FilterType::Lanczos3);
-    let mut all = image::RgbaImage::new(512, 512);
-    image::imageops::replace(&mut all, &body.into_rgba8(), 50, 50);
-    let mut png = std::io::Cursor::new(Vec::new());
-    all.write_to(&mut png, image::ImageFormat::Png).ok()?;
-    let data = objc2_foundation::NSData::with_bytes(png.get_ref());
-    objc2_app_kit::NSImage::initWithData(objc2_app_kit::NSImage::alloc(), &data)
-}
-
-/// The app in Finder, Launchpad and in the Dock while it does not run.
-#[cfg(target_os = "macos")]
-fn everywhere(icon: AppIcon, picked: bool) {
-    use objc2_app_kit::{NSWorkspace, NSWorkspaceIconCreationOptions};
-    let Ok(app) = updater::mac_app_bundle() else { return };
-    // Where the system keeps the picture of a folder. An update comes without it.
-    let there = app.join("Icon\r").exists();
-    if if icon == AppIcon::default() { picked && there } else { picked || !there } {
-        objc2::rc::autoreleasepool(|_| {
-            let path = objc2_foundation::NSString::from_str(&app.to_string_lossy());
-            NSWorkspace::sharedWorkspace().setIcon_forFile_options(dock_picture(icon).as_deref(), &path, NSWorkspaceIconCreationOptions::empty());
-        })
-    }
-}
+fn show(_window: &Window, _icon: AppIcon) {}
 
 /// Shortcuts have their icon from a file.
 #[cfg(windows)]
-fn everywhere(icon: AppIcon, _picked: bool) {
+fn everywhere(icon: AppIcon) {
     let Ok(exe) = std::env::current_exe() else { return };
     let dir = user_data::data_dir().join("icons");
     let file = (icon != AppIcon::default()).then(|| dir.join(format!("{icon:?}.ico").to_lowercase()));
@@ -207,7 +170,7 @@ pub fn is_enclosed() -> bool {
 /// The menu of apps, and the window on Wayland. A picture in the folder of the user stands in for the one of
 /// the package.
 #[cfg(target_os = "linux")]
-fn everywhere(icon: AppIcon, _picked: bool) {
+fn everywhere(icon: AppIcon) {
     let data = user_data::data_dir();
     if let Some(base) = data.parent().filter(|p| p.is_absolute() && !is_enclosed()) {
         place(icon, &base.join("icons/hicolor"));
@@ -244,8 +207,8 @@ fn place(icon: AppIcon, theme: &std::path::Path) -> bool {
     changed
 }
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn everywhere(_icon: AppIcon, _picked: bool) {}
+#[cfg(not(any(windows, target_os = "linux")))]
+fn everywhere(_icon: AppIcon) {}
 
 impl Desk {
     /// All icons next to each other.
@@ -289,7 +252,7 @@ impl Desk {
             center(ui, rect(b.left(), tile.bottom() + 7., cell, 20.), name, 12.5, Weight::Medium, MUTED.lerp(WHITE, t.max(h)));
             if r.clicked() && !on {
                 self.extra.icon = icon;
-                set(icon, true);
+                set(icon);
                 self.save()
             }
         }

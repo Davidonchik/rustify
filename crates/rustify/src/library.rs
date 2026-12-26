@@ -1786,7 +1786,7 @@ impl Desk {
                 self.visit(Route::Themes)
             }
         }
-        if !searching || settings_hit_any(&q, &["App icon", "icon", "logo", "Glass", "Dark", "Graphite", "Silver", "Midnight", "Classic"]) {
+        if icons::TO_CHOOSE && (!searching || settings_hit_any(&q, &["App icon", "icon", "logo", "Glass", "Dark", "Graphite", "Silver", "Midnight", "Classic"])) {
             if searching {
                 settings_mark();
             }

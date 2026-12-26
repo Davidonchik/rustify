@@ -835,7 +835,7 @@ fn run_app() -> Result<(), String> {
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     css::set_colors(stored.as_ref().map_or_else(Default::default, |e| e.colors));
     css::set_backdrop(stored.as_ref().is_some_and(|e| e.theme_background), false);
-    icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon), false);
+    icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
     if let Some(e) = &mut stored {
         themes::convert(e);
         themes::start(e)
