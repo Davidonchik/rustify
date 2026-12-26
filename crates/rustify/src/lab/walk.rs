@@ -3420,7 +3420,7 @@ async fn themes_are_a_page() {
     w.wait().await;
     let mine = folder.join("my-theme.css");
     let text = std::fs::read_to_string(&mine).expect("a file to write in");
-    assert!(text.contains("@base glass") && text.contains("@colors nord") && text.contains("--radius: 26px"), "{text}");
+    assert!(text.contains("@base glass") && text.contains("@colors nord") && text.contains("--radius: 20px"), "{text}");
     let extra = w.desk().extra.clone();
     assert_eq!((extra.custom.as_deref(), extra.theme, css::active().accent), (Some("my-theme"), None, nord.accent));
     // It is changed on its page.
@@ -3438,7 +3438,7 @@ async fn themes_are_a_page() {
     w.save("63-theme-editor-colors");
     std::fs::write(&mine, &text).unwrap();
     w.go(Route::Themes).await;
-    let sharp = text.replace("--radius: 26px", "--radius: 4px").replace("--button-radius: 24px", "--button-radius: 5px").replace("--cover-radius: 8px", "--cover-radius: 0px");
+    let sharp = text.replace("--radius: 20px", "--radius: 4px").replace("--button-radius: 24px", "--button-radius: 5px").replace("--cover-radius: 12px", "--cover-radius: 0px");
     let sharp = sharp.replace("--gap: 12px", "--gap: 6px").replace("--library-width: 304px", "--library-width: 260px").replace("--row-height: 48px", "--row-height: 60px").replace("--cover-size: 155px", "--cover-size: 210px");
     std::fs::write(&mine, sharp.replace("--edge-light: 1;", "--edge-light: 1;\n  --shadow: 3px;\n  --muted: #444444;")).unwrap();
     for _ in 0..3 {
