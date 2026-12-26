@@ -1304,7 +1304,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 let p = t.location.to_logical::<f32>(ppp);
                 self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
                 match t.phase {
-                    winit::event::TouchPhase::Started => self.events.push(Event::PointerDown),
+                    winit::event::TouchPhase::Started => {
+                        self.events.push(Event::TouchDown);
+                        self.events.push(Event::PointerDown)
+                    }
                     winit::event::TouchPhase::Moved => {}
                     winit::event::TouchPhase::Ended => {
                         self.events.push(Event::PointerUp);

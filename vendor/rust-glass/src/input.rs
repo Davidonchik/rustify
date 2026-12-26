@@ -56,6 +56,9 @@ pub enum Event {
     PointerMoved(Vec2),
     /// The pointer left the window.
     PointerLeft,
+    /// A finger touched the screen. It comes right before the [`Event::PointerDown`] of the touch,
+    /// so a press by touch can be told from one by the mouse.
+    TouchDown,
     /// The primary button or a touch went down.
     PointerDown,
     /// The primary button or a touch went up.
@@ -127,7 +130,8 @@ pub struct Input {
     /// The press ended this frame without a click: the window lost focus, or the system took over
     /// the touch. `released` is set as well.
     pub canceled: bool,
-    /// The secondary button went down this frame.
+    /// The secondary button went down this frame. A touch held still for
+    /// [`LONG_PRESS_SECS`] counts too: that is the long press of a phone.
     pub secondary_clicked: bool,
     /// The mouse back button was pressed this frame.
     pub back: bool,
@@ -156,11 +160,24 @@ pub struct Input {
     /// Text an input method is composing. Persists across frames.
     pub preedit: Option<Preedit>,
     last_press: f64,
+    /// The press that is starting is by a finger.
+    touch_press: bool,
+    /// A finger press that can still become a long press.
+    long_press_armed: bool,
+    /// The press became a long press, so its release is no click.
+    long_pressed: bool,
+    /// When the press began, by the frame time.
+    press_began: f64,
     /// Keys and text of this frame in the order they came.
     typed: Vec<Typed>,
     /// Events for the next frames, see [`Input::waits`].
     waiting: VecDeque<Event>,
 }
+
+/// How long a finger has to stay still for a long press.
+pub const LONG_PRESS_SECS: f64 = 0.5;
+/// How far a finger may move (in points) and still be holding still.
+const LONG_PRESS_SLOP: f32 = 10.0;
 
 impl Input {
     /// Creates the state of a focused window without input.
@@ -196,6 +213,9 @@ impl Input {
                         self.delta += p - old;
                     }
                     self.pointer = Some(p);
+                    if self.long_press_armed && (p - self.press_origin).length() > LONG_PRESS_SLOP {
+                        self.long_press_armed = false;
+                    }
                 }
                 Event::PointerLeft => {
                     if !self.down {
@@ -210,10 +230,18 @@ impl Input {
                         time - self.last_press < 0.35 && (p - self.press_origin).length() < 5.0;
                     self.last_press = if self.double_clicked { -10.0 } else { time };
                     self.press_origin = p;
+                    self.long_press_armed = self.touch_press;
+                    self.long_pressed = false;
+                    self.press_began = time;
                 }
+                Event::TouchDown => self.touch_press = true,
                 Event::PointerUp => {
                     self.released = true;
                     self.down = false;
+                    // The release of a long press is not a click on what is under the finger.
+                    self.canceled |= self.long_pressed;
+                    self.long_press_armed = false;
+                    self.touch_press = false;
                 }
                 Event::PointerCanceled => self.cancel(),
                 Event::SecondaryDown => self.secondary_clicked = true,
@@ -243,6 +271,11 @@ impl Input {
             }
         }
         self.waiting = events;
+        if self.long_press_armed && self.down && time - self.press_began >= LONG_PRESS_SECS {
+            self.long_press_armed = false;
+            self.long_pressed = true;
+            self.secondary_clicked = true;
+        }
         // Shift turns a mouse wheel sideways.
         if self.modifiers.shift && self.scroll.x == 0.0 {
             self.scroll = vec2(self.scroll.y, 0.0);
@@ -293,6 +326,8 @@ impl Input {
 
     /// Ends a press that is still held. One that was let go already stays a click.
     fn cancel(&mut self) {
+        self.long_press_armed = false;
+        self.touch_press = false;
         if self.down {
             self.down = false;
             self.released = true;
@@ -337,6 +372,67 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn touch_down_at(x: f32, y: f32) -> Vec<Event> {
+        vec![Event::TouchDown, Event::PointerMoved(vec2(x, y)), Event::PointerDown]
+    }
+
+    #[test]
+    fn a_finger_held_still_is_a_long_press() {
+        let mut i = Input::new();
+        i.begin(&touch_down_at(50.0, 50.0), 1.0);
+        assert!(!i.secondary_clicked, "not yet");
+        i.begin(&[], 1.0 + LONG_PRESS_SECS);
+        assert!(i.secondary_clicked, "after the hold time");
+    }
+
+    #[test]
+    fn the_release_of_a_long_press_is_no_click() {
+        let mut i = Input::new();
+        i.begin(&touch_down_at(50.0, 50.0), 1.0);
+        i.begin(&[], 2.0);
+        i.begin(&[Event::PointerUp], 2.1);
+        assert!(i.released && i.canceled, "released, but not clicked");
+    }
+
+    #[test]
+    fn a_quick_tap_is_a_click_not_a_long_press() {
+        let mut i = Input::new();
+        i.begin(&[Event::TouchDown, Event::PointerMoved(vec2(50.0, 50.0)), Event::PointerDown, Event::PointerUp], 1.0);
+        assert!(i.pressed && i.down, "the release waits for the next frame, as for a mouse click");
+        assert!(!i.secondary_clicked);
+        i.begin(&[], 1.1);
+        assert!(i.released && !i.canceled, "a click");
+        assert!(!i.secondary_clicked);
+    }
+
+    #[test]
+    fn moving_the_finger_cancels_the_long_press() {
+        let mut i = Input::new();
+        i.begin(&touch_down_at(50.0, 50.0), 1.0);
+        i.begin(&[Event::PointerMoved(vec2(80.0, 50.0))], 1.2);
+        i.begin(&[], 2.0);
+        assert!(!i.secondary_clicked, "the finger went away from where it pressed");
+    }
+
+    #[test]
+    fn a_mouse_press_held_is_not_a_long_press() {
+        let mut i = Input::new();
+        i.begin(&[Event::PointerMoved(vec2(50.0, 50.0)), Event::PointerDown], 1.0);
+        i.begin(&[], 3.0);
+        assert!(!i.secondary_clicked);
+        assert!(i.down);
+    }
+
+    #[test]
+    fn a_mouse_press_after_a_touch_is_not_a_long_press() {
+        let mut i = Input::new();
+        i.begin(&touch_down_at(50.0, 50.0), 1.0);
+        i.begin(&[Event::PointerUp], 1.1);
+        i.begin(&[Event::PointerMoved(vec2(50.0, 50.0)), Event::PointerDown], 5.0);
+        i.begin(&[], 6.0);
+        assert!(!i.secondary_clicked);
+    }
 
     #[test]
     fn click_within_one_frame_is_not_lost() {
