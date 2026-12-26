@@ -14,6 +14,7 @@ pub mod error;
 pub mod local_files;
 pub mod login;
 pub mod lyrics;
+mod lyrics_timing;
 pub mod mix;
 pub mod pathfinder;
 pub mod playplay;

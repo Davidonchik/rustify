@@ -314,15 +314,17 @@ async fn main() {
             let result: Result<(), rustify_core::SpotifyError> = async {
                 let l = rustify_core::lyrics::load_lyrics(&api, uri).await?;
                 println!(
-                    "lyrics: sync_type={} lines={} provider={:?} language={:?} rtl={}",
+                    "lyrics: sync_type={} lines={} from={:?} provider={:?} language={:?} rtl={}",
                     l.sync_type,
                     l.lines.len(),
+                    l.provider_display_name,
                     l.provider,
                     l.language,
                     l.is_rtl
                 );
-                for line in l.lines.iter().take(2) {
-                    println!("  {}ms: {}", line.start_ms, line.words);
+                for line in &l.lines {
+                    let last = line.syllables.last().map_or(String::new(), |s| format!(" ({} words, last at {}ms)", line.syllables.len(), s.start_ms));
+                    println!("  {}ms: {}{last}", line.start_ms, line.words);
                 }
                 Ok(())
             }
