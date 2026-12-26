@@ -485,6 +485,12 @@ fn update_system_bars(window: &winit::window::Window) {
     ANDROID_BARS[1].store(bottom.to_bits(), Relaxed);
 }
 
+/// Android only: the app handed over by `android_main`, once it is set.
+#[cfg(target_os = "android")]
+pub(crate) fn android_app() -> Option<&'static crate::AndroidApp> {
+    ANDROID_APP.get()
+}
+
 /// Android only: passes on the activity that `android_main` received. `run` needs it to build its event loop.
 #[cfg(target_os = "android")]
 pub fn set_android_app(app: crate::AndroidApp) {
@@ -1523,6 +1529,13 @@ fn open_url_windows(u: &str) -> std::io::Result<()> {
 
 fn open_url(u: &str) {
     if !(u.starts_with("https://") || u.starts_with("http://")) {
+        return;
+    }
+    #[cfg(target_os = "android")]
+    {
+        if !crate::android::open_url(u) {
+            log::warn!("could not open {u}");
+        }
         return;
     }
     #[cfg(target_os = "windows")]

@@ -64,6 +64,8 @@ pub use app::{App, FrameInfo, FrameStats, FrameTimes, Options, Quality, WindowIc
 pub use app::set_android_app;
 #[cfg(target_os = "android")]
 pub use app::system_bars;
+#[cfg(target_os = "android")]
+mod android;
 pub use color::Color;
 pub use context::{Context, Id, Order, Response, Sense, Waker};
 pub use geometry::{Rect, Vec2, rect, vec2};

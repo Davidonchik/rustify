@@ -1,21 +1,21 @@
 use winit::event_loop::ActiveEventLoop;
 
-// Android: arboard has no backend there, so there is no clipboard (copy and paste stay off).
+// Android: no arboard backend, so the clipboard goes through the activity.
 #[cfg(target_os = "android")]
-pub(crate) enum Clipboard {}
+pub(crate) struct Clipboard;
 
 #[cfg(target_os = "android")]
 impl Clipboard {
     pub fn new(_el: &ActiveEventLoop) -> Option<Self> {
-        None
+        Some(Self)
     }
 
-    pub fn set_text(&mut self, _text: String) {
-        match *self {}
+    pub fn set_text(&mut self, text: String) {
+        crate::android::clipboard_set(&text);
     }
 
     pub fn text(&mut self) -> Option<String> {
-        match *self {}
+        crate::android::clipboard_get()
     }
 }
 
