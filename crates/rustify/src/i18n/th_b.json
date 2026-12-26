@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "การตั้งค่าธีม การซูม และประสิทธิภาพ",
  "Theme settings": "การตั้งค่าธีม",
  "Reset theme settings": "รีเซ็ตการตั้งค่าธีม",
- "Color from the cover": "สีจากภาพปก"
+ "Color from the cover": "สีจากภาพปก",
+ "Listen to the same music as your friends.": "ฟังเพลงเดียวกันกับเพื่อนของคุณ",
+ "Start a Jam": "เริ่ม Jam",
+ "Paste a Jam link": "วางลิงก์ Jam",
+ "Join": "เข้าร่วม",
+ "{name}’s Jam": "Jam ของ {name}",
+ "Host|Jam": "โฮสต์",
+ "Leave Jam": "ออกจาก Jam",
+ "End Jam": "จบ Jam",
+ "Friends can scan the code or open the link.": "เพื่อนสามารถสแกนโค้ดหรือเปิดลิงก์ได้",
+ "This is not a link to a Jam.": "นี่ไม่ใช่ลิงก์ของ Jam",
+ "This Jam has ended.": "Jam นี้จบแล้ว",
+ "Spotify didn’t let you into this Jam.": "Spotify ไม่ให้คุณเข้าร่วม Jam นี้",
+ "Spotify didn’t let you start a Jam.": "Spotify ไม่ให้คุณเริ่ม Jam",
+ "Invite friends": "ชวนเพื่อน",
+ "Link copied. Send it to {name}.": "คัดลอกลิงก์แล้ว ส่งให้ {name} ได้เลย"
 }

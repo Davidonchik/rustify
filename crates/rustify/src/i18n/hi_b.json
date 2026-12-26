@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "थीम की सेटिंग, ज़ूम और परफ़ॉर्मेंस",
  "Theme settings": "थीम की सेटिंग",
  "Reset theme settings": "थीम की सेटिंग रीसेट करें",
- "Color from the cover": "कवर का रंग"
+ "Color from the cover": "कवर का रंग",
+ "Listen to the same music as your friends.": "वही संगीत सुनें जो आपके दोस्त सुन रहे हैं।",
+ "Start a Jam": "Jam शुरू करें",
+ "Paste a Jam link": "Jam का लिंक पेस्ट करें",
+ "Join": "शामिल हों",
+ "{name}’s Jam": "{name} का Jam",
+ "Host|Jam": "होस्ट",
+ "Leave Jam": "Jam छोड़ें",
+ "End Jam": "Jam समाप्त करें",
+ "Friends can scan the code or open the link.": "दोस्त कोड स्कैन कर सकते हैं या लिंक खोल सकते हैं।",
+ "This is not a link to a Jam.": "यह किसी Jam का लिंक नहीं है।",
+ "This Jam has ended.": "यह Jam समाप्त हो गया है।",
+ "Spotify didn’t let you into this Jam.": "Spotify ने आपको इस Jam में शामिल नहीं होने दिया।",
+ "Spotify didn’t let you start a Jam.": "Spotify ने आपको Jam शुरू नहीं करने दिया।",
+ "Invite friends": "दोस्तों को बुलाएं",
+ "Link copied. Send it to {name}.": "लिंक कॉपी हो गया। इसे {name} को भेजें।"
 }

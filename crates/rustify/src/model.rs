@@ -161,6 +161,13 @@ pub enum Page {
     Cards(CardPage),
     Records(ArtistPage),
 }
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct JamFriend {
+    pub id: String,
+    pub name: String,
+    pub image: Option<String>,
+}
+
 /// All the cards of one shelf on their own page.
 #[derive(Clone, Default)]
 pub struct CardPage {
@@ -864,6 +871,8 @@ pub struct Extras {
     #[serde(default)]
     pub local_recent: Vec<RecentItem>,
     #[serde(default)]
+    pub jam_people: Vec<JamFriend>,
+    #[serde(default)]
     pub search_history_v2: bool,
     #[serde(default)]
     pub hidden_recent: Vec<String>,
@@ -1274,6 +1283,10 @@ pub struct View {
     /// The devices that do not play, as they were seen last.
     pub connect_others: Vec<connect::DeviceView>,
     pub connect_switch_at: f64,
+    pub jam_link: String,
+    pub jam_friends: Option<Vec<JamFriend>>,
+    pub jam_invited: Option<(String, Instant)>,
+    pub jam_waits: Option<(JamFriend, Instant)>,
     /// Track export to a folder the listener can open in any player.
     pub export: Option<offline::ActiveExport>,
     pub export_queue: Vec<offline::ExportRequest>,

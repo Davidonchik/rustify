@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "主题设置、缩放和性能",
  "Theme settings": "主题设置",
  "Reset theme settings": "重置主题设置",
- "Color from the cover": "封面颜色"
+ "Color from the cover": "封面颜色",
+ "Listen to the same music as your friends.": "和朋友一起听同样的音乐。",
+ "Start a Jam": "发起 Jam",
+ "Paste a Jam link": "粘贴 Jam 链接",
+ "Join": "加入",
+ "{name}’s Jam": "{name} 的 Jam",
+ "Host|Jam": "发起人",
+ "Leave Jam": "退出 Jam",
+ "End Jam": "结束 Jam",
+ "Friends can scan the code or open the link.": "朋友可以扫描二维码或打开链接。",
+ "This is not a link to a Jam.": "这不是 Jam 链接。",
+ "This Jam has ended.": "此 Jam 已结束。",
+ "Spotify didn’t let you into this Jam.": "Spotify 未允许你加入此 Jam。",
+ "Spotify didn’t let you start a Jam.": "Spotify 未允许你发起 Jam。",
+ "Invite friends": "邀请好友",
+ "Link copied. Send it to {name}.": "链接已复制。发送给 {name} 吧。"
 }

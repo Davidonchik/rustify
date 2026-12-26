@@ -22,6 +22,7 @@ mod hotkeys;
 mod i18n;
 mod icons;
 mod instance;
+mod jam_card;
 #[cfg(feature = "lab")]
 mod lab;
 mod media;
@@ -709,6 +710,7 @@ impl App for Rustify {
                     self.stored_reduce = d.extra.reduce;
                     self.stored_skin = d.extra.skin;
                     d.extra.local_recent.clear();
+                    d.extra.jam_people.clear();
                     d.extra.hidden_recent.clear();
                     d.shutdown(ctx);
                     self.desk = None;

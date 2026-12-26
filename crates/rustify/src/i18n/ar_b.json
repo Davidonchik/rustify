@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "إعدادات السمة والتكبير والأداء",
  "Theme settings": "إعدادات السمة",
  "Reset theme settings": "إعادة ضبط إعدادات السمة",
- "Color from the cover": "اللون من الغلاف"
+ "Color from the cover": "اللون من الغلاف",
+ "Listen to the same music as your friends.": "استمع إلى الموسيقى نفسها مع أصدقائك.",
+ "Start a Jam": "بدء Jam",
+ "Paste a Jam link": "ألصق رابط Jam",
+ "Join": "انضمام",
+ "{name}’s Jam": "Jam الخاص بـ {name}",
+ "Host|Jam": "المضيف",
+ "Leave Jam": "مغادرة Jam",
+ "End Jam": "إنهاء Jam",
+ "Friends can scan the code or open the link.": "يمكن للأصدقاء مسح الرمز أو فتح الرابط.",
+ "This is not a link to a Jam.": "هذا ليس رابطًا إلى Jam.",
+ "This Jam has ended.": "انتهى هذا الـ Jam.",
+ "Spotify didn’t let you into this Jam.": "لم يسمح لك Spotify بالانضمام إلى هذا الـ Jam.",
+ "Spotify didn’t let you start a Jam.": "لم يسمح لك Spotify ببدء Jam.",
+ "Invite friends": "دعوة الأصدقاء",
+ "Link copied. Send it to {name}.": "تم نسخ الرابط. أرسله إلى {name}."
 }

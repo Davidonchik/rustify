@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Podešavanja teme, zumiranje i performanse",
  "Theme settings": "Podešavanja teme",
  "Reset theme settings": "Resetuj podešavanja teme",
- "Color from the cover": "Boja sa omota"
+ "Color from the cover": "Boja sa omota",
+ "Listen to the same music as your friends.": "Slušajte istu muziku kao i vaši prijatelji.",
+ "Start a Jam": "Pokreni Jam",
+ "Paste a Jam link": "Nalepite link za Jam",
+ "Join": "Pridruži se",
+ "{name}’s Jam": "Jam: {name}",
+ "Host|Jam": "Domaćin",
+ "Leave Jam": "Napusti Jam",
+ "End Jam": "Završi Jam",
+ "Friends can scan the code or open the link.": "Prijatelji mogu da skeniraju kod ili otvore link.",
+ "This is not a link to a Jam.": "Ovo nije link za Jam.",
+ "This Jam has ended.": "Ovaj Jam je završen.",
+ "Spotify didn’t let you into this Jam.": "Spotify vas nije pustio u ovaj Jam.",
+ "Spotify didn’t let you start a Jam.": "Spotify vam nije dozvolio da pokrenete Jam.",
+ "Invite friends": "Pozovi prijatelje",
+ "Link copied. Send it to {name}.": "Link je kopiran. Pošalji ga: {name}."
 }

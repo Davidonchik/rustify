@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "הגדרות ערכת הנושא, זום וביצועים",
  "Theme settings": "הגדרות ערכת הנושא",
  "Reset theme settings": "איפוס הגדרות ערכת הנושא",
- "Color from the cover": "צבע מהעטיפה"
+ "Color from the cover": "צבע מהעטיפה",
+ "Listen to the same music as your friends.": "האזינו לאותה מוזיקה כמו החברים שלכם.",
+ "Start a Jam": "התחלת Jam",
+ "Paste a Jam link": "הדביקו קישור ל-Jam",
+ "Join": "הצטרפות",
+ "{name}’s Jam": "ה-Jam של {name}",
+ "Host|Jam": "מארח",
+ "Leave Jam": "יציאה מה-Jam",
+ "End Jam": "סיום ה-Jam",
+ "Friends can scan the code or open the link.": "חברים יכולים לסרוק את הקוד או לפתוח את הקישור.",
+ "This is not a link to a Jam.": "זה לא קישור ל-Jam.",
+ "This Jam has ended.": "ה-Jam הזה הסתיים.",
+ "Spotify didn’t let you into this Jam.": "Spotify לא אפשרה לכם להצטרף ל-Jam הזה.",
+ "Spotify didn’t let you start a Jam.": "Spotify לא אפשרה לכם להתחיל Jam.",
+ "Invite friends": "הזמנת חברים",
+ "Link copied. Send it to {name}.": "הקישור הועתק. אפשר לשלוח אותו אל {name}."
 }

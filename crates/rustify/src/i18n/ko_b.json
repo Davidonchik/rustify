@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "테마 설정, 확대/축소, 성능",
  "Theme settings": "테마 설정",
  "Reset theme settings": "테마 설정 초기화",
- "Color from the cover": "커버 아트 색상"
+ "Color from the cover": "커버 아트 색상",
+ "Listen to the same music as your friends.": "친구들과 같은 음악을 들어 보세요.",
+ "Start a Jam": "Jam 시작",
+ "Paste a Jam link": "Jam 링크 붙여넣기",
+ "Join": "참여",
+ "{name}’s Jam": "{name}님의 Jam",
+ "Host|Jam": "호스트",
+ "Leave Jam": "Jam 나가기",
+ "End Jam": "Jam 종료",
+ "Friends can scan the code or open the link.": "친구가 코드를 스캔하거나 링크를 열면 됩니다.",
+ "This is not a link to a Jam.": "Jam 링크가 아닙니다.",
+ "This Jam has ended.": "이 Jam은 종료되었습니다.",
+ "Spotify didn’t let you into this Jam.": "Spotify에서 이 Jam 참여를 허용하지 않았습니다.",
+ "Spotify didn’t let you start a Jam.": "Spotify에서 Jam 시작을 허용하지 않았습니다.",
+ "Invite friends": "친구 초대",
+ "Link copied. Send it to {name}.": "링크를 복사했습니다. {name}님에게 보내세요."
 }

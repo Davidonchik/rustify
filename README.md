@@ -307,7 +307,7 @@ Windows release artifacts are built from this public repository by GitHub Action
 
 - Widevine / MP4 video tracks (music videos, video podcasts) are not supported;
 - audiobooks on a free account may require Premium (PlayPlay license 403);
-- Connect is experimental. Remote queue reordering, local network pairing, and Jam are unavailable;
+- Connect is experimental. A Jam can be started, joined and left, without its shared queue and guest permissions. Remote queue reordering and local network pairing are unavailable;
 - Spotify DJ plays spoken introductions between tracks.
 
 ## License and third-party resources

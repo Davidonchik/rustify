@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Temos nustatymai, mastelis ir našumas",
  "Theme settings": "Temos nustatymai",
  "Reset theme settings": "Atkurti temos nustatymus",
- "Color from the cover": "Spalva iš viršelio"
+ "Color from the cover": "Spalva iš viršelio",
+ "Listen to the same music as your friends.": "Klausykitės tos pačios muzikos kaip ir draugai.",
+ "Start a Jam": "Pradėti Jam",
+ "Paste a Jam link": "Įklijuokite Jam nuorodą",
+ "Join": "Prisijungti",
+ "{name}’s Jam": "Jam: {name}",
+ "Host|Jam": "Šeimininkas",
+ "Leave Jam": "Išeiti iš Jam",
+ "End Jam": "Baigti Jam",
+ "Friends can scan the code or open the link.": "Draugai gali nuskaityti kodą arba atidaryti nuorodą.",
+ "This is not a link to a Jam.": "Tai nėra Jam nuoroda.",
+ "This Jam has ended.": "Šis Jam baigėsi.",
+ "Spotify didn’t let you into this Jam.": "„Spotify“ neįleido jūsų į šį Jam.",
+ "Spotify didn’t let you start a Jam.": "„Spotify“ neleido jums pradėti Jam.",
+ "Invite friends": "Pakviesti draugų",
+ "Link copied. Send it to {name}.": "Nuoroda nukopijuota. Nusiųskite ją: {name}."
 }

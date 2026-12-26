@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Teeman asetukset, zoomaus ja suorituskyky",
  "Theme settings": "Teeman asetukset",
  "Reset theme settings": "Palauta teeman asetukset",
- "Color from the cover": "Väri kansikuvasta"
+ "Color from the cover": "Väri kansikuvasta",
+ "Listen to the same music as your friends.": "Kuuntele samaa musiikkia kuin ystäväsi.",
+ "Start a Jam": "Aloita Jam",
+ "Paste a Jam link": "Liitä Jam-linkki",
+ "Join": "Liity",
+ "{name}’s Jam": "Jam: {name}",
+ "Host|Jam": "Isäntä",
+ "Leave Jam": "Poistu Jamista",
+ "End Jam": "Lopeta Jam",
+ "Friends can scan the code or open the link.": "Ystävät voivat skannata koodin tai avata linkin.",
+ "This is not a link to a Jam.": "Tämä ei ole Jam-linkki.",
+ "This Jam has ended.": "Tämä Jam on päättynyt.",
+ "Spotify didn’t let you into this Jam.": "Spotify ei päästänyt sinua tähän Jamiin.",
+ "Spotify didn’t let you start a Jam.": "Spotify ei antanut sinun aloittaa Jamia.",
+ "Invite friends": "Kutsu ystäviä",
+ "Link copied. Send it to {name}.": "Linkki kopioitu. Lähetä se: {name}."
 }

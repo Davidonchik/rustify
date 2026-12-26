@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Tema ayarları, yakınlaştırma ve performans",
  "Theme settings": "Tema ayarları",
  "Reset theme settings": "Tema ayarlarını sıfırla",
- "Color from the cover": "Kapaktan gelen renk"
+ "Color from the cover": "Kapaktan gelen renk",
+ "Listen to the same music as your friends.": "Arkadaşlarınla aynı müziği dinle.",
+ "Start a Jam": "Jam başlat",
+ "Paste a Jam link": "Jam bağlantısı yapıştır",
+ "Join": "Katıl",
+ "{name}’s Jam": "Jam: {name}",
+ "Host|Jam": "Ev sahibi",
+ "Leave Jam": "Jam’den ayrıl",
+ "End Jam": "Jam’i bitir",
+ "Friends can scan the code or open the link.": "Arkadaşların kodu tarayabilir veya bağlantıyı açabilir.",
+ "This is not a link to a Jam.": "Bu bir Jam bağlantısı değil.",
+ "This Jam has ended.": "Bu Jam sona erdi.",
+ "Spotify didn’t let you into this Jam.": "Spotify bu Jam’e katılmana izin vermedi.",
+ "Spotify didn’t let you start a Jam.": "Spotify Jam başlatmana izin vermedi.",
+ "Invite friends": "Arkadaşlarını davet et",
+ "Link copied. Send it to {name}.": "Bağlantı kopyalandı. Şu kişiye gönder: {name}."
 }

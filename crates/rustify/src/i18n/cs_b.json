@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Nastavení motivu, zvětšení a výkon",
  "Theme settings": "Nastavení motivu",
  "Reset theme settings": "Resetovat nastavení motivu",
- "Color from the cover": "Barva z obalu"
+ "Color from the cover": "Barva z obalu",
+ "Listen to the same music as your friends.": "Poslouchejte stejnou hudbu jako vaši přátelé.",
+ "Start a Jam": "Spustit Jam",
+ "Paste a Jam link": "Vložte odkaz na Jam",
+ "Join": "Připojit se",
+ "{name}’s Jam": "Jam uživatele {name}",
+ "Host|Jam": "Hostitel",
+ "Leave Jam": "Opustit Jam",
+ "End Jam": "Ukončit Jam",
+ "Friends can scan the code or open the link.": "Přátelé mohou naskenovat kód nebo otevřít odkaz.",
+ "This is not a link to a Jam.": "Tohle není odkaz na Jam.",
+ "This Jam has ended.": "Tento Jam skončil.",
+ "Spotify didn’t let you into this Jam.": "Spotify vás do tohoto Jamu nepustilo.",
+ "Spotify didn’t let you start a Jam.": "Spotify vám nedovolilo spustit Jam.",
+ "Invite friends": "Pozvat přátele",
+ "Link copied. Send it to {name}.": "Odkaz zkopírován. Pošlete ho: {name}."
 }

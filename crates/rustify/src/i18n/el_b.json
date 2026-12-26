@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Ρυθμίσεις θέματος, ζουμ και απόδοση",
  "Theme settings": "Ρυθμίσεις θέματος",
  "Reset theme settings": "Επαναφορά ρυθμίσεων θέματος",
- "Color from the cover": "Χρώμα από το εξώφυλλο"
+ "Color from the cover": "Χρώμα από το εξώφυλλο",
+ "Listen to the same music as your friends.": "Ακούστε την ίδια μουσική με τους φίλους σας.",
+ "Start a Jam": "Έναρξη Jam",
+ "Paste a Jam link": "Επικολλήστε σύνδεσμο Jam",
+ "Join": "Συμμετοχή",
+ "{name}’s Jam": "Jam: {name}",
+ "Host|Jam": "Οικοδεσπότης",
+ "Leave Jam": "Αποχώρηση από το Jam",
+ "End Jam": "Τερματισμός Jam",
+ "Friends can scan the code or open the link.": "Οι φίλοι μπορούν να σαρώσουν τον κωδικό ή να ανοίξουν τον σύνδεσμο.",
+ "This is not a link to a Jam.": "Αυτός δεν είναι σύνδεσμος για Jam.",
+ "This Jam has ended.": "Αυτό το Jam έληξε.",
+ "Spotify didn’t let you into this Jam.": "Το Spotify δεν σας επέτρεψε να μπείτε σε αυτό το Jam.",
+ "Spotify didn’t let you start a Jam.": "Το Spotify δεν σας επέτρεψε να ξεκινήσετε Jam.",
+ "Invite friends": "Πρόσκληση φίλων",
+ "Link copied. Send it to {name}.": "Ο σύνδεσμος αντιγράφηκε. Στείλτε τον: {name}."
 }
