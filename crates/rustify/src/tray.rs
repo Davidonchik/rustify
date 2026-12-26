@@ -588,11 +588,11 @@ mod imp {
     use crate::i18n::tr;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, Sel};
-    use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
+    use objc2::{class, define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadOnly};
     use objc2_app_kit::{
-        NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+        NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
     };
-    use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
+    use objc2_foundation::{MainThreadMarker, NSData, NSObject, NSObjectProtocol, NSSize, NSString};
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -643,8 +643,27 @@ mod imp {
                 EXITING.store(true, Ordering::Relaxed);
                 push(Command::Quit);
             }
+            #[unsafe(method(reopen:withReplyEvent:))]
+            fn reopen(&self, _event: Option<&AnyObject>, _reply: Option<&AnyObject>) {
+                push(Command::Show);
+            }
         }
     );
+
+    /// What macOS sends to a running app when its icon in the Dock is clicked or it is opened once more:
+    /// kCoreEventClass and kAEReopenApplication. winit does not pass that on.
+    const REOPEN: (u32, u32) = (u32::from_be_bytes(*b"aevt"), u32::from_be_bytes(*b"rapp"));
+
+    /// The target is not kept alive by the system, so it has to be taken back before it goes.
+    fn answer_reopen(target: Option<&AnyObject>) {
+        unsafe {
+            let events: Retained<AnyObject> = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+            let _: () = match target {
+                Some(target) => msg_send![&events, setEventHandler: target, andSelector: sel!(reopen:withReplyEvent:), forEventClass: REOPEN.0, andEventID: REOPEN.1],
+                None => msg_send![&events, removeEventHandlerForEventClass: REOPEN.0, andEventID: REOPEN.1],
+            };
+        }
+    }
 
     impl TrayDelegate {
         fn new(mtm: MainThreadMarker) -> Retained<Self> {
@@ -694,13 +713,20 @@ mod imp {
         };
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = item.button(mtm) {
-            button.setTitle(&NSString::from_str("♪"));
+            // A template takes the color of the menu bar.
+            let bars = NSData::with_bytes(include_bytes!("../../../assets/macos/menu.png"));
+            if let Some(image) = NSImage::initWithData(NSImage::alloc(), &bars) {
+                image.setSize(NSSize::new(18., 18.));
+                image.setTemplate(true);
+                button.setImage(Some(&image));
+            }
             button.setToolTip(Some(&NSString::from_str("Rustify")));
         }
         let menu = NSMenu::new(mtm);
         menu.setAutoenablesItems(false);
         let delegate = TrayDelegate::new(mtm);
         let target: &AnyObject = unsafe { &*(Retained::as_ptr(&delegate) as *const AnyObject) };
+        answer_reopen(Some(target));
         let visibility = menu_item(
             &menu,
             mtm,
@@ -826,7 +852,9 @@ mod imp {
         EXITING.load(Ordering::Relaxed)
     }
     pub fn shutdown() {
-        ACTIVE.store(false, Ordering::Relaxed);
+        if ACTIVE.swap(false, Ordering::Relaxed) {
+            answer_reopen(None)
+        }
         TRAY.with(|cell| {
             *cell.borrow_mut() = None;
         });
