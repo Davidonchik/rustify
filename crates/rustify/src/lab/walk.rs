@@ -2640,6 +2640,69 @@ async fn glass_layout() {
     }
 }
 
+/// Pages take turns without a flash: on the way it is never brighter than at either end, and one
+/// that has to load first comes in bit by bit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn pages_change_without_a_flash() {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp")] {
+        for (name, loaded) in [("Recents", true), ("Recents", false), ("Local files", true), ("Daily Mix 2", false), ("Daily Mix 2", true), ("Show all", true)] {
+            let mut w = Walk::playing(NORMAL).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.wait().await;
+            if w.find(name).is_none() {
+                continue;
+            }
+            let route = match name {
+                "Recents" => Some(Route::Recents(0)),
+                "Daily Mix 2" => Some(list("mix1")),
+                _ => None,
+            };
+            if let Some(route) = route.filter(|_| loaded) {
+                w.go(route).await;
+                w.go(Route::home()).await;
+                w.wait().await;
+            }
+            let left = w.desk().v.library_edge.right() + 30.;
+            let body = Rect { min: vec2(left, 130.), max: vec2(NORMAL.0 as f32 - 60., NORMAL.1 as f32 - 120.) };
+            let light = |w: &Walk| {
+                let (pixels, wide) = (w.host.pixels(), w.size.0 as usize);
+                let (mut sum, mut n) = (0u64, 0u64);
+                for y in (body.top() as usize..body.bottom() as usize).step_by(2) {
+                    for x in (body.left() as usize..body.right() as usize).step_by(2) {
+                        let at = (y * wide + x) * 4;
+                        sum += pixels[at..at + 3].iter().map(|c| *c as u64).sum::<u64>();
+                        n += 3
+                    }
+                }
+                sum as f32 / n as f32
+            };
+            let p = w.top(name);
+            w.at(p);
+            w.wait().await;
+            let mut seen = vec![light(&w)];
+            w.events(&[E::PointerDown]);
+            w.events(&[E::PointerUp]);
+            for n in 0..260 {
+                w.host.step(&mut w.app, 1. / 120., &[]);
+                seen.push(light(&w));
+                if n < 24 && n % 3 == 0 {
+                    w.save(&format!("98-{tag}-{}-{loaded}-{:02}", name.replace(' ', "-"), n));
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            let (first, last) = (seen[0], seen[seen.len() - 1]);
+            let most = seen.iter().copied().fold(0., f32::max);
+            let least = seen.iter().copied().fold(f32::MAX, f32::min);
+            let step = seen.windows(2).map(|s| s[1] - s[0]).fold(0., f32::max);
+            println!("{tag} {name} {loaded}: {first:.1} -> {last:.1}, {least:.1}..{most:.1}, step {step:.1}");
+            // The cover that flies and the colors of the next page add a little light of their own.
+            assert!(most < first.max(last) + 12., "{tag} {name} {loaded}: a flash: {seen:.1?}");
+            assert!(step < (last - least).max(4.) * 0.4 + 0.6, "{tag} {name} {loaded}: it pops in: {seen:.1?}");
+        }
+    }
+}
+
 /// A menu can be read without blur too: hardly anything of the page shows through it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

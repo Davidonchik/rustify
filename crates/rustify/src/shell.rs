@@ -591,8 +591,9 @@ impl Desk {
         if let (Some(_), Some((_, out, ..))) = (&self.v.flight, slide) {
             (slide_a, old_a) = if landing { (out, 1.) } else { (1., 1. - out) }
         }
-        let page_in = if matches!(transition, Transition::Morph) && self.v.page_in_at > 0. {
-            let v = ((ctx.time - self.v.page_in_at) / MORPH_DURATION).clamp(0., 1.) as f32;
+        // One that had to load comes in when it is there, though the way to it is over.
+        let page_in = if slide.is_some() && self.v.page_in_at > 0. {
+            let v = ((ctx.time - self.v.page_in_at) / if matches!(transition, Transition::Morph) { MORPH_DURATION } else { PAGE_FADE }).clamp(0., 1.) as f32;
             if v < 1. {
                 ctx.request_repaint();
             }

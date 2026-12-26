@@ -1030,8 +1030,9 @@ impl Desk {
         dui.mask = mask;
         dui.surface = surface;
         dui.spacing = 0.;
-        dui.enabled = tag == 1;
-        dui.opacity = opacity * alpha / if dui.enabled { 1. } else { OFF };
+        dui.enabled = ui.enabled && tag == 1;
+        // A page that goes is switched off as a whole, and its opacity makes up for that already.
+        dui.opacity = opacity * alpha / if dui.enabled || !ui.enabled { 1. } else { OFF };
         self.home_body(&mut dui, h);
         dui.used().height()
     }
