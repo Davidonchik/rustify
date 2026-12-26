@@ -205,6 +205,10 @@ impl Publisher {
         self.dirty = true;
     }
 
+    pub fn send_again(&mut self) {
+        self.dirty |= self.request.is_active
+    }
+
     pub fn activate(&mut self) {
         self.yielding = false;
         self.activating = true;
@@ -234,6 +238,7 @@ impl Publisher {
             && !self.yielding
             && !cluster.active_device_id.is_empty()
             && cluster.active_device_id != self.request.device.device_info.device_id
+            && !jam::is_jam_device(&cluster.active_device_id)
         {
             self.yielding = true;
             self.dirty = true;
