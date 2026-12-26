@@ -5,6 +5,50 @@ const FLAG: &str = "--open";
 pub const LONGEST: usize = 2048;
 
 static WAITING: Mutex<Option<String>> = Mutex::new(None);
+static CALL: Mutex<Option<Call>> = Mutex::new(None);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    pub link: String,
+    pub user: String,
+    pub is_request: bool,
+}
+
+#[derive(Default)]
+pub struct Calls {
+    seen: std::collections::VecDeque<String>,
+}
+
+impl Calls {
+    const FRESH: u64 = 10 * 60;
+
+    pub fn pick(&mut self, last: &[rustify_core::messages::Latest], me: &str, now: u64) -> Option<Call> {
+        let mut found: Option<(u64, Call)> = None;
+        for m in last {
+            if m.user == me || now.saturating_sub(m.sent) > Self::FRESH || self.seen.contains(&m.id) {
+                continue;
+            }
+            let Some(link) = m.words.split_whitespace().filter_map(clean).find(|l| jam::is_link(l)) else { continue };
+            self.seen.push_back(m.id.clone());
+            if self.seen.len() > 50 {
+                self.seen.pop_front();
+            }
+            if found.as_ref().is_none_or(|(sent, _)| *sent < m.sent) {
+                found = Some((m.sent, Call { link, user: m.user.clone(), is_request: m.is_request }))
+            }
+        }
+        found.map(|(_, call)| call)
+    }
+}
+
+pub fn call(call: Call) {
+    *CALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(call);
+    crate::tray::wake()
+}
+
+pub fn take_call() -> Option<Call> {
+    CALL.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
 
 pub fn clean(raw: &str) -> Option<String> {
     let raw = raw.trim();
@@ -160,6 +204,31 @@ mod system {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_invitation_in_the_chats_calls_once() {
+        let said = |id: &str, user: &str, words: &str, sent: u64| rustify_core::messages::Latest {
+            id: id.into(),
+            user: user.into(),
+            words: words.into(),
+            sent,
+            is_request: false,
+        };
+        let jam = "https://open.spotify.com/socialsession/abc";
+        let mut calls = Calls::default();
+        let last = [
+            said("1", "ann", "come here", 5000),
+            said("2", "me", jam, 5000),
+            said("3", "ben", jam, 4000),
+            said("4", "eve", "https://example.com/socialsession/abc", 5000),
+        ];
+        assert_eq!(calls.pick(&last, "me", 5010), None);
+        let last = [said("5", "ann", &format!("come! {jam}?si=1"), 5000)];
+        let call = calls.pick(&last, "me", 5010).unwrap();
+        assert_eq!((call.user.as_str(), call.link.as_str()), ("ann", "https://open.spotify.com/socialsession/abc?si=1"));
+        assert_eq!(calls.pick(&last, "me", 5020), None);
+        assert!(calls.pick(&[said("6", "ann", "spotify:socialsession:abc", 5030)], "me", 5020).is_some());
+    }
 
     #[test]
     fn links_of_every_form_are_understood() {

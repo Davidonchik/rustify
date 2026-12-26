@@ -216,7 +216,14 @@ impl Rustify {
             return;
         }
         let Some(d) = self.desk.as_mut() else { return };
-        let Some(link) = links::take() else { return };
+        let link = links::take().or_else(|| {
+            let call = links::take_call().filter(|call| d.heeds(call))?;
+            if let Some(w) = self.window.as_deref().filter(|w| !w.has_focus()) {
+                w.request_user_attention(Some(rust_glass::winit::window::UserAttentionType::Informational))
+            }
+            Some(call.link)
+        });
+        let Some(link) = link else { return };
         if self.mini.active() {
             if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
             d.v.mini_artwork.clear(ctx);

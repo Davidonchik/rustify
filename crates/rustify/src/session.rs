@@ -374,6 +374,7 @@ impl Desk {
             tracks: Default::default(),
             show_sort: Arc::new(std::sync::Mutex::new(extra.show_sort.clone())),
         };
+        jobs.watch_invitations();
         let cache = AudioCache::new(
             AudioCache::default_dir().dir(),
             prefs.audio_cache_limit_mb.clamp(64, 16384) * 1024 * 1024,

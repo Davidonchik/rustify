@@ -34,6 +34,50 @@ fn chat_id(buf: &[u8], path: &[u32]) -> Result<Option<String>, SpotifyError> {
     Ok(at(buf, path)?.and_then(|id| std::str::from_utf8(id).ok()).filter(|id| !id.is_empty()).map(str::to_owned))
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Latest {
+    pub id: String,
+    pub user: String,
+    pub words: String,
+    pub sent: u64,
+    pub is_request: bool,
+}
+
+fn number(buf: &[u8], path: &[u32], field: u32) -> Result<u64, SpotifyError> {
+    let Some(inner) = at(buf, path)? else { return Ok(0) };
+    Ok(parse_fields(inner)?.iter().find(|f| f.num == field && f.wire == 0).map_or(0, |f| f.varint))
+}
+
+fn words(buf: &[u8], path: &[u32]) -> Result<String, SpotifyError> {
+    Ok(at(buf, path)?.map(|s| String::from_utf8_lossy(s).into_owned()).unwrap_or_default())
+}
+
+fn last_messages(answer: &[u8]) -> Result<Vec<Latest>, SpotifyError> {
+    let mut found = vec![];
+    for row in parse_fields(answer)?.iter().filter(|f| f.num == 1 && f.wire == 2).map(|f| f.bytes) {
+        let hidden = matches!(number(row, &[1, 4], 2)?, 3..=6) || matches!(number(row, &[1, 4], 3)?, 6 | 7);
+        let Some(last) = at(row, &[2])?.filter(|_| !hidden) else { continue };
+        let said = [&[8, 1, 1, 1][..], &[8, 1, 2, 1], &[8, 1, 3, 1]].iter().map(|path| words(last, path)).collect::<Result<Vec<_>, _>>()?;
+        found.push(Latest {
+            id: words(last, &[1, 1])?,
+            user: words(last, &[6, 1])?,
+            words: said.join(" ").trim().into(),
+            sent: number(last, &[6, 2, 1], 1)?,
+            is_request: number(row, &[1, 4, 9], 1)? != 0,
+        })
+    }
+    found.retain(|m| !m.id.is_empty() && !m.user.is_empty() && !m.words.is_empty());
+    Ok(found)
+}
+
+pub async fn latest(api: &ApiClient) -> Result<Vec<Latest>, SpotifyError> {
+    let token = SpClient::new(api.clone()).client_token_cached().await?;
+    let mut body = Vec::new();
+    field_varint(&mut body, 1, 2);
+    field_varint(&mut body, 2, 10);
+    last_messages(&post(api, &token, "retrieve/chats-share-set/latest", body).await?)
+}
+
 fn lookup(user: &str) -> Vec<u8> {
     let mut body = Vec::new();
     field_string(&mut body, 1, user);
@@ -130,6 +174,38 @@ mod tests {
         assert_eq!(known_chat(&answer, "eve").unwrap(), None);
         assert_eq!(known_chat(&[], "ann").unwrap(), None);
         assert!(known_chat(&[18, 9, 1], "ann").is_err());
+    }
+
+    #[test]
+    fn the_last_message_of_every_chat_is_read() {
+        let text = |s: &str| {
+            let mut b = Vec::new();
+            field_string(&mut b, 1, s);
+            b
+        };
+        let row = |id: &str, field: u32, said: &str, kind: u64| {
+            let mut time = Vec::new();
+            field_varint(&mut time, 1, 1_700_000_000);
+            let mut who = text("ann");
+            field_bytes(&mut who, 2, &wrap(&[1], time));
+            let mut last = wrap(&[1], text(id));
+            field_bytes(&mut last, 6, &who);
+            field_bytes(&mut last, 8, &wrap(&[1, field], text(said)));
+            let mut about = Vec::new();
+            field_varint(&mut about, 2, kind);
+            let mut row = wrap(&[1, 4], about);
+            field_bytes(&mut row, 2, &last);
+            row
+        };
+        let mut answer = Vec::new();
+        for row in [row("a", 1, "come here", 0), row("b", 2, "spotify:socialsession:x", 0), row("c", 1, "hidden", 3), row("d", 1, "", 0)] {
+            field_bytes(&mut answer, 1, &row);
+        }
+        let found = last_messages(&answer).unwrap();
+        let short: Vec<_> = found.iter().map(|m| (m.id.as_str(), m.words.as_str())).collect();
+        assert_eq!(short, [("a", "come here"), ("b", "spotify:socialsession:x")]);
+        assert_eq!((found[0].user.as_str(), found[0].sent, found[0].is_request), ("ann", 1_700_000_000, false));
+        assert!(last_messages(&[]).unwrap().is_empty() && last_messages(&[10, 9, 1]).is_err());
     }
 
     #[test]

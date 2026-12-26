@@ -101,6 +101,11 @@ impl Desk {
         self.v.jam_peeked = false;
         self.popup(ctx, menus::Menu::JoinJam(link))
     }
+    pub fn heeds(&self, call: &links::Call) -> bool {
+        let known = self.extra.jam_people.iter().chain(self.v.jam_friends.iter().flatten()).any(|f| f.user == call.user);
+        let here = self.v.connect.jam.as_ref().is_some_and(|jam| leads_to(&call.link, jam) || jam.members.iter().any(|m| m.user == call.user));
+        (known || !call.is_request) && !here
+    }
     pub fn accept_jam(&mut self, link: String) {
         if self.extra.no_connect {
             self.sync_devices(true)

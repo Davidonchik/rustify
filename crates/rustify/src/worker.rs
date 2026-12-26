@@ -160,6 +160,45 @@ impl Jobs {
             j.send(Event::IgnoreChanged(uri, ignore, done.is_some()));
         });
     }
+    pub fn watch_invitations(&self) {
+        use rustify_core::error::SpotifyError;
+        #[cfg(feature = "lab")]
+        if lab::fixture::active() {
+            return;
+        }
+        if self.user.is_empty() {
+            return;
+        }
+        let (api, me, desk) = (self.api.clone(), self.user.clone(), Arc::downgrade(&self.limit));
+        tokio::spawn(async move {
+            let mut calls = crate::links::Calls::default();
+            let mut wait = Duration::from_secs(4);
+            let mut worked = true;
+            loop {
+                tokio::time::sleep(wait).await;
+                if desk.strong_count() == 0 {
+                    return;
+                }
+                let answer = tokio::time::timeout(Duration::from_secs(15), rustify_core::messages::latest(&api)).await;
+                let works = matches!(answer, Ok(Ok(_)));
+                wait = Duration::from_secs(match &answer {
+                    Ok(Ok(_)) => 20,
+                    Ok(Err(SpotifyError::Status { status: 401 | 403 | 429, .. })) => 1800,
+                    _ => 120,
+                });
+                if works != worked {
+                    let status = if let Ok(Err(SpotifyError::Status { status, .. })) = &answer { *status } else { 0 };
+                    crate::connect::diagnostic(if works { "Invitations are read again" } else { "Invitations cannot be read" }, status as u64);
+                    worked = works
+                }
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+                if let Some(call) = answer.ok().and_then(Result::ok).and_then(|last| calls.pick(&last, &me, now)) {
+                    crate::connect::diagnostic("Invited to a Jam", 0);
+                    crate::links::call(call)
+                }
+            }
+        });
+    }
     pub fn invite_to_jam(&self, friend: crate::model::JamFriend, link: String) {
         let j = self.clone();
         tokio::spawn(async move {
