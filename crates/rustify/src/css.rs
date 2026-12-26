@@ -701,7 +701,7 @@ type Rule = (Vec<String>, Vec<(String, String)>);
 fn rules_of(cleaned: &str) -> (HashMap<String, String>, Vec<Rule>) {
     let (mut vars, mut rules) = (HashMap::new(), Vec::new());
     for (selectors_raw, body_raw) in split_blocks(cleaned) {
-        parse_css_block(selectors_raw, body_raw, &mut vars, &mut rules);
+        parse_css_block(selectors_raw, body_raw, &mut vars, &mut rules, 0);
     }
     (vars, rules)
 }
@@ -717,9 +717,10 @@ pub fn unknown(input: &str) -> Vec<String> {
         .collect();
     let mut nothing = CustomTheme::default();
     let mut out = Vec::new();
+    let mut room = MOST_RESOLVED;
     for (selectors, decls) in &rules {
         for (prop, raw) in decls {
-            let val = resolve_vars(raw, &vars, 0);
+            let val = resolve_vars(raw, &vars, 0, &mut room);
             if prop.starts_with("--") {
                 // A name of the author's own is fine when something takes its value.
                 if !apply_var(&mut nothing, prop, &val) && !used.contains(prop) {
@@ -751,10 +752,11 @@ pub fn parse_css_with_stats(input: &str) -> (CustomTheme, usize) {
 
     let mut theme = CustomTheme::default();
     let mut count = 0usize;
+    let mut room = MOST_RESOLVED;
 
     for (selectors, decls) in &rules {
         for (prop, raw_val) in decls {
-            let val = resolve_vars(raw_val, &vars, 0);
+            let val = resolve_vars(raw_val, &vars, 0, &mut room);
             if prop.starts_with("--") {
                 if apply_var(&mut theme, prop, &val) {
                     count += 1;
@@ -777,12 +779,14 @@ fn parse_css_block(
     body_raw: &str,
     vars: &mut HashMap<String, String>,
     rules: &mut Vec<Rule>,
+    depth: u8,
 ) {
     let raw = selectors_raw.trim();
     if raw.starts_with('@') {
-        if body_raw.contains('{') {
+        // More of them in each other would only fill the stack.
+        if body_raw.contains('{') && depth < 8 {
             for (sel, body) in split_blocks(body_raw) {
-                parse_css_block(sel, body, vars, rules);
+                parse_css_block(sel, body, vars, rules, depth + 1);
             }
         }
         return;
@@ -896,7 +900,13 @@ fn normalize_selector(s: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn resolve_vars(input: &str, vars: &HashMap<String, String>, depth: u8) -> String {
+/// How many bytes the variables of one style may take in all. A few that name each other many times
+/// would otherwise fill the memory.
+const MOST_RESOLVED: usize = 1 << 20;
+
+/// Puts in the values of variables. `room` is what is left of [`MOST_RESOLVED`]; without any the rest
+/// stays as it is, and has no effect.
+fn resolve_vars(input: &str, vars: &HashMap<String, String>, depth: u8, room: &mut usize) -> String {
     if depth >= 8 || !input.contains("var(") {
         return input.to_string();
     }
@@ -905,20 +915,19 @@ fn resolve_vars(input: &str, vars: &HashMap<String, String>, depth: u8) -> Strin
     while let Some(pos) = rest.find("var(") {
         out.push_str(&rest[..pos]);
         let after = &rest[pos + 4..];
-        if let Some(end) = find_matching_paren(after) {
-            let inner = &after[..end];
-            let (name, fallback) = split_top_level_comma(inner);
-            let key = name.trim().to_ascii_lowercase();
-            if let Some(val) = vars.get(&key) {
-                out.push_str(&resolve_vars(val, vars, depth + 1));
-            } else if let Some(fb) = fallback {
-                out.push_str(&resolve_vars(fb.trim(), vars, depth + 1));
-            }
-            rest = &after[end + 1..];
-        } else {
-            out.push_str("var(");
-            rest = after;
-        }
+        let Some(end) = find_matching_paren(after) else {
+            rest = &rest[pos..];
+            break;
+        };
+        let (name, fallback) = split_top_level_comma(&after[..end]);
+        let val = vars.get(&name.trim().to_ascii_lowercase()).map(String::as_str).or(fallback.map(str::trim)).unwrap_or("");
+        let Some(left) = room.checked_sub(val.len() + 1) else {
+            rest = &rest[pos..];
+            break;
+        };
+        *room = left;
+        out.push_str(&resolve_vars(val, vars, depth + 1, room));
+        rest = &after[end + 1..];
     }
     out.push_str(rest);
     out
@@ -1708,6 +1717,27 @@ mod tests {
 
         assert_eq!(parse_color("transparent"), Some(Color::TRANSPARENT));
         assert_eq!(parse_color("white"), Some(Color::WHITE));
+    }
+
+    #[test]
+    fn a_style_cannot_grow_without_end() {
+        for value in ["#fff", "var(--none)"] {
+            let mut css = format!(":root {{ --a0: {value};");
+            for n in 1..8 {
+                css += &format!("--a{n}: {};", format!("var(--a{})", n - 1).repeat(100));
+            }
+            css += "--text: var(--a7); } button { color: #00ff00 }";
+            let (theme, _) = parse_css_with_stats(&css);
+            assert_eq!((theme.text, theme.button_color), (None, Some(Color::rgb(0., 1., 0.))));
+            assert!(unknown(&css).iter().any(|u| u.starts_with("--text")));
+        }
+        for css in [format!("body {{ color: {} }}", "var(".repeat(16_000)), format!("{}{}", "@a{".repeat(16_000), "}".repeat(16_000))] {
+            assert_eq!(parse_css_with_stats(&css).0, CustomTheme::default());
+        }
+
+        let named = ":root { --a: #ff0000; --b: var(--a); --text: var(--none, var(--b)) } @media all { @supports (a) { body { background: var(--b) } } }";
+        let (theme, _) = parse_css_with_stats(named);
+        assert_eq!((theme.text, theme.bg_top), (Some(Color::rgb(1., 0., 0.)), Some(Color::rgb(1., 0., 0.))));
     }
 
     #[test]
