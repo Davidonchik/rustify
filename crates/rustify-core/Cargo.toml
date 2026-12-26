@@ -10,11 +10,17 @@ rustify-audio = { path = "../rustify-audio" }
 serde.workspace = true
 serde_json.workspace = true
 quick-xml = "0.41"
-reqwest.workspace = true
 tokio = { workspace = true, features = ["net"] }
 base64 = "0.22"
 ring = "0.17"
 flate2 = { version = "1", features = ["zlib-rs"] }
+
+# Android has no system OpenSSL for native-tls: use rustls there, keep native-tls elsewhere.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { workspace = true, default-features = false, features = ["rustls-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

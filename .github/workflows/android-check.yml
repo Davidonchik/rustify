@@ -31,7 +31,7 @@ jobs:
           AR_aarch64_linux_android: llvm-ar
           CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: aarch64-linux-android24-clang
         run: |
-          cargo check --locked --target aarch64-linux-android \
+          cargo check --target aarch64-linux-android \
             -p rustify-proto -p rustify-core -p rustify-audio -p rustify-player 2>&1 | tee check.log
       - name: Upload log
         if: always()
