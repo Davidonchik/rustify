@@ -160,10 +160,10 @@ impl Desk {
         let open = editor.is_some();
         let expanded = editor.is_some_and(|e| e.expanded);
         let t = ctx
-            .animate_bool(Id::new("mix-panel-vis"), open, Tuning::new(0.24, 1.))
+            .animate_bool(Id::new("mix-panel-vis"), open, motion::tune(Move::Panel, Tuning::new(0.24, 1.)))
             .clamp(0., 1.);
         let full = ctx
-            .animate_bool(Id::new("mix-panel-full"), expanded, Tuning::new(0.26, 1.))
+            .animate_bool(Id::new("mix-panel-full"), expanded, motion::tune(Move::Panel, Tuning::new(0.26, 1.)))
             .clamp(0., 1.);
         let (t, full) = if self.extra.reduce {
             (u8::from(open) as f32, u8::from(expanded) as f32)
@@ -286,7 +286,9 @@ impl Desk {
         let x = a.left();
         let title = tr("Edit transition");
         let room = (right - x - 8.).max(1.);
-        let l = clamp(ui, title, 16., Weight::Bold, room, 1);
+        // Next to a page it has two lines.
+        let lines = 1 + (ui.ctx.measure(title, 16., Weight::Bold).x > room) as usize;
+        let l = clamp(ui, title, 16., Weight::Bold, room, lines);
         let r = rect(x, a.top(), l.size.x, a.height());
         ui.painter()
             .text(vec2(x, r.center().y - l.size.y * 0.5), &l, WHITE);

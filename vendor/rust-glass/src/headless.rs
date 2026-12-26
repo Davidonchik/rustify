@@ -16,6 +16,7 @@ pub struct Headless {
     gpu: Gpu,
     renderer: Renderer,
     target: wgpu::Texture,
+    see_through: bool,
     view: wgpu::TextureView,
     size: (u32, u32),
     ppp: f32,
@@ -33,10 +34,24 @@ impl Headless {
     ///
     /// Returns an error when no graphics adapter is available.
     pub fn new(width: u32, height: u32, pixels_per_point: f32) -> Result<Self, String> {
-        let ppp = pixels_per_point;
+        Self::with(width, height, pixels_per_point, false)
+    }
+
+    /// The same for an app that is [`see_through`](App::see_through). The
+    /// renderer keeps other formats then, and [`Self::pixels`] are clear where
+    /// the desktop would show, with their color multiplied by the opacity.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no graphics adapter is available.
+    pub fn new_see_through(width: u32, height: u32, pixels_per_point: f32) -> Result<Self, String> {
+        Self::with(width, height, pixels_per_point, true)
+    }
+
+    fn with(width: u32, height: u32, ppp: f32, see_through: bool) -> Result<Self, String> {
         let gpu = Gpu::new(Gpu::instance(), None, true)?;
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let renderer = Renderer::new(&gpu, format);
+        let renderer = Renderer::new(&gpu, format, see_through);
         let mut ctx = Context::new();
         ctx.quality = crate::Quality::Full;
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -55,6 +70,7 @@ impl Headless {
             renderer,
             view: target.create_view(&Default::default()),
             target,
+            see_through,
             size: (width, height),
             ppp,
             time: 0.0,
@@ -107,7 +123,7 @@ impl Headless {
     pub fn sleep(&mut self, app: &mut dyn App) {
         self.ctx.forget_drawing();
         app.sleep(&mut self.ctx);
-        self.renderer = Renderer::new(&self.gpu, wgpu::TextureFormat::Rgba8Unorm);
+        self.renderer = Renderer::new(&self.gpu, self.target.format(), self.see_through);
         app.awake(&mut self.ctx);
     }
 
@@ -182,11 +198,44 @@ impl Headless {
         out
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::prelude::*;
+
+    /// Glass over stripes, clear or blurred.
+    struct Pane(f32);
+    impl App for Pane {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            for i in 0..20 {
+                ctx.background().fill(Rect::from_min_size(vec2(i as f32 * 20., 0.), vec2(9., 200.)), 0., Color::WHITE);
+            }
+            let mut g = Glass::new(Rect::from_min_size(vec2(60., 40.), vec2(260., 120.)), 20., Material { blur: self.0, ..ctx.theme.regular });
+            ctx.prepare_glass(Id::new("pane"), &mut g, false);
+            ctx.background().glass(&g)
+        }
+    }
+    fn drawn(host: &mut Headless, blur: f32) -> Vec<u8> {
+        for _ in 0..120 {
+            host.step(&mut Pane(blur), 0.016, &[]);
+        }
+        host.pixels()
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn glass_that_turns_clear_reads_the_sharp_backdrop() {
+        for see_through in [false, true] {
+            let new = || Headless::with(400, 200, 1., see_through).unwrap();
+            let (clear, blurred) = (drawn(&mut new(), 0.5), drawn(&mut new(), 24.));
+            assert_ne!(clear, blurred);
+            let mut host = new();
+            for (blur, wanted) in [(24., &blurred), (0.5, &clear), (24., &blurred), (0.5, &clear)] {
+                let off = drawn(&mut host, blur).iter().zip(wanted).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(off <= Some(1), "blur {blur}, see through {see_through}: {off:?} off");
+            }
+        }
+    }
 
     #[test]
     #[ignore = "requires a graphics adapter"]

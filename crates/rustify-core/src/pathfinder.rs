@@ -1,3 +1,4 @@
+use crate::catalog::ArtistShelf;
 use crate::client::ApiClient;
 use crate::error::SpotifyError;
 use serde_json::{json, Value};
@@ -44,7 +45,7 @@ impl Pathfinder {
         Ok(v)
     }
 
-    async fn persisted(&self, name: &str, variables: Value) -> Result<Value, SpotifyError> {
+    pub(crate) async fn persisted(&self, name: &str, variables: Value) -> Result<Value, SpotifyError> {
         let def = graphql::find(name).ok_or_else(|| SpotifyError::Status {
             status: 0,
             body: format!("unknown GraphQL query: {name}"),
@@ -74,6 +75,42 @@ impl Pathfinder {
         self.persisted("home", variables).await
     }
 
+    /// New releases of the artists the account follows, the last one first.
+    pub async fn whats_new(&self) -> Result<Value, SpotifyError> {
+        let vars = json!({ "offset": 0, "limit": 50, "onlyUnPlayedItems": false, "includedContentTypes": ["ALBUM"], "includeEpisodeContentRatingsV2": false });
+        self.persisted("queryWhatsNewFeed", vars).await
+    }
+
+    /// Everything Spotify calls new, as it answers, to compare with what the page New shows.
+    #[cfg(feature = "lab")]
+    pub async fn report_new(&self) -> Value {
+        let zone = crate::time_zone::local().unwrap_or_else(|| "UTC".into());
+        let said = |r: Result<Value, SpotifyError>| r.unwrap_or_else(|e| json!({ "failed": e.to_string() }));
+        let home = said(self.home("", &zone).await);
+        let mut sections = Vec::new();
+        let mut albums = serde_json::Map::new();
+        for s in home.pointer("/data/home/sectionContainer/sections/items").and_then(Value::as_array).into_iter().flatten() {
+            let uri = s.get("uri").and_then(Value::as_str).unwrap_or("").to_owned();
+            let title = s.pointer("/data/title/transformedLabel").or_else(|| s.pointer("/data/title/translatedBaseText")).cloned();
+            let new = title.as_ref().and_then(Value::as_str).is_some_and(|t| t.to_lowercase().contains("new"));
+            let more = if new {
+                let vars = json!({ "uri": uri, "timeZone": zone, "sp_t": "", "sectionItemsOffset": 0, "sectionItemsLimit": 50, "homeEndUserIntegration": "INTEGRATION_DESKTOP", "includeEpisodeContentRatingsV2": false });
+                said(self.persisted("homeSection", vars).await)
+            } else {
+                Value::Null
+            };
+            for i in s.pointer("/sectionItems/items").and_then(Value::as_array).into_iter().flatten().filter(|_| new) {
+                let uri = i.get("uri").and_then(Value::as_str).unwrap_or("");
+                if uri.starts_with("spotify:album:") {
+                    let a = said(self.get_album_page(uri, 0).await);
+                    albums.insert(uri.into(), json!({ "name": a.pointer("/data/albumUnion/name"), "date": a.pointer("/data/albumUnion/date"), "type": a.pointer("/data/albumUnion/type") }));
+                }
+            }
+            sections.push(json!({ "uri": uri, "title": title, "total": s.pointer("/sectionItems/totalCount"), "count": s.pointer("/sectionItems/items").and_then(Value::as_array).map(Vec::len), "more": more }));
+        }
+        json!({ "sections": sections, "albums": albums, "feed": said(self.whats_new().await), "chips": home.pointer("/data/home/homeChips") })
+    }
+
     /// `[verified]` browseAll query for browse category tiles.
     pub async fn browse_all(&self) -> Result<Value, SpotifyError> {
         self.persisted(
@@ -87,18 +124,76 @@ impl Pathfinder {
         .await
     }
 
-    /// `[verified]` browsePage query: `spotify:page:<id>`, or the same id as a genre.
-    pub async fn browse_page(&self, uri: &str) -> Result<Value, SpotifyError> {
-        self.persisted(
-            "browsePage",
-            json!({
-                "uri": uri,
-                "pagePagination": { "offset": 0, "limit": 20 },
-                "sectionPagination": { "offset": 0, "limit": 50 },
-                "browseEndUserIntegration": "INTEGRATION_DESKTOP"
-            }),
-        )
-        .await
+    /// The page of a genre, from the section at `offset` on. The variables are those of the desktop client.
+    pub async fn browse_page(&self, uri: &str, offset: u64) -> Result<Value, SpotifyError> {
+        let v = self
+            .persisted(
+                "browsePage",
+                json!({
+                    "pagePagination": { "offset": offset, "limit": 10 },
+                    "sectionPagination": { "offset": 0, "limit": 10 },
+                    "uri": uri,
+                    "browseEndUserIntegration": "INTEGRATION_DESKTOP",
+                    "includeEpisodeContentRatingsV2": false
+                }),
+            )
+            .await?;
+        ensure_no_errors(&v)?;
+        Ok(v)
+    }
+
+    /// What is in one section of such a page, from `offset` on.
+    pub async fn browse_section(&self, uri: &str, offset: u64) -> Result<Value, SpotifyError> {
+        let v = self
+            .persisted(
+                "browseSection",
+                json!({
+                    "pagination": { "offset": offset, "limit": SECTION_PAGE },
+                    "uri": uri,
+                    "browseEndUserIntegration": "INTEGRATION_DESKTOP",
+                    "includeEpisodeContentRatingsV2": false
+                }),
+            )
+            .await?;
+        ensure_no_errors(&v)?;
+        Ok(v)
+    }
+
+    /// What is in one shelf of Home, from `offset` on.
+    pub async fn home_section(&self, uri: &str, time_zone: &str, offset: u64) -> Result<Value, SpotifyError> {
+        let mut variables = json!({
+            "includeHomeChapterVideoCards": false,
+            "uri": uri,
+            "homeEndUserIntegration": "INTEGRATION_DESKTOP",
+            "timeZone": time_zone,
+            "sp_t": "",
+            "sectionItemsOffset": offset,
+            "sectionItemsLimit": SECTION_PAGE,
+            "includeEpisodeContentRatingsV2": false
+        });
+        if let Some(code) = crate::client::language_code() {
+            variables["locale"] = json!(code);
+        }
+        let v = self.persisted("homeSection", variables).await?;
+        ensure_no_errors(&v)?;
+        Ok(v)
+    }
+
+    /// Name, author and cover of audiobooks.
+    pub async fn audiobooks(&self, uris: &[String]) -> Result<Value, SpotifyError> {
+        self.persisted("getAudiobooksMetadata", json!({ "uris": uris })).await
+    }
+
+    /// The page behind one shelf of an artist.
+    pub async fn artist_shelf(&self, uri: &str, shelf: ArtistShelf) -> Result<Value, SpotifyError> {
+        let name = match shelf {
+            ArtistShelf::AppearsOn => "queryArtistAppearsOn",
+            ArtistShelf::Related => "queryArtistRelated",
+            ArtistShelf::Featuring => "queryArtistFeaturing",
+        };
+        let v = self.persisted(name, json!({ "uri": uri })).await?;
+        ensure_no_errors(&v)?;
+        Ok(v)
     }
 
     /// `[verified]` searchDesktop query.
@@ -196,6 +291,9 @@ impl Pathfinder {
         .await
     }
 }
+
+/// How much of a section is asked for at once.
+pub(crate) const SECTION_PAGE: u64 = 50;
 
 /// Most tracks the server returns for one album request.
 pub const ALBUM_PAGE: usize = 50;

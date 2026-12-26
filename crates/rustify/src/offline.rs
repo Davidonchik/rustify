@@ -11,6 +11,17 @@ pub struct ActiveDownload {
     pub total: usize,
     pub canceling: bool,
     pub cancel: Arc<AtomicBool>,
+    /// The songs one after another, as far as they were known when it began.
+    pub songs: Vec<String>,
+}
+
+/// What is known about something that can be downloaded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kept {
+    No,
+    Yes,
+    /// Songs that are done, of how many. Of a single song nobody knows how much is there: 0 of 0.
+    Loads(usize, usize),
 }
 
 #[derive(Clone)]
@@ -263,6 +274,23 @@ impl Desk {
         }
     }
 
+    /// Whether a song or a list is downloaded, or on its way.
+    pub fn kept(&self, uri: &str) -> Kept {
+        if let Some(d) = &self.download {
+            if d.uri == canonical_uri(uri) {
+                return if d.total > 1 { Kept::Loads(d.done, d.total) } else { Kept::Loads(0, 0) }
+            }
+            if let Some(n) = d.songs.iter().position(|s| s == uri) {
+                if n == d.done {
+                    return Kept::Loads(0, 0)
+                } else if n < d.done {
+                    return Kept::Yes
+                }
+            }
+        }
+        if self.is_downloaded(uri) { Kept::Yes } else { Kept::No }
+    }
+
     /// Downloads one track for offline listening, without writing an export file.
     pub fn start_track_download(&mut self, ctx: &mut Context, track: &Track) {
         if !can_download(track) || self.is_downloaded(&track.uri) {
@@ -294,6 +322,7 @@ impl Desk {
             total: 1,
             canceling: false,
             cancel: cancel.clone(),
+            songs: Vec::new(),
         });
         self.jobs
             .download_playlist(uri, Some(snapshot), cancel, self.extra.download_quality);
@@ -323,7 +352,8 @@ impl Desk {
             _ => None,
         };
         let title = snapshot.as_ref().map(|p| p.title.clone()).unwrap_or_default();
-        let total = snapshot.as_ref().map_or(0, |p| p.download_uris().len());
+        let songs = snapshot.as_ref().map_or_else(Vec::new, |p| p.download_uris());
+        let total = songs.len();
         let cancel = Arc::new(AtomicBool::new(false));
         self.download = Some(ActiveDownload {
             uri: uri.clone(),
@@ -332,6 +362,7 @@ impl Desk {
             total,
             canceling: false,
             cancel: cancel.clone(),
+            songs,
         });
         self.jobs
             .download_playlist(uri, snapshot, cancel, self.extra.download_quality);

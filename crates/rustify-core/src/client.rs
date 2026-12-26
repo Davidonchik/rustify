@@ -158,6 +158,25 @@ impl ApiClient {
         decode_json(resp).await
     }
 
+    /// Any other method, with or without a body.
+    pub async fn send_json(&self, method: Method, url: &str, body: Option<&Value>) -> Result<Vec<u8>, SpotifyError> {
+        let resp = self
+            .send_auth(|token| {
+                let req = self.http
+                    .request(method.clone(), url)
+                    .header(AUTHORIZATION, format!("Bearer {token}"))
+                    .header(USER_AGENT, SPOTIFY_UA)
+                    .header("App-Platform", "Win32")
+                    .header("Spotify-App-Version", SPOTIFY_DESKTOP_VERSION);
+                match body {
+                    Some(body) => req.json(body),
+                    None => req,
+                }
+            })
+            .await?;
+        decode_bytes(resp).await
+    }
+
     /// Authenticated POST with raw bytes and caller-provided headers. A
     /// `User-Agent` in `headers` overrides the default desktop UA.
     pub async fn post_bytes_with_headers(

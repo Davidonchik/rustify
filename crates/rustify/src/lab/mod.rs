@@ -2,6 +2,7 @@
 use super::*;
 
 pub mod fixture;
+mod report;
 mod tune;
 #[cfg(test)]
 mod walk;

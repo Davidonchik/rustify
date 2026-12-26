@@ -19,11 +19,21 @@ pub enum Route {
     Profile,
     Lyrics(String),
     User(String),
-    /// A page of Browse, always as `spotify:page:<id>`. Search calls the same ones genres.
-    Genre(String),
     /// A grid of cards opened from a shelf's "Show all" button.
     Cards(String),
+    /// All records of this artist with their songs.
+    Records(String),
+    /// The page of a genre, a mood or a topic, or one whole section of such a page.
+    Genre(String),
+    /// The books of an author.
+    Author(String),
+    /// A whole shelf of Home.
+    Section(String),
+    /// A whole shelf of an artist.
+    Shelf(String, ArtistShelf),
 }
+/// Stands for the new releases of followed artists, in the place of a category of Home.
+pub const WHATS_NEW: &str = "whats-new";
 impl Route {
     pub fn home() -> Self {
         Self::Home(String::new())
@@ -45,17 +55,34 @@ impl Route {
             _ => "",
         }
     }
+    /// The page of a genre. Its address has two forms, and which of them Spotify answers is told by the id.
+    pub fn genre(id: &str) -> Self {
+        let plain = |id: &str| id.len() == 22 && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+        Self::Genre(match id.strip_prefix("section") {
+            Some(id) if plain(id) => format!("spotify:section:{id}"),
+            _ if plain(id) => format!("spotify:page:{id}"),
+            _ => format!("spotify:genre:{id}"),
+        })
+    }
+    /// Where a shelf of Home leads that shows only the first of its cards.
+    pub fn whole(s: &HomeSection) -> Option<Self> {
+        if s.recent {
+            return Some(Self::Recents(0));
+        }
+        if s.cards.len() == 1 {
+            // Spotify has nothing more behind a single recommendation.
+            return None;
+        }
+        Self::link(&s.uri).filter(|r| matches!(r, Self::Genre(_) | Self::Section(_)))
+    }
     pub fn link(raw: &str) -> Option<Self> {
+        const KINDS: [&str; 14] = ["author", "track", "playlist", "artist", "album", "episode", "show", "collection", "audiobook", "chapter", "user", "genre", "page", "section"];
         let raw = raw.trim();
         let uri = if let Some(link) = raw.strip_prefix("https://open.spotify.com/") {
-            let mut parts = link
-                .split(['?', '#'])
-                .next()?
-                .trim_matches('/')
-                .split('/')
-                .rev();
-            let id = parts.next()?;
-            format!("spotify:{}:{id}", parts.next()?)
+            // A language or the word "embed" may come first.
+            let parts: Vec<&str> = link.split(['?', '#']).next()?.trim_matches('/').split('/').collect();
+            let at = parts.iter().position(|p| KINDS.contains(p))?;
+            format!("spotify:{}", parts[at..].join(":"))
         } else {
             raw.to_owned()
         };
@@ -71,36 +98,28 @@ impl Route {
         if k == "user" && parts.clone().next().is_none() {
             return Some(Self::User(format!("spotify:user:{}", person(id)?)));
         }
-        if id.is_empty()
-            || !id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-        {
+        let plain = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+        if !plain(id) {
             return None;
         }
-        if k == "user" && parts.next() == Some("folder") {
-            return Some(Self::Library(uri));
-        }
-        if matches!(k, "genre" | "page" | "section") {
-            return Some(Self::Genre(format!("spotify:page:{id}")));
-        }
-        matches!(
-            k,
-            "track"
-                | "playlist"
-                | "artist"
-                | "album"
-                | "episode"
-                | "show"
-                | "collection"
-                | "audiobook"
-                | "chapter"
-        )
-        .then(|| {
-            Self::item(
-                &uri.replace("spotify:audiobook:", "spotify:show:")
-                    .replace("spotify:chapter:", "spotify:episode:"),
-            )
+        let artist = || format!("spotify:artist:{id}");
+        Some(match (k, parts.next()) {
+            ("user", Some("folder")) => Self::Library(uri),
+            // The lists of a listener used to have their name in the address.
+            ("user", Some("playlist")) => Self::item(&format!("spotify:playlist:{}", parts.next().filter(|id| plain(id))?)),
+            ("user", Some("collection")) => Self::item(LIKED),
+            ("user", _) => Self::User(format!("spotify:user:{id}")),
+            ("genre" | "page", _) => Self::genre(id),
+            ("author", _) => Self::Author(format!("spotify:author:{id}")),
+            ("section", _) => Self::Section(format!("spotify:section:{id}")),
+            ("artist", Some("related")) => Self::Shelf(artist(), ArtistShelf::Related),
+            ("artist", Some("appears-on")) => Self::Shelf(artist(), ArtistShelf::AppearsOn),
+            ("artist", Some("featuring")) => Self::Shelf(artist(), ArtistShelf::Featuring),
+            ("artist", Some("discography")) => Self::Records(artist()),
+            ("audiobook", _) => Self::item(&format!("spotify:show:{id}")),
+            ("chapter", _) => Self::item(&format!("spotify:episode:{id}")),
+            ("track" | "playlist" | "artist" | "album" | "episode" | "show" | "collection", _) => Self::item(&format!("spotify:{k}:{id}")),
+            _ => return None,
         })
     }
 }
@@ -140,13 +159,16 @@ pub enum Page {
     Lyrics(lyrics::Lyrics),
     User(UserProfileView),
     Cards(CardPage),
+    Records(ArtistPage),
 }
 /// All the cards of one shelf on their own page.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct CardPage {
     pub title: String,
     pub subtitle: String,
     pub cards: Vec<Card>,
+    /// Some of them were asked for and did not come.
+    pub cut: bool,
     /// The page it was opened from, when that has a shelf of them.
     pub from: Option<(Route, Shelf)>,
 }
@@ -167,6 +189,15 @@ pub struct Flight {
     pub back: bool,
 }
 impl Page {
+    /// Whether some of what belongs on it could not be loaded.
+    pub fn is_cut(&self) -> bool {
+        match self {
+            Self::Records(a) => a.cut,
+            Self::Genre(g) => g.cut,
+            Self::Cards(c) => c.cut,
+            _ => false,
+        }
+    }
     pub fn playback(&self) -> Option<(&str, &str, &[Track])> {
         Some(match self {
             Self::List(p) => (item_title(&p.uri, &p.title), &p.uri, &p.tracks),
@@ -194,7 +225,7 @@ impl Page {
     /// What the play button of a genre starts: the first list on its page.
     pub fn first_list(&self) -> Option<&str> {
         let Self::Genre(g) = self else { return None };
-        let mut cards = g.shelves.iter().flat_map(|s| &s.cards);
+        let mut cards = g.sections.iter().flat_map(|s| &s.shelf.cards);
         cards.find(|c| matches!(Route::link(&c.uri), Some(Route::Item(..)))).map(|c| c.uri.as_str())
     }
 }
@@ -232,8 +263,15 @@ pub fn apply_playlist_covers(page: &mut Page, covers: &HashMap<String, String>) 
                 }
             }
         }
-        Page::Home(HomeData { sections, .. }) | Page::Genre(GenrePage { shelves: sections, .. }) => {
-            for section in sections {
+        Page::Genre(g) => {
+            for section in &mut g.sections {
+                for c in &mut section.shelf.cards {
+                    card(c);
+                }
+            }
+        }
+        Page::Home(h) => {
+            for section in &mut h.sections {
                 for c in &mut section.cards {
                     card(c);
                 }
@@ -258,7 +296,55 @@ pub fn apply_playlist_covers(page: &mut Page, covers: &HashMap<String, String>) 
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// Keeps what the player asks of the window apart from what the listener does with its green button.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WholeScreen {
+    /// The player has the whole screen.
+    has: bool,
+    /// The window is on its way there for the player.
+    sent: bool,
+    /// The window had the whole screen before the player asked, so it keeps it afterwards.
+    was: bool,
+}
+impl WholeScreen {
+    /// Where the window has to go when the player `wants` the whole screen or not and the window is
+    /// there or not (`now`). The second is whether the player still has it, or will.
+    pub fn step(&mut self, wants: bool, now: bool) -> (Option<bool>, bool) {
+        match (wants, self.has, now) {
+            (true, false, false) => {
+                self.sent = true;
+                (Some(true), true)
+            }
+            (true, false, true) => {
+                *self = Self { has: true, sent: false, was: !self.sent };
+                (None, true)
+            }
+            (true, true, true) => (None, true),
+            (false, true, true) if !self.was => (Some(false), false),
+            // It left, or the green button took it back, or there was nothing to do.
+            (false, false, _) | (_, true, _) => {
+                *self = Self::default();
+                (None, false)
+            }
+        }
+    }
+}
+#[test]
+fn the_whole_screen_belongs_to_who_asked_for_it() {
+    let mut s = WholeScreen::default();
+    assert_eq!(s.step(false, true), (None, false), "the green button may have it");
+    assert_eq!(s.step(true, true), (None, true));
+    assert_eq!(s.step(false, true), (None, false), "and keeps it after the player");
+    s.step(false, false);
+    assert_eq!(s.step(true, false), (Some(true), true));
+    assert_eq!(s.step(true, true), (None, true));
+    assert_eq!(s.step(false, true), (Some(false), false), "the player gives back what it took");
+    assert_eq!(s.step(false, false), (None, false));
+    (s.step(true, false), s.step(true, true));
+    assert_eq!(s.step(true, false), (None, false), "the green button took it back");
+    assert_eq!(s, WholeScreen::default());
+}
+#[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Pane {
     #[default]
     None,
@@ -353,15 +439,28 @@ impl ArtworkQuality {
         }
     }
 }
-/// The two versions of the interface.
+/// Whether windows of the Apple Music version are light or dark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Appearance {
+    /// As the rest of the system.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+impl Appearance {
+    pub const ALL: [(Self, &'static str); 3] = [(Self::System, "System"), (Self::Light, "Light"), (Self::Dark, "Dark")];
+}
+/// The versions of the interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Skin {
     #[default]
     Glass,
     Spotify,
+    Apple,
 }
 impl Skin {
-    pub const ALL: [(Self, &'static str); 2] = [(Self::Spotify, "Spotify"), (Self::Glass, "Liquid Glass")];
+    pub const ALL: [(Self, &'static str); 3] = [(Self::Apple, "Apple Music"), (Self::Spotify, "Spotify"), (Self::Glass, "Liquid Glass")];
 }
 /// How the line that is being sung lights up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -420,9 +519,49 @@ pub enum LibrarySort {
     Added,
     Name,
     Creator,
+    /// Only for the page of albums, see [`CardOrder`]. The menu of the library does not have it.
+    Year,
 }
 impl LibrarySort {
     pub const ALL: [(Self, &'static str); 4] = [(Self::Recents, "Recents"), (Self::Added, "Recently added"), (Self::Name, "Alphabetical"), (Self::Creator, "Creator")];
+}
+/// The order of the page of albums or of playlists in the Apple Music version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CardOrder {
+    pub key: LibrarySort,
+    /// What decides next: the year, and not the artist.
+    pub by_year: bool,
+    pub desc: bool,
+}
+impl CardOrder {
+    /// What was used, saved or released last comes first.
+    pub fn new(key: LibrarySort) -> Self {
+        Self { key, by_year: false, desc: matches!(key, LibrarySort::Recents | LibrarySort::Added | LibrarySort::Year) }
+    }
+}
+/// The chips with moods and genres above the liked songs.
+#[derive(Default)]
+pub struct Moods {
+    pub chips: Vec<rustify_core::moods::Mood>,
+    /// The tags of the songs that Spotify was asked about.
+    pub tags: HashMap<String, Vec<String>>,
+    /// For how many songs that was, on this visit of the page.
+    pub asked: Option<usize>,
+    /// When the chips arrived.
+    pub since: Option<Instant>,
+    /// What the chip that is pressed looks for.
+    pub on: Option<String>,
+}
+/// What the button with three lines puts in order: the songs of a list, or the covers of a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sorted {
+    /// `plays` tells whether Spotify counted how often these songs were played.
+    Songs { uri: String, liked: bool, plays: bool },
+    Cards(apple::Place),
+    /// The discography of an artist.
+    Records,
+    /// The episodes of this podcast.
+    Episodes(String),
 }
 /// Sizes of the interface, the same steps as in Spotify. The usual one is in the middle.
 const ZOOM: [f32; 7] = [0.7, 0.8, 0.9, 1., 1.1, 1.2, 1.3];
@@ -442,10 +581,12 @@ pub enum PlaylistSort {
     Album,
     Added,
     Duration,
+    /// How often everybody played it. Only the Apple Music version offers it.
+    Plays,
 }
 impl PlaylistSort {
     pub fn default_desc(self) -> bool {
-        matches!(self, Self::Added)
+        matches!(self, Self::Added | Self::Plays)
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -461,6 +602,19 @@ impl PlaylistSortSetting {
             desc: key.default_desc(),
         }
     }
+    /// The order after a press on the name of the column `key`: first one way, then the other, and then
+    /// back to `usual`. After the titles come the artists, who have no column of their own in most lists.
+    pub fn after_press(self, key: PlaylistSort, usual: Self) -> Self {
+        let both = |key: PlaylistSort| [false, true].map(|turn| Self { key, desc: key.default_desc() != turn });
+        let steps = match key {
+            PlaylistSort::Title => [both(key), both(PlaylistSort::Artist)].concat(),
+            _ => both(key).to_vec(),
+        };
+        match steps.iter().position(|s| *s == self) {
+            Some(n) => steps.get(n + 1).copied().unwrap_or(usual),
+            None => steps[0],
+        }
+    }
 }
 pub const PLAYLIST_SORTS: [PlaylistSort; 6] = [
     PlaylistSort::Custom,
@@ -470,6 +624,15 @@ pub const PLAYLIST_SORTS: [PlaylistSort; 6] = [
     PlaylistSort::Added,
     PlaylistSort::Duration,
 ];
+/// An entry that was hidden from the sidebar of the Apple Music version.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SideHidden {
+    /// The part it belongs to, and what it is called in [`Extras::side_order`].
+    pub group: String,
+    pub key: String,
+    pub label: String,
+}
 /// Order of a podcast's episodes. Oldest first unless the listener picks otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -503,7 +666,22 @@ pub fn playlist_sort_label(key: PlaylistSort, liked: bool) -> &'static str {
         PlaylistSort::Added if liked => tr("Recently added"),
         PlaylistSort::Added => tr("Added to playlist"),
         PlaylistSort::Duration => tr("Duration"),
+        PlaylistSort::Plays => tr("Plays"),
     }
+}
+#[test]
+fn a_column_sorts_both_ways_and_then_not_at_all() {
+    use PlaylistSort::*;
+    let steps = |from: PlaylistSortSetting, key| {
+        let next = |s: &PlaylistSortSetting| Some(s.after_press(key, from));
+        std::iter::successors(next(&from), next).take_while(|s| *s != from).map(|s| (s.key, s.desc)).collect::<Vec<_>>()
+    };
+    let own = PlaylistSortSetting::default();
+    assert_eq!(steps(own, Title), [(Title, false), (Title, true), (Artist, false), (Artist, true)]);
+    assert_eq!(steps(own, Artist), [(Artist, false), (Artist, true)]);
+    assert_eq!(steps(own, Plays), [(Plays, true), (Plays, false)], "the most played ones first");
+    // Liked Songs are in the order of their dates anyway.
+    assert_eq!(steps(PlaylistSortSetting::new(Added), Added), [(Added, false)]);
 }
 pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Vec<usize> {
     let mut order: Vec<usize> = (0..tracks.len()).collect();
@@ -536,6 +714,14 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
                 };
             }
             PlaylistSort::Duration => a.duration_ms.cmp(&b.duration_ms),
+            // Songs without a number come last either way.
+            PlaylistSort::Plays => {
+                return match (a.playcount, b.playcount) {
+                    (Some(a), Some(b)) if desc => b.cmp(&a),
+                    (Some(a), Some(b)) => a.cmp(&b),
+                    (a, b) => b.is_some().cmp(&a.is_some()),
+                };
+            }
         };
         if desc {
             cmp.reverse()
@@ -550,6 +736,8 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
 pub struct Extras {
     /// Version of the interface. `None` until the listener has chosen one.
     pub skin: Option<Skin>,
+    #[serde(default)]
+    pub appearance: Appearance,
     pub last_volume: Option<f32>,
     pub history: Vec<String>,
     /// Songs played here, the latest first.
@@ -563,8 +751,34 @@ pub struct Extras {
     pub compact: bool,
     pub library_view: LibraryView,
     pub library_sort: LibrarySort,
+    /// Orders of the pages of albums and of playlists in the Apple Music version, once chosen.
+    pub album_order: Option<CardOrder>,
+    pub playlist_order: Option<CardOrder>,
+    /// The order of the discography of an artist there, by the day or by the name, and whether it shows
+    /// only the covers.
+    pub record_order: Option<CardOrder>,
+    pub record_grid: bool,
+    /// Parts of the sidebar of the Apple Music version that are folded, by their English titles.
+    pub folded: Vec<String>,
+    /// The order of its entries where that was changed, by the name of their part.
+    pub side_order: HashMap<String, Vec<String>>,
+    /// The entries that were hidden there, the last one at the end.
+    pub side_hidden: Vec<SideHidden>,
+    /// Where the columns of songs end in the Apple Music version, as shares of their room: those of a
+    /// list, and those of an album. 0 is the usual place.
+    pub song_columns: [[f32; 2]; 2],
+    /// Which of these columns are hidden, in a list and on an album: the one behind the title, and the last.
+    pub song_hidden: [[bool; 2]; 2],
+    /// Width the listener gave the column of the artists in the Apple Music version. 0 is the usual one.
+    pub artists_width: f32,
     /// Width the listener gave the library. 0 is the usual one.
     pub library_width: f32,
+    /// The sheet with the queue of the Apple Music version also has the song as Spotify shows it, and the
+    /// lyrics open in the big player.
+    pub spotify_panel: bool,
+    /// The sheet on the right that was open in the Apple Music version, which opens again at the next start.
+    #[serde(default)]
+    pub side_open: Option<Pane>,
     /// Width the listener gave the panel on the right. 0 is the usual one.
     pub side_width: f32,
     /// Steps larger or smaller than usual, for [`zoom`].
@@ -611,6 +825,11 @@ pub struct Extras {
     pub colors: crate::css::ThemeColors,
     pub glass: glass::GlassStyle,
     pub skip_dj_speech: bool,
+    /// How fast podcasts are played, where that is not the usual speed.
+    pub pace: Option<f32>,
+    /// How far podcasts were played here, by the address of the episode.
+    #[serde(default)]
+    pub heard: HashMap<String, shows::Heard>,
     #[serde(default)]
     pub dj_access: Option<bool>,
     pub connect_id: String,
@@ -751,18 +970,27 @@ impl Extras {
 pub type Pages = HashMap<Route, Arc<Page>>;
 #[derive(Default)]
 pub struct View {
+    pub apple: apple::State,
     pub card_seq: u64,
     pub eq: equalizer::Editor,
     pub plan: String,
     pub market: String,
     pub edit_when_ready: Option<String>,
     pub membership: HashMap<String, bool>,
+    /// What Spotify says of the listeners whose pages were open, by their names there.
+    pub people: HashMap<String, Person>,
+    /// Songs that recommendations are not made from. `None` until a menu asked for them.
+    pub ignored: Option<HashSet<String>>,
+    pub moods: Moods,
     pub revision: u64,
     pub radio_seq: u64,
+    /// The radio of an artist or a song that was asked for: the playlist by what it is made from.
+    pub radios: HashMap<String, String>,
     pub remote_ab: connect::RemoteAbRepeat,
     pub mini_requested: bool,
     pub mini_artwork: mini::MiniArtwork,
     pub mini_lyrics: mini::MiniLyricsCache,
+    /// The song or list that was started last, and when. A double press does not pause it.
     pub recent_start: Option<(String, f64)>,
     pub past: Vec<Route>,
     pub forward: Vec<Route>,
@@ -824,6 +1052,8 @@ pub struct View {
     pub floating: [Rect; 5],
     /// How far the page is scrolled.
     pub page_scroll: f32,
+    /// The queue as it is after a song was dragged, until the player says so too, and how long to wait.
+    pub queue_moved: Option<(Arc<Vec<rustify_player::UpcomingItem>>, f64)>,
     /// The line of buttons in the head of a list, where the Spotify version puts its sort order.
     /// What the buttons in the head of a page leave of their line.
     pub head_actions: Rect,
@@ -837,9 +1067,22 @@ pub struct View {
     pub side_pull: f32,
     /// 0 for the queue, 1 for what was played before.
     pub queue_tab: u8,
+    /// The lines of its lyrics have more room.
+    pub lyrics_card_open: bool,
+    /// What is open on the right of the pages, and whether something else has taken their place since
+    /// (the settings, the big player and so on). It is there again after that.
+    pub pane_back: Option<Pane>,
+    pub pane_away: bool,
     pub queue_tab_at: f64,
     /// Credits of the song in the sidebar, once they are there.
     pub side_credits: (String, Option<TrackCredits>),
+    pub words: shows::Words,
+    /// How far episodes were played by what Spotify said last, and whether to the end.
+    pub told: HashMap<String, (u64, bool)>,
+    /// What was playing when that was looked at last, see [`Desk::remember_heard`].
+    pub hears: String,
+    /// The artists of songs that were played before their pages were kept were asked for.
+    pub played_known: bool,
     /// By song. `None` while they are worked out.
     pub readings: HashMap<String, Option<Arc<Vec<rustify_core::readings::LineReading>>>>,
     /// The song that went into the played ones last.
@@ -853,15 +1096,20 @@ pub struct View {
     /// Where that menu begins from the left. It keeps to it.
     pub key_at: Option<f32>,
     pub local_filter: String,
+    /// What the page of files shows: 0 is what lies on this computer, and 1 the downloads.
     pub files_tab: u8,
     pub pane: Pane,
     pub last_pane: Pane,
+    /// The pane that was closed is gone in the next frame, without its motion.
+    pub pane_at_once: bool,
     pub expanded: bool,
     pub seek: Option<f32>,
     pub menu: Option<menus::Menu>,
     pub menu_pos: Vec2,
-    /// The button it grows from. Without one it does so from the pointer.
+    /// The button that the menu grows from, and is next to. Without one it does so at the pointer.
     pub menu_anchor: Option<Rect>,
+    /// What the sharing menu of the system was asked for in this frame.
+    pub share: Option<chrome::Share>,
     pub menu_time: f64,
     pub menu_focus: bool,
     pub menu_exit: Option<menus::MenuExit>,
@@ -878,9 +1126,10 @@ pub struct View {
     pub right_targets: Vec<(Rect, menus::Menu)>,
     /// How many of them belong to the page, and so lie under the player.
     pub page_targets: usize,
-    pub create_add_track: Option<Track>,
+    pub create_add_track: Option<Arc<[Track]>>,
     pub sleep: Option<SleepTimer>,
     pub credits: Option<credits::Modal>,
+    pub cover_view: Option<cover_view::CoverView>,
     pub logout: bool,
     pub proxy: proxy::Form,
     /// The proxy changed, so the session has to be built again.
@@ -904,10 +1153,21 @@ pub struct View {
     pub discord_changed: Option<std::time::Instant>,
     pub discord_due: Option<std::time::Instant>,
     pub pending_play: Option<Route>,
+    /// What was asked to play a moment ago, see [`session::Starts`].
+    pub starts: Option<session::Starts>,
     pub restore: Option<Route>,
     pub started: bool,
     pub outputs: Option<Vec<(String, String)>>,
     pub fullscreen: bool,
+    /// Whether the window has the whole screen already. It gets there after `fullscreen` was asked for.
+    pub whole_screen: bool,
+    pub screen: WholeScreen,
+    /// The whole screen was opened together with the big player, and they close together.
+    pub fullscreen_once: bool,
+    /// For how many frames the big player has been where it belongs, open or closed.
+    pub player_rests: u8,
+    /// It gets there without a motion, once.
+    pub player_at_once: bool,
     /// What `Desk::look` was made from.
     pub look_from: Option<(Skin, glass::GlassStyle, [Option<f32>; crate::css::SIZES.len()])>,
     pub media_tried: bool,
@@ -932,6 +1192,12 @@ pub struct View {
     pub hero_stand: Option<(Route, ImageId, f64)>,
     pub rendering_old: bool,
     pub search_history_open: bool,
+    /// Below the field of the Apple Music version while one types: what Spotify offered, whether it is
+    /// seen, when to ask for more, and the line that the arrow keys went to.
+    pub suggestions: rustify_core::catalog::Suggestions,
+    pub suggest_open: bool,
+    pub suggest_at: Option<f64>,
+    pub suggest_pick: Option<usize>,
     pub search_rect: Rect,
     pub search_id: Option<Id>,
     pub history_searches: Vec<RecentItem>,
@@ -958,6 +1224,8 @@ pub struct View {
     pub prev_route: Option<Route>,
     pub prev_page: Option<Arc<Page>>,
     pub artist_modal: Option<ArtistModal>,
+    /// The window with previews of the songs of a page.
+    pub feed: Option<feed::Feed>,
     pub artist_years: HashMap<String, Option<u32>>,
     pub bar_old: Option<Track>,
     /// The format label of the song sliding out in the player bar.
@@ -1242,6 +1510,7 @@ pub fn recent_item_from_card(c: &Card) -> RecentItem {
         art: c.art.clone(),
         color: c.color,
         added_at: String::new(),
+        artists: Vec::new(),
     }
 }
 pub fn recent_item_from_track(t: &Track) -> RecentItem {
@@ -1257,6 +1526,7 @@ pub fn recent_item_from_track(t: &Track) -> RecentItem {
         art: t.art.clone(),
         color: t.color,
         added_at: String::new(),
+        artists: t.artists.iter().filter(|a| a.uri.starts_with("spotify:artist:")).cloned().collect(),
     }
 }
 #[cfg(test)]
@@ -1381,6 +1651,28 @@ mod tests {
             Route::link("spotify:user:a:folder:b"),
             Some(Route::Library("spotify:user:a:folder:b".into()))
         );
+        assert_eq!(Route::link("spotify:user:a:playlist:b"), Some(Route::item("spotify:playlist:b")));
+        assert_eq!(Route::link("https://open.spotify.com/user/a/playlist/b"), Some(Route::item("spotify:playlist:b")));
+        assert_eq!(Route::link("spotify:user:a:collection"), Some(Route::item(LIKED)));
+        assert_eq!(Route::link("https://open.spotify.com/collection/tracks"), Some(Route::item(LIKED)));
+        assert_eq!(Route::link("https://open.spotify.com/user/a"), Some(Route::User("spotify:user:a".into())));
+        assert_eq!(Route::link("https://open.spotify.com/embed/track/b"), Some(Route::item("spotify:track:b")));
+        assert_eq!(Route::link("https://open.spotify.com/artist/a/related"), Some(Route::Shelf("spotify:artist:a".into(), ArtistShelf::Related)));
+    }
+    #[test]
+    fn genres_have_two_addresses() {
+        let page = Some(Route::Genre("spotify:page:0JQ5DAqbMKFEC4WFtoNRpw".into()));
+        for link in ["spotify:page:0JQ5DAqbMKFEC4WFtoNRpw", "spotify:genre:0JQ5DAqbMKFEC4WFtoNRpw", "https://open.spotify.com/genre/0JQ5DAqbMKFEC4WFtoNRpw"] {
+            assert_eq!(Route::link(link), page, "{link}")
+        }
+        assert_eq!(Route::link("spotify:genre:rock"), Some(Route::Genre("spotify:genre:rock".into())));
+        assert_eq!(Route::link("https://open.spotify.com/genre/section0JQ5DAqbMKFEC4WFtoNRpw"), Some(Route::Genre("spotify:section:0JQ5DAqbMKFEC4WFtoNRpw".into())));
+        assert_eq!(Route::link("https://open.spotify.com/section/0JQ5"), Some(Route::Section("spotify:section:0JQ5".into())));
+        let shelf = |uri: &str, recent| HomeSection { uri: uri.into(), recent, ..Default::default() };
+        assert_eq!(Route::whole(&shelf("spotify:section:a", true)), Some(Route::Recents(0)));
+        assert_eq!(Route::whole(&shelf("spotify:section:a", false)), Some(Route::Section("spotify:section:a".into())));
+        assert_eq!(Route::whole(&shelf("", false)), None);
+        assert_eq!(Route::link("https://open.spotify.com/author/a"), Some(Route::Author("spotify:author:a".into())));
     }
     #[test]
     fn what_was_removed_last_stays_out_of_the_history() {
@@ -1428,4 +1720,18 @@ mod tests {
         assert_eq!(x.history.len(), 10);
         assert_eq!(x.history[0], "12");
     }
+}
+/// What can be done with another listener.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Person {
+    /// Whether what they play is hidden, where that can be changed.
+    pub hidden: Option<bool>,
+    pub blocked: bool,
+    /// Spotify answered both. If not, it is asked again on the next visit.
+    pub known: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PersonChange {
+    Hide(bool),
+    Block(bool),
 }

@@ -35,7 +35,7 @@ fn parts(a: Rect) -> [Rect; 4] {
 }
 
 /// A layer above the page for something that brings its own glass.
-fn afloat<R>(ctx: &mut Context, id: &str, a: Rect, shown: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
+pub fn afloat<R>(ctx: &mut Context, id: &str, a: Rect, shown: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
     let id = Id::new(id);
     let layer = ctx.layer(id, Order::Bar);
     ctx.interact(id.with("block"), a, Rect::EVERYTHING, layer, Sense::Hover);
@@ -49,8 +49,9 @@ impl Desk {
         let ppp = ctx.pixels_per_point;
         let [back, home, field, me] = parts(a).map(|r| r.snap(ppp));
         self.v.floating[1..4].copy_from_slice(&[back, home.union(field), me]);
-        afloat(ctx, "history", back, shown, |ui| self.history_pair(ui, back));
-        afloat(ctx, "home", home, shown, |ui| self.home_button(ui, home));
+        let thick = ctx.theme.thick;
+        afloat(ctx, "history", back, shown, |ui| self.history_pair(ui, back, thick));
+        afloat(ctx, "home", home, shown, |ui| self.home_button(ui, home, thick));
         Panel::new("search", field).presence(shown).corner(button_corner(field.height())).padding(4.).show(ctx, |ui| {
             let opacity = ui.opacity;
             ui.opacity = opacity * lang_alpha;
@@ -66,7 +67,7 @@ impl Desk {
     }
     /// Back and forward: one piece of glass with a line down its middle. It swells on the side that
     /// is pressed.
-    fn history_pair(&mut self, ui: &mut Ui, a: Rect) {
+    pub fn history_pair(&mut self, ui: &mut Ui, a: Rect, material: Material) {
         let mid = a.center().x;
         let (mut bar, mut press, mut glow, mut bend) = (a, 0f32, None, 0.);
         let (mut lit, mut clicked) = (None, None);
@@ -126,7 +127,7 @@ impl Desk {
         }
         ui.ctx.set(id, light);
 
-        let mut glass = Glass::new(bar, button_corner(bar.height()), ui.ctx.theme.thick).presence(ui.opacity);
+        let mut glass = Glass::new(bar, button_corner(bar.height()), material).presence(ui.opacity);
         ui.ctx.prepare_glass(ui.make_id("glass"), &mut glass, false);
         glass.brightness = 0.02 * press;
         glass.light_bend = bend;
@@ -159,12 +160,12 @@ impl Desk {
             None => (),
         }
     }
-    fn home_button(&mut self, ui: &mut Ui, a: Rect) {
+    pub fn home_button(&mut self, ui: &mut Ui, a: Rect, material: Material) {
         let (r, h) = hit(ui, "Home", a, tr("Home"));
         let gel = PressEffect::update(ui.ctx, &r, 1.);
         let on = matches!(self.route, Route::Home(_));
         let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
-        let mut glass = Glass::new(gel.rect, button_corner(gel.rect.height()), ui.ctx.theme.thick).presence(ui.opacity);
+        let mut glass = Glass::new(gel.rect, button_corner(gel.rect.height()), material).presence(ui.opacity);
         ui.ctx.prepare_glass(r.id, &mut glass, false);
         gel.apply(&mut glass);
         let mut p = ui.painter();

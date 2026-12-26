@@ -156,10 +156,42 @@ pub struct Input {
     /// Text an input method is composing. Persists across frames.
     pub preedit: Option<Preedit>,
     last_press: f64,
+    /// The way that the fingers on a touchpad go.
+    swipe: Swipe,
     /// Keys and text of this frame in the order they came.
     typed: Vec<Typed>,
     /// Events for the next frames, see [`Input::waits`].
     waiting: VecDeque<Event>,
+}
+
+/// Holds a swipe to the axis that it mostly goes along, so a page does not
+/// move while a row on it is scrolled sideways, and the other way around.
+#[derive(Clone, Copy, Debug, Default)]
+struct Swipe {
+    /// How far it went along each axis lately.
+    way: Vec2,
+    sideways: bool,
+    last: f64,
+}
+
+impl Swipe {
+    fn hold(&mut self, d: Vec2, time: f64) -> Vec2 {
+        if d == Vec2::ZERO {
+            return d;
+        }
+        // The fingers were lifted in between.
+        let pause = (time - self.last).max(0.0) as f32;
+        let fresh = pause > 0.12;
+        self.way = if fresh { Vec2::ZERO } else { self.way * (-8.0 * pause).exp() };
+        self.last = time;
+        // One fast step says no more than a few slow ones.
+        let (x, y) = (d.x.abs(), d.y.abs());
+        let part = (40.0 / x.max(y)).min(1.0);
+        self.way += vec2(x, y) * part;
+        let (x, y) = (self.way.x, self.way.y);
+        self.sideways = if fresh { x > y } else if self.sideways { y <= 1.5 * x } else { x > 1.5 * y };
+        if self.sideways { vec2(d.x, 0.0) } else { vec2(0.0, d.y) }
+    }
 }
 
 impl Input {
@@ -243,6 +275,7 @@ impl Input {
             }
         }
         self.waiting = events;
+        self.scroll = self.swipe.hold(self.scroll, time);
         // Shift turns a mouse wheel sideways.
         if self.modifiers.shift && self.scroll.x == 0.0 {
             self.scroll = vec2(self.scroll.y, 0.0);
@@ -432,5 +465,30 @@ mod tests {
             assert_eq!(i.double_clicked, want);
             i.begin(&[Event::PointerUp], t + 0.05);
         }
+    }
+}
+
+#[cfg(test)]
+mod swipes {
+    use super::*;
+
+    #[test]
+    fn a_swipe_stays_on_its_axis_until_it_turns() {
+        let mut s = Swipe::default();
+        let mut at = 1.0;
+        let mut step = |x: f32, y: f32| {
+            at += 1.0 / 60.0;
+            s.hold(vec2(x, y), at)
+        };
+        assert_eq!(step(2.0, -9.0), vec2(0.0, -9.0));
+        // Some steps of it go only a little to the side.
+        assert_eq!(step(1.0, 0.0), Vec2::ZERO);
+        assert_eq!(step(-5.0, -8.0), vec2(0.0, -8.0));
+        // Now the fingers go sideways without a pause.
+        let turned = (0..12).find(|_| step(-14.0, -1.0) != vec2(0.0, -1.0)).expect("it never turns");
+        assert!(turned > 0 && turned < 6, "{turned}");
+        assert_eq!(step(-14.0, 3.0), vec2(-14.0, 0.0));
+        // After a pause the first step decides.
+        assert_eq!(s.hold(vec2(-1.0, 200.0), at + 0.5), vec2(0.0, 200.0));
     }
 }

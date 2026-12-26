@@ -35,9 +35,9 @@ fn fs(in: VOut) -> @location(0) vec4f {
 @fragment
 fn present(in: VOut) -> @location(0) vec4f {
     let p = in.pos.xy;
-    let c = textureLoad(src, vec2i(p), 0).rgb;
+    let c = textureLoad(src, vec2i(p), 0);
     let n = fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715)))) - 0.5;
-    let color = vec4f(c + n / 255.0, 1.0);
+    let color = vec4f(c.rgb + n / 255.0, c.a);
     // Distance to the nearest edges of the window, which may be smaller than
     // the padded scene texture.
     let edge = min(p, (1.0 - in.uv) / fwidth(in.uv));

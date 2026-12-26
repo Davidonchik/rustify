@@ -326,7 +326,11 @@ impl Desk {
                 // The big player hides the field.
                 self.v.focus_search = true;
                 self.v.expanded = false;
-                self.v.fullscreen = false
+                self.v.fullscreen = false;
+                // Not every page has room for the field there.
+                if css::apple() && !matches!(self.route, Route::Search(_)) && !self.v.apple.asks {
+                    self.go(Route::Search(String::new()))
+                }
             }
             Action::Back => {
                 ctx.close_popups();

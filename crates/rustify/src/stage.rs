@@ -192,7 +192,7 @@ impl Desk {
         if video {
             let clip = Rect::from_center_size(a.center(), vec2(a.height() * worker::VW as f32 / worker::VH as f32, a.height()));
             ui.painter().shadow(clip, 30., 25., Color::black(0.48));
-            self.movie.draw(ui, clip, self.audio.is_playing())
+            self.movie.draw(ui, clip, 30., self.audio.is_playing())
         } else {
             self.now_cover(ui, a)
         }
@@ -200,7 +200,7 @@ impl Desk {
     /// The artwork of the big player: a press plays or pauses.
     fn stage_art(&mut self, ui: &mut Ui, a: Rect) {
         self.now_art(ui, a);
-        let r = hit(ui, "art", a, if self.audio.is_playing() { tr("Pause") } else { tr("Play") }).0;
+        let r = hit(ui, "art", a, if self.audio.is_on() { tr("Pause") } else { tr("Play") }).0;
         if r.clicked() {
             self.toggle()
         } else if r.secondary_clicked {
@@ -303,7 +303,8 @@ impl Desk {
                 ui.space(24.);
                 self.people(ui, &song)
             }
-            if let Some(item) = self.audio.upcoming.first().cloned() {
+            // The queue of the Apple Music version tells that.
+            if let Some(item) = self.audio.upcoming.first().filter(|_| !css::apple()).cloned() {
                 ui.space(24.);
                 section_title(ui, tr("Next"));
                 ui.space(4.);

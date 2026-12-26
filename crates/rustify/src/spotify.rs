@@ -87,7 +87,7 @@ impl Desk {
         let (edge, room) = self.fit_library(ctx, most, side);
         let slide = |ctx: &mut Context, name: &str, on: bool| ctx.animate_bool(Id::new(name), on, SLIDE).clamp(0., 1.);
         let fold = slide(ctx, "library-fold", self.v.rail);
-        let expand = slide(ctx, "expand", self.v.expanded);
+        let expand = shell::player_slide(ctx, self.v.expanded);
 
         let (top, bottom) = (strip + TOP, s.bottom() - BAR);
         let h = bottom - top;

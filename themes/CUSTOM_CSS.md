@@ -57,6 +57,9 @@ you judge it.
 
 ## Corners, sizes and glass
 
+The two columns on the right are what Liquid Glass and Spotify have without it. Apple Music only follows the
+corners of buttons and covers (24 and 8), the size of covers (184) and the space between them (21).
+
 Sizes are in `px`. A value beyond the two ends is cut.
 
 | Variable | Value | What it changes | Liquid Glass | Spotify |

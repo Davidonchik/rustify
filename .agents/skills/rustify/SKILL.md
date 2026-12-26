@@ -28,8 +28,8 @@ In `crates/rustify/src`:
   `worker.rs` everything that waits for the network, `model.rs` the settings (`Extras`) and what is open
   (`View`).
 - `shell.rs`, `library.rs`, `pages.rs`, `playback.rs`, `stage.rs` and `menus.rs` draw the glass version,
-  `spotify.rs`, `sidebar.rs` and `toolbar.rs` what is different in the Spotify version. Both share the
-  widgets of `ui_kit.rs`.
+  `spotify.rs`, `sidebar.rs` and `toolbar.rs` what is different in the Spotify version, and `apple.rs` what
+  is different in Apple Music. All share the widgets of `ui_kit.rs`.
 - `css.rs` and `themes.rs` are colors and themes, `lab` is the test bench for the UI.
 
 The app keeps its files in `%LOCALAPPDATA%\rustify`, `~/.local/share/rustify` or
@@ -47,8 +47,8 @@ cargo build --release --locked -p rustify
 - Tests marked `#[ignore]` need what is written there. Those that need a signed-in account run only when
   the person asks for it.
 - `scripts/ui-lab.sh walk <name>` clicks through the UI on made-up data and saves pictures (Linux, also in
-  WSL). Look at the pictures of both versions after a change to the UI. The walks are in
-  `crates/rustify/src/lab/walk.rs`.
+  WSL, and `scripts/ui-lab-macos.sh` on a Mac). Look at the pictures of all three versions after a change to
+  the UI. The walks are in `crates/rustify/src/lab/walk.rs`.
 - The **Test** workflow has to pass on all three systems. Code for one of them goes behind `#[cfg(...)]`,
   and the others must still compile.
 - After a change to `Cargo.lock` run `python scripts/generate-flatpak-sources.py`. A new dependency needs

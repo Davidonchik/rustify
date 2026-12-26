@@ -7,6 +7,9 @@ struct Globals {
     time: f32,
     ppp: f32,           // physical pixels per point
     quality: f32,       // 0 full, 1 reduced, 2 low
+    behind_r: f32,      // what shows where the scene is not opaque
+    behind_g: f32,
+    behind_b: f32,
 };
 
 struct Mask {
@@ -16,9 +19,9 @@ struct Mask {
     invert: f32,
     feather: vec4f,     // left, top, right, bottom
     parent: u32,        // combined with this mask, 0 for none
+    soft: f32,          // fade along the whole outline, inwards
     pad0: u32,
     pad1: u32,
-    pad2: u32,
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -59,6 +62,7 @@ fn one_mask(index: u32, p: vec2f) -> f32 {
     let h = (m.rect.zw - m.rect.xy) * 0.5;
     let d = sd_squircle(p - c, h, m.radius, m.power).x;
     var a = edge_aa(d);
+    if (m.soft > 0.0) { a = smoothstep(0.0, 1.0, -d / m.soft); }
     if (m.invert > 0.5) {
         a = 1.0 - a;
     }
