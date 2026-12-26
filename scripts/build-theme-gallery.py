@@ -22,7 +22,7 @@ from pathlib import Path
 FOLDER = Path(__file__).resolve().parent.parent / "themes"
 # The first version that has a theme, when that came after the gallery. Older ones say so on its card, and
 # would take it for a color theme without that.
-SINCE = {"music": "0.2.2"}
+SINCE = {"apple-music": "0.2.2"}
 
 
 def says(css, key):

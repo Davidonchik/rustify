@@ -1068,6 +1068,7 @@ pub fn no_controls() {
     {
         *MAXIMIZE.lock().unwrap_or_else(|e| e.into_inner()) = RECT::default();
     }
+    LINE.set(None)
 }
 
 /// Draws the window controls and carries out what they ask for.
@@ -1422,23 +1423,26 @@ mod tests {
         let RawWindowHandle::Win32(raw) = w.window_handle().unwrap().as_raw() else { unreachable!() };
         let hwnd = HWND(raw.hwnd.get() as _);
         let mut ctx = Context::new();
-        for maximized in [false, true] {
+        for (skin, maximized) in [(Skin::Glass, false), (Skin::Glass, true), (Skin::Apple, true), (Skin::Apple, false)] {
+            css::set_skin(skin);
             w.set_maximized(maximized);
             let (size, scale) = (w.inner_size(), w.scale_factor() as f32);
             ctx.begin_frame(vec2(size.width as f32 / scale, size.height as f32 / scale), scale, 0., &[]);
             controls(&mut ctx, &w);
             ctx.end_frame();
             let hit = |n: usize| unsafe {
-                let c = button(ctx.screen, n).center() * scale;
+                let b = buttons(&ctx, false);
+                let c = if css::apple() { vec2(b.left() + b.width() * (n as f32 + 0.5) / 3., b.center().y) } else { button(ctx.screen, n).center() } * scale;
                 let mut p = POINT { x: c.x as i32, y: c.y as i32 };
                 assert!(ClientToScreen(hwnd, &mut p).as_bool());
                 let at = LPARAM((p.y << 16 | p.x & 0xffff) as isize);
                 SendMessageW(hwnd, WM_NCHITTEST, None, Some(at)).0 as u32
             };
-            assert_eq!([hit(0), hit(1), hit(2)], [HTCLIENT, HTMAXBUTTON, HTCLIENT], "maximized: {maximized}");
+            assert_eq!([hit(0), hit(1), hit(2)], [HTCLIENT, HTMAXBUTTON, HTCLIENT], "{skin:?}, maximized: {maximized}");
             no_controls();
             assert_eq!(hit(1), HTCLIENT);
         }
+        css::set_skin(Skin::Glass);
     }
 
     struct Demo(ImageId, bool);

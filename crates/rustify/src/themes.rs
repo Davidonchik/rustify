@@ -36,17 +36,19 @@ const SHAPE: f32 = 0.625;
 const OFFICIAL: [(&str, Skin, &str); 3] = [
     ("spotify", Skin::Spotify, include_str!("../../../themes/spotify.css")),
     ("liquid-glass", Skin::Glass, include_str!("../../../themes/liquid-glass.css")),
-    ("music", Skin::Apple, include_str!("../../../themes/music.css")),
+    ("apple-music", Skin::Apple, include_str!("../../../themes/apple-music.css")),
 ];
-/// Pictures of Music for as long as the gallery has none of it. The test `pictures_of_the_themes` takes them.
+/// Pictures of Apple Music for as long as the gallery has none of it. The test `pictures_of_the_themes` takes them.
 const MUSIC: [&[u8]; 5] = [
-    include_bytes!("../../../assets/themes/music/1.jpg"),
-    include_bytes!("../../../assets/themes/music/2.jpg"),
-    include_bytes!("../../../assets/themes/music/3.jpg"),
-    include_bytes!("../../../assets/themes/music/4.jpg"),
-    include_bytes!("../../../assets/themes/music/5.jpg"),
+    include_bytes!("../../../assets/themes/apple-music/1.jpg"),
+    include_bytes!("../../../assets/themes/apple-music/2.jpg"),
+    include_bytes!("../../../assets/themes/apple-music/3.jpg"),
+    include_bytes!("../../../assets/themes/apple-music/4.jpg"),
+    include_bytes!("../../../assets/themes/apple-music/5.jpg"),
 ];
 const BUNDLED: &str = "bundled:music/";
+/// The picture of Glongq, who made it, until the gallery has that too.
+const GLONGQ: &str = "https://avatars.githubusercontent.com/u/281254837?v=4&s=96";
 /// A picture that comes with the app, by its address.
 pub fn bundled(url: &str) -> Option<Vec<u8>> {
     MUSIC.get(url.strip_prefix(BUNDLED)?.parse::<usize>().ok()?).map(|p| p.to_vec())
@@ -401,7 +403,8 @@ impl Default for Themes {
                 .map(|(id, skin, css)| {
                     let mut theme = Theme::read(id, &css.replace("\r\n", "\n"));
                     if *skin == Skin::Apple {
-                        theme.facts.pictures = (0..MUSIC.len()).map(|n| format!("{BUNDLED}{n}")).collect()
+                        theme.facts.pictures = (0..MUSIC.len()).map(|n| format!("{BUNDLED}{n}")).collect();
+                        theme.facts.avatar = address(GLONGQ).unwrap_or_default()
                     }
                     Rc::new(theme)
                 })
@@ -1519,7 +1522,10 @@ mod tests {
             }
             assert_eq!(Skin::ALL.iter().find(|s| s.0 == skin).unwrap().1, t.name);
         }
-        assert!(Themes::default().official.iter().all(|t| !t.author.is_empty() && !t.about.is_empty()));
+        let all = Themes::default().official;
+        assert!(all.iter().all(|t| !t.author.is_empty() && !t.about.is_empty()));
+        let music = all.iter().find(|t| t.base == Some(Skin::Apple)).unwrap();
+        assert!(!music.is_official() && music.facts.pictures.len() == MUSIC.len() && music.facts.avatar == GLONGQ, "it is there before the gallery has it");
     }
     #[test]
     fn a_style_sheet_is_no_theme_any_more() {

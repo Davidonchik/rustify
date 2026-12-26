@@ -7909,7 +7909,7 @@ async fn apple_glass() {
     w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
     for (look, tag) in [(Appearance::Dark, "dark"), (Appearance::Light, "light")] {
         w.desk().extra.appearance = look;
-        for (route, name) in [(Route::Settings, "settings"), (Route::Theme("music".into()), "music")] {
+        for (route, name) in [(Route::Settings, "settings"), (Route::Theme("apple-music".into()), "music")] {
             w.desk().v.pane = Pane::None;
             w.go(route).await;
             w.scroll_to("Bring back the Spotify player", 700.).await;
@@ -7925,7 +7925,7 @@ async fn apple_glass() {
         assert!(w.find("Bring back the Spotify player").is_none() && w.find("Transparency").is_none(), "only the cards are there");
         let usual = w.host.ctx.theme.glass_tint;
         for preset in ["Clear", "Default", "Tinted"] {
-            w.go(Route::Theme("music".into())).await;
+            w.go(Route::Theme("apple-music".into())).await;
             w.scroll_to("Clear", 500.).await;
             let line = w.node("Clear").expect("the glass is there").rect.center().y;
             let at = w.host.ctx.access_nodes().iter().find(|n| n.label == preset && (n.rect.center().y - line).abs() < 1.).expect(preset).rect.center();
@@ -7954,7 +7954,7 @@ async fn apple_theme_page() {
     w.save("am-theme-0-home-ru");
     w.go(Route::Themes).await;
     w.save("am-theme-1-themes");
-    w.go(Route::Theme("music".into())).await;
+    w.go(Route::Theme("apple-music".into())).await;
     w.save("am-theme-3-music");
     w.scroll_to(tr("Light"), 500.).await;
     w.click(tr("Light"));
@@ -7963,7 +7963,7 @@ async fn apple_theme_page() {
     assert!(w.desk().extra.appearance == Appearance::Light && w.desk().v.apple.bright);
     w.go(Route::Themes).await;
     w.save("am-theme-2-themes-light");
-    w.go(Route::Theme("music".into())).await;
+    w.go(Route::Theme("apple-music".into())).await;
     w.click(tr("Next picture"));
     w.wait().await;
     w.save("am-theme-4-music-next");

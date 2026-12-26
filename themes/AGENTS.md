@@ -6,7 +6,7 @@ so find out first which one it is:
 
 | | What it is | Who gets it |
 | --- | --- | --- |
-| **A theme** | A whole look, like Spotify, Liquid Glass and Music: where things are, how they are drawn and how they move. It is **written in Rust** and becomes part of the app. | Everyone, with the next version of Rustify, once its pull request is merged. [Part one](#part-one-a-theme) |
+| **A theme** | A whole look, like Spotify, Liquid Glass and Apple Music: where things are, how they are drawn and how they move. It is **written in Rust** and becomes part of the app. | Everyone, with the next version of Rustify, once its pull request is merged. [Part one](#part-one-a-theme) |
 | **A color theme** | One CSS file that only names colors. It goes with every theme. | Everyone, in the gallery, once its pull request is merged. [Part two](#part-two-a-color-theme) |
 | **A change for oneself** | Other corners and sizes, which are sliders on the page of the theme in use, or Custom CSS, which lies over every theme. | Only the person who made it. No pull request. [CUSTOM_CSS.md](https://github.com/Davidonchik/rustify/blob/main/themes/CUSTOM_CSS.md) |
 
@@ -25,7 +25,7 @@ Do not start with ideas of your own. Ask this in one message, and leave out what
   for oneself.
 - **What is it about?** A mood, a place, a season, a film, a picture, an app they like, or a palette that
   exists.
-- For a theme: **what is in another place, or works in another way**, than in Spotify, Liquid Glass and Music? If
+- For a theme: **what is in another place, or works in another way**, than in Spotify, Liquid Glass and Apple Music? If
   the answer is only colors, corners and sizes, it is no theme.
 - **Which colors must be in it**, and which must not? One main color is enough.
 - **What should it be called?**
@@ -45,7 +45,7 @@ Read the [Rustify skill](https://github.com/Davidonchik/rustify/blob/main/.agent
 it has the map of the code, how to build and test it, and the rules every change follows. Then look at how
 the three themes are made. `shell.rs`, `library.rs`, `pages.rs`, `playback.rs` and `stage.rs` draw Liquid
 Glass, `spotify.rs`, `sidebar.rs` and `toolbar.rs` what is different in Spotify, and `apple.rs` what is
-different in Music.
+different in Apple Music.
 
 Show the idea before the work: an [issue](https://github.com/Davidonchik/rustify/issues) with a picture or
 a sketch and a few sentences. Then nobody writes thousands of lines for something that does not fit.
@@ -93,8 +93,8 @@ so go through all of them and decide for yours.
   and the settings, what does not work yet, on which systems you tried it, and that an assistant wrote it,
   if one did.
 - `cargo test --locked --workspace` passes, and so does the **Test** workflow on all three systems.
-- The **Official** mark is for Spotify and Liquid Glass. A theme of somebody else, such as Music, is shown
-  with the name of its author.
+- The **Official** mark is for Spotify and Liquid Glass. A theme of somebody else, such as Apple Music,
+  is shown with the name of its author.
 
 Ask the person before you publish anything in their name. A theme comes to everybody with the next version
 of Rustify, not on the day it is merged.
@@ -216,7 +216,7 @@ Other names are fine when `var()` uses them, such as `--pink: #ff7ab8; --accent:
 A test checks these, and a file that breaks one cannot join the gallery:
 
 1. The background is dark. Lines and lights are drawn in white over it, so a light one does not work.
-   Music has a light side, which is only seen without a color theme.
+   Apple Music has a light side, which is only seen without a color theme.
 2. `--text` has a contrast of at least 4.5:1 against the background, the panels and the cards.
 3. `--muted`, `--accent`, `--icon-color`, `--button-color` and the pairs `--button-active-color` on
    `--button-active-bg` and `--play-color` on `--play-bg` have at least 3:1.

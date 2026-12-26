@@ -29,7 +29,7 @@ In `crates/rustify/src`:
   (`View`).
 - `shell.rs`, `library.rs`, `pages.rs`, `playback.rs`, `stage.rs` and `menus.rs` draw the glass version,
   `spotify.rs`, `sidebar.rs` and `toolbar.rs` what is different in the Spotify version, and `apple.rs` what
-  is different in Music. All share the widgets of `ui_kit.rs`.
+  is different in Apple Music. All share the widgets of `ui_kit.rs`.
 - `css.rs` and `themes.rs` are colors and themes, `lab` is the test bench for the UI.
 
 The app keeps its files in `%LOCALAPPDATA%\rustify`, `~/.local/share/rustify` or
