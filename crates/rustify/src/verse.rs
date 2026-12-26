@@ -26,7 +26,8 @@ fn clock(ui: &mut Ui, pos: u64, playing: bool) -> u64 {
 }
 fn steady(shown: f64, passed: f64, told: f64) -> f64 {
     let off = told - shown - passed;
-    if off.abs() > 250. { told } else { (shown + passed + off * 0.12).max(shown) }
+    // After a seek the player waits at one place until that is heard, and so does this.
+    if off.abs() > 250. { told } else { (shown + passed + off * 0.12).min(told + 60.).max(shown) }
 }
 
 /// A line with what stands above and below it.
