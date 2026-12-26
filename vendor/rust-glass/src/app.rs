@@ -453,9 +453,24 @@ struct Host<A: App> {
 /// # Errors
 ///
 /// Returns an error when the window or the GPU cannot be set up.
+#[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::OnceLock<crate::AndroidApp> = std::sync::OnceLock::new();
+
+/// Android only: passes on the activity that `android_main` received. `run` needs it to build its event loop.
+#[cfg(target_os = "android")]
+pub fn set_android_app(app: crate::AndroidApp) {
+    let _ = ANDROID_APP.set(app);
+}
+
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     let start = Instant::now();
-    let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
+    let mut builder = EventLoop::<HostEvent>::with_user_event();
+    #[cfg(target_os = "android")]
+    if let Some(android) = ANDROID_APP.get() {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        builder.with_android_app(android.clone());
+    }
+    let el = builder.build().map_err(|e| e.to_string())?;
     let mut host = Host {
         app,
         ctx: Context::new(),

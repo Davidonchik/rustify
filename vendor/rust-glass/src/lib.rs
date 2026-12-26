@@ -60,6 +60,8 @@ pub mod widgets;
 pub mod guide {}
 
 pub use app::{App, FrameInfo, FrameStats, FrameTimes, Options, Quality, WindowIcon, run};
+#[cfg(target_os = "android")]
+pub use app::set_android_app;
 pub use color::Color;
 pub use context::{Context, Id, Order, Response, Sense, Waker};
 pub use geometry::{Rect, Vec2, rect, vec2};
@@ -99,3 +101,7 @@ pub mod prelude {
         Order, Quality, Rect, Response, Sense, Surface, Theme, Ui, Vec2, Widget, rect, run, vec2,
     };
 }
+
+/// The activity type that `android_main` receives, re-exported so the app crate needs no winit dependency.
+#[cfg(target_os = "android")]
+pub use winit::platform::android::activity::AndroidApp;
