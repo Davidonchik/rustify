@@ -620,7 +620,6 @@ impl Damage {
             self.valid = false;
         }
         let mut gh = hash_bytes(0, bytemuck::cast_slice(&data.clear));
-        gh = hash_bytes(gh, bytemuck::cast_slice(&data.light));
         gh = hash_bytes(gh, bytemuck::bytes_of(&data.ppp));
         if gh != self.globals {
             self.globals = gh;
@@ -658,7 +657,8 @@ impl Damage {
                     || moved.iter().any(|m| m.intersects(&u.reads));
                 dirty.push(again);
                 self.inputs.push(key);
-                looks.push(look);
+                // The light wanders with the pointer. Glass draws again for it, from the backdrop it has.
+                looks.push(hash_bytes(look, bytemuck::cast_slice(&data.light)));
             }
             let first = dirty.len() - pass.glass.len();
             for (k, u) in pass.glass.iter().enumerate() {
@@ -833,6 +833,69 @@ impl Grid {
     }
 }
 
+/// The most shapes that are looked at for the bed.
+const BED_SHAPES: usize = 48;
+/// The bed has to spare at least this many layers as large as the window. Drawing it is one itself.
+const BED_LAYERS: f32 = 1.5;
+/// Large frames in a row that begin with the same shapes before those become the bed.
+const BED_STEADY: u32 = 3;
+
+/// The first shapes of a frame, such as the picture behind everything, that stay as they are while the
+/// rest moves. Kept as a picture of their own, so a page that scrolls does not paint whole layers of the
+/// window again below it.
+#[derive(Default)]
+struct Bed {
+    /// Hashes of the first shapes of this frame and of the one before.
+    now: Vec<u64>,
+    last: Vec<u64>,
+    /// The pixels that the first shapes of this frame cover, added up.
+    cover: Vec<f32>,
+    /// The shapes that `texture` shows.
+    holds: Vec<u64>,
+    steady: (usize, u32),
+    texture: Option<(wgpu::TextureView, wgpu::BindGroup)>,
+    used: Option<std::time::Instant>,
+}
+
+impl Bed {
+    fn clear(&mut self) {
+        self.holds.clear();
+        self.steady = (0, 0);
+    }
+    /// Takes the hash and the area of the first shapes. Returns how many of them the bed shows, and
+    /// whether it has to be drawn for that.
+    fn lay(&mut self, shapes: impl Iterator<Item = (u64, f32)>, screen: f32, large: bool) -> (usize, bool) {
+        std::mem::swap(&mut self.now, &mut self.last);
+        self.now.clear();
+        self.cover.clear();
+        let mut sum = 0.0;
+        for (hash, area) in shapes.take(BED_SHAPES) {
+            sum += area;
+            self.now.push(hash);
+            self.cover.push(sum);
+        }
+        let cover = |n: usize| n.checked_sub(1).map_or(0.0, |i| self.cover[i]);
+        let fits = !self.holds.is_empty() && self.now.starts_with(&self.holds);
+        let held = if fits { self.holds.len() } else { 0 };
+        // Small shapes at the end change more often than they are worth.
+        let same = self.now.iter().zip(&self.last).take_while(|(a, b)| a == b).count();
+        let next = (0..=same).find(|n| cover(*n) >= 0.9 * cover(same)).unwrap_or(0);
+        let better = cover(next) >= BED_LAYERS * screen && cover(next) > cover(held) + 0.5 * screen;
+        if !better || self.steady.0 != next {
+            self.steady = (next, 0);
+        }
+        if better && large {
+            self.steady.1 += 1;
+            if self.steady.1 >= BED_STEADY {
+                self.holds.clear();
+                self.holds.extend_from_slice(&self.now[..next]);
+                return (next, true);
+            }
+        }
+        (held, false)
+    }
+}
+
 /// What the renderer did in the last frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameStats {
@@ -851,6 +914,8 @@ pub struct FrameStats {
     pub gpu_ms_last: Option<f32>,
     /// Pixels drawn again. Only the part of the window that changed is drawn.
     pub redrawn_px: u64,
+    /// Shapes at the bottom that did not change for a while, and came from the picture kept of them.
+    pub kept: u32,
     /// The quality step the frame was drawn with: `Full`, `Reduced` or `Low`.
     pub quality: Quality,
 }
@@ -959,6 +1024,7 @@ pub struct Renderer {
     glass_pipe: wgpu::RenderPipeline,
     half_pipe: wgpu::RenderPipeline,
     blur_pipe: wgpu::RenderPipeline,
+    bed_pipe: wgpu::RenderPipeline,
     present_pipe: wgpu::RenderPipeline,
     stats_pipe: wgpu::ComputePipeline,
     shape_layout: wgpu::BindGroupLayout,
@@ -992,6 +1058,9 @@ pub struct Renderer {
     timing: Option<Timing>,
     grid: Grid,
     damage: Damage,
+    bed: Bed,
+    /// Goes up with every picture of a video, which keeps its number.
+    video_turn: u64,
     full_redraw: bool,
     /// Draws the inside of large blurred glass at half resolution.
     half: bool,
@@ -1194,6 +1263,7 @@ impl Renderer {
         let blur_pl = pipe_layout(&[Some(&blur_layout)]);
         let blur_pipe =
             pipe("blur", &blur_pl, &blur_mod, ("vs", "fs"), TriangleList, scene_format, None, &[]);
+        let bed_pipe = pipe("bed", &blur_pl, &blur_mod, ("vs", "copy"), TriangleList, scene_format, None, &[]);
         let present_pipe =
             pipe("present", &blur_pl, &blur_mod, ("vs", "present"), TriangleList, output, None, &[]);
         let stats_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -1283,6 +1353,7 @@ impl Renderer {
             glass_pipe,
             half_pipe,
             blur_pipe,
+            bed_pipe,
             present_pipe,
             stats_pipe,
             shape_layout,
@@ -1315,6 +1386,8 @@ impl Renderer {
             timing,
             grid: Grid::default(),
             damage: Damage::default(),
+            bed: Bed::default(),
+            video_turn: 0,
             full_redraw: std::env::var_os("RUST_GLASS_FULL_REDRAW").is_some_and(|v| v != "0"),
             half: !std::env::var_os("RUST_GLASS_NO_HALF").is_some_and(|v| v != "0"),
             glass_scratch: Vec::new(),
@@ -1413,6 +1486,7 @@ impl Renderer {
         self.write_texture(&self.images[&id].0, 0, 0, 0, w, h, 1, &data);
         // Pixel content changed under the same ID, including behind the glass.
         self.damage.valid = false;
+        self.video_turn += 1;
     }
 
     /// Upload an RGBA8 image (not premultiplied).
@@ -1488,6 +1562,7 @@ impl Renderer {
     pub fn upload_atlas(&mut self, text: &mut TextEngine) {
         if std::mem::take(&mut text.atlas_reset) {
             self.damage.valid = false;
+            self.bed.clear();
         }
         if text.atlas_size != self.atlas_size {
             self.grow_atlas(text.atlas_size);
@@ -1540,6 +1615,7 @@ impl Renderer {
     /// removed before.
     pub fn rest(&mut self) {
         self.targets = None;
+        self.bed = Bed::default();
         self.forget();
         // Textures go once the card is done with them, which is looked up here.
         self.queue.submit([]);
@@ -1567,6 +1643,7 @@ impl Renderer {
         let present_group = self.blur_group(&scene_view);
         // New textures hold nothing yet.
         self.damage.valid = false;
+        self.bed = Bed::default();
         self.targets = Some(Targets {
             size: (w, h),
             tex,
@@ -1576,6 +1653,59 @@ impl Renderer {
             half: None,
             levels: Vec::new(),
         });
+    }
+
+    /// Finds out which shapes the bed shows in this frame, see [`Bed::lay`].
+    fn lay_bed(&mut self, plan: &Plan, screen: &Px, large: bool) -> (usize, bool) {
+        const KEEP: std::time::Duration = std::time::Duration::from_secs(10);
+        if self.full_redraw {
+            return (0, false);
+        }
+        let mut bed = std::mem::take(&mut self.bed);
+        let (masks, images, turn) = (&self.damage.masks, &self.images, self.video_turn);
+        let base = self.damage.globals;
+        let first = plan.passes.first().map_or(&[][..], |p| &p.items[..]);
+        let shapes = first.iter().map_while(|i| match *i {
+            Item::Shapes { start, end, image } => Some((&plan.shapes[start as usize..end as usize], image)),
+            Item::Glass(_) => None,
+        });
+        let hashes = shapes.flat_map(|(shapes, image)| {
+            // As in `Damage::find`, and a video shows something else under the same number.
+            let seen = match images.get(&image.0) {
+                Some((t, _)) if t.format() == wgpu::TextureFormat::R8Unorm => (image.0 as u64) << 32 ^ turn,
+                Some(_) => image.0 as u64,
+                None => ANY_IMAGE.0 as u64,
+            };
+            shapes.iter().map(move |s| {
+                let mask = if s.mask == 0 { 0 } else { masks.get(s.mask as usize - 1).copied().unwrap_or(1) };
+                let r = shape_extent(s).intersect(&Px::new(s.clip)).intersect(screen);
+                (hash_bytes(base ^ mask ^ seen, bytemuck::bytes_of(s)), r.area())
+            })
+        });
+        let laid = bed.lay(hashes, screen.area(), large);
+        if laid.0 > 0 {
+            bed.used = Some(std::time::Instant::now());
+        } else if bed.used.is_some_and(|at| at.elapsed() > KEEP) {
+            bed = Bed::default();
+        }
+        if laid.1 && bed.texture.is_none() {
+            let tex = self.targets.as_ref().expect("targets exist").tex;
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("bed"),
+                size: wgpu::Extent3d { width: tex.0, height: tex.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.scene_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let group = self.blur_group(&view);
+            bed.texture = Some((view, group));
+        }
+        self.bed = bed;
+        laid
     }
 
     fn ensure_half(&mut self) {
@@ -1941,6 +2071,8 @@ impl Renderer {
         let nothing = areas.is_empty();
         let whole =
             areas.iter().any(|a| a.x0 <= 0.0 && a.y0 <= 0.0 && a.x1 >= screen.x1 && a.y1 >= screen.y1);
+        let large = areas.area() >= screen.area() * 0.25;
+        let (bedded, lay) = if nothing { (0, false) } else { self.lay_bed(&plan, &screen, large) };
         // A part of the window is cleared by a rectangle in the clear color,
         // drawn first in the first pass.
         let mut backing = data.clear;
@@ -2113,6 +2245,7 @@ impl Renderer {
             gpu_ms_last: self.frame_stats.gpu_ms_last,
             captured_px: 0,
             redrawn_px: areas.area() as u64,
+            kept: bedded as u32,
             quality: Quality::from_step(self.quality_step()),
         };
         // Everything is drawn inside the changed areas only.
@@ -2123,6 +2256,36 @@ impl Renderer {
             let y1 = (a.y1.max(0.0).ceil() as u32).min(t.tex.1);
             (x0, y0, x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1))
         };
+
+        let bed = self.bed.texture.as_ref().filter(|_| bedded > 0);
+        if let Some((view, _)) = bed.filter(|_| lay) {
+            let c = backing.map(f64::from);
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("bed"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: c[0] * c[3], g: c[1] * c[3], b: c[2] * c[3], a: c[3] }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            rp.set_pipeline(&self.shape_pipe);
+            rp.set_bind_group(0, &self.shape_group, &[]);
+            rp.set_bind_group(1, &self.atlas_group, &[]);
+            for item in &plan.passes[0].items {
+                let Item::Shapes { start, end, image } = *item else { break };
+                let end = end.min(bedded as u32);
+                let img = self.images.get(&image.0).or_else(|| self.images.get(&ANY_IMAGE.0));
+                if let (true, Some((_, g))) = (start < end, img) {
+                    rp.set_bind_group(2, g, &[]);
+                    rp.draw(0..4, start..end);
+                }
+            }
+        }
 
         for (pi, p) in passes.iter().enumerate() {
             let level = t.levels.get(pi).and_then(Option::as_ref);
@@ -2266,7 +2429,13 @@ impl Renderer {
             for area in areas.iter() {
                 let (sx, sy, sw, sh) = scissor(area);
                 rp.set_scissor_rect(sx, sy, sw, sh);
-                if let (0, Some(c)) = (pi, clear)
+                let bed = bed.filter(|_| pi == 0);
+                if let Some((_, group)) = bed {
+                    mode = 0;
+                    rp.set_pipeline(&self.bed_pipe);
+                    rp.set_bind_group(0, group, &[]);
+                    rp.draw(0..3, 0..1);
+                } else if let (0, Some(c)) = (pi, clear)
                     && let Some((_, g)) = self.images.get(&0)
                 {
                     mode = 0;
@@ -2279,6 +2448,11 @@ impl Renderer {
                 for item in &p.items {
                     match *item {
                         Item::Shapes { start, end, image } => {
+                            // What the bed shows is there.
+                            let start = if bed.is_some() { start.max(bedded as u32) } else { start };
+                            if start >= end {
+                                continue;
+                            }
                             if mode != 1 {
                                 mode = 1;
                                 rp.set_pipeline(&self.shape_pipe);
@@ -2376,7 +2550,7 @@ impl Renderer {
             arm(&r.buffer, &r.state);
         }
         if timed && let Some(tm) = &mut self.timing {
-            tm.large = areas.area() >= screen.area() * 0.25;
+            tm.large = large;
             arm(&tm.read, &tm.state);
         }
         self.frame_stats = fs;
