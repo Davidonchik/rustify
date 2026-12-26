@@ -119,7 +119,12 @@ jobs:
             target/aarch64-apple-darwin/release/rustify-cli
           lipo -info dist/mac/Rustify
       - name: Package app
+        env:
+          LAYERED_ICON: required
         run: |
+          python3 -m venv "$RUNNER_TEMP/dmg"
+          "$RUNNER_TEMP/dmg/bin/pip" install -q --require-hashes -r scripts/dmg-requirements.txt
+          export PATH="$RUNNER_TEMP/dmg/bin:$PATH"
           chmod +x scripts/package-macos.sh
           ARCH=universal ./scripts/package-macos.sh dist/mac/Rustify dist/mac/rustify-cli
       - uses: actions/upload-artifact@v4

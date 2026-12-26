@@ -140,10 +140,11 @@ impl Rustify {
         let display = display_scale(size.width.min(size.height) as f32 / w.scale_factor() as f32);
         self.display.replace(display) != Some(display)
     }
+    fn on_screen(&self) -> bool {
+        self.window.as_ref().is_some_and(|w| w.is_visible() != Some(false) && w.is_minimized() != Some(true))
+    }
     fn sync_tray_visibility(&self) {
-        tray::set_visible(self.window.as_ref().is_some_and(|w| {
-            w.is_visible() != Some(false) && w.is_minimized() != Some(true)
-        }));
+        tray::set_visible(self.on_screen());
     }
     fn pump_tray(&mut self, ctx: &mut Context) {
         let mut show = false;
@@ -177,9 +178,12 @@ impl Rustify {
         if quit {
             ctx.host_commands.push(HostCommand::Close);
         } else if show {
+            let there = self.on_screen();
             ctx.show_window();
             tray::set_visible(true);
-            if let Some(d) = self.desk.as_mut() {
+            if there {
+                // A click in the Dock only brings it to the front.
+            } else if let Some(d) = self.desk.as_mut() {
                 d.v.transition = Transition::Reveal;
                 d.v.transition_at = -1.;
                 d.v.entered = -1.;
