@@ -121,6 +121,7 @@ impl Desk {
                     ui.clip = ui.clip.intersect(shelf);
                     if fold > 0.5 { self.spotify_rail(ui) } else { self.spotify_shelf(ui) }
                 });
+                self.library_drop_target(ctx, shelf, corner());
                 self.library_edge(ctx, shelf, edge, room);
             }
         }

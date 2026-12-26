@@ -137,6 +137,7 @@ impl Desk {
     /// Starts a frame: shortcuts and the release notes. Returns whether the notes are up.
     fn begin(&mut self, ctx: &mut Context) -> bool {
         self.v.right_targets.clear();
+        self.v.library_drop_over = false;
         let show_news = self.news.as_ref().is_some_and(|news| {
             news.visible()
                 || (matches!(self.route, Route::Home(_))
@@ -290,6 +291,7 @@ impl Desk {
                 if fold > 0.5 { self.rail(ui) } else { self.shelf(ui) }
                 ui.opacity = opacity;
             });
+            self.library_drop_target(ctx, shelf, t.radius);
         }
         self.library_edge(ctx, shelf, edge.filter(|_| mix_full < 0.001), room);
         let bare = (1. - expand * 2.).max(0.);
@@ -464,6 +466,7 @@ impl Desk {
             self.updater.show(ctx, self.extra.reduce);
         }
         self.dj_dismiss(ctx);
+        self.drag_preview(ctx);
     }
     /// The page of the current route with its transitions. `insets` keep room for bars that
     /// float over `body`, `fade` dissolves the edges.
