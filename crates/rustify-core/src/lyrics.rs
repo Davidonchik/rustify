@@ -18,6 +18,12 @@ const LRCLIB_WAIT: [Duration; 2] = [Duration::from_millis(1500), Duration::from_
 /// How long its other records may still take once the best one is there.
 const LRCLIB_MORE: Duration = Duration::from_millis(400);
 
+/// Anybody can write lyrics for LRCLIB, and the views go through all of them again and again. No song
+/// has more lines or letters in one, or is longer than a day.
+const MOST_LINES: usize = 2048;
+const MOST_LETTERS: usize = 512;
+const LONGEST_MS: u64 = 86_400_000;
+
 #[derive(Clone, Debug, Default)]
 pub struct LyricLine {
     pub start_ms: u64,
@@ -181,6 +187,7 @@ pub fn parse_openlyrics(bytes: &[u8]) -> Option<Lyrics> {
         }
         buf.clear();
     }
+    lines.truncate(MOST_LINES);
     (root_seen && !lines.is_empty()).then_some(Lyrics {
         sync_type: "UNSYNCED".into(),
         lines,
@@ -247,7 +254,7 @@ fn parse_lrc_timestamp(s: &str) -> Option<u64> {
     }
     let ms = if frac.is_empty() { 0 } else { frac.parse::<u64>().ok()? * 10u64.pow(3 - frac.len() as u32) };
     let t = m * 60_000 + sec * 1000 + ms;
-    (t <= 86_400_000).then_some(t)
+    (t <= LONGEST_MS).then_some(t)
 }
 
 /// Splits a line of an enhanced LRC at its word tags, `<00:12.34>`. `None` if it has none.
@@ -295,7 +302,7 @@ pub fn parse_lrc(timed: bool, bytes: &[u8]) -> Option<Lyrics> {
     let text = std::str::from_utf8(bytes).ok()?.trim_start_matches('\u{feff}');
     let (mut lines, mut plain) = (Vec::new(), Vec::new());
     let mut offset = 0;
-    for raw in text.lines().take(2048) {
+    for raw in text.lines().take(MOST_LINES) {
         let mut rest = raw.trim();
         if rest.is_empty() {
             continue;
@@ -312,11 +319,11 @@ pub fn parse_lrc(timed: bool, bytes: &[u8]) -> Option<Lyrics> {
             offset = ms.trim().parse::<i32>().unwrap_or(0);
         }
         let tagged = stamps.first().and_then(|&ms| split_word_tags(rest, ms));
-        let words: String = tagged.as_ref().map_or(rest, |(text, _)| text).chars().take(512).collect();
+        let words: String = tagged.as_ref().map_or(rest, |(text, _)| text).chars().take(MOST_LETTERS).collect();
         // Word times belong to one moment of the song, so a line that repeats goes without them.
         let syllables = tagged.filter(|_| stamps.len() == 1).and_then(|(_, parts)| cues(&words, &parts)).filter(|c| c.first().is_some_and(|c| c.start_ms >= stamps[0])).unwrap_or_default();
         if !stamps.is_empty() {
-            let room = 2048 - lines.len();
+            let room = MOST_LINES - lines.len();
             lines.extend(stamps.into_iter().take(room).map(|start_ms| LyricLine { start_ms, words: words.clone(), syllables: syllables.clone(), ..Default::default() }));
         } else if (!timed || !raw.trim_start().starts_with('[')) && !words.is_empty() {
             plain.push(LyricLine { words, ..Default::default() });
@@ -374,8 +381,14 @@ fn cues(text: &str, words: &[LyricLine]) -> Option<Vec<Syllable>> {
 }
 
 /// Lines and words of a Lyricsfile, the YAML in which LRCLIB keeps word timings. Reads only the
-/// flat form that editors write. For anything else it returns `None`, and the LRC is used instead.
+/// flat form that editors write. For anything else, and for more than a song has, it returns `None`,
+/// and the LRC is used instead.
 fn parse_lyricsfile(file: &str) -> Option<Vec<LyricLine>> {
+    // Every word takes a few lines of the file.
+    if file.len() > 1 << 20 {
+        return None;
+    }
+    let time = |value: &str| value.parse().ok().filter(|t| *t <= LONGEST_MS);
     let mut lines: Vec<(LyricLine, Vec<LyricLine>)> = Vec::new();
     let mut margin = None;
     for raw in file.lines().skip_while(|l| l.trim_end() != "lines:").skip(1) {
@@ -391,6 +404,9 @@ fn parse_lyricsfile(file: &str) -> Option<Vec<LyricLine>> {
         let margin = *margin.get_or_insert(indent);
         let of_word = indent > margin + if item.is_some() { 0 } else { 2 };
         if item.is_some() && !of_word {
+            if lines.len() == MOST_LINES {
+                return None;
+            }
             lines.push(Default::default())
         }
         let (line, words) = lines.last_mut()?;
@@ -401,9 +417,9 @@ fn parse_lyricsfile(file: &str) -> Option<Vec<LyricLine>> {
         let (key, value) = item.unwrap_or(body).split_once(':')?;
         let value = value.trim();
         match key.trim() {
-            "text" => target.words = scalar(value)?,
-            "start_ms" => target.start_ms = value.parse().ok()?,
-            "end_ms" => target.end_ms = value.parse().ok(),
+            "text" => target.words = scalar(value).filter(|t| t.chars().nth(MOST_LETTERS).is_none())?,
+            "start_ms" => target.start_ms = time(value)?,
+            "end_ms" => target.end_ms = time(value),
             _ => (),
         }
     }
@@ -631,6 +647,26 @@ mod tests {
         assert!(parse_lrclib(&json!({"instrumental": true})).unwrap().lines.is_empty());
         assert!(parse_lrclib(&json!({"instrumental": false, "plainLyrics": null})).is_none());
         assert_eq!(precision(&parse_lrclib(&json!({"plainLyrics": "One\nTwo"})).unwrap()), 1);
+    }
+
+    #[test]
+    fn a_lyricsfile_has_the_limits_of_a_song() {
+        let lines = |n: usize, text: &str, ms: u64| format!("lines:\n{}", format!("- text: {text}\n  start_ms: {ms}\n").repeat(n));
+        let read = |file: String| parse_lrclib(&json!({"syncedLyrics": "[00:01.00]From the LRC", "lyricsfile": file})).unwrap();
+        for (n, text, ms) in [(MOST_LINES, "a".into(), 0), (1, "я".repeat(MOST_LETTERS), 0), (1, "a".into(), LONGEST_MS)] {
+            let l = read(lines(n, &text, ms));
+            assert_eq!((l.lines.len(), l.lines[0].words.as_str(), l.lines[0].start_ms), (n, text.as_str(), ms));
+        }
+        for file in [
+            lines(MOST_LINES + 1, "a", 0),
+            lines(1, &"я".repeat(MOST_LETTERS + 1), 0),
+            lines(1, "a", LONGEST_MS + 1),
+            lines(1, "a", 0) + "plain: |\n" + &"  a\n".repeat(1 << 18),
+        ] {
+            assert_eq!(read(file).lines[0].words, "From the LRC");
+        }
+        let song = format!("<song><lyrics><verse><lines>{}</lines></verse></lyrics></song>", "a<br/>".repeat(9000));
+        assert_eq!(parse_openlyrics(song.as_bytes()).unwrap().lines.len(), MOST_LINES);
     }
 
     fn starts(line: &LyricLine) -> Vec<(usize, u64, Option<u64>)> {
