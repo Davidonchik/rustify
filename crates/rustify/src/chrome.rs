@@ -57,9 +57,14 @@ static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(10
 
 /// How far a page stays below the top of the window. `own` is the room for the controls Rustify
 /// draws itself. macOS lays its title bar over the page instead, equally tall at any zoom.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 pub fn top_inset(own: f32) -> f32 {
     own
+}
+/// Android draws edge to edge, so the page starts below the status bar.
+#[cfg(target_os = "android")]
+pub fn top_inset(own: f32) -> f32 {
+    own + rust_glass::system_bars().0
 }
 #[cfg(target_os = "macos")]
 pub fn top_inset(_own: f32) -> f32 {

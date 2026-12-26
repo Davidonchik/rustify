@@ -456,6 +456,35 @@ struct Host<A: App> {
 #[cfg(target_os = "android")]
 static ANDROID_APP: std::sync::OnceLock<crate::AndroidApp> = std::sync::OnceLock::new();
 
+/// Android only: the status bar and navigation bar heights in logical points, as the page must
+/// keep clear of them. Stored as f32 bits, updated on every frame.
+#[cfg(target_os = "android")]
+static ANDROID_BARS: [std::sync::atomic::AtomicU32; 2] =
+    [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+
+/// Android only: `(top, bottom)` heights of the system bars in logical points.
+#[cfg(target_os = "android")]
+pub fn system_bars() -> (f32, f32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (
+        f32::from_bits(ANDROID_BARS[0].load(Relaxed)),
+        f32::from_bits(ANDROID_BARS[1].load(Relaxed)),
+    )
+}
+
+#[cfg(target_os = "android")]
+fn update_system_bars(window: &winit::window::Window) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(app) = ANDROID_APP.get() else { return };
+    let rect = app.content_rect();
+    let size = window.inner_size();
+    let scale = window.scale_factor() as f32;
+    let top = (rect.top.max(0) as f32) / scale;
+    let bottom = ((size.height as i32 - rect.bottom).max(0) as f32) / scale;
+    ANDROID_BARS[0].store(top.to_bits(), Relaxed);
+    ANDROID_BARS[1].store(bottom.to_bits(), Relaxed);
+}
+
 /// Android only: passes on the activity that `android_main` received. `run` needs it to build its event loop.
 #[cfg(target_os = "android")]
 pub fn set_android_app(app: crate::AndroidApp) {
@@ -787,6 +816,8 @@ impl<A: App> Host<A> {
         if width == 0 || height == 0 || live.gpu.lost() && !self.restore() {
             return;
         }
+        #[cfg(target_os = "android")]
+        update_system_bars(&live.window);
         let Some(live) = &mut self.live else { return };
         if (width, height) != (live.config.width, live.config.height) {
             live.config.width = width;
