@@ -36,6 +36,64 @@ pub(super) enum Ask {
     Peek(String),
     Join(String),
     Leave,
+    Tell(Value),
+}
+
+#[derive(Default)]
+pub(super) struct Guest {
+    song: String,
+    finished: u64,
+    generation: u64,
+    told: Option<Instant>,
+    chosen: Option<Instant>,
+}
+
+impl Guest {
+    const SETTLE: Duration = Duration::from_millis(400);
+    const TOLD: Duration = Duration::from_secs(3);
+
+    pub fn told(&mut self, now: Instant) {
+        self.told = Some(now);
+        self.chosen = None
+    }
+
+    pub fn observe(&mut self, s: &PlayerState, guest: bool, now: Instant) -> Option<Value> {
+        let song = s.now_playing.as_ref().map_or("", |t| t.uri.as_str());
+        let restarted = std::mem::replace(&mut self.generation, s.playback_generation) != s.playback_generation;
+        let told = self.told.is_some_and(|at| now.saturating_duration_since(at) < Self::TOLD);
+        if song != self.song {
+            self.chosen = (guest && !told && self.finished == s.finished_serial).then_some(now);
+            self.song = song.into();
+            self.finished = s.finished_serial
+        } else if s.is_playing() {
+            self.finished = s.finished_serial
+        }
+        if restarted {
+            self.told = None
+        }
+        if !guest {
+            self.chosen = None
+        }
+        if !(s.is_playing() || s.audio_loading) || !state::item(song) {
+            return None;
+        }
+        self.chosen.take_if(|at| now.saturating_duration_since(*at) >= Self::SETTLE)?;
+        Some(play(s, song))
+    }
+}
+
+fn play(s: &PlayerState, song: &str) -> Value {
+    let shared = ["spotify:album:", "spotify:playlist:", "spotify:artist:", "spotify:show:"];
+    let context = if shared.iter().any(|kind| s.context_uri.starts_with(kind)) && !s.suggested.contains(song) {
+        s.context_uri.as_str()
+    } else {
+        song
+    };
+    json!({
+        "endpoint": "play",
+        "context": {"uri": context, "url": format!("context://{context}")},
+        "options": {"skip_to": {"track_uri": song}, "seek_to": s.position_ms, "initially_paused": false},
+    })
 }
 
 fn safe(s: &str) -> Option<&str> {
@@ -149,6 +207,10 @@ async fn follow(url: reqwest::Url) -> Result<String> {
 
 impl Client {
     async fn social(&self, method: reqwest::Method, path: &str) -> Result<(u16, Value)> {
+        self.social_with(method, path, &json!({})).await
+    }
+
+    async fn social_with(&self, method: reqwest::Method, path: &str, body: &Value) -> Result<(u16, Value)> {
         let token = self.session.token().await.map_err(|_| "Sign in again")?;
         let mut request = self
             .http
@@ -157,7 +219,7 @@ impl Client {
             .header("X-Spotify-Connection-Id", &self.connection)
             .header("Accept", "application/json");
         if method == reqwest::Method::POST {
-            request = request.json(&json!({}));
+            request = request.json(body);
         }
         let resp = request.send().await.map_err(|e| if e.is_timeout() { "Connect request timed out" } else { "Connect unavailable" })?;
         let status = resp.status().as_u16();
@@ -231,6 +293,18 @@ impl Client {
         };
         if matches!(answer.0, 200..=299 | 404) { Ok(None) } else { Err("Connect request failed") }
     }
+
+    async fn tell_jam(&self, jam: &Jam, command: &Value) -> Result<()> {
+        let path = format!("sessions/{}/commands/from/{}", jam.id, self.id);
+        let (status, answer) = self.social_with(reqwest::Method::POST, &path, &json!({"command": command})).await?;
+        if matches!(status, 200..=299) && answer["status"] != "DEVICE_NOT_FOUND" {
+            diagnostic("Song sent to the Jam", status as u64);
+            return Ok(());
+        }
+        let sent = self.send_command(&format!("social-connect-{}", jam.id), command).await;
+        diagnostic(if sent.is_ok() { "Song sent to the device of the Jam" } else { "Song refused by the Jam" }, status as u64);
+        sent
+    }
 }
 
 pub(super) fn is_news(uri: &str) -> bool {
@@ -254,6 +328,14 @@ pub(super) async fn work(client: Client, view: watch::Sender<ConnectState>, mut 
             continue;
         }
         let before = view.borrow().jam.clone();
+        if let Ask::Tell(command) = &ask {
+            if let Some(jam) = &before {
+                if let Err(e) = client.tell_jam(jam, command).await {
+                    set_error(&view, e)
+                }
+            }
+            continue;
+        }
         let quiet = ask == Ask::Look;
         if !quiet {
             view.send_modify(|s| s.jam_busy = true)
@@ -263,7 +345,7 @@ pub(super) async fn work(client: Client, view: watch::Sender<ConnectState>, mut 
             (Ask::Start, _) => client.start_jam().await,
             (Ask::Join(link), _) => client.join_jam(link).await,
             (Ask::Leave, Some(jam)) => client.leave_jam(jam).await,
-            (Ask::Leave, None) => Ok(None),
+            (Ask::Leave, None) | (Ask::Tell(_), _) => Ok(None),
         };
         if !view.borrow().enabled {
             view.send_modify(|s| s.jam_busy = false);
@@ -329,6 +411,77 @@ mod tests {
         assert_eq!(jam.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["ben", "Ann"]);
         assert_eq!(jam.host().map(|m| m.id.as_str()), Some("b"));
         assert!(jam.members[1].is_self && jam.members[1].image.is_none() && jam.members[0].image.is_some());
+    }
+
+    const ONE: &str = "spotify:track:3zOYmiNOuyDL0ClxJcEJ0T";
+    const TWO: &str = "spotify:track:4zOYmiNOuyDL0ClxJcEJ0T";
+    const ALBUM: &str = "spotify:album:3zOYmiNOuyDL0ClxJcEJ0T";
+
+    fn plays(uri: &str, generation: u64, finished: u64) -> PlayerState {
+        PlayerState {
+            now_playing: Some(Track { uri: uri.into(), ..Default::default() }),
+            context_uri: ALBUM.into(),
+            playing: true,
+            playback_generation: generation,
+            finished_serial: finished,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_guest_tells_the_jam_which_song_they_chose() {
+        let at = Instant::now();
+        let ms = |n| at + Duration::from_millis(n);
+        let mut g = Guest::default();
+        assert_eq!(g.observe(&plays(ONE, 1, 0), false, ms(0)), None);
+        assert_eq!(g.observe(&plays(TWO, 2, 0), true, ms(250)), None);
+        let told = g.observe(&plays(TWO, 2, 0), true, ms(750)).unwrap();
+        assert_eq!(told["endpoint"], "play");
+        assert_eq!(told["context"]["uri"], ALBUM);
+        assert_eq!(told["options"]["skip_to"]["track_uri"], TWO);
+        assert_eq!(g.observe(&plays(TWO, 2, 0), true, ms(1000)), None);
+
+        let mut own = plays(ONE, 3, 0);
+        own.context_uri = "spotify:collection:tracks".into();
+        g.observe(&own, true, ms(2000));
+        assert_eq!(g.observe(&own, true, ms(2500)).unwrap()["context"]["uri"], ONE);
+    }
+
+    #[test]
+    fn a_guest_sends_only_the_last_of_quick_skips() {
+        let at = Instant::now();
+        let ms = |n| at + Duration::from_millis(n);
+        let mut g = Guest::default();
+        g.observe(&plays(ONE, 1, 0), true, ms(0));
+        g.told(ms(0));
+        g.observe(&plays(ONE, 2, 0), true, ms(100));
+        assert_eq!(g.observe(&plays(TWO, 3, 0), true, ms(300)), None);
+        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(550)), None);
+        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(800)), None);
+        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(1000)).unwrap()["options"]["skip_to"]["track_uri"], ONE);
+    }
+
+    #[test]
+    fn a_guest_sends_nothing_the_jam_or_the_end_of_a_song_changed() {
+        let at = Instant::now();
+        let ms = |n| at + Duration::from_millis(n);
+        let mut g = Guest::default();
+        g.observe(&plays(ONE, 1, 0), false, ms(0));
+        g.told(ms(100));
+        g.observe(&plays(TWO, 2, 0), true, ms(250));
+        assert_eq!(g.observe(&plays(TWO, 2, 0), true, ms(5000)), None);
+
+        g.observe(&plays(ONE, 3, 1), true, ms(6000));
+        assert_eq!(g.observe(&plays(ONE, 3, 1), true, ms(7000)), None);
+
+        let waits = PlayerState { playing: false, audio_loading: true, ..plays(ONE, 3, 2) };
+        g.observe(&waits, true, ms(8000));
+        g.observe(&plays(TWO, 4, 2), true, ms(9000));
+        assert_eq!(g.observe(&plays(TWO, 4, 2), true, ms(10000)), None);
+
+        g.observe(&plays(ONE, 5, 2), false, ms(11000));
+        assert_eq!(g.observe(&plays(ONE, 5, 2), false, ms(12000)), None);
+        assert_eq!(g.observe(&plays(ONE, 5, 2), true, ms(13000)), None);
     }
 
     #[test]
