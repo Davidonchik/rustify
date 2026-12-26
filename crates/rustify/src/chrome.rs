@@ -66,6 +66,19 @@ pub fn top_inset(own: f32) -> f32 {
 pub fn top_inset(own: f32) -> f32 {
     own + rust_glass::system_bars().0
 }
+/// Android: the screen above the navigation bar. Elsewhere the screen is unchanged.
+#[cfg(target_os = "android")]
+pub fn clear_bottom(screen: Rect) -> Rect {
+    let bottom = rust_glass::system_bars().1;
+    Rect {
+        min: screen.min,
+        max: vec2(screen.max.x, (screen.max.y - bottom).max(screen.min.y)),
+    }
+}
+#[cfg(not(target_os = "android"))]
+pub fn clear_bottom(screen: Rect) -> Rect {
+    screen
+}
 #[cfg(target_os = "macos")]
 pub fn top_inset(_own: f32) -> f32 {
     const TITLE_BAR: f32 = 38.;
