@@ -5,7 +5,7 @@ The first stable version since 0.1.8. It has everything from 0.2.0-alpha.1 and w
 ## What’s new
 
 - **Two looks and a gallery of themes:** choose between Spotify and Liquid Glass, and put on themes and color themes that people share. New ones arrive in the gallery without an update of Rustify. You can also make your own in the app and see every change at once.
-- **Mix and songs in another key:** songs of a playlist blend into each other on the beat, with an editor for every transition. Any song can play up to 12 semitones higher or lower at the same tempo.
+- **Mix and songs in another key:** songs of a playlist blend into each other on the beat, with an editor for every transition, and go on into the songs autoplay adds. Any song can play up to 12 semitones higher or lower at the same tempo.
 - **Downloads, lyrics and devices:** keep playlists and albums for offline, and follow the lyrics word by word. Give your devices names, or turn off “Sync with Connect” under Devices to play something else in Rustify than in the Spotify app.
 - **39 languages:** English, Russian, Polish, German and Spanish have company now, from Portuguese for Brazil and for Portugal to Japanese, Turkish, Ukrainian, Arabic and Hindi. Rustify starts in the language of your system, and Settings has the whole list.
 
