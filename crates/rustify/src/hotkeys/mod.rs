@@ -18,6 +18,27 @@ use macos as imp;
 #[cfg(windows)]
 use windows as imp;
 
+// Android and other targets: no global shortcuts, the listener never starts.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+mod none {
+    use super::{Keys, Report};
+
+    pub struct Listener;
+
+    impl Listener {
+        pub fn configure(&self) -> bool {
+            false
+        }
+    }
+
+    pub fn start(_keys: Keys, _report: Report) -> Option<Listener> {
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+use none as imp;
+
 /// Actions with the keys they shall have.
 pub type Keys = Vec<(Action, Shortcut)>;
 
