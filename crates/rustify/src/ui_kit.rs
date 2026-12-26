@@ -396,6 +396,15 @@ pub fn profile_badge(ui: &mut Ui, center: Vec2, size: f32) {
     p.icon(center, size, Icon::VerifiedBadge, Color::hex(0x0d72ea));
 }
 
+/// Marks a song that Smart Shuffle brought, in the corner of its cover.
+pub fn suggested_badge(ui: &mut Ui, cover: Rect) {
+    let z = (cover.width() * 0.4).clamp(14., 30.);
+    let at = cover.max - Vec2::splat(z * 0.6);
+    on_color(ui, |ui| {
+        ui.painter().fill(Rect::from_center_size(at, Vec2::splat(z)), Corner::Capsule, Color::black(0.7));
+        ui.painter().icon(at, z * 0.78, Icon::Sparkles, WHITE)
+    })
+}
 /// Draws the explicit-content badge at the start of `a` and returns the
 /// horizontal offset for the following text.
 pub fn explicit_badge(ui: &mut Ui, a: Rect) -> f32 {
@@ -838,7 +847,7 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
         muted = c;
     }
     let c = if i == Icon::Heart { pink() } else { acc };
-    let mode = matches!(i, Icon::Shuffle | Icon::Repeat | Icon::RepeatOne);
+    let mode = matches!(i, Icon::Shuffle | Icon::Sparkles | Icon::Repeat | Icon::RepeatOne);
     let mut p = ui.painter();
     if css::spotify() {
         if mode {

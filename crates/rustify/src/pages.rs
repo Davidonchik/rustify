@@ -867,7 +867,8 @@ impl Desk {
             x = z + if flat { 20. } else { 14. };
             // Episodes have an order, and one song has nothing to shuffle.
             if ts.len() > 1 && !uri.starts_with("spotify:show:") {
-                if icon(ui, "random", mid(x - 4., side, side), Icon::Shuffle, tr("Shuffle"), on && self.audio.shuffle) {
+                let (i, label) = self.shuffle_look(on);
+                if icon(ui, "random", mid(x - 4., side, side), i, label, on && self.audio.shuffle) {
                     if on {
                         self.toggle_shuffle_active()
                     } else if flat && self.mixes(uri) {
