@@ -153,19 +153,7 @@ pub fn take_media_commands() -> Vec<i32> {
 /// thread attached from native code does not see the app's classes.
 pub fn media_update(active: bool, playing: bool, title: &str, artist: &str, duration_ms: u64, position_ms: u64) -> bool {
     with_activity(|env, activity| {
-        let loader = env
-            .call_method(activity, jni_str!("getClassLoader"), jni_sig!("()Ljava/lang/ClassLoader;"), &[])?
-            .l()?;
-        let name = env.new_string("dev.rustify.app.PlaybackService")?;
-        let class_object = env
-            .call_method(
-                &loader,
-                jni_str!("loadClass"),
-                jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
-                &[JValue::Object(&name)],
-            )?
-            .l()?;
-        let class = env.cast_local::<JClass>(class_object)?;
+        let class = app_class(env, activity, "dev.rustify.app.PlaybackService")?;
         let title = env.new_string(title)?;
         let artist = env.new_string(artist)?;
         env.call_static_method(
@@ -185,4 +173,50 @@ pub fn media_update(active: bool, playing: bool, title: &str, artist: &str, dura
         .v()
     })
     .is_some()
+}
+
+/// A class of the app, through the activity's class loader.
+fn app_class<'l>(env: &mut Env<'l>, activity: &JObject, name: &str) -> jni::errors::Result<JClass<'l>> {
+    let loader = env
+        .call_method(activity, jni_str!("getClassLoader"), jni_sig!("()Ljava/lang/ClassLoader;"), &[])?
+        .l()?;
+    let name = env.new_string(name)?;
+    let class_object = env
+        .call_method(
+            &loader,
+            jni_str!("loadClass"),
+            jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+            &[JValue::Object(&name)],
+        )?
+        .l()?;
+    env.cast_local::<JClass>(class_object)
+}
+
+/// Whether the app may read the shared music files now.
+pub fn audio_access_granted() -> bool {
+    with_activity(|env, activity| {
+        let class = app_class(env, activity, "dev.rustify.app.Storage")?;
+        env.call_static_method(
+            &class,
+            jni_str!("granted"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(activity)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Asks for read access to the shared music files.
+pub fn request_audio_access() {
+    with_activity(|env, activity| {
+        let class = app_class(env, activity, "dev.rustify.app.Storage")?;
+        env.call_static_method(
+            &class,
+            jni_str!("request"),
+            jni_sig!("(Landroid/content/Context;)V"),
+            &[JValue::Object(activity)],
+        )?
+        .v()
+    });
 }
