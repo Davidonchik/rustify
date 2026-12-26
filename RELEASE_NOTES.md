@@ -25,6 +25,7 @@ The first stable version since 0.1.8. It has everything from 0.2.0-alpha.1 and w
 ## Music and lyrics
 
 - Lyrics from Spotify and LRCLIB light up by word, by line or as a fill, with overlapping voices, furigana above kanji, and Japanese, Korean and Chinese in Latin letters.
+- Lyrics follow the sound you hear. On Windows they were a tenth of a second ahead of it, also after a click on a line.
 - Lines of lyrics that are timed wrong are put where they are sung when other records of the song agree on it.
 - The player shows tempo, key and the audio format of a song. A part of it can be repeated from A to B.
 - Drop audio files on the window to add them to your library. Tags are read from the files, also in Windows-1251.
