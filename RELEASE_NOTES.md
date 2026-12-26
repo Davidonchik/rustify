@@ -7,6 +7,7 @@ The first stable version since 0.1.8. It has everything from 0.2.0-alpha.1 and w
 - **Two looks and a gallery of themes:** choose between Spotify and Liquid Glass, and put on themes and color themes that people share. New ones arrive in the gallery without an update of Rustify. You can also make your own in the app and see every change at once.
 - **Mix and songs in another key:** songs of a playlist blend into each other on the beat, with an editor for every transition. Any song can play up to 12 semitones higher or lower at the same tempo.
 - **Downloads, lyrics and devices:** keep playlists and albums for offline, and follow the lyrics word by word. Give your devices names, or turn off “Sync with Connect” under Devices to play something else in Rustify than in the Spotify app.
+- **39 languages:** English, Russian, Polish, German and Spanish have company now, from Portuguese for Brazil and for Portugal to Japanese, Turkish, Ukrainian, Arabic and Hindi. Rustify starts in the language of your system, and Settings has the whole list.
 
 ## Interface
 
@@ -17,7 +18,9 @@ The first stable version since 0.1.8. It has everything from 0.2.0-alpha.1 and w
 - Every shortcut can be changed, and eight of them can work in other windows on Windows, macOS, X11 and Wayland.
 - Genres and the categories of Browse have pages with their playlists, and a genre in the search results can be played right there.
 - Settings have a search, a zoom level and colors for single elements.
-- French and Indonesian are new, next to English, Russian, Polish, German and Spanish.
+- Drag an album, a playlist, an artist or a podcast into the library to save it.
+- In Liquid Glass the panel on the right can be made wider and narrower too, and corners follow one set of radii.
+- The new languages are Arabic, Bulgarian, Chinese (simplified and traditional), Croatian, Czech, Danish, Dutch, Estonian, Filipino, Finnish, French, Greek, Hebrew, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Malay, Norwegian, Portuguese (Brazil and Portugal), Romanian, Serbian, Slovak, Swedish, Thai, Turkish, Ukrainian and Vietnamese. If something reads wrong in yours, [tell us](https://github.com/Davidonchik/rustify/issues).
 
 ## Music and lyrics
 

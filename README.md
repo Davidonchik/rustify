@@ -184,6 +184,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - Incremental playback of Ogg Vorbis, FLAC, and local files with a small audio buffer and a disk cache;
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - Two versions of the interface, Spotify and Liquid Glass, chosen on the first start and on the **Themes** page;
+- 39 languages, and the first start picks the one your system is in;
 - [Themes](#themes): a gallery of themes and color themes made by people, and live editing of your own;
 - Mix: songs of a playlist blend into each other on the beat, with tempo, key and an editor for every transition;
 - Lyrics from Spotify and LRCLIB, highlighted by word, by line, or as a fill;
