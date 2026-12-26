@@ -1242,6 +1242,7 @@ impl Link {
         let mut last_key = String::new();
         let mut tracker = event_sender::PlayTracker::new();
         let mut guest = jam::Guest::default();
+        let mut host = jam::Host::default();
         let mut members = 0;
         loop {
             let v = tokio::select! {
@@ -1268,6 +1269,14 @@ impl Link {
                     let now_members = view.borrow().jam.as_ref().map_or(0, |j| j.members.len());
                     if std::mem::replace(&mut members, now_members) < now_members && !is_guest {
                         state.send_again()
+                    }
+                    if let Some(command) = host.observe(&snapshot, now_members > 1 && !is_guest, Instant::now()) {
+                        let _ = jam_tx.send(jam::Ask::Tell(command));
+                    }
+                    let paused = view.borrow().jam.as_ref().filter(|_| is_guest).and_then(|j| j.paused);
+                    if let Some(paused) = guest.turned(paused).filter(|_| guest.follows(&snapshot)) {
+                        diagnostic(if paused { "Paused with the Jam" } else { "Resumed with the Jam" }, 0);
+                        player.send(PlayerCommand::SetPaused(paused))
                     }
                     if let Some(command) = guest.observe(&snapshot, is_guest, Instant::now()) {
                         let _ = jam_tx.send(jam::Ask::Tell(command));
@@ -1406,9 +1415,15 @@ impl Link {
                                     let _ = jam_tx.send(jam::Ask::Tell(command));
                                 }
                                 order = guest.weigh(&song, cmd);
+                                if cmd["endpoint"] == "transfer" && guest.has(&song, &player.snapshot()) {
+                                    order = jam::Order::Already
+                                }
                                 if order == jam::Order::Already {
                                     commands::keep_step(cmd, player)
                                 }
+                            }
+                            if !is_guest && host.is_echo(cmd["endpoint"].as_str().unwrap_or_default(), Instant::now()) {
+                                order = jam::Order::Already
                             }
                             let follows = is_guest && guest.follows(&player.snapshot());
                             if order != jam::Order::Obey {

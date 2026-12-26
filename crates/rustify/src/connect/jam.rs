@@ -2,6 +2,7 @@ use super::*;
 
 const SOCIAL: &str = "https://spclient.wg.spotify.com/social-connect/v2";
 const EVERY: Duration = Duration::from_secs(10);
+const EVERY_AS_GUEST: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JamMember {
@@ -18,6 +19,7 @@ pub struct Jam {
     pub id: String,
     pub token: String,
     pub is_host: bool,
+    pub paused: Option<bool>,
     pub members: Vec<JamMember>,
 }
 
@@ -50,6 +52,51 @@ pub(super) struct Guest {
     chosen: Option<Instant>,
     wants: Option<(String, Instant)>,
     held: Option<Value>,
+    jam_paused: Option<bool>,
+}
+
+#[derive(Default)]
+pub(super) struct Host {
+    on: Option<bool>,
+    since: Option<Instant>,
+    told: Vec<(bool, Instant)>,
+}
+
+impl Host {
+    const SETTLE: Duration = Duration::from_millis(250);
+    const ECHO: Duration = Duration::from_secs(5);
+
+    pub fn observe(&mut self, s: &PlayerState, has_guests: bool, now: Instant) -> Option<Value> {
+        let on = s.is_on();
+        if !has_guests || self.on.is_none() || self.on == Some(on) {
+            self.on = Some(on);
+            self.since = None;
+            return None;
+        }
+        if now.saturating_duration_since(*self.since.get_or_insert(now)) < Self::SETTLE || !s.now_playing.as_ref().is_some_and(|t| state::item(&t.uri)) {
+            return None;
+        }
+        self.on = Some(on);
+        self.since = None;
+        self.told.push((on, now));
+        Some(json!({"endpoint": if on { "resume" } else { "pause" }}))
+    }
+
+    pub fn is_echo(&mut self, endpoint: &str, now: Instant) -> bool {
+        self.told.retain(|(_, at)| now.saturating_duration_since(*at) < Self::ECHO);
+        let on = match endpoint {
+            "resume" => true,
+            "pause" => false,
+            _ => return false,
+        };
+        match self.told.iter().position(|(told, _)| *told == on) {
+            Some(i) => {
+                self.told.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -77,6 +124,15 @@ impl Guest {
 
     pub fn follows(&self, s: &PlayerState) -> bool {
         !self.follows.is_empty() && s.now_playing.as_ref().is_some_and(|t| t.uri == self.follows)
+    }
+
+    pub fn turned(&mut self, paused: Option<bool>) -> Option<bool> {
+        let before = std::mem::replace(&mut self.jam_paused, paused);
+        paused.filter(|paused| before.is_some_and(|before| before != *paused))
+    }
+
+    pub fn has(&self, song: &str, s: &PlayerState) -> bool {
+        self.chosen.is_none() && self.wants.is_none() && song == self.follows && self.follows(s) && (s.is_playing() || s.paused)
     }
 
     pub fn weigh(&mut self, song: &str, command: &Value) -> Order {
@@ -193,6 +249,7 @@ pub(super) fn parse(v: &Value) -> Option<Jam> {
         id: safe(v["session_id"].as_str()?)?.into(),
         token: safe(v["join_session_token"].as_str()?)?.into(),
         is_host: v["is_session_owner"].as_bool().unwrap_or_else(|| members.iter().any(|m| m.is_host && m.is_self)),
+        paused: v["is_jam_paused"].as_bool().or_else(|| v["isJamPaused"].as_bool()),
         members,
     })
 }
@@ -359,11 +416,11 @@ impl Client {
         let path = format!("sessions/{}/commands/from/{}", jam.id, self.id);
         let (status, answer) = self.social_with(reqwest::Method::POST, &path, &json!({"command": command})).await?;
         if matches!(status, 200..=299) && answer["status"] != "DEVICE_NOT_FOUND" {
-            diagnostic("Song sent to the Jam", status as u64);
+            diagnostic(&format!("Sent to the Jam: {}", command["endpoint"].as_str().unwrap_or_default()), status as u64);
             return Ok(());
         }
         let sent = self.send_command(&format!("social-connect-{}", jam.id), command).await;
-        diagnostic(if sent.is_ok() { "Song sent to the device of the Jam" } else { "Song refused by the Jam" }, status as u64);
+        diagnostic(if sent.is_ok() { "Sent to the device of the Jam" } else { "Refused by the Jam" }, status as u64);
         sent
     }
 }
@@ -378,13 +435,13 @@ pub(super) fn is_news(uri: &str) -> bool {
 
 pub(super) async fn work(client: Client, view: watch::Sender<ConnectState>, mut asked: tokio::sync::mpsc::UnboundedReceiver<Ask>) {
     loop {
-        let joined = view.borrow().jam.is_some();
+        let every = view.borrow().jam.as_ref().map(|jam| if jam.is_host { EVERY } else { EVERY_AS_GUEST });
         let ask = tokio::select! {
             ask = asked.recv() => match ask {
                 Some(ask) => ask,
                 None => return,
             },
-            _ = tokio::time::sleep(EVERY), if joined => Ask::Look,
+            _ = tokio::time::sleep(every.unwrap_or(EVERY)), if every.is_some() => Ask::Look,
         };
         if let Ask::Peek(link) = &ask {
             let host = tokio::time::timeout(Duration::from_secs(5), client.peek_jam(link)).await;
@@ -395,8 +452,9 @@ pub(super) async fn work(client: Client, view: watch::Sender<ConnectState>, mut 
         let before = view.borrow().jam.clone();
         if let Ask::Tell(command) = &ask {
             if let Some(jam) = &before {
-                if let Err(e) = client.tell_jam(jam, command).await {
-                    set_error(&view, e)
+                match client.tell_jam(jam, command).await {
+                    Err(e) if !jam.is_host => set_error(&view, e),
+                    _ => {}
                 }
             }
             continue;
@@ -421,6 +479,10 @@ pub(super) async fn work(client: Client, view: watch::Sender<ConnectState>, mut 
             Ok(jam) => {
                 if quiet && jam == before {
                     continue;
+                }
+                let paused = |jam: &Option<Jam>| jam.as_ref().and_then(|jam| jam.paused);
+                if paused(&jam) != paused(&before) {
+                    diagnostic("The Jam is paused", paused(&jam).map_or(2, u64::from))
                 }
                 view.send_modify(|s| {
                     s.jam = jam;
@@ -464,7 +526,7 @@ mod tests {
     #[test]
     fn a_session_becomes_a_jam_with_its_host_first() {
         let v = json!({
-            "session_id": "00ff", "join_session_token": "Tok-en_1", "session_owner_id": "b", "is_session_owner": false,
+            "session_id": "00ff", "join_session_token": "Tok-en_1", "session_owner_id": "b", "is_session_owner": false, "is_jam_paused": true,
             "session_members": [
                 {"id": "a", "display_name": "Ann", "is_current_user": true, "image_url": "http://plain.example/a"},
                 {"id": "b", "display_name": " ", "username": "ben", "image_url": "https://i.scdn.co/image/b"},
@@ -472,7 +534,7 @@ mod tests {
         });
         let jam = parse(&v).unwrap();
         assert_eq!(jam.link(), "https://open.spotify.com/socialsession/Tok-en_1");
-        assert!(!jam.is_host);
+        assert!(!jam.is_host && jam.paused == Some(true));
         assert_eq!(jam.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["ben", "Ann"]);
         assert_eq!(jam.host().map(|m| (m.id.as_str(), m.user.as_str())), Some(("b", "ben")));
         assert!(jam.members[1].is_self && jam.members[1].image.is_none() && jam.members[0].image.is_some());
@@ -579,6 +641,45 @@ mod tests {
         assert_eq!(g.weigh(ONE, &old), Order::Wait);
         assert_eq!(g.overdue(ms(16400)), Some(old.clone()));
         assert_eq!(g.weigh(ONE, &old), Order::Obey);
+    }
+
+    #[test]
+    fn a_host_tells_the_jam_of_a_pause_once_and_knows_its_echo() {
+        let ms = steps();
+        let on = plays(ONE, 1, 0);
+        let off = PlayerState { paused: true, ..plays(ONE, 1, 0) };
+        let loads = PlayerState { playing: false, audio_loading: true, ..plays(TWO, 2, 0) };
+        let mut h = Host::default();
+        assert_eq!(h.observe(&on, true, ms(0)), None);
+        assert_eq!(h.observe(&loads, true, ms(500)), None);
+        assert_eq!(h.observe(&off, true, ms(1000)), None);
+        assert_eq!(h.observe(&off, true, ms(1250)).unwrap()["endpoint"], "pause");
+        assert_eq!(h.observe(&off, true, ms(1500)), None);
+        assert!(!h.is_echo("resume", ms(1500)) && !h.is_echo("seek_to", ms(1500)));
+        assert!(h.is_echo("pause", ms(1500)) && !h.is_echo("pause", ms(1600)));
+        h.observe(&on, true, ms(2000));
+        assert_eq!(h.observe(&on, true, ms(2250)).unwrap()["endpoint"], "resume");
+        assert!(!h.is_echo("resume", ms(8000)));
+        assert_eq!(h.observe(&off, false, ms(9000)), None);
+        assert_eq!(h.observe(&off, true, ms(9500)), None);
+    }
+
+    #[test]
+    fn a_guest_stops_and_starts_when_the_jam_does() {
+        let ms = steps();
+        let mut g = Guest::default();
+        assert_eq!(g.turned(None), None);
+        assert_eq!(g.turned(Some(true)), None);
+        assert_eq!(g.turned(Some(false)), Some(false));
+        assert_eq!(g.turned(Some(false)), None);
+        assert_eq!(g.turned(Some(true)), Some(true));
+
+        g.told(ONE, ms(0));
+        g.observe(&plays(ONE, 1, 0), true, ms(100));
+        assert!(g.has(ONE, &plays(ONE, 1, 0)) && !g.has(TWO, &plays(ONE, 1, 0)));
+        assert!(!g.has(ONE, &PlayerState { playing: false, ..plays(ONE, 1, 0) }));
+        g.observe(&plays(TWO, 2, 0), true, ms(1000));
+        assert!(!g.has(ONE, &plays(TWO, 2, 0)));
     }
 
     #[test]
