@@ -66,6 +66,8 @@ pub use app::set_android_app;
 pub use app::system_bars;
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "android")]
+pub use android::{media_update, push_media_command, take_media_commands};
 pub use color::Color;
 pub use context::{Context, Id, Order, Response, Sense, Waker};
 pub use geometry::{Rect, Vec2, rect, vec2};

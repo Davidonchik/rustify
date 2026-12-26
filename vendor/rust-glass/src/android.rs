@@ -1,7 +1,7 @@
 //! Android: the few things the desktop does through system programs (a browser, the clipboard),
 //! done with JNI calls through the activity.
 
-use jni::objects::{JObject, JString, JValue};
+use jni::objects::{JClass, JObject, JString, JValue};
 use jni::{jni_sig, jni_str, Env, JavaVM};
 
 /// Runs `f` on the current thread with the activity. `None` when the app has not started yet or
@@ -130,4 +130,59 @@ pub fn clipboard_get() -> Option<String> {
         Ok(Some(string.try_to_string(env)?))
     })
     .flatten()
+}
+
+/// Commands from the media session (the lock screen and the notification buttons), waiting for the
+/// player: 0 play or pause, 1 play, 2 pause, 3 next, 4 previous.
+static MEDIA_COMMANDS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+
+/// Called by `PlaybackService` through JNI, from a Java thread.
+pub fn push_media_command(action: i32) {
+    if let Ok(mut queue) = MEDIA_COMMANDS.lock() {
+        queue.push(action);
+    }
+}
+
+/// The commands that came in since the last call, in order.
+pub fn take_media_commands() -> Vec<i32> {
+    MEDIA_COMMANDS.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default()
+}
+
+/// Shows the playback notification and media session while something is loaded, and removes them
+/// when nothing is. `PlaybackService` is loaded through the activity's class loader, because a
+/// thread attached from native code does not see the app's classes.
+pub fn media_update(active: bool, playing: bool, title: &str, artist: &str, duration_ms: u64, position_ms: u64) -> bool {
+    with_activity(|env, activity| {
+        let loader = env
+            .call_method(activity, jni_str!("getClassLoader"), jni_sig!("()Ljava/lang/ClassLoader;"), &[])?
+            .l()?;
+        let name = env.new_string("dev.rustify.app.PlaybackService")?;
+        let class_object = env
+            .call_method(
+                &loader,
+                jni_str!("loadClass"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+                &[JValue::Object(&name)],
+            )?
+            .l()?;
+        let class = env.cast_local::<JClass>(class_object)?;
+        let title = env.new_string(title)?;
+        let artist = env.new_string(artist)?;
+        env.call_static_method(
+            &class,
+            jni_str!("update"),
+            jni_sig!("(Landroid/content/Context;ZZLjava/lang/String;Ljava/lang/String;JJ)V"),
+            &[
+                JValue::Object(activity),
+                JValue::Bool(active),
+                JValue::Bool(playing),
+                JValue::Object(&title),
+                JValue::Object(&artist),
+                JValue::Long(duration_ms as i64),
+                JValue::Long(position_ms as i64),
+            ],
+        )?
+        .v()
+    })
+    .is_some()
 }

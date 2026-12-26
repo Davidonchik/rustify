@@ -2,7 +2,7 @@
 //! Now Playing / remote commands.
 #[cfg(windows)]
 use super::*;
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")))]
 use super::*;
 
 #[cfg(windows)]
@@ -1205,12 +1205,137 @@ mod macos {
 #[cfg(target_os = "macos")]
 pub use macos::Media;
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(any(target_os = "android", test))]
+use rustify_player::PlayerState;
+
+/// What the Android notification shows. Pushed to Java only when it changes.
+#[cfg(any(target_os = "android", test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Shown {
+    active: bool,
+    playing: bool,
+    title: String,
+    artist: String,
+    duration_ms: u64,
+}
+
+/// The notification content for a player state. Kept outside the Android module so the tests run
+/// on the desktop too.
+#[cfg(any(target_os = "android", test))]
+fn shown_for(a: &PlayerState) -> Shown {
+    match &a.now_playing {
+        Some(track) => Shown {
+            active: true,
+            playing: a.is_playing(),
+            title: track.title.clone(),
+            artist: track.artist_names.clone(),
+            duration_ms: track.duration_ms,
+        },
+        None => Shown { active: false, playing: false, title: String::new(), artist: String::new(), duration_ms: 0 },
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+    use rustify_core::catalog::Track;
+
+    fn track(title: &str) -> Track {
+        Track { title: title.into(), artist_names: "Artist".into(), duration_ms: 180_000, ..Default::default() }
+    }
+
+    #[test]
+    fn nothing_loaded_removes_the_notification() {
+        let shown = shown_for(&PlayerState::default());
+        assert!(!shown.active);
+        assert!(!shown.playing);
+    }
+
+    #[test]
+    fn a_playing_track_shows_its_title_and_length() {
+        let state = PlayerState { now_playing: Some(track("Song")), playing: true, ..Default::default() };
+        let shown = shown_for(&state);
+        assert!(shown.active && shown.playing);
+        assert_eq!(shown.title, "Song");
+        assert_eq!(shown.artist, "Artist");
+        assert_eq!(shown.duration_ms, 180_000);
+    }
+
+    #[test]
+    fn a_paused_track_stays_listed_but_not_playing() {
+        let state = PlayerState { now_playing: Some(track("Song")), playing: true, paused: true, ..Default::default() };
+        let shown = shown_for(&state);
+        assert!(shown.active);
+        assert!(!shown.playing);
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    //! The notification and the lock screen controls. The Java side (`PlaybackService`) owns them;
+    //! this side pushes the state and gets the button presses back through the player.
+    use rust_glass::winit::window::Window;
+    use super::{shown_for, Shown};
+    use rustify_player::{Player, PlayerState};
+    use std::sync::atomic::{AtomicI8, Ordering};
+    use std::sync::Arc;
+
+    pub struct Media {
+        pub direction: Arc<AtomicI8>,
+        player: Player,
+        shown: Option<Shown>,
+    }
+
+    impl Media {
+        pub fn start(_w: &Window, player: &Player) -> Option<Self> {
+            Some(Self { direction: Arc::new(AtomicI8::new(0)), player: player.clone(), shown: None })
+        }
+
+        pub fn sync(&mut self, a: &PlayerState) -> Result<(), ()> {
+            for action in rust_glass::take_media_commands() {
+                self.command(action);
+            }
+            let next = shown_for(a);
+            if self.shown.as_ref() == Some(&next) {
+                return Ok(());
+            }
+            // Without an activity yet the call does nothing; the next change tries again.
+            rust_glass::media_update(next.active, next.playing, &next.title, &next.artist, next.duration_ms, a.position_ms);
+            self.shown = Some(next);
+            Ok(())
+        }
+
+        /// Maps a button press from the session to the player. 0 play or pause, 1 play, 2 pause,
+        /// 3 next, 4 previous.
+        fn command(&self, action: i32) {
+            let a = self.player.snapshot();
+            match action {
+                0 if a.now_playing.is_some() => self.player.toggle_pause(),
+                1 if !a.is_playing() && !a.audio_loading && a.now_playing.is_some() => self.player.toggle_pause(),
+                2 if a.is_playing() => self.player.toggle_pause(),
+                3 => {
+                    self.direction.store(1, Ordering::Relaxed);
+                    self.player.next()
+                }
+                4 => {
+                    self.direction.store(-1, Ordering::Relaxed);
+                    self.player.previous()
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use android::Media;
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")))]
 pub struct Media {
     pub direction: Arc<std::sync::atomic::AtomicI8>,
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")))]
 impl Media {
     pub fn start(_w: &Window, _player: &Player) -> Option<Self> {
         None

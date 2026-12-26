@@ -872,6 +872,18 @@ pub fn desktop_main() {
     }
 }
 
+/// Button presses from the notification and the lock screen (`PlaybackService.nativeControl`).
+/// The arguments are the JNI environment and class, which this does not use.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_dev_rustify_app_PlaybackService_nativeControl(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    action: i32,
+) {
+    rust_glass::push_media_command(action);
+}
+
 /// Android entry point: NativeActivity calls this from `librustify_app.so`.
 #[cfg(target_os = "android")]
 #[no_mangle]
