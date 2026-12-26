@@ -1,0 +1,46 @@
+/**
+ * @name Jajanken
+ * @author Blawwdotexe
+ * @description Inspired by Gon Freecss charging his Jajanken. Sharp amber glass, golden Nen energy, fiery orange gradients and vibrant green accents capture the moment before the strike.
+ * @version 1.0.0
+ * @base glass
+ */
+:root {
+  --radius: 6px;
+  --button-radius: 6px;
+  --cover-radius: 4px;
+  --gap: 10px;
+  --library-width: 300px;
+  --row-height: 50px;
+  --cover-size: 180px;
+  --cover-space: 18px;
+
+  --blur: 36px;
+  --glass-tint: 0.32;
+  --refraction: 1.35;
+  --edge-light: 1.55;
+
+  --bg-top: #261A08;
+  --bg-bottom: #090704;
+  --bg-glow: rgba(255, 196, 32, 0.30);
+  --wallpaper-opacity: 0.05;
+
+  --accent: #75F550;
+  --text: #FFF6DF;
+  --muted: #D8C6A2;
+  --faint: #AB9675;
+  --ink: #160D04;
+
+  --surface-bg: rgba(165, 98, 15, 0.16);
+  --surface-border: rgba(255, 202, 79, 0.18);
+  --button-bg: rgba(83, 47, 8, 0.62);
+  --button-hover-bg: rgba(137, 79, 10, 0.78);
+  --button-color: #FFF6DF;
+  --button-border: rgba(255, 212, 59, 0.42);
+  --button-active-bg: #FFD43B;
+  --button-active-color: #160D04;
+  --play-bg: linear-gradient(#FFD43B, #FF6524);
+  --play-color: #160D04;
+  --icon-color: #EBD3A1;
+  --icon-hover-bg: rgba(255, 196, 32, 0.16);
+}
