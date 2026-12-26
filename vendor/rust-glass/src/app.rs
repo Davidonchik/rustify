@@ -816,9 +816,9 @@ impl<A: App> Host<A> {
         if width == 0 || height == 0 || live.gpu.lost() && !self.restore() {
             return;
         }
+        let Some(live) = &mut self.live else { return };
         #[cfg(target_os = "android")]
         update_system_bars(&live.window);
-        let Some(live) = &mut self.live else { return };
         if (width, height) != (live.config.width, live.config.height) {
             live.config.width = width;
             live.config.height = height;
