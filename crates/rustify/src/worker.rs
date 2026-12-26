@@ -280,6 +280,7 @@ impl Jobs {
                 Page::Home(load_home(&pf, f).await?)
             }
             Route::Search(q) if q.is_empty() => Page::Browse(load_browse(&pf).await?),
+            Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Search(q) => {
                 Page::Search(load_search(&pf, q).await?)
             }

@@ -365,9 +365,13 @@ fn search(q: &str) -> Page {
     let has = |s: &str| s.to_lowercase().contains(&q);
     let tracks: Vec<Track> = all_tracks().into_iter().filter(|t| has(&t.title) || has(&t.artist_names)).collect();
     let artists: Vec<Card> = ARTISTS.iter().filter(|a| has(a.1)).map(artist_card).collect();
+    // Spotify answers the name of a genre with the genre.
+    let Page::Browse(genres) = browse() else { unreachable!() };
+    let genre = genres.iter().find(|g| g.title.to_lowercase() == q);
+    let genre = genre.map(|g| Card { art: g.art.clone(), ..card(g.uri.clone(), EntityKind::Other, &g.title, "Genre", "") });
     let data = SearchData {
         query: q.clone(),
-        top: artists.first().cloned().map(TopResult::Card).or_else(|| tracks.first().cloned().map(TopResult::Track)),
+        top: genre.map(TopResult::Card).or_else(|| artists.first().cloned().map(TopResult::Card)).or_else(|| tracks.first().cloned().map(TopResult::Track)),
         albums: ALBUMS.iter().filter(|a| has(a.1) || has(&artist_ref(a.2).name)).map(album_card).collect(),
         playlists: if tracks.is_empty() { Vec::new() } else { PLAYLISTS.iter().map(list_card).collect() },
         artists,
@@ -392,14 +396,14 @@ fn genre(uri: &str) -> GenrePage {
         let cards = lists.into_iter().chain(ALBUMS.iter().map(album_card)).collect();
         return GenrePage { title: "Popular playlists".into(), sections: vec![GenreSection { shelf: shelf("Popular playlists", cards), whole: true, ..Default::default() }], ..Default::default() };
     }
-    let title = tiles.iter().find(|t| t.uri == uri).map_or("Genre", |t| t.title.as_str()).to_string();
+    let (title, color) = tiles.iter().find(|t| t.uri == uri).map_or(("Genre".to_string(), None), |t| (t.title.clone(), Some(t.color)));
     let sections = vec![
         GenreSection { shelf: shelf("Popular playlists", lists), ..Default::default() },
         GenreSection { shelf: shelf("New releases", ALBUMS.iter().map(album_card).collect()), ..Default::default() },
         GenreSection { shelf: shelf("Browse more", Vec::new()), tiles: tiles.clone(), whole: true, ..Default::default() },
         GenreSection { tiles, related: true, ..Default::default() },
     ];
-    GenrePage { title, sections, ..Default::default() }
+    GenrePage { title, color, sections, ..Default::default() }
 }
 fn recents() -> Page {
     let cards = ALBUMS.iter().map(album_card).chain(PLAYLISTS.iter().map(list_card)).chain(ARTISTS.iter().map(artist_card));

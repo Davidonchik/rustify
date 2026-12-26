@@ -251,7 +251,7 @@ impl Desk {
         }
         let mut glass = (!flat).then(|| {
             // Denser than other glass: covers lie behind small words here.
-            let dense = Material { dark_range: (0.05, 0.19), ..ctx.theme.thick };
+            let dense = Material { dark_range: (0.05, 0.19), ..ctx.theme.thick.over_text() };
             let mut glass = Glass::new(a, radius, dense);
             ctx.prepare_glass(id, &mut glass, false);
             glass.presence = smoothstep(0., 0.2, t);

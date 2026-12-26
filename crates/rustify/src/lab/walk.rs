@@ -305,6 +305,7 @@ async fn every_page() {
         ("13-episode", Route::item("spotify:episode:pod_city0")),
         ("14-song", Route::item("spotify:track:arcade1")),
         ("15-browse", Route::Search(String::new())),
+        ("15-genre", Route::Genre("spotify:genre:water".into())),
         ("16-recents", Route::Recents(0)),
         ("17-folder", Route::Library("spotify:user:mira:folder:trips".into())),
         ("18-listener", Route::User("spotify:user:loop".into())),
@@ -2044,7 +2045,7 @@ async fn apple_leads() {
     let section = Route::Section("spotify:section:jump-back-in".into());
     assert_eq!(w.desk().route, section);
     let Page::Cards(all) = (*w.desk().pages[&section]).clone() else { panic!("a page of cards") };
-    assert!(all.title == "Whole shelf" && all.cards.len() > 12, "the answer takes the place of the cards of Home");
+    assert!(all.title == "Jump back in" && !all.cards.is_empty(), "the page has the name of the shelf");
 
     // The shelves of an artist.
     let artist = Route::item("spotify:artist:juno");
@@ -4468,6 +4469,56 @@ fn the_first_start_asks_for_a_version() {
         assert_eq!(app.0, Some(Skin::Spotify));
     }
 }
+/// The best match for "Jazz" is the genre: it plays where it is, and opens its own page.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_genre_plays_and_opens() {
+    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify)] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let found = Route::Search("jazz".into());
+        w.go(found.clone()).await;
+        let card = w.node("Jazz").expect("the genre").rect;
+        let button = |w: &Walk, label: &str| w.host.ctx.access_nodes().iter().find(|n| n.label == label && card.contains(n.rect.center())).map(|n| n.rect.center());
+        w.at(card.center());
+        w.wait().await;
+        w.save(&format!("44-{tag}-genre-found"));
+        let play = button(&w, "Play").expect("a play button");
+        w.press(play);
+        w.wait().await;
+        assert_eq!(w.desk().route, found, "{tag}: it stays where it is");
+        assert_eq!(w.desk().v.query, "jazz");
+        let list = w.desk().audio.context_uri.clone();
+        assert!(w.desk().audio.is_playing() && list.starts_with("spotify:playlist:"), "{tag}: {list}");
+        w.press(button(&w, "Pause").expect("it plays"));
+        w.wait().await;
+        assert!(!w.desk().audio.is_playing(), "{tag}: the same button pauses");
+        w.press(button(&w, "Play").expect("it is paused"));
+        w.wait().await;
+        assert!(w.desk().audio.is_playing() && w.desk().audio.context_uri == list, "{tag}: and goes on");
+        w.press(card.min + vec2(40., 40.));
+        w.wait().await;
+        assert_eq!(w.uri(), "spotify:genre:hills");
+        assert!(w.desk().v.query.is_empty(), "{tag}: opening it is no search");
+        w.save(&format!("45-{tag}-genre"));
+        w.scroll_to("City pop", 300.).await;
+        w.save(&format!("46-{tag}-genre-below"));
+        w.click("City pop");
+        w.wait().await;
+        assert_eq!(w.uri(), "spotify:genre:rain");
+        w.save(&format!("47-{tag}-one-shelf"));
+        w.go(Route::Search(String::new())).await;
+        w.click("Indie");
+        w.wait().await;
+        assert_eq!(w.uri(), "spotify:genre:water", "{tag}: Browse opens it too");
+        w.go(found).await;
+        w.right_press(w.find("Jazz").expect("the genre"));
+        w.wait().await;
+        w.click("Open");
+        w.wait().await;
+        assert_eq!(w.uri(), "spotify:genre:hills", "{tag}: so does its menu");
+    }
+}
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn search_answers_twice() {
@@ -6181,6 +6232,105 @@ async fn glass_layout() {
     }
 }
 
+/// Pages take turns without a flash: on the way it is never brighter than at either end, and one
+/// that has to load first comes in bit by bit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn pages_change_without_a_flash() {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "sp")] {
+        for (name, loaded) in [("Recents", true), ("Recents", false), ("Local files", true), ("Daily Mix 2", false), ("Daily Mix 2", true), ("Show all", true)] {
+            let mut w = Walk::playing(NORMAL).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.wait().await;
+            if w.find(name).is_none() {
+                continue;
+            }
+            let route = match name {
+                "Recents" => Some(Route::Recents(0)),
+                "Daily Mix 2" => Some(list("mix1")),
+                _ => None,
+            };
+            if let Some(route) = route.filter(|_| loaded) {
+                w.go(route).await;
+                w.go(Route::home()).await;
+                w.wait().await;
+            }
+            let left = w.desk().v.library_edge.right() + 30.;
+            let body = Rect { min: vec2(left, 130.), max: vec2(NORMAL.0 as f32 - 60., NORMAL.1 as f32 - 120.) };
+            let light = |w: &Walk| {
+                let (pixels, wide) = (w.host.pixels(), w.size.0 as usize);
+                let (mut sum, mut n) = (0u64, 0u64);
+                for y in (body.top() as usize..body.bottom() as usize).step_by(2) {
+                    for x in (body.left() as usize..body.right() as usize).step_by(2) {
+                        let at = (y * wide + x) * 4;
+                        sum += pixels[at..at + 3].iter().map(|c| *c as u64).sum::<u64>();
+                        n += 3
+                    }
+                }
+                sum as f32 / n as f32
+            };
+            let p = w.top(name);
+            w.at(p);
+            w.wait().await;
+            let mut seen = vec![light(&w)];
+            w.events(&[E::PointerDown]);
+            w.events(&[E::PointerUp]);
+            for n in 0..260 {
+                w.host.step(&mut w.app, 1. / 120., &[]);
+                seen.push(light(&w));
+                if n < 24 && n % 3 == 0 {
+                    w.save(&format!("98-{tag}-{}-{loaded}-{:02}", name.replace(' ', "-"), n));
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            let (first, last) = (seen[0], seen[seen.len() - 1]);
+            let most = seen.iter().copied().fold(0., f32::max);
+            let least = seen.iter().copied().fold(f32::MAX, f32::min);
+            let step = seen.windows(2).map(|s| s[1] - s[0]).fold(0., f32::max);
+            println!("{tag} {name} {loaded}: {first:.1} -> {last:.1}, {least:.1}..{most:.1}, step {step:.1}");
+            // The cover that flies and the colors of the next page add a little light of their own.
+            assert!(most < first.max(last) + 12., "{tag} {name} {loaded}: a flash: {seen:.1?}");
+            assert!(loaded || step < (last - least) * 0.4 + 0.6, "{tag} {name} {loaded}: it pops in: {seen:.1?}");
+        }
+    }
+}
+
+/// A menu can be read without blur too: hardly anything of the page shows through it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn menus_read_without_blur() {
+    use crate::glass::GlassStyle;
+    let bare = GlassStyle { blur: Some(0), ..Default::default() };
+    for (style, tag) in [(GlassStyle::default(), "usual"), (GlassStyle::PRESETS[0].1, "clear"), (bare, "bare"), (GlassStyle { clear: Some(100), ..bare }, "bare-clear")] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.desk().extra.glass = style;
+        w.go(list("m_road")).await;
+        w.right_press(vec2(345., 520.));
+        w.wait().await;
+        w.save(&format!("99-{tag}-menu"));
+        // The names of the songs below lie under the empty ends of these lines.
+        let lines = w.node("Move up").expect("the menu of a song").rect.union(w.node("Move down").expect("its end").rect);
+        let (pixels, wide) = (w.host.pixels(), w.size.0 as usize);
+        let inside = (lines.top() as usize..lines.bottom() as usize).flat_map(|y| (lines.left() as usize + 145..lines.right() as usize - 40).map(move |x| (x, y)));
+        let light = inside.map(|(x, y)| pixels[(y * wide + x) * 4 + 1]).max().unwrap();
+        println!("{tag}: {light}");
+        assert!(light < 100, "{tag}: {light}");
+        w.tap(Key::Escape);
+        w.wait().await;
+        w.click("Mix");
+        w.wait().await;
+        let first = w.top("Transition: Auto");
+        w.press(first);
+        w.wait().await;
+        w.click("EQ");
+        w.wait().await;
+        w.save(&format!("99-{tag}-mix"));
+        w.desk().toggle_mix("spotify:playlist:m_road");
+        w.desk().extra.glass = Default::default();
+        w.wait().await;
+    }
+}
+
 /// Covers are as large in one version as in the other, and a page that is scrolled does not run
 /// into the search.
 #[tokio::test(flavor = "multi_thread")]
@@ -7377,6 +7527,20 @@ async fn a_song_goes_into_another_key() {
         w.wait().await;
         w.save(&format!("key-{tag}-0"));
         assert!(w.node(&own.name()).is_some(), "the piano names its keys");
+        // A press on the bar below it closes it, also where there is nothing, and next to the key.
+        let bar = w.node(&on_bar(own)).expect("the key on the bar").rect;
+        let empty = |p: &Vec2| w.host.ctx.access_nodes().iter().all(|n| !n.role.clickable() || !n.rect.expand(3.).contains(*p));
+        let player = w.desk_ref().v.floating[0];
+        let places = (0..400).map(|n| vec2(player.left() + (n % 100) as f32 * player.width() / 100., player.bottom() - 6. - (n / 100) as f32 * 8.));
+        let below = places.filter(empty).min_by(|a, b| (a.x - bar.center().x).abs().total_cmp(&(b.x - bar.center().x).abs())).expect("an empty place");
+        for at in [below, bar.min + vec2(4., 4.), bar.max - vec2(6., 6.)] {
+            assert!(w.host.ctx.popup_open(Desk::key_menu_id()));
+            w.press(at);
+            w.wait().await;
+            assert!(!w.host.ctx.popup_open(Desk::key_menu_id()), "still open after a press at {at:?}, the key is at {bar:?}");
+            w.click(&on_bar(own));
+            w.wait().await;
+        }
 
         w.click(&own.moved(2).name());
         w.wait().await;

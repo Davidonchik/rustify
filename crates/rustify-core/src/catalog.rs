@@ -154,9 +154,38 @@ pub struct GenrePage {
     pub subtitle: String,
     /// What an author says about themselves.
     pub about: String,
+    pub color: Option<u32>,
     pub sections: Vec<GenreSection>,
     /// Some of it was asked for and did not come.
     pub cut: bool,
+}
+impl GenrePage {
+    /// The page tells its shelves apart by their names. One without a name gets that of the page, and
+    /// those with the same become one.
+    fn name_shelves(&mut self) {
+        let mut out: Vec<GenreSection> = Vec::with_capacity(self.sections.len());
+        for mut s in std::mem::take(&mut self.sections) {
+            let mut seen = std::collections::HashSet::new();
+            s.tiles.retain(|t| seen.insert(t.uri.clone()));
+            if s.whole || s.related || !s.tiles.is_empty() {
+                out.push(s);
+                continue;
+            }
+            if s.shelf.title.is_empty() {
+                s.shelf.title = self.title.clone()
+            }
+            match out.iter_mut().find(|o| !o.whole && !o.related && o.tiles.is_empty() && o.shelf.title == s.shelf.title) {
+                Some(same) => {
+                    same.shelf.cards.extend(s.shelf.cards);
+                    // Neither of the two addresses has all of them.
+                    same.shelf.uri.clear();
+                    same.shelf.total = same.shelf.cards.len()
+                }
+                None => out.push(s),
+            }
+        }
+        self.sections = out
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1361,6 +1390,7 @@ pub fn parse_genre(v: &Value) -> (GenrePage, Option<u64>) {
         title: label("/header/title/transformedLabel"),
         subtitle: label("/header/subtitle/transformedLabel"),
         about: String::new(),
+        color: page.pointer("/header/color/hex").and_then(Value::as_str).and_then(parse_hex_color),
         cut: false,
         sections: items.into_iter().flatten().filter_map(parse_genre_section).collect(),
     };
@@ -2300,9 +2330,10 @@ pub async fn load_genre(pf: &Pathfinder, uri: &str) -> Result<GenrePage, Spotify
             }
         }
     }
-    if page.sections.is_empty() {
+    if page.sections.is_empty() && page.title.is_empty() {
         return Err(nothing_there());
     }
+    page.name_shelves();
     Ok(page)
 }
 
@@ -2388,6 +2419,7 @@ pub async fn load_author(sp: &SpClient, pf: &Pathfinder, uri: &str) -> Result<Ge
         title,
         subtitle: String::new(),
         about: trait_string(&identity, 3).map(|s| strip_html(&s)).unwrap_or_default(),
+        color: None,
         sections: vec![GenreSection { shelf, whole: true, ..Default::default() }],
         cut,
     })
@@ -4127,6 +4159,46 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn genre_has_shelves_and_pages_below() {
+        let list = |id: &str| json!({"uri": id, "content": {"__typename": "PlaylistResponseWrapper", "data": {"__typename": "Playlist", "uri": id, "name": id}}});
+        let tile = |id: &str| json!({"uri": id, "content": {"__typename": "BrowseSectionContainerWrapper", "data": {"__typename": "BrowseSectionContainer", "data": {"cardRepresentation": {"title": {"transformedLabel": id}, "backgroundColor": {"hex": "#1f1f1f"}, "artwork": null}}}}});
+        let section = |title: Value, items: Vec<Value>| json!({"data": {"title": title}, "sectionItems": {"items": items}});
+        let (mut page, _) = parse_genre(&json!({"data": {"browse": {
+            "header": {"title": {"transformedLabel": "Jazz"}, "color": {"hex": "#DC148C"}},
+            "sections": {"items": [
+                section(Value::Null, vec![list("spotify:playlist:a")]),
+                section(json!({"transformedLabel": "New"}), vec![list("spotify:playlist:b"), json!({"uri": "spotify:page:x", "content": {"__typename": "UnknownType"}})]),
+                section(json!({"transformedLabel": "Empty"}), vec![json!({"uri": "spotify:page:y", "content": {"__typename": "UnknownType"}})]),
+                section(Value::Null, vec![list("spotify:playlist:c")]),
+                section(json!({"transformedLabel": "Browse all"}), vec![tile("spotify:page:p"), tile("spotify:page:p"), tile("spotify:page:q")]),
+            ]},
+        }}}));
+        page.name_shelves();
+        assert_eq!((page.title.as_str(), page.color), ("Jazz", Some(0xDC148C)));
+        let shelves: Vec<_> = page.sections.iter().filter(|s| s.tiles.is_empty()).map(|s| (s.shelf.title.as_str(), s.shelf.cards.len())).collect();
+        assert_eq!(shelves, [("Jazz", 2), ("New", 1)]);
+        let below: Vec<_> = page.sections.iter().flat_map(|s| &s.tiles).map(|c| c.uri.as_str()).collect();
+        assert_eq!(below, ["spotify:page:p", "spotify:page:q"]);
+        assert!(parse_genre(&json!({"data": {"browse": {"__typename": "GenericError"}}})).0.sections.is_empty());
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "Uses a signed-in Spotify session"]
+    async fn live_genres() {
+        let session = crate::AuthSession::from_default().await.ok().unwrap();
+        let pf = Pathfinder::new(ApiClient::from_session(&session));
+        let all = load_browse(&pf).await.unwrap();
+        let mut bare = Vec::new();
+        for c in &all {
+            let g = load_genre(&pf, &c.uri).await.unwrap_or_else(|e| panic!("{} {}: {e}", c.title, c.uri));
+            println!("{}: {:?}", g.title, g.sections.iter().map(|s| (s.shelf.title.as_str(), s.shelf.cards.len(), s.tiles.len())).collect::<Vec<_>>());
+            if g.sections.is_empty() {
+                bare.push(&c.title)
+            }
+        }
+        println!("{} pages, with nothing: {bare:?}", all.len());
+        assert!(bare.len() * 5 < all.len());
+    }
     #[test]
     fn songs_that_nobody_added_have_no_date() {
         let at = |s: &str| parse_added_at(&json!({"addedAt": {"isoString": s}}));

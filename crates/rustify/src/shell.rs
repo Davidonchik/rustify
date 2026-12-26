@@ -648,8 +648,10 @@ impl Desk {
         if let (Some(_), Some((_, out, ..))) = (&self.v.flight, slide) {
             (slide_a, old_a) = if landing { (out, 1.) } else { (1., 1. - out) }
         }
-        let page_in = if matches!(transition, Transition::Morph) && self.v.page_in_at > 0. {
-            let v = ((ctx.time - self.v.page_in_at) / motion::secs(Move::Page, MORPH_DURATION)).clamp(0., 1.) as f32;
+        // One that had to load comes in when it is there, though the way to it is over.
+        let page_in = if slide.is_some() && self.v.page_in_at > 0. {
+            let long = if matches!(transition, Transition::Morph) { MORPH_DURATION } else { PAGE_FADE };
+            let v = ((ctx.time - self.v.page_in_at) / motion::secs(Move::Page, long)).clamp(0., 1.) as f32;
             if v < 1. {
                 ctx.request_repaint();
             }
@@ -1104,7 +1106,7 @@ impl Desk {
         let loading = self.v.history_loading;
         let (mut gone, mut clear, mut browse) = (None, false, false);
         let mut opened: Option<(RecentItem, Rect)> = None;
-        Panel::new("recent-searches", panel).presence(t).order(Order::Window).padding(12.).corner(self.look.radius).show(ctx, |ui| {
+        Panel::new("recent-searches", panel).material(ctx.theme.thick.over_text()).presence(t).order(Order::Window).padding(12.).corner(self.look.radius).show(ctx, |ui| {
             ui.opacity *= t;
             ui.enabled = open;
             ui.spacing = 0.;

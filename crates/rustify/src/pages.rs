@@ -1228,8 +1228,9 @@ impl Desk {
         dui.mask = mask;
         dui.surface = surface;
         dui.spacing = 0.;
-        dui.enabled = tag == 1;
-        dui.opacity = opacity * alpha / if dui.enabled { 1. } else { OFF };
+        dui.enabled = ui.enabled && tag == 1;
+        // A page that goes is switched off as a whole, and its opacity makes up for that already.
+        dui.opacity = opacity * alpha / if dui.enabled || !ui.enabled { 1. } else { OFF };
         self.home_body(&mut dui, h);
         dui.used().height()
     }
@@ -1583,6 +1584,10 @@ impl Desk {
         if !g.about.is_empty() {
             ui.space(4.);
             self.blurb(ui, "about", &g.about, 3)
+        }
+        if g.sections.is_empty() {
+            state(ui, Icon::Music, tr("Nothing in this category yet"), "", None);
+            return;
         }
         for (n, s) in g.sections.iter().enumerate() {
             if s.related {
@@ -2773,9 +2778,13 @@ impl Desk {
             self.extra.remember(&q);
             self.remember_history(recent_item_from_card(c));
         }
-        if let Some(r @ (Route::Genre(_) | Route::Section(_) | Route::Author(_))) = Route::link(&c.uri) {
+        match Route::link(&c.uri) {
+            // Its button starts the first list there.
+            Some(Route::Genre(_)) if autoplay && !self.playing(self.source(c)) => (),
+            Some(Route::Genre(_)) if autoplay => return self.toggle(),
             // Nothing there plays as a whole.
-            return self.go(r);
+            Some(r @ (Route::Genre(_) | Route::Section(_) | Route::Author(_))) => return self.go(r),
+            _ => (),
         }
         let record = c.track.as_ref().and_then(|t| t.album.as_ref()).and_then(|a| Route::link(&a.uri));
         if let (Some(t), Some(record), false) = (&c.track, record, autoplay) {
@@ -2825,14 +2834,26 @@ impl Desk {
     }
     /// 1 while the card plays, 0 otherwise.
     pub fn plays(&self, c: &Card) -> f32 {
-        self.playing(if is_liked(&c.uri) { LIKED } else { &c.uri }) as u8 as f32
+        self.playing(self.source(c)) as u8 as f32
+    }
+    /// What the play button of a card starts.
+    fn source<'a>(&'a self, c: &'a Card) -> &'a str {
+        if is_liked(&c.uri) {
+            return LIKED;
+        }
+        let genre = Route::link(&c.uri).filter(|r| matches!(r, Route::Genre(_)));
+        genre.and_then(|r| self.pages.get(&r)?.first_list()).unwrap_or(&c.uri)
     }
     /// The play button of a card, as visible as `shown` says.
     pub fn card_play(&self, ui: &mut Ui, id: Id, b: Rect, c: &Card, shown: f32) -> bool {
+        // There is nothing of an author that plays as a whole.
+        if c.uri.starts_with("spotify:author:") {
+            return false;
+        }
         // Register the same target on every frame, even when the overlay is transparent.
-        let u = if is_liked(&c.uri) { LIKED } else { &c.uri };
+        let u = self.source(c);
         // It says at once that it plays, and that it waits only when that takes long.
-        let waits = self.v.pending_play.as_ref().filter(|r| r.uri() == u).and(self.v.recent_start.as_ref()).map(|s| 1. - (ui.ctx.time - s.1));
+        let waits = self.v.pending_play.as_ref().filter(|r| r.uri() == u || Route::link(u).as_ref() == Some(r)).and(self.v.recent_start.as_ref()).map(|s| 1. - (ui.ctx.time - s.1));
         let busy = waits.is_some_and(|left| left <= 0.);
         if let Some(left) = waits.filter(|left| *left > 0.) {
             ui.ctx.request_repaint_after(Duration::from_secs_f64(left))

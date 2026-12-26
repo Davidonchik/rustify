@@ -6,7 +6,7 @@ use std::rc::Rc;
 use bytemuck::{Pod, Zeroable};
 
 use crate::color::Color;
-use crate::geometry::{Rect, Vec2, lerp, vec2};
+use crate::geometry::{Rect, Vec2, lerp, smoothstep, vec2};
 use crate::icon::Icon;
 use crate::material::{Corner, Glass, Material};
 use crate::text::{TextEngine, TextLayout};
@@ -100,6 +100,9 @@ pub(crate) struct GlassInst {
     pub interior: [f32; 4],
     pub gone: [f32; 4],
 }
+
+/// The blur radius from which on [`Material::veil`] has nothing to do, in points.
+const VEIL_BLUR: f32 = 8.0;
 
 const RRECT: u32 = 0;
 const GLYPH: u32 = 1;
@@ -833,6 +836,9 @@ impl Painter<'_> {
             hi = lerp(hi, lerp(1.0, 0.18, d), solid);
         }
         let blur = m.blur * (1.0 + frost * 1.5) * (1.0 - 0.62 * clear) + 12.0 * solid_ui;
+        let veil = m.veil * (1.0 - smoothstep(0.0, VEIL_BLUR, blur));
+        lo = lerp(lo, lerp(0.94, 0.09, d), veil);
+        hi = lerp(hi, lerp(1.0, 0.17, d), veil);
         let bounds = g.bounds();
         let grow = m.shadow_radius * 2.0 + m.shadow_y.abs() + 3.0;
         let shadow = (m.shadow * (1.0 + g.shadow_boost)).min(0.6);
