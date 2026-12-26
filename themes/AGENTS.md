@@ -104,7 +104,7 @@ of Rustify, not on the day it is merged.
 
 | What | Why | Without it |
 | --- | --- | --- |
-| The themes folder on their computer | To save the file. **Themes > Open folder** shows it | Answer with the whole file in one code block. They save it as `name.css` and drop it on the window |
+| The themes folder on their computer | To save the file. **Open folder** on the Themes page, under **Only for you**, shows it | Answer with the whole file in one code block. They save it as `name.css` and drop it on the window |
 | Rustify, open and signed in, with a song on | To see the colors on real pages | Ask them to open it |
 | A look at its window, by screenshots or control of the computer | To judge the result | Ask them for screenshots of the pages below |
 | GitHub, by `gh` or a browser they are signed in to | To propose it | They press **Suggest for everyone** on the page of the color theme, which opens GitHub with the file filled in |

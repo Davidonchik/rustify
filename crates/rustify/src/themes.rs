@@ -866,8 +866,13 @@ impl Desk {
             para(ui, tr("With CSS you change a theme for yourself: corners, sizes, glass and colors. It stays on this computer. Customize the theme in use, or write CSS that lies over every theme."));
             self.own_faults(ui, true);
             ui.space(2.);
-            if buttons(ui, "own-theme", false, &[("Customize this theme", Some(Icon::Sliders))]).is_some() {
-                self.new_theme(ui.ctx, false)
+            match buttons(ui, "own-theme", false, &[("Customize this theme", Some(Icon::Sliders)), ("Open folder", Some(Icon::Folder))]) {
+                Some(0) => self.new_theme(ui.ctx, false),
+                Some(_) => {
+                    let _ = std::fs::create_dir_all(folder());
+                    css::show_folder(&folder())
+                }
+                None => (),
             }
             self.own_style(ui, "");
             self.color_settings(ui, "")
@@ -1321,13 +1326,9 @@ impl Desk {
             self.own_faults(ui, false)
         });
         ui.space(14.);
-        match buttons(ui, "suggest", true, &[("Copy guide for an AI", Some(Icon::Sparkles)), ("New color theme", Some(Icon::Palette)), ("Open folder", Some(Icon::Folder))]) {
+        match buttons(ui, "suggest", true, &[("Copy guide for an AI", Some(Icon::Sparkles)), ("New color theme", Some(Icon::Palette))]) {
             Some(0) => copied(ui.ctx, guide()),
-            Some(1) => self.new_theme(ui.ctx, true),
-            Some(_) => {
-                let _ = std::fs::create_dir_all(folder());
-                css::show_folder(&folder())
-            }
+            Some(_) => self.new_theme(ui.ctx, true),
             None => (),
         }
     }
