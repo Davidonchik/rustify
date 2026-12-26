@@ -552,6 +552,8 @@ pub struct Moods {
     /// What the chip that is pressed looks for.
     pub on: Option<String>,
 }
+/// The order of a list, and the mood its songs have.
+pub type ListLook = (PlaylistSortSetting, Option<String>);
 /// What the button with three lines puts in order: the songs of a list, or the covers of a page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sorted {
@@ -1047,6 +1049,12 @@ pub struct View {
     pub home_prev: Option<HomeData>,
     pub home_dir: f32,
     pub home_at: f64,
+    /// What the open list shows, and what fades out of it since `list_at`.
+    pub list_look: Option<ListLook>,
+    pub list_old: Option<ListLook>,
+    pub list_at: f64,
+    /// How much of the next rows is there, and how far below their place they are.
+    pub rows_in: Option<(f32, f32)>,
     /// Glass that floats over the page: the player, the parts of the line above the page, and the
     /// editor of a transition.
     pub floating: [Rect; 5],

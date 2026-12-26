@@ -172,6 +172,12 @@ fn inside(ui: &Ui, a: Rect) -> bool {
 fn fallback(c: &Card) -> Icon {
     if is_liked(&c.uri) { Icon::Heart } else { Icon::Music }
 }
+/// How a card rises below the pointer in Liquid Glass. The other themes only light it up or darken it.
+fn raised(ui: &Ui, h: f32) -> Vec2 {
+    let still = css::spotify() || css::apple() || ui.ctx.theme.reduce_motion;
+    vec2(0., if still { 0. } else { -4. * h })
+}
+
 /// Builds a saveable [`LibraryItem`] from a card when its URI can live in Your Library.
 pub fn card_library_item(c: &Card) -> Option<LibraryItem> {
     let uri = canonical_uri(&c.uri);
@@ -591,6 +597,13 @@ impl Desk {
                     }
                 }
                 let art = h.rows.art && ui.available_width() >= TIGHT;
+                if let Some(((sort, mood), out, inn)) = self.list_turns(ui.ctx, picked) {
+                    self.v.rows_in = Some(if out < 1. { (1. - out, 0.) } else { (inn, 10. * (1. - inn)) });
+                    if out < 1. {
+                        let old = playlist_sort_order(&l.tracks, sort);
+                        order = Some(if liked_list { self.of_mood(&l.tracks, old, mood.as_ref()) } else { old })
+                    }
+                }
                 let order = self.found_in_page(ui.ctx, &l.tracks, order.as_deref()).or(order);
                 self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows });
             }
@@ -607,6 +620,23 @@ impl Desk {
                 }
             }
         }
+    }
+    /// What a list showed before another order or mood was chosen, how far that has left, and how far
+    /// the next has come. Only Liquid Glass has a transition there.
+    fn list_turns(&mut self, ctx: &mut Context, sort: PlaylistSortSetting) -> Option<(ListLook, f32, f32)> {
+        if css::apple() || css::spotify() || self.v.rendering_old {
+            return None;
+        }
+        let now = (sort, self.v.moods.on.clone());
+        if let Some(was) = self.v.list_look.replace(now.clone()).filter(|was| *was != now) {
+            (self.v.list_old, self.v.list_at) = (Some(was), ctx.time)
+        }
+        let old = self.v.list_old.clone()?;
+        let (out, inn) = self.swap(ctx, self.v.list_at);
+        if inn >= 1. {
+            self.v.list_old = None
+        }
+        Some((old, out, inn))
     }
     fn playlist_sort_control(&mut self, ui: &mut Ui, uri: &str, liked: bool) -> PlaylistSortSetting {
         let current = self.playlist_sort_for(uri, liked);
@@ -1269,9 +1299,12 @@ impl Desk {
         }
     }
     /// Those songs of `order` that the pressed chip looks for, or all of them.
-    pub fn in_mood(&self, songs: &[Track], mut order: Vec<usize>) -> Vec<usize> {
+    pub fn in_mood(&self, songs: &[Track], order: Vec<usize>) -> Vec<usize> {
+        self.of_mood(songs, order, self.v.moods.on.as_ref())
+    }
+    fn of_mood(&self, songs: &[Track], mut order: Vec<usize>, on: Option<&String>) -> Vec<usize> {
         let m = &self.v.moods;
-        if let Some(mood) = m.chips.iter().find(|c| m.on.as_ref() == Some(&c.query)) {
+        if let Some(mood) = m.chips.iter().find(|c| on == Some(&c.query)) {
             let wanted = mood.wanted();
             order.retain(|i| songs.get(*i).and_then(|t| m.tags.get(&t.uri)).is_some_and(|tags| wanted.fits(tags)))
         }
@@ -1289,8 +1322,11 @@ impl Desk {
         if here < 0.01 {
             return;
         }
-        let line = row(ui, (HIGH + 14.) * here);
-        let a = sub(line, 0., 0., line.width(), HIGH);
+        // In Liquid Glass they are glass as the order above them, and stand apart from it.
+        let glass = !css::apple() && !css::spotify();
+        let (above, below) = if glass { (12., 8.) } else { (0., 14.) };
+        let line = row(ui, (above + HIGH + below) * here);
+        let a = sub(line, 0., above * here, line.width(), HIGH);
         if !a.intersects(&ui.clip) {
             return;
         }
@@ -1302,12 +1338,29 @@ impl Desk {
             let x = scroll_offset(ui, "strip").x;
             let (left, right) = (x > 1., x < max - 1.);
             // Below the buttons they are not to be seen.
-            let fade = |there: bool| if there { BUTTON + 26. } else { 0. };
+            let fade = |there: bool| if there && !glass { BUTTON + 26. } else { 0. };
+            let (near, mask) = ([x, max - x].map(|o| (o / 24.).clamp(0., 1.)), ui.mask);
+            if glass {
+                let free = near.map(|k| (BUTTON + 3.) * k);
+                let seen = rect(a.left() + free[0], a.top() - 30., a.width() - free[0] - free[1], HIGH + 60.);
+                ui.mask = ui.painter().add_mask(seen, 0., false, rust_glass::paint::Feather { left: 24. * near[0], right: 24. * near[1], ..Default::default() })
+            }
             let mut pressed = None;
             ScrollArea::horizontal().id("strip").speed(motion::speed(Move::Shelves)).height(HIGH).fade_sides(fade(left), fade(right)).show(ui, |ui| {
                 ui.spacing = 0.;
                 let area = ui.allocate(vec2(max + a.width(), HIGH));
                 let mut at = 0.;
+                if glass {
+                    let chips = &self.v.moods.chips;
+                    let mut items = Vec::with_capacity(chips.len());
+                    for (c, w) in chips.iter().zip(&widths) {
+                        items.push((sub(area, at, 0., *w, HIGH), c.title.as_str()));
+                        at += w + GAP
+                    }
+                    let on = chips.iter().position(|c| self.v.moods.on.as_ref() == Some(&c.query));
+                    pressed = choose(ui, Choices::Buttons, &items, 13.5, on).map(|n| chips[n].query.clone());
+                    return;
+                }
                 for (n, (c, w)) in self.v.moods.chips.iter().zip(&widths).enumerate() {
                     let b = sub(area, at, 0., *w, HIGH);
                     if b.intersects(&ui.clip) && chip(ui, ("mood", n), b, &c.title, 13.5, self.v.moods.on.as_ref() == Some(&c.query)) {
@@ -1316,11 +1369,12 @@ impl Desk {
                     at += w + GAP
                 }
             });
+            ui.mask = mask;
             if let Some(query) = pressed {
                 self.v.moods.on = Some(query).filter(|q| self.v.moods.on.as_ref() != Some(q));
                 self.v.apple.line = None
             }
-            let page = (a.width() - 2. * fade(true)).max(120.);
+            let page = (a.width() - 2. * (BUTTON + 26.)).max(120.);
             for (_, key, label, i, mid, to) in [
                 (left, "moods-prev", "Scroll left", Icon::ChevronLeft, a.left() + BUTTON * 0.5, x - page),
                 (right, "moods-next", "Scroll right", Icon::ChevronRight, a.right() - BUTTON * 0.5, x + page),
@@ -1330,6 +1384,17 @@ impl Desk {
             {
                 let b = Rect::from_center_size(vec2(mid, a.center().y), Vec2::splat(BUTTON));
                 let (r, h) = hit(ui, key, b, tr(label));
+                if glass {
+                    let full = ui.opacity;
+                    ui.opacity *= near[(key == "moods-next") as usize];
+                    let (gel, c) = bezel(ui, &r, Tone::Main, 0.);
+                    ui.painter().icon(gel.rect.center(), 15. * gel.scale, i, c);
+                    ui.opacity = full;
+                    if r.clicked() {
+                        scroll_to(ui, "strip", vec2(to.clamp(0., max), 0.))
+                    }
+                    continue;
+                }
                 let d = press(ui, &r);
                 ui.painter().fill(b.shrink(d * 1.2), Corner::Capsule, Color::white(1. - 0.12 * h));
                 ui.painter().icon(b.center(), 15., i, Color::BLACK);
@@ -1986,6 +2051,7 @@ impl Desk {
         let art = sub(b, 16., 16., z, z);
         let size = if tall { (b.width() * 0.105).clamp(17., 22.) } else { 22. };
         self.card(ui, "best", b, c, self.card_target(c), (art, c.round), |d, ui, r, h| {
+            let (b, art) = (b.translate(raised(ui, h)), art.translate(raised(ui, h)));
             ui.painter().fill(b, 20., Color::white(0.07 + 0.05 * h));
             d.cover(ui, art, &c.art, c.round, fallback(c));
             let (x, y, w) = if tall { (16., z + 24., b.width() - 32. - 52. * h) } else { (132., 34., b.width() - 148. - 60. * h) };
@@ -2021,7 +2087,7 @@ impl Desk {
         if played {
             self.choose(ui.ctx, c, true)
         } else if r.clicked() && !dragging {
-            if !self.morph_card(c, art, fallback(c)) {
+            if !self.morph_card(c, (art.0.translate(raised(ui, h)), art.1), fallback(c)) {
                 self.choose(ui.ctx, c, false)
             }
         } else if r.secondary_clicked && !dragging {
@@ -2055,7 +2121,8 @@ impl Desk {
                 ui.painter().fill(b.expand(12.), 6., Color::white(0.08 * h))
             }
             let (size, weight, small) = if flat { (14.5, Weight::Regular, 12.5) } else { (14.5, Weight::Semibold, 13.) };
-            d.cover(ui, art.shrink(down * 2.), &c.art, c.round, fallback(c));
+            let up = raised(ui, h);
+            d.cover(ui, art.translate(up).shrink(down * 2.), &c.art, c.round, fallback(c));
             let on = d.audio.is_context_active(&c.uri);
             text(ui, sub(b, 1., w + 7., w - 2., 21.), item_title(&c.uri, &c.title), size, weight, if on { accent_color() } else { WHITE });
             text(ui, sub(b, 1., w + 27., w - 2., 19.), &i18n::subtitle(&strip_html(&c.subtitle)), small, Weight::Regular, MUTED);
@@ -2063,7 +2130,7 @@ impl Desk {
             let shown = h.max(d.plays(c));
             // It rises into its place there.
             let rise = if flat { 8. * (1. - shown) } else { 0. };
-            d.card_play(ui, r.id, sub(b, w - z - 9., w - z - 9. + rise, z, z), c, shown)
+            d.card_play(ui, r.id, sub(b, w - z - 9., w - z - 9. + rise, z, z).translate(up), c, shown)
         })
     }
     /// A compact card: cover, name, one grey line. It is the `n`-th on its page, where the same
@@ -2072,6 +2139,7 @@ impl Desk {
         let flat = css::spotify();
         let art = if flat { sub(b, 0., 0., b.height(), b.height()) } else { sub(b, 4., 4., ENTRY - 8., ENTRY - 8.) };
         self.card(ui, ("entry", n, &c.uri), b, c, self.card_target(c), (art, false), |d, ui, r, h| {
+            let (b, art) = (b.translate(raised(ui, h)), art.translate(raised(ui, h)));
             ui.painter().fill(b, if flat { 4. } else { 10. }, Color::white(if flat { 0.1 + 0.1 * h } else { 0.07 + 0.06 * h }));
             // Square for artists too, so a grid of these keeps one left edge.
             d.cover(ui, art, &c.art, false, fallback(c));
