@@ -6,8 +6,9 @@ on:
       - "v*"
   workflow_dispatch:
 
+# Only the job that publishes may write. The others run the build scripts of all dependencies.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   version:
@@ -132,6 +133,8 @@ jobs:
     needs: [version, windows, linux, macos, packages]
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
