@@ -35,6 +35,20 @@ impl GlassStyle {
     pub fn radius(&self) -> Option<f32> {
         self.round.map(|p| ROUND.0 + part(p) * (ROUND.1 - ROUND.0))
     }
+    /// Takes over what a style sheet said about the glass, where nothing was changed here.
+    pub fn take(&mut self, new: &css::CustomTheme, usual: &css::CustomTheme) {
+        let tint = |t: &css::CustomTheme| t.glass_tint.or(t.glass_opacity).map(|v| (1. - v) * 100.);
+        let blur = |t: &css::CustomTheme| t.blur.map(|v| v / MOST_BLUR * 100.);
+        for (field, new, usual) in [
+            (&mut self.clear, tint(new), tint(usual)),
+            (&mut self.blur, blur(new), blur(usual)),
+            (&mut self.bend, new.refraction.map(|v| v * 50.), Some(50.)),
+            (&mut self.shine, new.edge_light.map(|v| v * 50.), Some(50.)),
+        ] {
+            let new = new.filter(|v| usual.is_none_or(|u| (u - v).abs() > 0.5));
+            *field = field.or(new.map(|v| v.clamp(0., 100.).round() as u8))
+        }
+    }
     /// Comes after the listener's own style, so that the sliders work with one too.
     pub fn apply(&self, ctx: &mut Context) {
         let theme = &mut ctx.theme;

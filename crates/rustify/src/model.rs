@@ -593,9 +593,13 @@ pub struct Extras {
     pub hotkeys: bool,
     pub no_connect: bool,
     pub custom_css: bool,
-    /// The file name of the theme over the version. Without one the version is as it comes.
-    #[serde(default)]
+    /// From before every theme was a part of the app: a style sheet that changed one.
+    /// [`themes::convert`] takes it apart.
+    #[serde(skip_serializing)]
     pub custom: Option<String>,
+    /// What the listener changed about the shape of the themes, by the names in [`css::SIZES`].
+    #[serde(default)]
+    pub shapes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f32>>,
     /// The file name of the chosen color theme. Without one the theme has its own colors.
     #[serde(default)]
     pub theme: Option<String>,

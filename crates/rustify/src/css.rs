@@ -149,14 +149,6 @@ impl CustomTheme {
         }
         Self { blur: None, ..self }
     }
-    /// The rest of [`Self::colors_only`], and how milky the glass is.
-    pub fn shape_only(self) -> Self {
-        let mut out = Self { blur: self.blur, glass_tint: self.glass_tint, glass_opacity: self.glass_opacity, ..Self::default() };
-        for ((_, field, ..), value) in SIZES.into_iter().zip(self.sizes()) {
-            *field(&mut out) = value
-        }
-        out
-    }
     pub fn has_custom_bg(&self) -> bool {
         self.bg_top.is_some() || self.bg_bottom.is_some()
     }

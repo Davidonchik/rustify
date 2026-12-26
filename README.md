@@ -202,12 +202,12 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 
 **Themes** in the side panel, or the palette in the bar of the Spotify version, shows the gallery:
 
-- **Themes** are whole looks: where things are, how they are drawn and how they move. They are written in Rust and part of the app. Spotify and Liquid Glass are the first two. A press on a card opens its page with pictures, the author and the dates, and **Use theme** on the picture puts it on.
+- **Themes** are whole looks: where things are, how they are drawn and how they move. They are written in Rust and part of the app. Spotify and Liquid Glass are the first two. A press on a card opens its page with pictures and with sliders for corners and sizes, and **Use theme** on the picture puts it on.
 - **Color themes** only change colors and go with every theme. One press puts them on, and **Default** goes back to the colors of the theme. In Liquid Glass the background comes from the music, or from the color theme if you like that better.
 
-You can suggest both. A theme is a pull request with Rust code and comes to everybody with the next version. A color theme is one small CSS file: **New color theme** opens a copy of the colors you have now, the app follows every save, and **Suggest for everyone** on its page puts it on GitHub. **Copy guide for an AI** copies what an assistant needs to know for either. See [themes/README.md](themes/README.md).
+**New color theme** starts one of your own with the colors you have now. You change them on its page, and **Suggest for everyone** there puts it on GitHub. A new theme is a pull request with Rust code and comes to everybody with the next version. **Copy guide for an AI** copies what an assistant needs to know for either. See [themes/README.md](themes/README.md).
 
-CSS that changes corners, sizes or glass is only for yourself. **Customize this theme** at the end of the page makes a version of your own of the theme in use, and **Custom CSS** lies over every theme.
+**Custom CSS** at the end of the page is for changes of your own that lie over every theme.
 
 Rustify loads the gallery and its pictures from this repository when you open the page. Its files only hold numbers and colors and cannot run code or load anything.
 
