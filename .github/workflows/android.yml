@@ -35,10 +35,10 @@ jobs:
       - name: NDK toolchain for the Rust build
         run: |
           TC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          test -x "$TC/aarch64-linux-android24-clang" || { echo "NDK clang not found in $TC"; exit 1; }
-          echo "CC_aarch64_linux_android=$TC/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          test -x "$TC/aarch64-linux-android26-clang" || { echo "NDK clang not found in $TC"; exit 1; }
+          echo "CC_aarch64_linux_android=$TC/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=$TC/llvm-ar" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$TC/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$TC/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
       - name: Build librustify_app.so
         run: cargo build --locked --release --target aarch64-linux-android -p rustify
       - name: Put the library into the Gradle project
