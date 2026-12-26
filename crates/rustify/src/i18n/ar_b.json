@@ -481,7 +481,6 @@
  "Zoom": "التكبير",
  "Zoom level": "مستوى التكبير",
  "plays as audio": "يعمل كصوت فقط",
- "{followers} followers, {following} following, {playlists} public playlists": "المتابعون: {followers}، قيد المتابعة: {following}، قوائم التشغيل العامة: {playlists}",
  "{name} zoom": "التكبير: {name}",
  "{what} in your library for “{q}”": "{what} في مكتبتك عن «{q}»",
  "{what} in your library yet": "{what} في مكتبتك بعد",

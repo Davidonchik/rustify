@@ -581,7 +581,7 @@ pub(crate) fn screen_in_all_languages(tag: &str, mut draw: impl FnMut() -> Headl
             let _ = writeln!(text, "{language:?}  {}  [{}]  {:?}", f.kind, f.key, f.seen);
         }
         if known || !found.is_empty() {
-            let size = host.ctx.screen.size();
+            let size = host.ctx.screen.size() * host.ctx.pixels_per_point + Vec2::splat(0.5);
             let image = image::RgbaImage::from_raw(size.x as u32, size.y as u32, host.pixels()).expect("a full frame");
             image.save(out.join(format!("au-{tag}-{language:?}.png"))).expect("a writable folder");
         }
@@ -627,6 +627,8 @@ async fn audit_of_small_windows() {
     for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
         let (mut host, mut usual) = (Headless::new(size.0, size.1, 1.).expect("a GPU"), HashSet::new());
         host.ctx.theme.dark = true;
+        load_fonts(&mut host.ctx);
+        fonts(&mut host.ctx, Skin::Glass);
         host.ctx.set_accessibility(true);
         for (language, words) in &words {
             i18n::set(*language);

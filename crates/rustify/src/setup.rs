@@ -235,8 +235,12 @@ impl Setup {
                 ui.ctx.request_repaint();
             }
         }
-        ui.in_rect("desktop", sub(a, 0., 234., w, 32.), |ui| {
-            ui.checkbox(&mut self.desktop, tr("Create a desktop shortcut"));
+        // Next to the drive there is not much room for its label.
+        let (label, room) = (tr("Create a desktop shortcut"), w - 234.);
+        let style = TextStyle::new(ui.ctx.theme.body_size).wrap(room - 31.);
+        let high = ui.layout_text(label, &style).size.y.max(28.);
+        ui.in_rect("desktop", sub(a, 0., (248. - high * 0.5).round(), room, high), |ui| {
+            ui.add(Checkbox::new(&mut self.desktop, label).width(room));
         });
         self.drives.button(
             ui,
@@ -324,8 +328,8 @@ impl Setup {
         } else {
             tr("Install")
         };
-        let primary = sub(a, 142., 306., w - 142., 58.);
-        if update_secondary(ui, sub(a, 0., 306., 130., 58.), tr("Cancel")) {
+        let (secondary, primary) = updater::two_buttons(ui, a, tr("Cancel"));
+        if update_secondary(ui, secondary, tr("Cancel")) {
             ui.ctx.host_commands.push(HostCommand::Close);
         }
         if update_primary(ui, primary, label, false, 0., false) {
@@ -351,6 +355,8 @@ impl App for Setup {
         ctx.theme.scroll_bars = false;
         ctx.theme.control_height = 40.;
         ctx.theme.accent = Color::hex(0x518fff);
+        load_fonts(ctx);
+        fonts(ctx, Skin::Glass);
         ctx.quality = Quality::Reduced;
         self.glow = Some(glow(ctx));
         if !self.remove {

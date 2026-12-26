@@ -924,9 +924,9 @@ impl Desk {
         if css::spotify() || css::apple() {
             return;
         }
-        let Some(b) = self.setting(ui, tr("Background of the window")) else { return };
-        let mut choice = self.extra.theme_background as usize;
         let labels = [tr("From the music"), tr("From the theme")];
+        let Some(b) = self.setting_of(ui, tr("Background of the window"), &labels) else { return };
+        let mut choice = self.extra.theme_background as usize;
         if ui.in_rect("theme-backdrop", b, |ui| ui.add(Segmented::new(&mut choice, &labels).width(b.width()))).changed() {
             self.extra.theme_background = choice == 1;
             css::set_backdrop(choice == 1, true);
@@ -1125,7 +1125,8 @@ impl Desk {
             theme.author.clone()
         };
         let room = a.width() - 26. - 20. * on;
-        draw_text(ui, sub(a, 13., 10., room, 20.), theme.title(), 14.5, Weight::Semibold, words, false);
+        let size = snug(ui, theme.title(), TextStyle::new(14.5).weight(Weight::Semibold), room).size;
+        draw_text(ui, sub(a, 13., 10., room, 20.), theme.title(), size, Weight::Semibold, words, false);
         draw_text(ui, sub(a, 13., 30., room, 17.), &below, 12., Weight::Regular, t.muted.unwrap_or(MUTED), false);
         if !usual {
             let near = self.over(ui, a) || [r.id, ui.make_id(("more", &theme.id))].iter().any(|id| ui.ctx.shows_focus(*id));

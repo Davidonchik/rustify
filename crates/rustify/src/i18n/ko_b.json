@@ -481,7 +481,6 @@
  "Zoom": "확대/축소",
  "Zoom level": "확대/축소 비율",
  "plays as audio": "오디오로 재생",
- "{followers} followers, {following} following, {playlists} public playlists": "팔로워 {followers}명, 팔로잉 {following}명, 공개 플레이리스트 {playlists}개",
  "{name} zoom": "{name} 확대/축소",
  "{what} in your library for “{q}”": "라이브러리에 ‘{q}’ 관련 {what}",
  "{what} in your library yet": "아직 라이브러리에 {what}",

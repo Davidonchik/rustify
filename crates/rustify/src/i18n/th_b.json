@@ -481,7 +481,6 @@
  "Zoom": "ซูม",
  "Zoom level": "ระดับการซูม",
  "plays as audio": "เล่นเป็นเสียง",
- "{followers} followers, {following} following, {playlists} public playlists": "ผู้ติดตาม {followers} คน, กำลังติดตาม {following}, เพลย์ลิสต์สาธารณะ {playlists} รายการ",
  "{name} zoom": "ซูม {name}",
  "{what} in your library for “{q}”": "{what}ในไลบรารีของคุณสำหรับ “{q}”",
  "{what} in your library yet": "ยัง{what}ในไลบรารีของคุณ",

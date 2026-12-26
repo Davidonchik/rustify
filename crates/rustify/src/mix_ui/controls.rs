@@ -221,7 +221,7 @@ fn beatmatching(ui: &mut Ui, a: Rect, on: bool, possible: bool, enabled: bool) -
     };
     ui.painter()
         .fill(a, corner(8.), field_color(h));
-    text(
+    text_snug(
         ui,
         sub(a, 16., 0., a.width() - 80., a.height()),
         name,

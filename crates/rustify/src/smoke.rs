@@ -10,6 +10,8 @@ impl App for Demo {
 }
 
 fn signed_out_app(host: &mut Headless) -> Rustify {
+    load_fonts(&mut host.ctx);
+    fonts(&mut host.ctx, Skin::Glass);
     Rustify {
         #[cfg(windows)]
         start_minimized: false,

@@ -284,8 +284,13 @@ impl Desk {
             }
         }
         let x = a.left();
-        let title = tr("Edit transition");
+        let mut title = tr("Edit transition");
         let room = (right - x - 8.).max(1.);
+        let small = TextStyle::new(12.).weight(Weight::Bold);
+        let word = |ui: &mut Ui, s: &str| s.split(' ').map(|s| ui.ctx.measure(s, 12., Weight::Bold).x).fold(1., f32::max);
+        if word(ui, title) > room || ui.layout_text(title, &small.wrap(room)).size.y > ui.layout_text("A", &small).size.y * 2.5 {
+            title = tr("Mix")
+        }
         // Next to a page it has two lines.
         let lines = 1 + (ui.ctx.measure(title, 16., Weight::Bold).x > room) as usize;
         // A word is not broken.

@@ -326,8 +326,8 @@ impl Rustify {
         welcome_panel("sign", ctx.screen, t, 0.).show(ctx, |ui| {
             let a = ui.available();
             let w = a.width();
-            let primary = sub(a, 142., 306., w - 142., 58.);
-            let secondary = sub(a, 0., 306., 130., 58.);
+            let start = self.proxy.is_none() && matches!(self.auth, Auth::Start(_));
+            let (secondary, primary) = updater::two_buttons(ui, a, if start { tr("Retry") } else { tr("Cancel") });
             if let Some(form) = &mut self.proxy {
                 welcome_header(ui, tr("Proxy settings"), "", t, false);
                 text_snug(ui, sub(a, 0., 124., w - 276., 36.), tr("Proxy type"), 15., Weight::Medium, WHITE);

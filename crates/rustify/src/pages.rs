@@ -1451,17 +1451,17 @@ impl Desk {
         let (b, z, line) = self.small_head(ui, (&p.image, true, Icon::User), tr("Profile"), name, (30., 22.));
         let w = b.width();
         let lists = p.total_public_playlists.max(p.public_playlists.len() as u64);
-        let facts = tf(
-            "{followers} followers, {following} following, {playlists} public playlists",
-            &[
-                ("followers", &format_count(p.followers)),
-                ("following", &format_count(p.following)),
-                ("playlists", &format_count(lists)),
-            ],
-        );
-        text(ui, sub(b, 0., line, w, 20.), &facts, 14., Weight::Regular, MUTED);
-        let about = [&p.pronouns, &p.location].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(", ");
-        text(ui, sub(b, 0., line + 20., w, 20.), &about, 14., Weight::Regular, MUTED);
+        let people = [i18n::tn("{count} Follower", "{count} Followers", p.followers), i18n::tn("{count} Following|one", "{count} Following", p.following)].join(", ");
+        let lists = i18n::tn("{count} Public Playlist", "{count} Public Playlists", lists);
+        let facts = format!("{people}, {lists}");
+        let mut about: Vec<&str> = [&p.pronouns, &p.location].into_iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
+        // What does not fit on the first line goes to the second one.
+        let fits = ui.ctx.measure(&facts, 14., Weight::Regular).x <= w;
+        if !fits {
+            about.insert(0, &lists)
+        }
+        text_snug(ui, sub(b, 0., line, w, 20.), if fits { &facts } else { &people }, 14., Weight::Regular, MUTED);
+        text(ui, sub(b, 0., line + 20., w, 20.), &about.join(", "), 14., Weight::Regular, MUTED);
         let uname = if !p.username.is_empty() {
             p.username.clone()
         } else {

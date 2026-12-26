@@ -346,7 +346,7 @@ impl Desk {
             self.popup(ui.ctx, Menu::artist(ArtistRef { uri: p.uri.clone(), name: p.name.clone() }))
         }
         let listeners = tf("{count} monthly listeners", &[("count", &format_count(p.monthly_listeners))]);
-        text(ui, sub(b, 68., 33., w - 68., 18.), &listeners, 12.5, Weight::Regular, MUTED);
+        text_snug(ui, sub(b, 68., 33., w - 68., 18.), &listeners, 12.5, Weight::Regular, MUTED);
         if chip(ui, "follow", sub(b, w - follow, 1., follow, 30.), label, 13., false) {
             let item = LibraryItem { name: p.name.clone(), uri: p.uri.clone(), kind: LibraryKind::Artist, art: p.art.clone(), ..Default::default() };
             self.change(ui.ctx, Change::Save(item, !on))

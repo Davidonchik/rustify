@@ -1831,9 +1831,9 @@ impl Desk {
             self.extra.plain ^= true;
             self.save()
         }
-        if let Some(b) = self.setting(ui, tr("Artwork quality")) {
+        let labels = ArtworkQuality::ALL.map(|q| tr(q.label()));
+        if let Some(b) = self.setting_of(ui, tr("Artwork quality"), &labels) {
             let mut quality = self.extra.artwork as usize;
-            let labels = ArtworkQuality::ALL.map(|q| tr(q.label()));
             if ui.in_rect("artwork-quality", b, |ui| ui.add(Segmented::new(&mut quality, &labels).width(b.width()))).changed() {
                 self.set_artwork(ui.ctx, ArtworkQuality::ALL[quality])
             }
@@ -1846,13 +1846,13 @@ impl Desk {
                 ArtworkQuality::Highest => tr("Loads the original of large covers, up to 700 KB each."),
             },
         );
-        if let Some(b) = self.setting(ui, tr("Frame rate limit")) {
+        let fps_labels = [tr("60 fps"), tr("90 fps"), tr("Adaptive")];
+        if let Some(b) = self.setting_of(ui, tr("Frame rate limit"), &fps_labels) {
             let mut limit = match self.extra.fps_limit {
                 FpsLimit::Fps60 => 0,
                 FpsLimit::Fps90 => 1,
                 FpsLimit::Adaptive => 2,
             };
-            let fps_labels = [tr("60 fps"), tr("90 fps"), tr("Adaptive")];
             if ui
                 .in_rect("fps-limit", b, |ui| {
                     ui.add(Segmented::new(&mut limit, &fps_labels).width(b.width()))
@@ -1907,8 +1907,8 @@ impl Desk {
             },
         );
         if !searching { group(ui, tr("Lyrics")); }
-        if let Some(b) = self.setting(ui, tr("Text size")) {
-            let lyric_sizes = [tr("Small"), tr("Normal|size"), tr("Large")];
+        let lyric_sizes = [tr("Small"), tr("Normal|size"), tr("Large")];
+        if let Some(b) = self.setting_of(ui, tr("Text size"), &lyric_sizes) {
             if ui
                 .in_rect("text-size", b, |ui| {
                     ui.add(
@@ -1921,9 +1921,9 @@ impl Desk {
                 self.save()
             }
         }
-        if let Some(b) = self.setting(ui, tr("Highlight")) {
+        let modes = LyricMode::ALL.map(|(_, label)| tr(label));
+        if let Some(b) = self.setting_of(ui, tr("Highlight"), &modes) {
             let mut mode = self.extra.lyric_mode as usize;
-            let modes = LyricMode::ALL.map(|(_, label)| tr(label));
             if ui.in_rect("lyric-mode", b, |ui| ui.add(Segmented::new(&mut mode, &modes).width(b.width()))).changed() {
                 self.extra.lyric_mode = LyricMode::ALL[mode].0;
                 self.save()
@@ -2237,6 +2237,11 @@ impl Desk {
         let size = control_width(ui);
         self.setting_with(ui, label, size)
     }
+    /// The same for a choice between these `words`, which has room for long ones.
+    pub fn setting_of(&self, ui: &mut Ui, label: &str, words: &[&str]) -> Option<Rect> {
+        let size = choice_width(ui, words);
+        self.setting_with(ui, label, size)
+    }
     /// A line with a control of width `size` at its end. A label without enough room wraps. `None`
     /// when the search hides the line: its control must not be there for the keyboard either.
     fn setting_with(&self, ui: &mut Ui, label: &str, size: f32) -> Option<Rect> {
@@ -2406,13 +2411,13 @@ impl Desk {
     }
     /// The two sides of Music, in the settings and on its page among the themes.
     pub fn light_or_dark(&mut self, ui: &mut Ui) {
-        let size = control_width(ui);
+        let labels = Appearance::ALL.map(|a| tr(a.1));
+        let size = choice_width(ui, &labels);
         let b = setting_row(ui, tr("Light or dark"), size);
         // With the colors of a theme the window is dark, so they go when another side is chosen.
         let colored = css::theme_has_bg();
         let shown = if colored { Appearance::Dark } else { self.extra.appearance };
         let mut at = Appearance::ALL.iter().position(|a| a.0 == shown).unwrap_or(0);
-        let labels = Appearance::ALL.map(|a| tr(a.1));
         if ui.in_rect("appearance", b, |ui| ui.add(Segmented::new(&mut at, &labels).width(b.width()))).changed() {
             self.extra.appearance = Appearance::ALL[at].0;
             if colored {
@@ -2499,6 +2504,12 @@ fn place_color(i: Icon, hover: f32, on: f32) -> Color {
 /// limit. The label wraps then.
 fn control_width(ui: &Ui) -> f32 {
     (ui.available_width() * 0.47).clamp(190., 266.)
+}
+/// Width of a [`Segmented`] with these words at its usual size.
+fn choice_width(ui: &mut Ui, words: &[&str]) -> f32 {
+    let usual = control_width(ui);
+    let all: f32 = words.iter().map(|s| ui.ctx.measure(s, 12.8, Weight::Semibold).x + 16.).sum();
+    all.ceil().clamp(usual, (ui.available_width() * 0.62).max(usual))
 }
 /// A settings line with a control of `size` points at its end.
 pub fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {

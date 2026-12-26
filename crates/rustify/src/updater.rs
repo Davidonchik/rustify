@@ -1291,6 +1291,11 @@ pub(super) fn update_primary(
     response.clicked()
 }
 
+/// Places below a welcome screen for [`update_secondary`] with this label, and for [`update_primary`].
+pub(super) fn two_buttons(ui: &mut Ui, a: Rect, label: &str) -> (Rect, Rect) {
+    let w = (ui.ctx.measure(label, 17., Weight::Semibold).x + 30.).ceil().clamp(130., 196.);
+    (sub(a, 0., 306., w, 58.), sub(a, w + 12., 306., a.width() - w - 12., 58.))
+}
 pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
     let id = ui.make_id("update-secondary");
     let response = ui.interact(id, slot, Sense::Click);

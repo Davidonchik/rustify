@@ -1256,7 +1256,11 @@ impl Desk {
         if kept {
             self.kept_mark(ui, list.unwrap_or_default(), b.right() - 20. - taken, b.center().y);
         }
-        text(ui, sub(a, 55., 0., a.width() - 71. - taken - if kept { 16. } else { 0. }, LINE), label, 13., if on { Weight::Semibold } else { Weight::Medium }, WHITE);
+        let words = sub(a, 55., 0., a.width() - 71. - taken - if kept { 16. } else { 0. }, LINE);
+        // The names of lists are of one size, whatever their length.
+        let named = list.is_some_and(|l| l.starts_with("spotify:playlist:"));
+        let size = if named { 13. } else { snug(ui, label, TextStyle::new(13.).weight(Weight::Semibold), words.width()).size };
+        text(ui, words, label, size, if on { Weight::Semibold } else { Weight::Medium }, WHITE);
         if plays {
             bars(ui, vec2(b.right() - 14., b.center().y), 11., self.audio.is_on())
         }
@@ -2145,7 +2149,10 @@ impl Desk {
     pub fn pills_apple(&mut self, ui: &mut Ui, a: Rect) {
         let gap = 10.;
         let pill_h = PILLS;
-        let pill_w = ((a.width() - gap) * 0.5).max(80.);
+        let half = ((a.width() - gap) * 0.5).max(80.);
+        // A long word takes some room from the short one.
+        let first = (ui.ctx.measure(tr("AutoPlay"), 13., Weight::Medium).x + 44.).clamp(half, (a.width() - gap - 84.).max(half));
+        let second = (a.width() - gap - first).max(80.);
         let pill_glass = Material { dark_range: (0.08, 0.28), shadow: 0.08, ..ui.ctx.theme.regular };
 
         let toggle_pill = |ui: &mut Ui, key: &str, r_rect: Rect, icon: Icon, label: &str, on: bool, enabled: bool| -> bool {
@@ -2170,15 +2177,17 @@ impl Desk {
             // As wide as in Music, where the sign without an end is the wider one.
             let (icon_w, drawn) = if icon == Icon::Infinity { (19., 22.5) } else { (16., 19.5) };
             let gap_i = 5.;
-            let tw = ui.ctx.measure(label, 13., Weight::Medium).x.min((box_r.width() - icon_w - gap_i - 16.).max(20.));
+            let room = (box_r.width() - icon_w - gap_i - 16.).max(20.);
+            let size = snug(ui, label, TextStyle::new(13.).weight(Weight::Medium), room).size;
+            let tw = ui.ctx.measure(label, size, Weight::Medium).x.min(room);
             let start_x = box_r.center().x - (icon_w + gap_i + tw) * 0.5;
             ui.painter().icon(vec2(start_x + icon_w * 0.5, box_r.center().y), drawn, icon, fg);
-            text(ui, rect(start_x + icon_w + gap_i, box_r.top(), tw + 2., box_r.height()), label, 13., Weight::Medium, fg);
+            text(ui, rect(start_x + icon_w + gap_i, box_r.top(), tw + 2., box_r.height()), label, size, Weight::Medium, fg);
             enabled && r.clicked()
         };
 
-        let left_pill = rect(a.left(), a.top(), pill_w, pill_h);
-        let right_pill = rect(a.left() + pill_w + gap, a.top(), pill_w, pill_h);
+        let left_pill = rect(a.left(), a.top(), first, pill_h);
+        let right_pill = rect(a.left() + first + gap, a.top(), second, pill_h);
 
         let autoplay_on = self.audio.autoplay;
         if toggle_pill(ui, "apple-autoplay", left_pill, Icon::Infinity, tr("AutoPlay"), autoplay_on, true) {
@@ -2575,7 +2584,12 @@ impl Desk {
         let up = self.about_way(ui, ("up", h.rows.uri), fits);
         self.v.apple.about_up = up;
         let y = lerp(down, down.min(first - 18. - 8.).max(y + 3.), up);
-        text(ui, sub(b, 0., y, w, 18.), &h.facts.join(" · "), size, Weight::Semibold, MUTED);
+        let mut facts = h.facts.join(" · ");
+        if h.facts.len() > 3 && ui.ctx.measure(&facts, size * 0.84, Weight::Semibold).x > w {
+            // Who can see it is the least of what a playlist says.
+            facts = h.facts.iter().enumerate().filter(|f| f.0 != 1).map(|f| f.1.as_str()).collect::<Vec<_>>().join(" · ")
+        }
+        text_snug(ui, sub(b, 0., y, w, 18.), &facts, size, Weight::Semibold, MUTED);
         if let Some(about) = about.filter(|_| up > 0.01) {
             let t = self.about_way(ui, ("head", h.rows.uri), self.v.opened.contains(h.rows.uri));
             let high = about.height(t);

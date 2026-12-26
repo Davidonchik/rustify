@@ -348,7 +348,13 @@ impl Desk {
             card(ui, "sync", a, ROUND, 0.)
         }
         let (label, w) = (tr("Sync with Connect"), a.width() - 36.);
-        text_snug(ui, sub(a, 18., 13., w - 56., 32.), label, 15., Weight::Semibold, text_color());
+        let whole = ui.ctx.measure(label, 15. * 0.84, Weight::Semibold).x <= w - 56.;
+        if whole {
+            text_snug(ui, sub(a, 18., 13., w - 56., 32.), label, 15., Weight::Semibold, text_color())
+        } else {
+            let l = clamp(ui, label, 12.5, Weight::Semibold, w - 56., 2);
+            ui.painter().text(vec2(a.left() + 18., (a.top() + 29. - l.size.y * 0.5).round()), &l, text_color())
+        }
         let opacity = ui.opacity;
         for (detail, k) in [(tr("One player on all devices"), 2. * t - 1.), (tr("Every device plays its own music"), 1. - 2. * t)] {
             if k > 0.001 {

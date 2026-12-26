@@ -486,7 +486,6 @@
  "Zoom": "Масштаб",
  "Zoom level": "Масштаб",
  "plays as audio": "играет как аудио",
- "{followers} followers, {following} following, {playlists} public playlists": "{followers} подписчиков, {following} подписок, {playlists} публичных плейлистов",
  "{name} zoom": "Масштаб: {name}",
  "{what} in your library for “{q}”": "{what} в медиатеке по запросу «{q}»",
  "{what} in your library yet": "{what} в медиатеке",
