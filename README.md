@@ -185,7 +185,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - Two versions of the interface, Spotify and Liquid Glass, chosen on the first start and on the **Themes** page;
 - 39 languages, and the first start picks the one your system is in;
-- [Themes](#themes): a gallery of themes and color themes made by people, and live editing of your own;
+- [Themes](#themes): two themes, a gallery of color themes made by people, and CSS for changes of your own;
 - Mix: songs of a playlist blend into each other on the beat, with tempo, key and an editor for every transition;
 - Lyrics from Spotify and LRCLIB, highlighted by word, by line, or as a fill;
 - Furigana above kanji, and Japanese, Korean and Chinese lyrics in Latin letters, worked out offline;
@@ -202,14 +202,14 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 
 **Themes** in the side panel, or the palette in the bar of the Spotify version, shows the gallery:
 
-- **Themes** change how the app looks: corners, gaps, sizes, glass and, if the author wants, colors. Spotify and Liquid Glass are the first two. A press on a card opens its page with pictures, the author and the dates, and **Use theme** on the picture puts it on.
+- **Themes** are whole looks: where things are, how they are drawn and how they move. They are written in Rust and part of the app. Spotify and Liquid Glass are the first two. A press on a card opens its page with pictures, the author and the dates, and **Use theme** on the picture puts it on.
 - **Color themes** only change colors and go with every theme. One press puts them on, and **Default** goes back to the colors of the theme. In Liquid Glass the background comes from the music, or from the color theme if you like that better.
 
-Either is one small CSS file. **New theme** and **New color theme** open a copy of what you have now in your editor, and the app follows every save. **Copy guide for an AI** copies everything an assistant needs to know to make one with you and to propose it, in the version that fits your Rustify. To put yours into the gallery, press **Suggest for everyone** on its page. See [themes/README.md](themes/README.md).
+You can suggest both. A theme is a pull request with Rust code and comes to everybody with the next version. A color theme is one small CSS file: **New color theme** opens a copy of the colors you have now, the app follows every save, and **Suggest for everyone** on its page puts it on GitHub. **Copy guide for an AI** copies what an assistant needs to know for either. See [themes/README.md](themes/README.md).
 
-For a color or two of your own there is **Custom CSS** at the end of the page.
+CSS that changes corners, sizes or glass is only for yourself. **Customize this theme** at the end of the page makes a version of your own of the theme in use, and **Custom CSS** lies over every theme.
 
-Rustify loads the gallery and its pictures from this repository when you open the page. Themes only hold numbers and colors and cannot run code or load anything.
+Rustify loads the gallery and its pictures from this repository when you open the page. Its files only hold numbers and colors and cannot run code or load anything.
 
 ## Discord Rich Presence
 

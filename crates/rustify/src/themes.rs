@@ -1,6 +1,7 @@
-//! Themes and color themes: style sheets in a folder of the listener's, and those that people share
-//! in the `themes` folder of the repository. A theme is made for one version of the interface, changes
-//! its shape and may bring colors along. A color theme goes with all of them. See its `AGENTS.md`.
+//! The page of the themes. A theme for everyone is a [`Skin`], written in Rust. Color themes are style
+//! sheets with nothing but colors, which people share in the `themes` folder of the repository. A style
+//! sheet that changes a theme is a listener's own and stays in a folder on the computer. See `AGENTS.md`
+//! there.
 
 mod editor;
 
@@ -15,9 +16,9 @@ const GALLERY: &str = "themes.json";
 const AVATARS: &str = "https://avatars.githubusercontent.com/";
 /// Where GitHub lets anybody propose a new file.
 const SHARE: &str = "https://github.com/Davidonchik/rustify/new/main/themes";
-/// What people hand to an assistant that makes a theme with them, for everyone.
+/// What people hand to an assistant that makes a theme or a color theme with them, for everyone.
 const GUIDE: &str = include_str!("../../../themes/AGENTS.md");
-/// The same for a small change of their own.
+/// The same for a change of their own.
 const STYLE_GUIDE: &str = include_str!("../../../themes/CUSTOM_CSS.md");
 const MOST_BYTES: u64 = 64 << 10;
 const MOST_THEMES: usize = 500;
@@ -574,10 +575,9 @@ fn encoded(s: &str) -> String {
     }
     out
 }
-/// The page on GitHub that proposes this theme. `None` when it does not fit into a link.
+/// The page on GitHub that proposes this color theme. `None` when it does not fit into a link.
 fn proposal(theme: &Theme) -> Option<String> {
-    let kind = if theme.base.is_some() { "Theme" } else { "Color theme" };
-    let message = encoded(&format!("{kind}: {}", theme.name));
+    let message = encoded(&format!("Color theme: {}", theme.name));
     // One that was begun here got its name later than its file.
     let file = slug(if theme.id.starts_with("my-") { &theme.name } else { &theme.id });
     let url = format!("{SHARE}?filename={file}.css&message={message}&value={}", encoded(&theme.css));
@@ -613,8 +613,8 @@ fn beginning(name: &str, colors: &str) -> String {
     let colors = if colors.trim().is_empty() { ":root {\n}" } else { colors.trim() };
     format!("/**\n * @name {name}\n * @author me\n * @description \n * @version 1.0.0\n */\n{colors}\n")
 }
-/// A new theme is a copy of the one that is shown. `chosen` colors come along: by name when everybody
-/// can have them, or else as they are.
+/// The listener's own version of the theme that is shown. `chosen` colors come along: by name when
+/// everybody can have them, or else as they are.
 fn copy_of(theme: &Theme, name: &str, chosen: Option<(&Theme, bool)>) -> String {
     let base = if theme.base == Some(Skin::Spotify) { "spotify" } else { "glass" };
     let palette = match chosen {
@@ -633,7 +633,7 @@ fn told(path: &Path) -> String {
     let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
     path.strip_prefix(&home).filter(|_| !home.is_empty()).map_or(path.clone(), |rest| format!("~{rest}"))
 }
-/// The guide for a theme, and where the file goes on this computer.
+/// The guide for a theme, and where the file of a color theme goes on this computer.
 fn guide() -> String {
     format!("{}\n\nThe themes folder on this computer is `{}`.\n", GUIDE.trim(), told(&folder()))
 }
@@ -652,12 +652,13 @@ fn in_it_now(file: std::io::Result<Vec<u8>>) -> String {
         format!("This is in it now, and stays unless I say otherwise:\n\n```css\n{}\n```", css.trim_start_matches('\u{feff}').trim())
     }
 }
-/// The guide for a small change: the variables, the place of the file, and what is in it now.
+/// The guide for a change of one's own: all variables, the places of the files, and what is in the one
+/// that lies over every theme.
 fn style_guide() -> String {
-    let variables = GUIDE.split_once("## All variables").map_or("", |(_, rest)| rest.split("\n## ").next().unwrap_or(""));
+    let colors = GUIDE.split_once("### All colors").map_or("", |(_, rest)| rest.split("\n### ").next().unwrap_or(""));
     let path = css::default_css_path();
     let now = in_it_now(std::fs::read(&path));
-    format!("{}\n\n## All variables{}\n\n## The file on this computer\n\nIt is `{}`. {now}\n\nWhat I would like to change: ", STYLE_GUIDE.trim(), variables.trim_end(), told(&path))
+    format!("{}\n\n## All colors{}\n\n## The files on this computer\n\nThe themes folder is `{}`.\n\n`custom.css` is `{}`. {now}\n\nWhat I would like to change: ", STYLE_GUIDE.trim(), colors.trim_end(), told(&folder()), told(&path))
 }
 
 impl Desk {
@@ -802,7 +803,8 @@ impl Desk {
             self.visit(Route::Themes)
         }
     }
-    /// Starts a theme, or one that is only colors, and goes to its page, where it can be changed.
+    /// Starts a version of the theme in use, or a color theme, and goes to its page, where it can be
+    /// changed.
     fn new_theme(&mut self, ctx: &mut Context, colors: bool) {
         let (plain, name) = if colors { ("my-colors", tr("My colors")) } else { ("my-theme", tr("My theme")) };
         let id = free(plain);
@@ -861,8 +863,17 @@ impl Desk {
         let w = ui.available_width().min(TEXT);
         ui.vertical(w, |ui| {
             ui.spacing = 8.;
-            para(ui, tr("Custom CSS is for small changes of your own, such as another accent color. It lies over every theme and stays on this computer."));
+            para(ui, tr("With CSS you change a theme for yourself: corners, sizes, glass and colors. It stays on this computer. Customize the theme in use, or write CSS that lies over every theme."));
+            self.own_faults(ui, true);
             ui.space(2.);
+            match buttons(ui, "own-theme", false, &[("Customize this theme", Some(Icon::Sliders)), ("Open folder", Some(Icon::Folder))]) {
+                Some(0) => self.new_theme(ui.ctx, false),
+                Some(_) => {
+                    let _ = std::fs::create_dir_all(folder());
+                    css::show_folder(&folder())
+                }
+                None => (),
+            }
             self.own_style(ui, "");
             self.color_settings(ui, "")
         });
@@ -1163,7 +1174,8 @@ impl Desk {
         if state.old {
             tools.push(("Update", Some(Icon::Download), Act::Update))
         }
-        if state.own {
+        // What changes a theme is only for oneself.
+        if state.own && theme.base.is_none() {
             tools.push(("Suggest for everyone", Some(Icon::Share), Act::Share));
         }
         if state.here && !state.fixed {
@@ -1300,33 +1312,26 @@ impl Desk {
             text(ui, sub(b, 0., 19., *w, 22.), s, 14.5, Weight::Medium, WHITE)
         }
     }
-    /// How a theme gets into the gallery, and what is wrong with the one that is being made.
+    /// What is wrong with the version of a theme, or the color theme, that is being made.
+    fn own_faults(&self, ui: &mut Ui, theme: bool) {
+        let Some(id) = (if theme { &self.extra.custom } else { &self.extra.theme }) else { return };
+        if let Some(theme) = self.themes.mine(id).filter(|t| self.themes.shared(id).is_none_or(|s| s.css != t.css)) {
+            faults(ui, theme, self.themes.colors(theme))
+        }
+    }
+    /// How a theme gets into the app, and a color theme into the gallery.
     fn suggest_theme(&mut self, ui: &mut Ui) {
         section_title(ui, tr("Suggest a theme"));
         ui.space(4.);
         let w = ui.available_width().min(TEXT);
         ui.vertical(w, |ui| {
-            para(ui, tr("Themes are for everyone. You suggest one on GitHub, and once it is accepted it appears here with your name. An AI assistant can do all of it: copy the guide and paste it there, and it asks what you would like. A finished file can be dropped on the window."));
-            for id in [&self.extra.custom, &self.extra.theme].into_iter().flatten() {
-                let own = self.themes.mine(id).filter(|t| self.themes.shared(id).is_none_or(|s| s.css != t.css));
-                if let Some(theme) = own {
-                    faults(ui, theme, self.themes.colors(theme))
-                }
-            }
+            para(ui, tr("A theme is a whole look, like Spotify or Liquid Glass. It is written in Rust and becomes part of Rustify. A color theme is one small file with colors. You suggest either on GitHub, and once it is accepted, everyone finds it here with your name. An AI assistant can do all of it: copy the guide and paste it there."));
+            self.own_faults(ui, false)
         });
         ui.space(14.);
-        // The folder button needs a file manager, which a phone does not have.
-        let mut items = vec![("Copy guide for an AI", Some(Icon::Sparkles)), ("New theme", Some(Icon::Plus)), ("New color theme", Some(Icon::Palette))];
-        if !cfg!(target_os = "android") {
-            items.push(("Open folder", Some(Icon::Folder)));
-        }
-        match buttons(ui, "suggest", true, &items) {
+        match buttons(ui, "suggest", true, &[("Copy guide for an AI", Some(Icon::Sparkles)), ("New color theme", Some(Icon::Palette))]) {
             Some(0) => copied(ui.ctx, guide()),
-            Some(n @ 1..=2) => self.new_theme(ui.ctx, n == 2),
-            Some(_) => {
-                let _ = std::fs::create_dir_all(folder());
-                css::show_folder(&folder())
-            }
+            Some(_) => self.new_theme(ui.ctx, true),
             None => (),
         }
     }
@@ -1414,9 +1419,9 @@ mod tests {
     fn shelf() -> Vec<Rc<Theme>> {
         gallery(&shelf_of_the_repository()).expect("a gallery")
     }
-    /// The examples of the guide: a theme and a color theme.
-    fn example(n: usize) -> &'static str {
-        GUIDE.split("```css").nth(n + 1).and_then(|s| s.split("```").next()).unwrap_or("")
+    /// The example of a guide: the block with a name.
+    fn example(guide: &'static str) -> &'static str {
+        guide.split("```css").skip(1).filter_map(|s| s.split("```").next()).find(|s| s.contains("@name")).unwrap_or("")
     }
 
     #[test]
@@ -1459,11 +1464,9 @@ mod tests {
             for line in lost(t) {
                 say(format!("has no effect: {line}"))
             }
-            if t.css.contains("@base") != t.base.is_some() {
-                say("@base is glass or spotify".into())
-            }
-            if t.css.contains("@colors") && (t.base.is_none() || !all.iter().any(|c| c.id == t.palette && c.base.is_none())) {
-                say("@colors is for a theme, and names a color theme of this folder".into())
+            // The files of the themes that come with the app only say what their sizes are.
+            if !is_official(&t.id) && (t.css.contains("@base") || t.css.contains("@colors")) {
+                say("CSS that changes a theme is only for oneself. A theme for everyone is written in Rust, and a color theme has no @base, see themes/AGENTS.md".into())
             }
             if [colors.bg_top, colors.bg_bottom].into_iter().flatten().any(|c| luminance(c) > 0.12 || c.a < 1.) {
                 say("needs a dark background without transparency".into())
@@ -1514,7 +1517,8 @@ mod tests {
         let is_name = |c: char| c.is_ascii_lowercase() || c == '-';
         let names = |s: &str| -> Vec<String> { s.split("--").skip(1).map(|r| format!("--{}", r.split(|c| !is_name(c)).next().unwrap())).filter(|n| n.len() > 3).collect() };
         // Commands have options that look the same.
-        let text: String = GUIDE.lines().filter(|l| !l.starts_with("git ") && !l.starts_with("gh ")).collect::<Vec<_>>().join("\n");
+        let is_command = |l: &&str| l.starts_with("git ") || l.starts_with("gh ") || l.contains("`cargo ");
+        let text: String = GUIDE.lines().chain(STYLE_GUIDE.lines()).filter(|l| !is_command(l)).collect::<Vec<_>>().join("\n");
         let known: HashSet<String> = names(&text).into_iter().collect();
         let source = include_str!("css.rs");
         let arms = source.lines().map(str::trim).filter(|l| l.starts_with("\"--") && l.ends_with("=> {"));
@@ -1532,16 +1536,18 @@ mod tests {
             assert!(works, "{name} is in the guide and has no effect")
         }
         let all = shelf();
-        for (n, (id, name)) in [("night-drive", "Night Drive"), ("neon-rain", "Neon Rain")].into_iter().enumerate() {
-            let theme = Theme::read(id, example(n));
+        for (guide, id, name, own) in [(STYLE_GUIDE, "night-drive", "Night Drive", true), (GUIDE, "neon-rain", "Neon Rain", false)] {
+            let theme = Theme::read(id, example(guide));
             assert!(lost(&theme).is_empty() && theme.pale(theme.colors).is_empty(), "{:?}", theme.pale(theme.colors));
-            assert_eq!((theme.name.as_str(), theme.version.as_str(), theme.base.is_some()), (name, "1.0.0", n == 0));
-            assert!(theme.palette.is_empty() == (n == 1) && (n == 1 || all.iter().any(|t| t.id == theme.palette)));
+            assert_eq!((theme.name.as_str(), theme.version.as_str(), theme.base.is_some()), (name, "1.0.0", own));
+            assert!(theme.palette.is_empty() != own && (!own || all.iter().any(|t| t.id == theme.palette)));
         }
-        // The short one has the same tables, and no steps that lead to GitHub.
+        // The one for oneself has all tables, and no steps that lead to GitHub. The other one has no
+        // sizes, which would make a color theme out of nothing.
         let short = style_guide();
         assert!(short.contains("| `--accent` |") && short.contains("| `--radius` |") && short.contains("custom.css") && !short.contains("gh pr create"));
-        assert!(guide().contains("gh pr create"));
+        assert!(guide().contains("gh pr create") && guide().contains("| `--accent` |") && !guide().contains("--radius"));
+        assert!(["`Skin::ALL`", "`Look::usual`", "`resolve_in`", "`copy_of`"].iter().all(|place| GUIDE.contains(place)));
     }
     #[test]
     fn a_new_theme_begins_with_what_is_shown() {
@@ -1622,10 +1628,9 @@ mod tests {
     }
     #[test]
     fn a_theme_is_proposed_with_its_text() {
-        for t in shelf() {
-            let url = proposal(&t).expect("short enough");
-            let kind = if t.base.is_some() { "Theme" } else { "Color%20theme" };
-            assert!(url.starts_with(&format!("{SHARE}?filename={}.css&message={kind}%3A%20", t.id)) && url.contains("&value=%2F%2A%2A%0A") && !url.contains([' ', '#', '\n']));
+        for t in shelf().iter().filter(|t| t.base.is_none()) {
+            let url = proposal(t).expect("short enough");
+            assert!(url.starts_with(&format!("{SHARE}?filename={}.css&message=Color%20theme%3A%20", t.id)) && url.contains("&value=%2F%2A%2A%0A") && !url.contains([' ', '#', '\n']));
         }
         assert!(proposal(&Theme { css: "x".repeat(9000), ..Default::default() }).is_none());
     }
