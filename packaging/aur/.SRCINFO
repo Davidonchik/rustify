@@ -28,5 +28,5 @@ pkgbase = rustify
 	source = io.github.davidonchik.Rustify.metainfo.xml
 	sha256sums = be8eadb2cf87aecf7c590eeabde5114e77e932bef3607e8d340ec4b405572501
 	sha256sums = a4bd6d6e24f1bf5faa5c69ec24ab2dd51d6f7be4438e811d8468508f2f93a9ea
-	sha256sums = b9ad206afa818aefdef6d1ed25c762e9b66a14ecb116296e96817ac3bfabfd76
+	sha256sums = 18995ed367779467fa7c2c59971a74a5a2baee333d895b0238e6fd8cc683dfc2
 pkgname = rustify
