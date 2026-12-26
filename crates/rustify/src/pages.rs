@@ -148,17 +148,7 @@ pub fn day(stamp: &str, year: bool) -> String {
         return String::new();
     }
     if i18n::current() != Language::English {
-        return if matches!(i18n::current(), Language::Spanish | Language::French) {
-            if year {
-                format!("{d:02}/{m:02}/{y}")
-            } else {
-                format!("{d:02}/{m:02}")
-            }
-        } else if year {
-            format!("{d:02}.{m:02}.{y}")
-        } else {
-            format!("{d:02}.{m:02}")
-        };
+        return i18n::format_date(year.then_some(y), m, d);
     }
     let month = MONTHS[m - 1];
     if year { format!("{month} {d}, {y}") } else { format!("{month} {d}") }
@@ -598,8 +588,11 @@ impl Desk {
                 self.go(Route::User(format!("spotify:user:{}", h.owner_id)))
             }
         }
-        let more = if x > 0. && !h.facts.is_empty() { ", " } else { "" };
-        text(ui, sub(b, x, y, w - x, 20.), &format!("{more}{}", h.facts.join(", ")), 14., Weight::Regular, MUTED);
+        if x > 0. && !h.facts.is_empty() {
+            text(ui, sub(b, x, y, w - x, 20.), ", ", 14., Weight::Regular, MUTED);
+            x += ui.ctx.measure(", ", 14., Weight::Regular).x;
+        }
+        text(ui, sub(b, x, y, w - x, 20.), &h.facts.join(", "), 14., Weight::Regular, MUTED);
         self.actions(ui, sub(b, 0., z - 44., w, 44.), h, order);
     }
     /// The head of a page without songs: a cover and a name, in one of two `sizes`. Returns what is

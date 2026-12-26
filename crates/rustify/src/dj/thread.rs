@@ -77,7 +77,7 @@ impl Paint {
 pub(super) fn duration(seconds: f64) -> String {
     let ds = ((seconds * 10.).round() as u64).max(1);
     let (minutes, whole, tenths) = (ds / 600, ds / 10 % 60, ds % 10);
-    let decimal = if i18n::current() == i18n::Language::English { '.' } else { ',' };
+    let decimal = i18n::current().decimal();
     let seconds = format!("{whole}{decimal}{tenths}");
     if minutes > 0 {
         i18n::tf("{m}m {s}s", &[("m", &minutes.to_string()), ("s", &seconds)])

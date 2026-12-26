@@ -19,6 +19,7 @@ impl App for Demo {
         zoom(self.0.extra.zoom).min(self.2)
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
+        ctx.text.set_locale(i18n::current().glyphs());
         self.0.pump_hotkeys(ctx);
         self.0.tick(ctx);
         self.0.shell(ctx, self.1);
@@ -295,6 +296,36 @@ async fn every_page() {
     // Everything that can be pressed has a name for a screen reader.
     let nameless: Vec<_> = w.host.ctx.access_nodes().iter().filter(|n| n.role.clickable() && n.label.is_empty()).map(|n| n.rect).collect();
     assert!(nameless.is_empty(), "controls without a name at {nameless:?}");
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn every_language() {
+    let mut w = Walk::playing(NORMAL).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+    for language in i18n::Language::ALL {
+        i18n::set(language);
+        w.desk().extra.language = Some(language);
+        let tag = format!("70-{:02}-{language:?}", language.index());
+        for (name, route) in [("home", Route::home()), ("playlist", list("m_road")), ("album", Route::item("spotify:album:water")), ("settings", Route::Settings)] {
+            w.go(route).await;
+            w.save(&format!("{tag}-{name}"));
+        }
+        // The list opens at the language that is on.
+        let name = language.native_name();
+        w.click(name);
+        w.wait().await;
+        w.save(&format!("{tag}-picker"));
+        let nodes = w.host.ctx.access_nodes();
+        let items: Vec<_> = nodes.iter().filter(|n| n.role == Role::MenuItem).collect();
+        let (first, last) = (items.first().unwrap().rect.top(), items.last().unwrap().rect.bottom());
+        let on = items.iter().find(|n| n.label == name).unwrap_or_else(|| panic!("no {name} in the list")).rect;
+        let button = nodes.iter().find(|n| n.role == Role::ComboBox && n.label == name).unwrap().rect;
+        assert!((on.center().y - button.center().y).abs() < 260., "{name} is out of sight: {on:?}, {first} to {last}, {button:?}");
+        w.tap(Key::Escape);
+        w.wait().await;
+    }
+    i18n::set(i18n::Language::English);
+    css::set_skin(Skin::Glass);
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

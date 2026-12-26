@@ -1233,10 +1233,7 @@ pub fn format_added_at(iso: &str) -> String {
             ];
             return format!("{} {}, {}", MONTHS[(m - 1) as usize], d, y);
         }
-        if matches!(lang, Language::Spanish | Language::French) {
-            return format!("{d:02}/{m:02}/{y}");
-        }
-        return format!("{d:02}.{m:02}.{y}");
+        return i18n::format_date(Some(&y.to_string()), m as usize, d as usize);
     };
     tf(&ago_key(lang, n, unit), &[("count", &n.to_string())])
 }

@@ -644,7 +644,11 @@ impl Desk {
                 self.go(Route::User(format!("spotify:user:{}", h.owner_id)))
             }
         }
-        let more = if x > 0. && !h.facts.is_empty() { " • " } else { "" };
+        // On its own, because facts that are read from the right would take it to their other end.
+        if x > 0. && !h.facts.is_empty() {
+            text(ui, sub(line, x, 0., w - x, 24.), " • ", 12.5, Weight::Regular, WHITE);
+            x += ui.ctx.measure(" • ", 12.5, Weight::Regular).x;
+        }
         let facts = if let Some(list) = mixed {
             let secs = list.total_ms.saturating_add(500) / 1000;
             if (1..3600).contains(&secs) {
@@ -656,7 +660,7 @@ impl Desk {
         } else {
             h.facts.join(" • ")
         };
-        text(ui, sub(line, x, 0., w - x, 24.), &format!("{more}{facts}"), 12.5, Weight::Regular, WHITE);
+        text(ui, sub(line, x, 0., w - x, 24.), &facts, 12.5, Weight::Regular, WHITE);
         ui.space(SIDE * 2.);
         let a = row(ui, 56.);
         let end = self.actions(ui, a, h, order);

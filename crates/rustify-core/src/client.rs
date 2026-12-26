@@ -21,11 +21,13 @@ fn accept_language() -> Option<String> {
     ACCEPT_LANGUAGE.lock().ok().and_then(|v| v.clone())
 }
 
-/// The primary language tag ("id" from "id-ID,id;q=0.9").
+/// The primary language tag ("id" from "id-ID,id;q=0.9"), with its country where the language is
+/// written in two ways.
 pub fn language_code() -> Option<String> {
     let full = accept_language()?;
-    let first = full.split(',').next()?.split(';').next()?.to_string();
-    Some(first.split('-').next().unwrap_or(&first).to_string())
+    let first = full.split([',', ';']).next()?;
+    let code = first.split('-').next().unwrap_or(first);
+    Some(if matches!(code, "pt" | "zh") { first } else { code }.to_string())
 }
 
 /// Thin authenticated HTTP client for Spotify spclient / api-partner.
