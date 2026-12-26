@@ -30,6 +30,7 @@ The first stable version since 0.1.8. It has everything from 0.2.0-alpha.1 and w
 - The player shows tempo, key and the audio format of a song. A part of it can be repeated from A to B.
 - Drop audio files on the window to add them to your library. Tags are read from the files, also in Windows-1251.
 - Damaged music files no longer crash the app, and saved songs open in other players.
+- A broken theme or lyrics of an absurd length no longer freeze the window.
 - Podcasts start with the oldest episode, in an order you can change, and playlists can have a cover of your own.
 
 ## Faster and lighter
