@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | **A theme** | A whole look, like Spotify and Liquid Glass. Written in Rust, a part of the app | Everyone, with the next version of Rustify |
 | **A color theme** | One CSS file in this folder that only names colors. Goes with every theme | Everyone, in the gallery of the app |
-| **A change for yourself** | CSS that changes the corners, sizes, glass or colors of a theme | Only you |
+| **A change for yourself** | Sliders for corners and sizes on the page of the theme in use, and Custom CSS over every theme | Only you |
 
 CSS does not make a theme. A file that gives Liquid Glass other corners and colors stays with you, and a pull
 request with one is not merged. Its colors alone can become a color theme.
@@ -16,7 +16,7 @@ and [AGENTS.md](AGENTS.md#part-one-a-theme) says where it goes and what it has t
 show the idea in an [issue](https://github.com/Davidonchik/rustify/issues) first.
 
 [`spotify.css`](spotify.css) and [`liquid-glass.css`](liquid-glass.css) are not the themes themselves. They
-say who made them and what their sizes are, for the gallery and for copies.
+say who made them and what their sizes are.
 
 ## Suggest a color theme
 
@@ -27,9 +27,11 @@ links only needs its address.
 
 **By hand.**
 
-1. Press **New color theme**. A copy of the colors you have now opens in the app, which changes with every
-   save. [AGENTS.md](AGENTS.md#all-colors) lists all of them.
-2. Put your user name on GitHub after `@author`. It is shown under the color theme, with your picture.
+1. Press **New color theme** on the Themes page. It begins with the colors you have now, and you change them on
+   its page. **Open file** there shows its file, which can do more: [AGENTS.md](AGENTS.md#all-colors) lists all
+   colors.
+2. Put your user name on GitHub after `@author` in the file. It is shown under the color theme, with your
+   picture.
 3. Press **Suggest for everyone** on its page. GitHub opens with the file filled in, and it is on your
    clipboard too, in case the page comes up empty. Press **Commit changes**, and GitHub guides you to a pull
    request. You can also add `themes/<name>.css` in a pull request yourself, with the title
@@ -42,10 +44,10 @@ To change yours later, raise its `@version` in the same way. People who have it 
 
 ## Only for yourself
 
-**Only for you** on the same page has two ways, and [CUSTOM_CSS.md](CUSTOM_CSS.md) is the guide for both:
-
-- **Customize this theme** makes a version of your own of the theme in use, which you can switch on and off.
-- **Custom CSS** lies over every theme. A color or two that should always be so belong there.
+- **Corners and sizes** have sliders on the page of the theme in use. Press its card on the Themes page.
+- **A color theme** of your own does not have to be suggested to anybody.
+- **Custom CSS** lies over every theme. A color or two that should always be so belong there, and
+  [CUSTOM_CSS.md](CUSTOM_CSS.md) is the guide.
 
 ## How it works
 

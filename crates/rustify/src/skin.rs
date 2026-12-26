@@ -128,7 +128,6 @@ fn store_to(path: &std::path::Path, skin: Skin) {
 }
 
 impl Desk {
-    /// The version as it comes, without a theme of somebody else.
     pub fn set_skin(&mut self, ctx: &mut Context, skin: Skin) {
         self.use_theme_named(ctx, themes::official(skin))
     }

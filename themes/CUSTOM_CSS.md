@@ -1,37 +1,41 @@
 # How to change the look of Rustify for one person
 
 This guide is for an AI assistant that somebody asked to change how Rustify looks for them: another accent
-color, darker panels, rounder corners, larger covers, less blur. It is CSS, it stays on their computer, and
-nobody else gets it. No pull request.
+color, darker panels, rounder corners, larger covers, less blur. It is CSS, it lies over every theme, it stays
+on their computer, and nobody else gets it. No pull request.
 
-If others should have it too, this is the wrong guide. A theme for everyone is written in Rust, and the only
-CSS that is shared is a color theme, a file with nothing but colors. For both, ask them to press **Copy guide
-for an AI** under **Suggest a theme** instead.
+It is no theme. Themes are written in Rust, and the only CSS that others can have too is a color theme, a file
+with nothing but colors. For both, ask them to press **Copy guide for an AI** under **Suggest a theme** instead.
 
-## Where it goes
-
-- **`custom.css`** lies over every theme. Use it for a few lines, and for what should always be so.
-- **A version of their own** is a file in the themes folder. It changes Spotify or Liquid Glass and is
-  switched on and off on the **Themes** page, so they can have several. **Customize this theme** makes one
-  from the theme in use.
-
-If they do not say, take `custom.css`.
+Two things need no CSS: corners and sizes have sliders on the page of the theme in use, and the glass has some
+under **Settings > Glass**.
 
 ## What to do
 
 1. Ask what should look different, unless they have said it already. One question is enough.
 2. Write only what changes, a few lines. What the file does not name stays as it is.
 3. Keep what is already in the file.
-4. Save it. If you cannot write files, answer with the whole file in one code block and say where it
-   goes. The app follows every save at once. For `custom.css`, **Custom CSS** has to be on, on the
-   **Themes** page under **Only for you**.
+4. Save it as `custom.css`. If you cannot write files, answer with the whole file in one code block and say
+   where it goes. **Open file** on the **Themes** page, under **Only for you**, opens it. **Custom CSS** has
+   to be on there, and then the app follows every save at once.
 5. Ask whether it looks right, and change it until it does.
 
 Answer in the language they write in. You need no password, no token and no other file.
 
-## What `custom.css` can hold
+## What it can hold
 
-Variables in `:root`, listed below, or these selectors, which do the same:
+Variables in `:root`, listed below:
+
+```css
+:root {
+  --accent: #ff7ab8;
+  --radius: 14px;
+  --cover-radius: 4px;
+  --cover-size: 180px;
+}
+```
+
+Or these selectors, which do the same:
 
 ```css
 :root { --accent: #ff7ab8; }
@@ -48,35 +52,8 @@ Rustify is not a web page. There is no layout, no font, no picture, no `url()` a
 whatever is not named here has no effect. Text should stay easy to read on what lies behind it, at
 least 4.5:1, and the background dark, because lines and lights are drawn in white over it.
 
-## What a version of their own looks like
-
-```css
-/**
- * @name Night Drive
- * @author me
- * @description One sentence about it.
- * @version 1.0.0
- * @base glass
- * @colors tokyo-night
- */
-:root {
-  --radius: 14px;
-  --button-radius: 10px;
-  --cover-radius: 4px;
-  --gap: 8px;
-  --cover-size: 180px;
-  --glass-tint: 0.34;
-}
-```
-
-- `@base` is the theme it changes: `glass` for Liquid Glass or `spotify` for Spotify.
-- `@colors` is the file name of a color theme it comes with, without `.css`. Colors can also be written
-  into the file itself, or left out, and then the usual ones stay. **Default** under **Color themes** stands
-  for these colors, and another color theme takes their place.
-- The file has the name in small letters with hyphens, here `night-drive.css`.
-
-The sliders under **Settings > Glass** lie over it. If they were moved, press **Default** there before you
-judge it.
+The sliders under **Settings > Glass** lie over the file. If they were moved, press **Default** there before
+you judge it.
 
 ## Corners, sizes and glass
 

@@ -8,11 +8,11 @@ so find out first which one it is:
 | --- | --- | --- |
 | **A theme** | A whole look, like Spotify and Liquid Glass: where things are, how they are drawn and how they move. It is **written in Rust** and becomes part of the app. | Everyone, with the next version of Rustify, once its pull request is merged. [Part one](#part-one-a-theme) |
 | **A color theme** | One CSS file that only names colors. It goes with every theme. | Everyone, in the gallery, once its pull request is merged. [Part two](#part-two-a-color-theme) |
-| **A change for oneself** | CSS that changes a theme: its corners, sizes, glass or colors. | Only the person who made it. No pull request. [CUSTOM_CSS.md](https://github.com/Davidonchik/rustify/blob/main/themes/CUSTOM_CSS.md) |
+| **A change for oneself** | Other corners and sizes, which are sliders on the page of the theme in use, or Custom CSS, which lies over every theme. | Only the person who made it. No pull request. [CUSTOM_CSS.md](https://github.com/Davidonchik/rustify/blob/main/themes/CUSTOM_CSS.md) |
 
 **CSS does not make a theme.** A file that gives Liquid Glass other corners, sizes and colors is a change
-for oneself, however good it looks. It is not taken into the project, and a test turns it down. Its colors
-alone can be proposed as a color theme.
+for oneself, however good it looks. It is not taken into the project, a test turns it down, and the app only
+takes the colors from it. Those alone can be proposed as a color theme.
 
 Answer in the language the person writes in.
 
@@ -63,8 +63,8 @@ In the code a theme is a `Skin`. All paths are in `crates/rustify/src`, unless t
 | `css.rs` | The colors, as `CustomTheme::spotify()` has them, for `resolve_in`. And a function like `css::spotify()` that tells whether yours is on. |
 | `ui_kit.rs` | The sizes, in `Look::usual`. Widgets are shared: reuse them, and add what is missing there. |
 | `skin.rs` | The small picture and the sentence for the first start, where everybody chooses a theme. |
-| `themes/<name>.css` | The name, the author, a description, `@base` with a name of its own, and the sizes of `Look::usual` in numbers. A test compares the two. |
-| `themes.rs` | The theme in `OFFICIAL`, the list of those that come with the app, and its `@base` in `Theme::read` and `copy_of`. |
+| `themes/<name>.css` | Not the theme, only what the Themes page and the gallery say about it: the name, the author, a description, `@base` with a name of its own, and the sizes of `Look::usual` in numbers. A test compares the two. |
+| `themes.rs` | The theme in `OFFICIAL`, the list of all themes. The Themes page and its sliders follow from that. |
 | `lab/walk.rs` | The walks that go through both themes, so that they go through yours too. |
 
 About a hundred places ask `css::spotify()`. Whatever is not Spotify is drawn there as in Liquid Glass, so
@@ -104,7 +104,7 @@ of Rustify, not on the day it is merged.
 
 | What | Why | Without it |
 | --- | --- | --- |
-| The themes folder on their computer | To save the file. **Open folder** on the Themes page, under **Only for you**, shows it | Answer with the whole file in one code block. They save it as `name.css` and drop it on the window |
+| The themes folder on their computer | To save the file. It is `themes` in the folder that **Open folder** on the Themes page shows | Answer with the whole file in one code block. They save it as `name.css` and drop it on the window |
 | Rustify, open and signed in, with a song on | To see the colors on real pages | Ask them to open it |
 | A look at its window, by screenshots or control of the computer | To judge the result | Ask them for screenshots of the pages below |
 | GitHub, by `gh` or a browser they are signed in to | To propose it | They press **Suggest for everyone** on the page of the color theme, which opens GitHub with the file filled in |
@@ -151,7 +151,7 @@ there are no elements to select, no layout, no fonts, no images, no `url()`, no 
 - `@version` starts at `1.0.0` and grows with every change that is proposed.
 - `@needs` is only for a file that uses something the last release does not have yet: the version that
   has it, such as `0.3.0`. Older ones then ask for an update instead of showing half of the colors.
-- There is no `@base`. That line is for the themes that come with the app, and for changes for oneself.
+- There is no `@base`. That line is for the themes that come with the app.
 
 **The background.** In Liquid Glass the blurred cover of the song lies over the background by default.
 **Background of the window > From the theme** on the Themes page shows the one of the color theme. In
@@ -159,8 +159,8 @@ Spotify the gaps between the panels have the color of `--bg-top`, and the panels
 over it.
 
 Save the file in the themes folder. It appears on the Themes page at once, and a press puts it on. From
-then on the app changes with every save. The page of the color theme lists lines without effect and colors
-that are hard to read, and so does the Themes page under **Suggest a theme**. Nothing may be left there.
+then on the app changes with every save. The pencil on its card leads to its page, which lists lines without
+effect and colors that are hard to read. Nothing may be left there.
 
 Then look at these, in Spotify and in Liquid Glass, and with the background from the theme: **Home**, a
 **playlist** with a song playing, the **lyrics**, the **queue**, a **menu** by right click and the
