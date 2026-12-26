@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "جارٍ فحص قائمة التشغيل…",
+ "Add anyway": "إضافة على أي حال",
+ "Add “{track}” to “{playlist}” anyway?": "هل تريد إضافة «{track}» إلى «{playlist}» على أي حال؟",
+ "Already in playlist": "موجود في قائمة التشغيل",
+ "Couldn’t check playlist": "تعذر فحص قائمة التشغيل",
+ "Don’t add": "عدم الإضافة",
  "## What’s new": "## ما الجديد",
  ", selected": "، محدد",
  "0 dB": "0 dB",

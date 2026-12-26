@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "กำลังตรวจสอบเพลย์ลิสต์…",
+ "Add anyway": "เพิ่มอยู่ดี",
+ "Add “{track}” to “{playlist}” anyway?": "ยังต้องการเพิ่ม “{track}” ลงใน “{playlist}” ไหม",
+ "Already in playlist": "อยู่ในเพลย์ลิสต์แล้ว",
+ "Couldn’t check playlist": "ตรวจสอบเพลย์ลิสต์ไม่ได้",
+ "Don’t add": "ไม่เพิ่ม",
  "## What’s new": "## มีอะไรใหม่",
  ", selected": ", เลือกอยู่",
  "0 dB": "0 dB",

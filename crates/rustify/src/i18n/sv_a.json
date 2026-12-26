@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Kontrollerar spellistan…",
+ "Add anyway": "Lägg till ändå",
+ "Add “{track}” to “{playlist}” anyway?": "Vill du lägga till ”{track}” i ”{playlist}” ändå?",
+ "Already in playlist": "Finns redan i spellistan",
+ "Couldn’t check playlist": "Kunde inte kontrollera spellistan",
+ "Don’t add": "Lägg inte till",
  "## What’s new": "## Nyheter",
  ", selected": ", vald",
  "0 dB": "0 dB",

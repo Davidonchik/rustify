@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Verifica della playlist…",
+ "Add anyway": "Aggiungi comunque",
+ "Add “{track}” to “{playlist}” anyway?": "Aggiungere comunque “{track}” a “{playlist}”?",
+ "Already in playlist": "Già nella playlist",
+ "Couldn’t check playlist": "Verifica non riuscita",
+ "Don’t add": "Non aggiungere",
  "## What’s new": "## Novità",
  ", selected": ", selezionato",
  "0 dB": "0 dB",

@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Esitusloendi kontroll…",
+ "Add anyway": "Lisa ikkagi",
+ "Add “{track}” to “{playlist}” anyway?": "Kas lisada „{track}“ ikkagi esitusloendisse „{playlist}“?",
+ "Already in playlist": "Juba esitusloendis",
+ "Couldn’t check playlist": "Kontroll nurjus",
+ "Don’t add": "Ära lisa",
  "## What’s new": "## Mis on uut",
  ", selected": ", valitud",
  "0 dB": "0 dB",

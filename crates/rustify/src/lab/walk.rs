@@ -7593,6 +7593,32 @@ async fn the_line_above_the_page() {
     let field = w.desk().v.search_rect;
     assert!(field.width() > 90., "{field:?}");
 }
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn playlist_check_keeps_the_cancel_target_in_all_skins() {
+    let mut w = Walk::new(SMALL).await;
+    for (skin, name) in Skin::ALL {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let item = LibraryItem { name: "Road trip".into(), ..Default::default() };
+        let track = Track { title: "Test song".into(), ..Default::default() };
+        let menu = Menu::ConfirmAdd(item, Box::new(track), menus::AddState::Checking(42));
+        w.app.0.popup(&mut w.host.ctx, menu);
+        w.frames(20);
+        let cancel = w.find(tr("Don’t add")).expect("cancel during check");
+        assert!(w.find(tr("Add anyway")).is_none());
+        w.at(cancel);
+        w.app.0.finish_playlist_check(&mut w.host.ctx, 42, Some(true));
+        w.frames(3);
+        w.save(&format!("playlist-duplicate-{name}"));
+        assert_eq!(w.find(tr("Don’t add")), Some(cancel));
+        assert!(!w.node(tr("Add anyway")).unwrap().rect.contains(cancel));
+        w.press(cancel);
+        w.frames(20);
+        assert!(w.desk().v.menu.is_none());
+        assert!(w.desk().pending.is_none());
+    }
+}
+
 /// The buttons of the dialogs, at rest and under the finger. Red is for what cannot be undone.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

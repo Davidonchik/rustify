@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Sinusuri ang playlist…",
+ "Add anyway": "Idagdag pa rin",
+ "Add “{track}” to “{playlist}” anyway?": "Idagdag pa rin ang “{track}” sa “{playlist}”?",
+ "Already in playlist": "Nasa playlist na",
+ "Couldn’t check playlist": "Hindi masuri ang playlist",
+ "Don’t add": "Huwag idagdag",
  "## What’s new": "## Ano’ng bago",
  ", selected": ", napili",
  "0 dB": "0 dB",

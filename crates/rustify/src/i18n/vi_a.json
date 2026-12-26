@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Đang kiểm tra danh sách phát…",
+ "Add anyway": "Vẫn thêm",
+ "Add “{track}” to “{playlist}” anyway?": "Vẫn thêm “{track}” vào “{playlist}”?",
+ "Already in playlist": "Đã có trong danh sách phát",
+ "Couldn’t check playlist": "Không thể kiểm tra danh sách phát",
+ "Don’t add": "Không thêm",
  "## What’s new": "## Có gì mới",
  ", selected": ", đã chọn",
  "0 dB": "0 dB",

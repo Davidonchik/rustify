@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "正在檢查播放清單…",
+ "Add anyway": "仍要新增",
+ "Add “{track}” to “{playlist}” anyway?": "仍要將〈{track}〉新增至「{playlist}」嗎？",
+ "Already in playlist": "已在播放清單中",
+ "Couldn’t check playlist": "無法檢查播放清單",
+ "Don’t add": "不新增",
  "## What’s new": "## 新功能",
  ", selected": ", 已選取",
  "0 dB": "0 dB",

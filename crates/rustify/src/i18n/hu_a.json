@@ -1,4 +1,10 @@
 {
+ "Checking playlist…": "Lejátszási lista ellenőrzése…",
+ "Add anyway": "Hozzáadás mégis",
+ "Add “{track}” to “{playlist}” anyway?": "Mégis hozzáadod ezt a számot („{track}”) a(z) „{playlist}” listához?",
+ "Already in playlist": "Már szerepel a listán",
+ "Couldn’t check playlist": "Sikertelen ellenőrzés",
+ "Don’t add": "Ne add hozzá",
  "## What’s new": "## Újdonságok",
  ", selected": ", kiválasztva",
  "0 dB": "0 dB",
