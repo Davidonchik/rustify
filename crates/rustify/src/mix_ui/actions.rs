@@ -9,7 +9,8 @@ impl Desk {
             .is_some_and(|e| e.closing.is_none() && e.saved != e.draft);
         let ask = match &action {
             MixAction::Toggle(list) if !self.mixes(list) => {
-                self.playlist_sort_for(list, list == LIKED).key != PlaylistSort::Custom
+                !list.starts_with("spotify:album:")
+                    && self.playlist_sort_for(list, list == LIKED).key != PlaylistSort::Custom
             }
             MixAction::Toggle(list) => {
                 dirty && self.mixer.editor.as_ref().is_some_and(|e| e.list == *list)
