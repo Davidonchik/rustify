@@ -745,48 +745,6 @@ impl Extras {
     }
 }
 pub type Pages = HashMap<Route, Arc<Page>>;
-/// A horizontal shelf being dragged with the mouse.
-#[derive(Clone, Debug)]
-pub struct StripDrag {
-    pub key: String,
-    pub active: bool,
-    pub origin: Vec2,
-    pub start_scroll: f32,
-    pub last_x: f32,
-    pub last_time: f64,
-    pub velocity: f32,
-}
-/// Momentum left after a horizontal shelf is released.
-#[derive(Clone, Debug)]
-pub struct StripInertia {
-    pub key: String,
-    pub scroll: f32,
-    pub velocity: f32,
-}
-impl StripInertia {
-    /// Advances momentum by `dt`, stopping at either end, and returns the new offset.
-    pub fn step(&mut self, dt: f32, max: f32) -> f32 {
-        if dt <= 0.0 || max <= 0.0 || self.velocity.abs() <= 15.0 {
-            self.velocity = 0.0;
-            self.scroll = self.scroll.clamp(0.0, max.max(0.0));
-            return self.scroll;
-        }
-        self.scroll = (self.scroll + self.velocity * dt).clamp(0.0, max);
-        if (self.scroll <= 0.0 && self.velocity < 0.0)
-            || (self.scroll >= max && self.velocity > 0.0)
-        {
-            self.velocity = 0.0;
-        }
-        self.velocity *= (-dt * 4.0).exp();
-        if self.velocity.abs() <= 15.0 {
-            self.velocity = 0.0;
-        }
-        self.scroll
-    }
-    pub fn moving(&self) -> bool {
-        self.velocity != 0.0
-    }
-}
 #[derive(Default)]
 pub struct View {
     pub card_seq: u64,
@@ -843,8 +801,9 @@ pub struct View {
     pub library_stuck: bool,
     /// The column has Liked Songs above the list, so that leaves them out.
     pub liked_apart: bool,
-    /// Where the edge of the library was drawn, and how far it is dragged, past limits too.
+    /// Where the edge of the library was drawn, whether a dragged item hovers over it, and how far it is dragged.
     pub library_edge: Rect,
+    pub library_drop_over: bool,
     pub library_pull: f32,
     /// How wide it was when its edge was pressed.
     pub library_grabbed: f32,
@@ -861,9 +820,6 @@ pub struct View {
     pub floating: [Rect; 5],
     /// How far the page is scrolled.
     pub page_scroll: f32,
-    /// Horizontal shelf being dragged, and the momentum after letting go.
-    pub strip_drag: Option<StripDrag>,
-    pub strip_inertia: Option<StripInertia>,
     /// The line of buttons in the head of a list, where the Spotify version puts its sort order.
     /// What the buttons in the head of a page leave of their line.
     pub head_actions: Rect,
@@ -1467,36 +1423,5 @@ mod tests {
         x.remember("12");
         assert_eq!(x.history.len(), 10);
         assert_eq!(x.history[0], "12");
-    }
-    #[test]
-    fn strip_inertia_moves_decays_and_stops_at_the_end() {
-        let mut i = StripInertia {
-            key: "albums".into(),
-            scroll: 100.0,
-            velocity: 800.0,
-        };
-        let after = i.step(0.016, 10_000.0);
-        assert!(after > 100.0 && i.moving());
-        let mut last = after;
-        for _ in 0..200 {
-            let now = i.step(0.016, 10_000.0);
-            assert!(now >= last);
-            last = now;
-        }
-        assert!(!i.moving());
-        let mut edge = StripInertia {
-            key: "albums".into(),
-            scroll: 990.0,
-            velocity: 900.0,
-        };
-        assert_eq!(edge.step(0.016, 1000.0), 1000.0);
-        assert!(!edge.moving());
-        let mut back = StripInertia {
-            key: "albums".into(),
-            scroll: 10.0,
-            velocity: -900.0,
-        };
-        assert_eq!(back.step(0.016, 1000.0), 0.0);
-        assert!(!back.moving());
     }
 }
