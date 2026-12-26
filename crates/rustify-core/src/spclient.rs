@@ -670,6 +670,7 @@ impl SpClient {
                     &[
                         ("User-Agent", DESKTOP_USER_AGENT),
                         ("Range", "bytes=0-"),
+                        ("Accept-Encoding", "identity"),
                     ],
                 )
                 .await

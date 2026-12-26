@@ -1,6 +1,6 @@
 use crate::auth::AuthSession;
 use crate::error::SpotifyError;
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, RANGE, USER_AGENT};
+use reqwest::header::{ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_TYPE, RANGE, USER_AGENT};
 use reqwest::Method;
 use serde_json::Value;
 use rustify_proto::USER_AGENT as SPOTIFY_UA;
@@ -238,6 +238,9 @@ impl ApiClient {
             .http
             .request(Method::GET, url)
             .header(RANGE, format!("bytes={offset}-"))
+            // Audio is encrypted and does not shrink, and a range of a compressed
+            // body would no longer line up with the file.
+            .header(ACCEPT_ENCODING, "identity")
             .send()
             .await?;
         let status = resp.status().as_u16();
@@ -297,5 +300,38 @@ mod tests {
         ApiClient::new("t").get_json(&url).await.unwrap();
         set_accept_language(None);
         assert!(server.join().unwrap().contains("accept-language: fr-fr,fr;q=0.9\r\n"));
+    }
+
+    /// Answers one request with `head` and `body`, and hands back the request it read.
+    fn serve_once(head: &'static str, body: Vec<u8>) -> (String, std::thread::JoinHandle<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let n = s.read(&mut buf).unwrap();
+            let reply = format!("HTTP/1.1 200 OK\r\n{head}content-length: {}\r\nconnection: close\r\n\r\n", body.len());
+            s.write_all(reply.as_bytes()).unwrap();
+            s.write_all(&body).unwrap();
+            String::from_utf8_lossy(&buf[..n]).to_lowercase()
+        });
+        (url, server)
+    }
+
+    #[tokio::test]
+    async fn answers_from_spotify_come_compressed() {
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(br#"{"data":"compressed"}"#).unwrap();
+        let (url, server) = serve_once("content-encoding: gzip\r\ncontent-type: application/json\r\n", gz.finish().unwrap());
+        let v = ApiClient::new("t").get_json(&url).await.unwrap();
+        assert_eq!(v["data"], "compressed");
+        assert!(server.join().unwrap().contains("accept-encoding: gzip\r\n"));
+    }
+
+    #[tokio::test]
+    async fn audio_is_downloaded_as_it_is_stored() {
+        let (url, server) = serve_once("", b"ogg".to_vec());
+        ApiClient::new("t").open_public(&url, 0).await.unwrap().bytes().await.unwrap();
+        assert!(server.join().unwrap().contains("accept-encoding: identity\r\n"));
     }
 }
