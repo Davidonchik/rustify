@@ -193,11 +193,41 @@ fn playing_now(items: &[RecentItem], song: &str, list: &str) -> Option<usize> {
 pub const PADDLE: Vec2 = vec2(26., 48.);
 pub const PADDLE_EDGE: f32 = 20.;
 
-/// The least width in which `name` has room in two lines of whole words.
-fn two_lines(ctx: &mut Context, name: &str, size: f32) -> f32 {
-    let mut width = |s: &str| ctx.measure(s, size, Weight::Bold).x;
-    let whole = width(name);
-    name.match_indices([' ', '/']).map(|(i, _)| width(name[..=i].trim_end()).max(width(&name[i + 1..]))).fold(whole, f32::min)
+/// How the tile of a genre is laid out in the Music version, in the proportions of Spotify. `k` is 1 except
+/// on the narrowest pages, see [`Desk::genre_cells`].
+#[derive(Clone, Copy)]
+struct GenreTile {
+    w: f32,
+    k: f32,
+}
+impl GenreTile {
+    /// How far the cover is turned, in degrees.
+    const TURN: f32 = 25.;
+    /// The size of the title, and the smallest it gets for a word that is too long.
+    const TITLE: (f32, f32) = (15., 11.);
+    fn new(size: Vec2) -> Self {
+        Self { w: size.x, k: size.y / apple::GENRE_TILE.y }
+    }
+    /// Where the title begins.
+    fn title(self) -> Vec2 {
+        vec2(14., 10.) * self.k
+    }
+    /// The cover before it is turned. It goes out over the lower right corner.
+    fn cover(self) -> Rect {
+        Rect::from_center_size(vec2(self.w - 25. * self.k, (apple::GENRE_TILE.y - 34.) * self.k), Vec2::splat(76. * self.k))
+    }
+    /// How wide a line of the title may be that ends `low` below its top. The left edge of the cover leans,
+    /// so the first line has more room than those below it.
+    fn room(self, low: f32) -> f32 {
+        let (y, c) = (self.title().y + low, self.cover());
+        if y > (apple::GENRE_TILE.y - 8.) * self.k {
+            return 0.;
+        }
+        let (sin, cos) = Self::TURN.to_radians().sin_cos();
+        let half = c.width() * 0.5;
+        let corner = c.center() + vec2(half * (sin - cos), -half * (sin + cos));
+        corner.x - (y - corner.y).max(0.) * sin / cos - 6. * self.k - self.title().x
+    }
 }
 
 /// What the page of a shelf of an artist is called.
@@ -1605,49 +1635,60 @@ impl Desk {
         self.go(Route::link(uri).unwrap_or_else(|| Route::Search(name.into())))
     }
     fn genre_tiles(&mut self, ui: &mut Ui, cards: &[BrowseCard]) {
-        let w = ui.available_width();
-        // Always five in a row there. Next to the sheet they get smaller with their covers and keep their shape.
-        let cols = if css::apple() { 5 } else { (w / 236.).floor().max(2.) as usize };
-        // The cover leans out of the lower right corner as in Spotify. Where the longest name would touch it,
-        // all covers go further out, and only then all names get smaller.
-        let k = if css::apple() { self.beside_sheet(w, cols, 12.) } else { 1. };
-        let cover = 76. * k;
-        let (mut out, mut size, mut side) = (0., 15., 14.);
         if css::apple() {
-            let need = cards.iter().map(|c| two_lines(ui.ctx, i18n::label(&c.title), size)).fold(1., f32::max);
-            let tile = (w - 48.) / 5.;
-            side = (tile * 0.1).clamp(6., 14.);
-            let room = tile - side - 8. - cover;
-            out = (need - room).clamp(0., 40. * k);
-            let smaller = ((room + out) / need).clamp(0.6, 1.);
-            size *= smaller;
-            // In the narrowest window hardly anything of the cover is left.
-            out = (need * smaller - room).clamp(out, 64. * k)
+            return self.genre_tiles_apple(ui, cards);
         }
-        for (i, b) in cells(ui, cards.len(), cols, vec2(12., 12.), 96. * k) {
+        let cols = (ui.available_width() / 236.).floor().max(2.) as usize;
+        for (i, b) in cells(ui, cards.len(), cols, vec2(12., 12.), 96.) {
             let c = &cards[i];
             let title = i18n::label(&c.title);
             let (r, h) = hit(ui, (&c.uri, &c.title), b, title);
             let col = Color::hex(c.color);
-            if css::apple() {
-                on_color(ui, |ui| {
-                    ui.painter().fill(b, 10., col.lerp(Color::WHITE, 0.10 * h));
-                    ui.painter().gradient(b, 10., Color::black(0.), Color::black(0.34), vec2(0., 1.));
-                    let at = Rect::from_center_size(vec2(b.right() - 25. * k + out, b.bottom() - 34. * k), Vec2::splat(cover));
-                    self.cover_turned(ui, at, (b, 10.), &c.art, 25f32.to_radians());
-                    let room = b.width() - side - 8. - cover + out;
-                    folding_text(ui, r.id.with("title"), vec2(b.left() + side, b.bottom() - 12.), title, size, room + 1.)
-                });
-                if r.clicked() {
-                    self.open_genre(&c.uri, &c.title)
-                }
-                continue;
-            }
             let flat = css::spotify();
             let to = if flat { col } else { col.lerp(INK, 0.6) };
             ui.painter().gradient(b, if flat { 8. } else { 18. }, col.lerp(WHITE, 0.10 * h), to, vec2(0.6, 1.));
             self.cover(ui, sub(b, b.width() - 80., 16., 64., 64.), &c.art, false, Icon::Music);
             text(ui, sub(b, 16., 12., b.width() - 108., 28.), title, 17., Weight::Bold, WHITE);
+            if r.clicked() {
+                self.open_genre(&c.uri, &c.title)
+            }
+        }
+    }
+    /// The title at the top and the cover in the lower right corner, as in Spotify. The cover is in the same
+    /// place on every tile, and the title goes around it.
+    fn genre_tiles_apple(&mut self, ui: &mut Ui, cards: &[BrowseCard]) {
+        let (cells, end) = self.genre_cells(ui, cards.len());
+        let end = GenreTile::new(end);
+        for (i, b) in cells {
+            let c = &cards[i];
+            let title = i18n::label(&c.title);
+            let (r, h) = hit(ui, (&c.uri, &c.title), b, title);
+            let mut col = Color::hex(c.color);
+            if !self.v.apple.bright && col.luma() < 0.2 {
+                // Black tiles would not be seen on the page.
+                col = col.lerp(Color::WHITE, 0.07)
+            }
+            let tile = GenreTile::new(b.size());
+            on_color(ui, |ui| {
+                ui.painter().fill(b, 10., col.lerp(Color::WHITE, 0.10 * h));
+                self.cover_turned(ui, tile.cover().translate(b.min), (b, 10.), &c.art, GenreTile::TURN.to_radians());
+                // Broken as it stays when the sheet has arrived, so that its words move only once.
+                let (mut size, least) = GenreTile::TITLE;
+                let lines = loop {
+                    match fold(ui, title, size * end.k, |low| end.room(low)) {
+                        None if size > least => size -= 1.,
+                        lines => break lines,
+                    }
+                };
+                let at = b.min + tile.title();
+                match lines {
+                    Some(lines) => folding_text(ui, r.id.with("title"), at, title, size * tile.k, &lines),
+                    None => {
+                        let l = clamp(ui, title, size * tile.k, Weight::Bold, tile.room(45. * tile.k), 3);
+                        ui.painter().text(at, &l, Color::WHITE)
+                    }
+                }
+            });
             if r.clicked() {
                 self.open_genre(&c.uri, &c.title)
             }

@@ -1433,16 +1433,16 @@ async fn apple_search_enters() {
         assert!(end.is_some() && all.iter().flatten().all(|x| Some(*x) == end), "a tile changes its width after the page opens")
     }
     w.save("am-search-enters");
-    // Without the sheet the tiles are larger, and of the same shape on the way there too.
-    let shape = |w: &Walk| w.node(&title).map(|n| n.rect.width() / n.rect.height()).expect("a tile");
-    let was = (wide(&w), shape(&w));
+    // Without the sheet there are more tiles in a row, and they stay as tall on the way there too.
+    let high = |w: &Walk| w.node(&title).map(|n| n.rect.height()).expect("a tile");
+    let was = high(&w);
     w.desk().flip(Pane::Queue);
     for _ in 0..40 {
         w.frames(1);
-        assert!((shape(&w) - was.1).abs() < 0.03, "{} was {}", shape(&w), was.1)
+        assert!((high(&w) - was).abs() < 0.5, "{} was {was}", high(&w))
     }
     w.wait().await;
-    assert!(wide(&w) > was.0 && (shape(&w) - was.1).abs() < 0.03);
+    assert!((high(&w) - was).abs() < 0.5);
     w.save("am-search-enters-shut");
 }
 /// What a button does after it is pressed: arrows that go forward, hearts and checks that pop. The heart
@@ -2901,7 +2901,7 @@ async fn apple_browse() {
     w.save("am-87-browse");
     // Names as long as Spotify has them, one of them a single word.
     let Page::Browse(cards) = (*w.desk().pages[&Route::Search(String::new())]).clone() else { panic!("the tiles are there") };
-    let names = ["Summertime Sounds", "Fresh Finds", "Spotify Singles", "Folk & Acoustic", "Kinder & Familie", "Nederlandstalig", "В машине и в дороге", "Vozes femininas do momento", "Entspannungsmusik", "Made For You", "Netflix", "Dance/Electronic"];
+    let names = ["Summertime Sounds", "Fresh Finds", "Spotify Singles", "Folk & Acoustic", "Kinder & Familie", "Nederlandstalig", "В машине и в дороге", "Vozes femininas do momento", "Entspannungsmusik", "Made For You", "Netflix", "Dance/Electronic", "Реальные криминальные истории", "Фолк и акустическая музыка"];
     let many = (0..30).map(|i| rustify_core::catalog::BrowseCard { uri: format!("spotify:genre:{i}"), title: names[i % names.len()].into(), ..cards[i % cards.len()].clone() });
     w.desk().pages.insert(Route::Search(String::new()), Arc::new(Page::Browse(many.collect())));
     let tiles = |w: &Walk| {
@@ -2915,18 +2915,18 @@ async fn apple_browse() {
     let (n, whole, high) = tiles(&w);
     assert!(n == 5 && (high - 96.).abs() < 0.5, "{n} tiles, {high} high");
     w.desk().v.pane = Pane::Queue;
-    let mut last = whole;
-    for _ in 0..40 {
+    for n in 0..40 {
         w.frames(1);
-        let (n, now, h) = tiles(&w);
-        assert!(n == 5 && now <= last + 0.6, "{n} tiles, {last} to {now}");
-        // They keep their shape all the way.
-        assert!((h - now * high / whole).abs() < 0.6, "{now} by {h}, and {whole} by {high} before");
-        last = now
+        let (_, now, h) = tiles(&w);
+        assert!(now > 175. && (h - 96.).abs() < 0.5, "{now} by {h}, and {whole} by {high} before");
+        if n % 6 == 0 {
+            w.save(&format!("am-87-browse-way-{n:02}"))
+        }
     }
     w.wait().await;
     w.save("am-87-browse-sheet");
-    assert!(tiles(&w).1 < whole - 30.);
+    let (n, ..) = tiles(&w);
+    assert_eq!(n, 4, "in a row next to the sheet");
     drop(w);
     for size in [(1000, 700), (760, 540)] {
         let mut w = Walk::new(size).await;

@@ -46,6 +46,11 @@ pub const PHOTO_BLUR: f32 = 72.;
 pub const COVERS_BLUR: f32 = 53.5;
 /// Of what is seen through the sidebar and the sheet on the right.
 const VEIL_BLUR: f32 = 108.;
+/// The narrowest tile of a genre before a row has fewer of them.
+const GENRE_WISH: f32 = 190.;
+/// How tall these tiles are, and the width below which three in a row get smaller as a whole.
+pub const GENRE_TILE: Vec2 = vec2(160., 96.);
+const GENRE_GAP: f32 = 12.;
 /// Between two buttons in the head of a page.
 const STEP: f32 = 46.;
 /// How tall the buttons for AutoPlay and Crossfade are.
@@ -366,6 +371,11 @@ fn columns_beside(whole: f32, side: f32, cols: usize, z: f32, gap: f32) -> (usiz
     let open = (whole - side).max(1.);
     let n = (((open + gap) / (z + gap)).round() as usize).clamp(1, cols);
     (n, (open + gap) / n as f32 - gap)
+}
+/// How many tiles of genres stand in a row on a page of this width, and how wide they are.
+fn genre_columns(w: f32, gap: f32) -> (usize, f32) {
+    let n = (((w + gap) / (GENRE_WISH + gap)).floor() as usize).clamp(3, 5);
+    (n, ((w + gap) / n as f32 - gap).max(1.))
 }
 /// Whether a page gets narrower next to the sheet. Nothing for one that is not there yet.
 fn makes_room(route: &Route, page: Option<&Page>) -> Option<bool> {
@@ -955,14 +965,6 @@ impl Desk {
         let v = &mut self.v.apple;
         std::mem::swap(&mut v.room, &mut v.left.1);
         (v.left.0.left(), v.left.0.right())
-    }
-
-    /// How large a cell of a grid with `cols` columns and that `gap` is on a page that is `w` wide now,
-    /// as a part of its size without the sheet.
-    pub fn beside_sheet(&self, w: f32, cols: usize, gap: f32) -> f32 {
-        let room = self.v.apple.room;
-        let (ends, gaps) = (room.ends(w), gap * (cols - 1) as f32);
-        ((room.between(ends) - gaps) / (ends[0] - gaps).max(1.)).clamp(0.1, 1.)
     }
 
     /// Whether there is room for the best match next to the songs, on both sides of the way of the sheet, so
@@ -3642,8 +3644,19 @@ impl Desk {
             return cells(ui, n, cols, gap, tall(z));
         }
         let (open, narrow) = columns_beside(whole, self.look.side, cols, z, gap.x);
-        let (ends, out) = ([cols, open], self.v.apple.room.out);
-        let size = [z, narrow].map(|z| vec2(z, tall(z)));
+        self.grid_between(ui, n, [cols, open], [z, narrow].map(|z| vec2(z, tall(z))), gap)
+    }
+    /// The tiles of `n` genres in view, and how large they are when the sheet has arrived. They get narrower
+    /// first, then there are fewer in a row, and only where three have no room they get smaller as a whole.
+    pub fn genre_cells(&mut self, ui: &mut Ui, n: usize) -> (Vec<(usize, Rect)>, Vec2) {
+        let room = self.v.apple.room;
+        let ends = room.ends(ui.available_width()).map(|w| genre_columns(w, GENRE_GAP));
+        let size = ends.map(|(_, z)| vec2(z, GENRE_TILE.y * (z / GENRE_TILE.x).min(1.)));
+        (self.grid_between(ui, n, ends.map(|e| e.0), size, Vec2::splat(GENRE_GAP)), room.target(size))
+    }
+    /// Rectangles of a grid that has these columns and sizes of a cell without the sheet, and next to it.
+    fn grid_between(&mut self, ui: &mut Ui, n: usize, ends: [usize; 2], size: [Vec2; 2], gap: Vec2) -> Vec<(usize, Rect)> {
+        let out = self.v.apple.room.out;
         let step = size.map(|s| s + gap);
         let high = [0, 1].map(|e| n.div_ceil(ends[e]) as f32 * step[e].y - gap.y);
         let a = row(ui, lerp(high[0], high[1], out).max(0.));
@@ -4369,6 +4382,20 @@ mod tests {
         assert_eq!([0., 0.5, 1.].map(|out| kept.y(out)), [200., 265., 330.]);
         // A grid above the view counts with all its lines.
         assert_eq!([0., 1.].map(|out| Kept { first: 40, ..kept }.y(out)), [700., 1100.]);
+    }
+    #[test]
+    fn tiles_of_genres_get_fewer_before_they_get_smaller() {
+        let (mut last, mut seen) = (6, Vec::new());
+        for w in (300..2000).rev() {
+            let (n, z) = genre_columns(w as f32, GENRE_GAP);
+            assert!(n <= last && (n as f32 * (z + GENRE_GAP) - GENRE_GAP - w as f32).abs() < 0.01, "{w}: {n} of {z}");
+            assert!(z >= GENRE_WISH || n == 3, "{w}: {n} of {z}");
+            if n != last {
+                seen.push(n)
+            }
+            last = n
+        }
+        assert_eq!(seen, [5, 4, 3]);
     }
     #[test]
     fn covers_grow_evenly_while_the_sheet_comes() {

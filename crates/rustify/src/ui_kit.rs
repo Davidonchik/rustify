@@ -1198,52 +1198,79 @@ pub fn clamp(ui: &mut Ui, s: &str, size: f32, weight: Weight, w: f32, lines: usi
     ui.layout_text(&ellipsize(s, low), &style)
 }
 
-/// A bold title on one line or on two, that ends at `end`. When there is no longer room for one line,
-/// its first words go up and then the others slide to the edge, and the same the other way.
-pub fn folding_text(ui: &mut Ui, id: Id, end: Vec2, s: &str, size: f32, w: f32) {
+/// Where the lines of a bold title begin when it is broken between words. `room` is how much space there is
+/// for a line whose lower edge is that far below the top. Nothing if a word is wider than its line.
+pub fn fold(ui: &mut Ui, s: &str, size: f32, room: impl Fn(f32) -> f32) -> Option<Vec<usize>> {
     let style = TextStyle::new(size).weight(Weight::Bold);
-    let whole = ui.layout_text(s, &style);
-    let folded = whole.size.x > w;
-    let fits = |ui: &mut Ui, cut: usize| {
-        s.get(..cut).is_some_and(|a| ui.layout_text(a.trim_end(), &style).size.x <= w) && s.get(cut..).is_some_and(|b| !b.is_empty() && ui.layout_text(b, &style).size.x <= w)
-    };
-    // As long as it fits it stays where it is, also on the way back to one line.
-    let mut cut = ui.ctx.try_get::<usize>(id).filter(|c| fits(ui, *c));
-    if cut.is_none() {
-        cut = s.match_indices([' ', '/']).map(|(i, _)| i + 1).filter(|c| fits(ui, *c)).last();
-        // On one line all places fit, and the last would not be the one it folds at.
-        if let (Some(cut), true) = (cut, folded) {
-            ui.ctx.set(id, cut)
+    let line = ui.layout_text("A", &style).size.y;
+    let mut width = |s: &str| ui.layout_text(s.trim_end(), &style).size.x;
+    let (mut starts, mut first, mut end) = (vec![0], 0, 0);
+    for word in s.split_inclusive([' ', '/']) {
+        let at = end;
+        end += word.len();
+        if at > first && width(&s[first..end]) > room(starts.len() as f32 * line) {
+            starts.push(at);
+            first = at
+        }
+        if width(&s[first..end]) > room(starts.len() as f32 * line) {
+            return None;
         }
     }
+    Some(starts)
+}
+
+/// The bold title `s` from `at` on, in lines that begin at `starts`, see [`fold`]. When they change, a word
+/// that goes to a lower line goes down first and then to the edge, and the same the other way.
+pub fn folding_text(ui: &mut Ui, id: Id, at: Vec2, s: &str, size: f32, starts: &[usize]) {
+    let style = TextStyle::new(size).weight(Weight::Bold);
     let way = id.with("way");
-    let to = folded as u32 as f32;
     // It moves while one looks at it. On a page that just came it stands where it belongs, and not where
     // it was when that page was last open.
     let (seen, now) = (ui.ctx.try_get::<u64>(id.with("seen")), ui.ctx.frame);
     ui.ctx.set(id.with("seen"), now);
-    if seen.is_none_or(|n| n + 1 < now) || ui.ctx.theme.reduce_motion {
-        ui.ctx.set(way, Spring::new(to))
-    }
-    let t = ui.ctx.animate(way, to, motion::tune(Move::Panel, Tuning::new(0.42, 1.))).clamp(0., 1.);
-    let line = whole.size.y;
-    let Some(cut) = cut.filter(|_| folded || t > 0.) else {
-        // One long word has nowhere to go.
-        let l = if folded { clamp(ui, s, size, Weight::Bold, w, 2) } else { whole };
-        return ui.painter().text(vec2(end.x, (end.y - l.size.y).round()), &l, Color::WHITE);
+    let still = seen.is_none_or(|n| n + 1 < now) || ui.ctx.theme.reduce_motion;
+    let lines = match ui.ctx.try_get::<[Vec<usize>; 2]>(id).filter(|_| !still) {
+        Some(lines) if lines[1] == starts => lines,
+        Some([from, to]) => {
+            // On the way it turns around where it is.
+            let t = if from == starts { 1. - ui.ctx.get::<Spring>(way).value.clamp(0., 1.) } else { 0. };
+            ui.ctx.set(way, Spring::new(t));
+            [to, starts.to_vec()]
+        }
+        None => {
+            ui.ctx.set(way, Spring::new(1.));
+            [starts.to_vec(), starts.to_vec()]
+        }
     };
+    ui.ctx.set(id, lines.clone());
+    let t = ui.ctx.animate(way, 1., motion::tune(Move::Panel, Tuning::new(0.42, 1.))).clamp(0., 1.);
+    let high = ui.layout_text("A", &style).size.y;
+    if t >= 1. || lines[0] == lines[1] {
+        for (n, from) in starts.iter().enumerate() {
+            let to = starts.get(n + 1).copied().unwrap_or(s.len());
+            let l = ui.layout_text(s[*from..to].trim_end(), &style);
+            ui.painter().text(vec2(at.x, (at.y + n as f32 * high).round()), &l, Color::WHITE)
+        }
+        return;
+    }
     let ease = |x: f32| {
         let x = x.clamp(0., 1.);
         x * x * (3. - 2. * x)
     };
-    let (up, back) = (ease(t / 0.6), 1. - ease((t - 0.35) / 0.65));
-    let first = ui.layout_text(s[..cut].trim_end(), &style);
-    let rest = ui.layout_text(&s[cut..], &style);
-    let before = (whole.size.x - rest.size.x).max(0.);
-    let low = (end.y - line).round();
-    let high = (end.y - 2. * line).round();
-    ui.painter().text(vec2(end.x, low + (high - low) * up), &first, Color::WHITE);
-    ui.painter().text(vec2(end.x + before * back, low), &rest, Color::WHITE)
+    let (first, then) = (ease(t / 0.6), ease((t - 0.35) / 0.65));
+    let mut end = 0;
+    for word in s.split_inclusive([' ', '/']) {
+        let from = end;
+        end += word.len();
+        let l = ui.layout_text(word.trim_end(), &style);
+        let [a, b] = [0, 1].map(|n| {
+            let line = lines[n].iter().rposition(|i| *i <= from).unwrap_or(0);
+            let with = ui.layout_text(s[lines[n][line]..end].trim_end(), &style).size.x;
+            vec2(with - l.size.x, line as f32 * high)
+        });
+        let (x, y) = if b.y > a.y { (then, first) } else { (first, then) };
+        ui.painter().text(at + vec2(a.x + (b.x - a.x) * x, a.y + (b.y - a.y) * y), &l, Color::WHITE)
+    }
 }
 
 /// A message that is alone on its page does not stick to the top edge.
@@ -2613,12 +2640,15 @@ fn a_title_folds_only_while_one_looks_at_it() {
         n += 1;
         let id = Id::new("title");
         if let Some(w) = w {
-            region(&mut ctx, "page", rect(0., 0., 400., 200.), |ui| folding_text(ui, id, vec2(20., 150.), "Hip-Hop and more", 15., w));
+            region(&mut ctx, "page", rect(0., 0., 400., 200.), |ui| {
+                let lines = fold(ui, "Hip-Hop and more", 15., |_| w).expect("room for each word");
+                folding_text(ui, id, vec2(20., 50.), "Hip-Hop and more", 15., &lines)
+            });
         }
         ctx.end_frame();
         ctx.try_get::<Spring>(id.with("way")).map(|s| s.value)
     };
-    assert_eq!(frame(Some(300.)), Some(0.));
+    assert_eq!(frame(Some(300.)), Some(1.), "it stands from the start");
     let next = frame(Some(90.)).unwrap();
     assert!(next > 0. && next < 1., "it is in view and moves: {next}");
     for _ in 0..90 {
@@ -2627,4 +2657,20 @@ fn a_title_folds_only_while_one_looks_at_it() {
     // Away, and back with less room.
     frame(None);
     assert_eq!(frame(Some(90.)), Some(1.), "it stands where it belongs");
+}
+#[test]
+fn a_title_breaks_between_words_and_only_where_they_fit() {
+    let mut ctx = Context::new();
+    ctx.begin_frame(vec2(400., 200.), 1., 0., &[]);
+    region(&mut ctx, "page", rect(0., 0., 400., 200.), |ui| {
+        let title = "Реальные криминальные истории";
+        let words = |l: Vec<usize>| l.into_iter().map(|i| title[i..].split(' ').next().unwrap()).collect::<Vec<_>>();
+        assert_eq!(fold(ui, title, 15., |_| 400.).map(words), Some(vec!["Реальные"]));
+        let long = ui.ctx.measure("криминальные", 15., Weight::Bold).x + 1.;
+        assert_eq!(fold(ui, title, 15., |_| long).map(words), Some(vec!["Реальные", "криминальные", "истории"]));
+        assert_eq!(fold(ui, title, 15., |_| long - 10.), None);
+        // The cover takes more from the lower lines.
+        assert_eq!(fold(ui, title, 15., |low| if low < 25. { long } else { long - 10. }), None);
+    });
+    ctx.end_frame();
 }
