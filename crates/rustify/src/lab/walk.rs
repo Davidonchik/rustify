@@ -6424,9 +6424,20 @@ async fn a_jam_has_a_code_and_its_people() {
         assert_eq!(w.desk().v.jam_invited.as_ref().map(|(id, _)| id.as_str()), Some("friend-1"));
         w.save(&format!("28-jam-{tag}-invited"));
         assert!(w.desk().extra.jam_people.iter().any(|p| p.name == "Marea"));
-        w.desk().v.connect = ConnectState { jam: Some(Jam { is_host: true, ..jam }), ..alone };
+        w.desk().v.connect = ConnectState { jam: Some(Jam { is_host: true, ..jam }), ..alone.clone() };
         w.wait().await;
         assert!(label(&w, "End Jam") && !label(&w, "Leave Jam"));
+        let last = w.find("End Jam").unwrap();
+        w.at(last);
+        w.events(&[E::Scroll(vec2(0., 2000.))]);
+        w.wait().await;
+        w.desk().v.connect = alone;
+        for n in 1..=6 {
+            w.frames(if n == 1 { 2 } else { 16 });
+            w.save(&format!("28-jam-{tag}-ends-{n}"));
+        }
+        w.wait().await;
+        assert!(label(&w, "Start a Jam") && !label(&w, "End Jam"));
         w.desk().v.pane = Pane::None;
         let mut state = w.desk().v.connect.clone();
         state.jam = None;
