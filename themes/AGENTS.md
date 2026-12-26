@@ -167,9 +167,9 @@ Sizes are in `px`. A value beyond the two ends is cut.
 
 | Variable | Value | What it changes | Liquid Glass | Spotify |
 | --- | --- | --- | --- | --- |
-| `--radius` | 0 to 42 | Corners of the panels. Spotify goes up to 24. | 26 | 8 |
+| `--radius` | 0 to 42 | Corners of the panels. Spotify goes up to 24. | 20 | 8 |
 | `--button-radius` | 0 to 24 | Corners of buttons and chips. 24 is fully round. The play button is always a circle. | 24 | 24 |
-| `--cover-radius` | 0 to 40 | Corners of a cover in a row of covers. Others follow by their size. | 8 | 6 |
+| `--cover-radius` | 0 to 40 | Corners of a cover in a row of covers. Others follow by their size. | 12 | 6 |
 | `--gap` | 4 to 28 | Space around and between the panels. | 12 | 8 |
 | `--library-width` | 240 to 420 | Width of the library until the listener drags its edge. | 304 | 320 |
 | `--row-height` | 38 to 72 | Height of a song in a list. | 48 | 50 |

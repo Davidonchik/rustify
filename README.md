@@ -68,7 +68,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Setup</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
       <br><br>
       <a href="#windows-installation">How to install</a>
     </td>
@@ -77,7 +77,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/macos.svg" width="60" alt=""><br>
       <strong>macOS</strong><br>
       <sub>Apple silicon &amp; Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
       <br><br>
       <a href="MACOS.md#running-on-a-mac">First launch</a>
     </td>
@@ -86,20 +86,20 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify_0.1.8_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify_0.2.1_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.1.8">Rustify 0.1.8</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-windows-x86_64.exe">Windows portable</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-macos-universal.zip">macOS ZIP</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-linux-x86_64.tar.gz">Linux tar.gz</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/SHA256SUMS.txt">SHA-256 checksums</a>
+  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.1">Rustify 0.2.1</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-windows-x86_64.exe">Windows portable</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-macos-universal.zip">macOS ZIP</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-linux-x86_64.tar.gz">Linux tar.gz</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
 <details>
@@ -110,28 +110,28 @@ Choose one block. The packages add Rustify to your application menu. AppImage ru
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify_0.1.8_amd64.deb &&
-sudo apt install ./rustify_0.1.8_amd64.deb
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify_0.2.1_amd64.deb &&
+sudo apt install ./rustify_0.2.1_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.1.8-1.x86_64.rpm
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.2.1-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.1.8-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.2.1-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · No root access required
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
@@ -184,6 +184,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - Incremental playback of Ogg Vorbis, FLAC, and local files with a small audio buffer and a disk cache;
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - Two versions of the interface, Spotify and Liquid Glass, chosen on the first start and on the **Themes** page;
+- 39 languages, and the first start picks the one your system is in;
 - [Themes](#themes): a gallery of themes and color themes made by people, and live editing of your own;
 - Mix: songs of a playlist blend into each other on the beat, with tempo, key and an editor for every transition;
 - Lyrics from Spotify and LRCLIB, highlighted by word, by line, or as a fill;
