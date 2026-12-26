@@ -542,7 +542,11 @@ impl Desk {
         let x = self.track_change(ui);
         let old = self.v.bar_old.clone().filter(|_| x < 0.5);
         if x >= 1. {
-            return if t.narration.is_some() { dj::artwork(ui, a, &self.audio) } else { self.cover(ui, a, &t.art, false, Icon::Music) };
+            if t.narration.is_some() { dj::artwork(ui, a, &self.audio) } else { self.cover(ui, a, &t.art, false, Icon::Music) }
+            if self.audio.is_suggested(&t.uri) {
+                suggested_badge(ui, a)
+            }
+            return;
         }
         let angle = std::f32::consts::PI * if old.is_some() { x } else { 1. - x };
         let side = if old.is_some() { -self.v.bar_sign } else { self.v.bar_sign };
@@ -750,8 +754,9 @@ impl Desk {
             RepeatMode::Track => (Icon::RepeatOne, tr("Repeating this song")),
         };
         let flat = css::spotify();
+        let (shuffle, shuffles) = self.shuffle_look(true);
         for (dx, i, label, on, shown) in [
-            (-104f32, Icon::Shuffle, tr("Shuffle"), a.shuffle, !dj),
+            (-104f32, shuffle, shuffles, a.shuffle, !dj),
             (-54., Icon::Backward, tr("Previous"), false, true),
             (54., Icon::Forward, tr("Next"), false, true),
             (104., repeat, repeats, !dj && a.repeat != RepeatMode::Off, !dj || speaks),
@@ -763,7 +768,7 @@ impl Desk {
             };
             if shown && icon(ui, dx as i32, Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k)), drawn, label, on) {
                 match i {
-                    Icon::Shuffle => self.toggle_shuffle_active(),
+                    Icon::Shuffle | Icon::Sparkles => self.toggle_shuffle_active(),
                     Icon::Backward => self.skip(-1),
                     Icon::Forward => self.skip(1),
                     Icon::Music => self.dj_skip_speech(ui.ctx),
@@ -943,7 +948,8 @@ impl Desk {
             }
             let audio = self.audio.clone();
             if width < SMALL_BAR && audio.context_uri != rustify_core::dj::URI {
-                if ui.add(MenuItem::new(tr("Shuffle")).icon(Icon::Shuffle).checked(audio.shuffle)).clicked() {
+                let (i, label) = self.shuffle_look(true);
+                if ui.add(MenuItem::new(label).icon(i).checked(audio.shuffle)).clicked() {
                     self.toggle_shuffle_active()
                 }
                 let (i, label) = if audio.repeat == RepeatMode::Track { (Icon::RepeatOne, tr("Repeat this song")) } else { (Icon::Repeat, tr("Repeat")) };
@@ -1076,6 +1082,9 @@ impl Desk {
         self.cover(ui, queue_cover(b), &i.art, false, Icon::Music);
         if css::apple() {
             self.cover_play(ui, queue_cover(b), h, on)
+        }
+        if self.audio.is_suggested(&i.uri) {
+            suggested_badge(ui, queue_cover(b))
         }
         let room = if end.is_empty() { 8. } else { 54. };
         let title = if i.title.is_empty() { tr("Untitled") } else { item_title(&i.uri, &i.title) };

@@ -1303,7 +1303,8 @@ impl Desk {
                     if self.audio.now_playing.as_ref().is_some_and(rustify_player::is_speech) {
                         list.push(Entry::new(Icon::Forward, tr("Next"), Do::Skip).divider())
                     } else {
-                        list.push(Entry::switch(Icon::Shuffle, tr("Shuffle"), self.audio.shuffle, Do::Shuffle).divider());
+                        let (icon, label) = self.shuffle_look(true);
+                        list.push(Entry::switch(icon, label, self.audio.shuffle, Do::Shuffle).divider());
                         let (icon, label) = if self.audio.repeat == RepeatMode::Track { (Icon::RepeatOne, tr("Repeat this song")) } else { (Icon::Repeat, tr("Repeat")) };
                         list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat))
                     }

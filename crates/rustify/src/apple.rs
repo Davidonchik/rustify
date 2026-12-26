@@ -1813,7 +1813,8 @@ impl Desk {
             self.skip(1)
         }
         if !dj && !speech && sizes[2] > 4. {
-            if glyph(ui, "shuffle", at[0], sizes[2], Icon::Shuffle, tr("Shuffle"), rest * 0.8, a.shuffle).clicked() {
+            let (i, label) = self.shuffle_look(true);
+            if glyph(ui, "shuffle", at[0], sizes[2], i, label, rest * 0.8, a.shuffle).clicked() {
                 self.toggle_shuffle_active()
             }
             let (i, label) = match a.repeat {
@@ -2692,7 +2693,8 @@ impl Desk {
         let mut x = a.left() + 18.;
         if count > 0 {
             if random {
-                if round(ui, "random", vec2(x, mid), 36., Icon::Shuffle, tr("Shuffle"), on && self.audio.shuffle) {
+                let (i, label) = self.shuffle_look(on);
+                if round(ui, "random", vec2(x, mid), 36., i, label, on && self.audio.shuffle) {
                     if on {
                         self.toggle_shuffle_active()
                     } else {
@@ -4086,7 +4088,8 @@ impl Desk {
             }
             if let Some(a) = artist.filter(|a| whole.is_none() && !a.top_tracks.is_empty()) {
                 let on = self.audio.is_context_active(&a.uri);
-                if round(ui, ("random", &i.uri), vec2(end - 36., mid), 25., Icon::Shuffle, tr("Shuffle"), on && self.audio.shuffle) {
+                let (icon, label) = self.shuffle_look(on);
+                if round(ui, ("random", &i.uri), vec2(end - 36., mid), 25., icon, label, on && self.audio.shuffle) {
                     if on {
                         self.toggle_shuffle_active()
                     } else {
