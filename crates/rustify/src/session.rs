@@ -1580,6 +1580,9 @@ impl Desk {
             }
             return;
         }
+        // A genre is no list itself.
+        let list = self.pages.get(&r).and_then(|p| p.first_list()).and_then(Route::link);
+        let r = list.unwrap_or(r);
         self.dj.cancel();
         if self.audio.is_context_active(r.uri()) && self.audio.error.is_none() {
             self.toggle();
@@ -1630,6 +1633,13 @@ impl Desk {
         self.v.pending_play = None;
         self.v.restore = None;
         let p = self.pages.get(&r).cloned();
+        if let Some(list) = p.as_deref().and_then(Page::first_list) {
+            // It may have been playing before anyone knew that the genre begins with it.
+            if !self.playing(list) {
+                self.play_route(ctx, r)
+            }
+            return;
+        }
         let data = match p.as_deref() {
             Some(Page::List(l)) => Some((
                 l.title.clone(),

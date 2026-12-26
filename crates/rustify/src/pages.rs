@@ -186,7 +186,7 @@ fn playing_now(items: &[RecentItem], song: &str, list: &str) -> Option<usize> {
 
 impl Desk {
     pub fn page(&mut self, ui: &mut Ui, route: &Route, p: Option<&Page>) {
-        let covers = matches!((route, p), (Route::Home(_), _) | (_, Some(Page::Library(_) | Page::Search(..) | Page::Recent(_) | Page::Browse(_) | Page::User(_) | Page::Cards(_))));
+        let covers = matches!((route, p), (Route::Home(_), _) | (_, Some(Page::Library(_) | Page::Search(..) | Page::Recent(_) | Page::Browse(_) | Page::Genre(_) | Page::User(_) | Page::Cards(_))));
         let draw = |ui: &mut Ui| match (route, p) {
             (Route::Settings, _) => self.settings(ui),
             (Route::Themes, _) => self.themes_page(ui),
@@ -197,7 +197,13 @@ impl Desk {
             (_, Some(p)) => match p {
                 Page::Library(_) => self.library_page(ui, route),
                 Page::Search(s) => self.results(ui, s),
-                Page::Browse(cards) => self.browse(ui, cards),
+                Page::Browse(cards) => {
+                    ui.spacing = 0.;
+                    page_title(ui, tr("Browse"));
+                    ui.space(12.);
+                    self.browse(ui, cards)
+                }
+                Page::Genre(g) => self.genre(ui, g),
                 Page::List(_) | Page::Album(_) | Page::Artist(_) | Page::Track(_) | Page::Show(..) => self.collection(ui, p),
                 Page::Episode(e) => self.episode(ui, e),
                 Page::User(u) => self.user(ui, route, u),
@@ -1024,8 +1030,9 @@ impl Desk {
         dui.mask = mask;
         dui.surface = surface;
         dui.spacing = 0.;
-        dui.enabled = tag == 1;
-        dui.opacity = opacity * alpha / if dui.enabled { 1. } else { OFF };
+        dui.enabled = ui.enabled && tag == 1;
+        // A page that goes is switched off as a whole, and its opacity makes up for that already.
+        dui.opacity = opacity * alpha / if dui.enabled || !ui.enabled { 1. } else { OFF };
         self.home_body(&mut dui, h);
         dui.used().height()
     }
@@ -1264,10 +1271,30 @@ impl Desk {
 
     // ----- search -----
 
-    fn browse(&mut self, ui: &mut Ui, cards: &[BrowseCard]) {
+    /// What a genre has: its lists, and below them the genres next to it.
+    fn genre(&mut self, ui: &mut Ui, g: &GenrePage) {
         ui.spacing = 0.;
-        page_title(ui, tr("Browse"));
-        ui.space(12.);
+        page_title(ui, i18n::label(&g.title));
+        match &g.shelves[..] {
+            [] if g.more.is_empty() => {
+                state(ui, Icon::Music, tr("Nothing in this category yet"), "", None);
+            }
+            [one] if g.more.is_empty() => {
+                ui.space(16.);
+                self.tile_grid(ui, "genre", &one.cards, (one.title != g.title).then_some(&one.title))
+            }
+            shelves => {
+                for s in shelves {
+                    self.shelf_strip(ui, &s.title, &s.cards);
+                }
+            }
+        }
+        if !g.more.is_empty() {
+            ui.space(24.);
+            self.browse(ui, &g.more)
+        }
+    }
+    fn browse(&mut self, ui: &mut Ui, cards: &[BrowseCard]) {
         let cols = (ui.available_width() / 236.).floor().max(2.) as usize;
         for (i, b) in cells(ui, cards.len(), cols, vec2(12., 12.), 96.) {
             let c = &cards[i];
@@ -1280,7 +1307,7 @@ impl Desk {
             self.cover(ui, sub(b, b.width() - 80., 16., 64., 64.), &c.art, false, Icon::Music);
             text(ui, sub(b, 16., 12., b.width() - 108., 28.), title, 17., Weight::Bold, WHITE);
             if r.clicked() {
-                self.go(Route::Search(c.title.clone()))
+                self.go(Route::link(&c.uri).unwrap_or_else(|| Route::Search(c.title.clone())))
             }
         }
     }
@@ -2192,12 +2219,11 @@ impl Desk {
                 self.toggle()
             } else if let Some(r) = Route::link(&c.uri) {
                 self.play_route(ctx, r)
-            } else if c.uri.starts_with("spotify:author:") || c.uri.starts_with("spotify:genre:") {
-                self.go(Route::Search(c.title.clone()))
             } else {
                 self.open(ctx, &c.uri)
             }
-        } else if c.uri.starts_with("spotify:author:") || c.uri.starts_with("spotify:genre:") {
+        } else if c.uri.starts_with("spotify:author:") {
+            // They have no page. Their name finds their books.
             self.go(Route::Search(c.title.clone()));
         } else {
             self.open(ctx, &c.uri)
@@ -2205,13 +2231,24 @@ impl Desk {
     }
     /// 1 while the card plays, 0 otherwise.
     fn plays(&self, c: &Card) -> f32 {
-        self.playing(if is_liked(&c.uri) { LIKED } else { &c.uri }) as u8 as f32
+        self.playing(self.source(c)) as u8 as f32
+    }
+    /// What the play button of a card starts.
+    fn source<'a>(&'a self, c: &'a Card) -> &'a str {
+        if is_liked(&c.uri) {
+            return LIKED;
+        }
+        let genre = Route::link(&c.uri).filter(|r| matches!(r, Route::Genre(_)));
+        genre.and_then(|r| self.pages.get(&r)?.first_list()).unwrap_or(&c.uri)
     }
     /// The play button of a card, as visible as `shown` says.
     fn card_play(&self, ui: &mut Ui, id: Id, b: Rect, c: &Card, shown: f32) -> bool {
+        if c.uri.starts_with("spotify:author:") {
+            return false;
+        }
         // Register the same target on every frame, even when the overlay is transparent.
-        let u = if is_liked(&c.uri) { LIKED } else { &c.uri };
-        let busy = self.v.pending_play.as_ref().is_some_and(|r| r.uri() == u);
+        let u = self.source(c);
+        let busy = self.v.pending_play.as_ref().is_some_and(|r| r.uri() == u || Route::link(u).as_ref() == Some(r));
         let old = ui.opacity;
         let key = id.with("play-overlay");
         if !busy {

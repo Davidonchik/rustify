@@ -156,8 +156,10 @@ pub fn popup_at(
     let s: PopupState = ctx.get(key);
     let young = ctx.frame <= s.born + 1;
     if open && !young {
-        let outside = ctx.pressed_outside(shape.union(from.rect()));
-        if outside || ctx.input.take_key(Key::Escape) {
+        // The control may be at some distance. What lies between them belongs to neither.
+        if ctx.pressed_outside(shape) && ctx.pressed_outside(from.rect()) {
+            ctx.dismiss_popup(id);
+        } else if ctx.input.take_key(Key::Escape) {
             ctx.set_popup(id, false);
         }
     }
@@ -287,7 +289,7 @@ impl Bubble {
             PopupFrom::Glass { material, darkness, glow, .. } => (material, Some((darkness, glow))),
             _ => (ctx.theme.regular, None),
         };
-        let mut g = Glass::new(shape, corner, from_material.lerp(&ctx.theme.thick, k)).presence(s.formed).opacity(opacity);
+        let mut g = Glass::new(shape, corner, from_material.lerp(&ctx.theme.thick.over_text(), k)).presence(s.formed).opacity(opacity);
         let mut a = ctx.prepare_glass(key, &mut g, false);
         if let Some((darkness, glow)) = lent {
             a.darkness = lerp(darkness, a.darkness, k);
