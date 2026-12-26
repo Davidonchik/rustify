@@ -1457,6 +1457,43 @@ async fn a_card_is_dragged_to_the_library() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_page_under_the_lyrics_does_not_come_back() {
+    for (skin, tag) in [(Skin::Spotify, "sp"), (Skin::Glass, "glass")] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        for back in [false, true] {
+            w.go(Route::home()).await;
+            w.go(list("m_rain")).await;
+            if skin == Skin::Spotify {
+                w.desk().v.pane = Pane::Lyrics
+            } else {
+                w.desk().v.expanded = true
+            }
+            w.wait().await;
+            w.save(&format!("71-covered-{tag}-{back}-0"));
+            if back {
+                w.desk().history_back()
+            } else {
+                w.desk().navigate_side(Route::home(), 0)
+            }
+            assert!(w.desk().v.prev_route.is_none() && w.desk().v.prev_page.is_none(), "{tag} {back}");
+            for n in 1..=6 {
+                w.frames(2);
+                w.save(&format!("71-covered-{tag}-{back}-{n}"));
+            }
+            w.wait().await;
+            assert!(w.desk().route == Route::home() && !w.desk().v.expanded && w.desk().v.pane != Pane::Lyrics);
+        }
+        // One that is in sight still goes as it did.
+        w.go(list("m_rain")).await;
+        w.desk().navigate_side(Route::home(), 0);
+        assert!(w.desk().v.prev_route == Some(list("m_rain")), "{tag}");
+        w.wait().await;
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn the_library_resizes() {
     let mut w = Walk::playing(NORMAL).await;
     w.go(list("m_rain")).await;
