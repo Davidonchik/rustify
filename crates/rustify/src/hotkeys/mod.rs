@@ -34,6 +34,10 @@ mod none {
     pub fn start(_keys: Keys, _report: Report) -> Option<Listener> {
         None
     }
+
+    pub fn kept_by_desktop() -> bool {
+        false
+    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
