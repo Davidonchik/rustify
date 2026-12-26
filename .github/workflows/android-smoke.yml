@@ -71,15 +71,10 @@ jobs:
             sleep 45
             adb logcat -d > logcat.txt || true
             adb exec-out screencap -p > screen.png || true
+            # The runner executes each line of `script` on its own, so the check is one line.
             # Android cuts process names to 15 characters in ps ("dev.rustify.ap"), so match the prefix.
-            # A crash also leaves a death record in logcat, so check for that too.
-            if adb shell ps -A | grep -q "dev\.rustify" && ! grep -q "am_proc_died.*dev.rustify\|Process dev.rustify.app.*has died" logcat.txt; then
-              echo "RESULT: app is running after 45 s"
-            else
-              echo "RESULT: app is not running after 45 s"
-              grep -iE 'rustify|AndroidRuntime|panic' logcat.txt | tail -80 || true
-              exit 1
-            fi
+            # A crash also leaves a death record in logcat, so that counts as a failure too.
+            adb shell ps -A | grep -q "dev\.rustify" && ! grep -q "am_proc_died.*dev.rustify" logcat.txt && echo "RESULT: app is running after 45 s" || { echo "RESULT: app is not running after 45 s"; grep -iE 'rustify|AndroidRuntime|panic' logcat.txt | tail -80; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
