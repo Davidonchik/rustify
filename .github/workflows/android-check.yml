@@ -35,6 +35,8 @@ jobs:
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$TC/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
       - name: Check core crates for Android
         run: |
+          # Without pipefail the exit status is the one of tee, so a failed cargo check looks green.
+          set -o pipefail
           cargo check --target aarch64-linux-android \
             -p rustify-proto -p rustify-core -p rustify-audio -p rustify-player 2>&1 | tee check.log
           cargo check --target aarch64-linux-android -p rustify 2>&1 | tee check-app.log

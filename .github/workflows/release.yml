@@ -132,10 +132,12 @@ jobs:
   android:
     needs: version
     uses: ./.github/workflows/android.yml
+    # The signing key is a repository secret; a called workflow only gets it when it is inherited.
+    secrets: inherit
 
   release:
     needs: [version, windows, linux, macos, packages, android]
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success' }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
