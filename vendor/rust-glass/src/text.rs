@@ -26,6 +26,14 @@ fn is_cyrillic(c: char) -> bool {
     )
 }
 
+/// Hebrew, Arabic and the other letters that are read from the right.
+fn is_rtl(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF
+    )
+}
+
 /// Font weight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Weight {
@@ -406,6 +414,20 @@ impl TextEngine {
         self.layouts.clear();
     }
 
+    /// Sets the language of the interface, such as `ja`, `ko` or `zh-TW`. It
+    /// decides which font draws characters that Chinese, Japanese and Korean
+    /// share. The default is `en-US`.
+    pub fn set_locale(&mut self, locale: &str) {
+        if self.fonts.locale() == locale {
+            return;
+        }
+        let empty = FontSystem::new_with_locale_and_db(String::new(), fontdb::Database::new());
+        let (_, db) = std::mem::replace(&mut self.fonts, empty).into_locale_and_db();
+        self.fonts = FontSystem::new_with_locale_and_db(locale.into(), db);
+        self.buffer = Buffer::new(&mut self.fonts, Metrics::new(16.0, 20.0));
+        self.layouts.clear();
+    }
+
     /// Keeps layouts that are not drawn for at least `keep`. A layout is
     /// dropped only when both this time and 240 frames have passed since it
     /// was last used. The default is 30 seconds.
@@ -523,7 +545,10 @@ impl TextEngine {
         };
         let b = &mut self.buffer;
         b.set_metrics(Metrics::new(px, line_h));
-        b.set_wrap(if st.wrap.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
+        // Without wrapping cosmic-text loses a number that comes before the first letter read from
+        // the right. With no width given such text stays on one line either way.
+        let wraps = st.wrap.is_some() || text.chars().any(is_rtl);
+        b.set_wrap(if wraps { Wrap::WordOrGlyph } else { Wrap::None });
         b.set_size(st.wrap.map(|w| w * ppp), None);
         if has_cyrillic {
             let cyrillic_attrs = attrs.clone().family(Family::Name(cyrillic));
@@ -589,13 +614,14 @@ impl TextEngine {
                 start = start.min(base + g.start);
                 end = end.max(base + g.end);
             }
-            let last_x = run.glyphs.last().map_or(0.0, |g| (g.x + g.w) / ppp);
+            // Glyphs that are read from the right come in that order too.
+            let (first_x, last_x) = cells.iter().fold((0f32, 0f32), |(a, b), c| (a.min(c.left), b.max(c.right)));
             if start == usize::MAX {
                 start = base;
                 end = base;
             }
             cells.sort_by_key(|c| c.start);
-            width = width.max(last_x - run.glyphs.first().map_or(0.0, |g| g.x / ppp).min(0.0));
+            width = width.max(last_x - first_x);
             lines.push(Line { top: run.line_top / ppp, height: run.line_height / ppp, start, end, cells, rtl: run.rtl });
         }
         // cosmic-text lays out the empty line after a final newline itself;
@@ -609,6 +635,17 @@ impl TextEngine {
         }
         if let (Some(w), true) = (st.wrap, st.align != TextAlign::Left) {
             width = w;
+        } else if lines.iter().any(|l| l.rtl) {
+            // Wrapped text that is read from the right hugs the right of the room it has. Its
+            // block starts at the left like any other, no wider than its longest line.
+            let left = lines.iter().flat_map(|l| &l.cells).map(|c| c.left).fold(f32::MAX, f32::min);
+            if left > 0.0 && left < width {
+                width -= left;
+                glyphs.iter_mut().for_each(|g| g.pos.x -= left);
+                for c in lines.iter_mut().flat_map(|l| &mut l.cells) {
+                    (c.left, c.right) = (c.left - left, c.right - left);
+                }
+            }
         }
         let height = lines.last().map_or(line_h / ppp, |l| l.top + l.height);
         TextLayout { size: vec2(width, height), font_size: st.size, glyphs, lines }
@@ -793,6 +830,44 @@ mod tests {
     }
 
     #[test]
+    fn text_read_from_the_right_takes_the_room_of_its_letters() {
+        let mut t = TextEngine::new();
+        let ends = |l: &TextLayout| {
+            let cells = || l.lines.iter().flat_map(|l| &l.cells);
+            (cells().map(|c| c.left).fold(f32::MAX, f32::min), cells().map(|c| c.right).fold(0.0, f32::max))
+        };
+        for text in ["שלום עולם", "مرحبا بالعالم", "שלום Spotify 320"] {
+            let st = TextStyle::new(16.0);
+            let one = t.layout(text, &st);
+            assert!(one.size.x > 60.0, "{text}: {:?}", one.size);
+            assert!(ends(&one).0.abs() < 0.5 && (ends(&one).1 - one.size.x).abs() < 0.5, "{text}: {:?}", ends(&one));
+            // With more room than it needs it is the same, and starts at the left as well.
+            let roomy = t.layout(text, &st.wrap(500.0));
+            assert!((roomy.size.x - one.size.x).abs() < 1.0 && ends(&roomy).0.abs() < 0.5, "{text}: {:?}", ends(&roomy));
+            // Its lines keep to the right of each other.
+            let two = t.layout(text, &st.wrap(one.size.x * 0.75));
+            let right = |l: &Line| l.cells.iter().map(|c| c.right).fold(0.0, f32::max);
+            assert!(two.lines.len() == 2 && (right(&two.lines[0]) - right(&two.lines[1])).abs() < 6.0, "{text}");
+            let right = t.layout(text, &st.wrap(500.0).align(TextAlign::Right));
+            assert!(right.size.x == 500.0 && (ends(&right).1 - 500.0).abs() < 1.0, "{text}");
+        }
+    }
+
+    #[test]
+    fn no_letter_is_lost_in_text_of_two_directions() {
+        let mut t = TextEngine::new();
+        for text in ["34 שירים • 2 שע", "34 شيء", "7 34 שיר", "2026", "Album • שלום 3", "שלום 34 abc", "12 abc שלום 5", "(34) שלום!"] {
+            let l = t.layout(text, &TextStyle::new(14.0));
+            let mut at: Vec<_> = l.lines.iter().flat_map(|l| &l.cells).map(|c| (c.start, c.end)).collect();
+            at.sort_unstable();
+            let whole = at.windows(2).all(|w| w[0].1 == w[1].0) && at[0].0 == 0 && at.last().unwrap().1 == text.len();
+            assert!(whole && l.lines.len() == 1, "{text}: {at:?}");
+        }
+        let long = "34 שלום ".repeat(200);
+        assert_eq!(t.layout(&long, &TextStyle::new(14.0)).lines.len(), 1, "it does not wrap on its own");
+    }
+
+    #[test]
     fn multi_line_offsets() {
         let mut t = TextEngine::new();
         let l = t.layout("ab\ncd", &TextStyle::new(16.0));
@@ -809,6 +884,19 @@ mod tests {
         let typed = t.layout("ab\nc", &TextStyle::new(16.0));
         assert_eq!(l.caret(3).1, typed.caret(3).1);
         assert_eq!(l.size.y, typed.size.y);
+    }
+
+    #[test]
+    fn the_locale_changes_without_losing_a_font() {
+        let mut t = TextEngine::new();
+        t.begin_frame(1.0, 0.0);
+        let (st, faces) = (TextStyle::new(16.0), t.fonts.db().len());
+        let wide = t.layout("Title 骨", &st).size.x;
+        t.set_locale("ja");
+        assert_eq!((t.fonts.locale(), t.fonts.db().len(), t.cached_layouts()), ("ja", faces, 0));
+        assert!((t.layout("Title 骨", &st).size.x - wide).abs() < 4.0);
+        t.set_locale("ja");
+        assert_eq!(t.cached_layouts(), 1, "the same one changes nothing");
     }
 
     #[test]

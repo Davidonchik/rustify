@@ -6,7 +6,7 @@
  * @base glass
  */
 :root {
-  --radius: 26px;
+  --radius: 20px;
   --button-radius: 24px;
   --cover-radius: 8px;
   --gap: 12px;

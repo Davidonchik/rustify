@@ -286,6 +286,84 @@ impl Desk {
             self.save()
         }
     }
+    /// Highlights the library panel while a saveable card is dragged and saves it on drop.
+    pub fn library_drop_target(&mut self, ctx: &mut Context, shelf: Rect, corner: f32) {
+        let dragged = ctx.dragged::<LibraryItem>();
+        let over = ctx.drag_over::<LibraryItem>(shelf);
+        self.v.library_drop_over = over;
+        let hint = ctx.animate_bool(Id::new("library-drop-hint"), dragged.is_some(), Tuning::SNAP).clamp(0., 1.);
+        let hot = ctx.animate_bool(Id::new("library-drop-over"), over, Tuning::SNAP).clamp(0., 1.);
+        if hint > 0.005 || hot > 0.005 {
+            let layer = ctx.layer(Id::new("library-drop"), Order::Bar);
+            let mut p = ctx.painter(layer, shelf.expand(4.));
+            let accent = accent_color();
+            if hot > 0.005 {
+                p.fill(shelf, corner, accent.fade(0.12 * hot));
+            }
+            p.stroke(shelf, corner, lerp(1.5, 2.0, hot), accent.fade(0.28 * hint + 0.52 * hot));
+        }
+        if let Some(item) = ctx.take_drop::<LibraryItem>(shelf) {
+            self.v.library_drop_over = false;
+            if self.saved(&item.uri) {
+                ctx.toast(
+                    Some(Icon::Check),
+                    if item.kind == LibraryKind::Artist {
+                        tr("Following|done")
+                    } else {
+                        tr("Saved to Your Library")
+                    },
+                );
+            } else {
+                self.change(ctx, changes::Change::Save(item, true));
+            }
+        }
+    }
+    /// Floating preview that follows the pointer while a saveable card is dragged.
+    pub fn drag_preview(&mut self, ctx: &mut Context) {
+        let Some(item) = ctx.dragged::<LibraryItem>() else { return };
+        let Some(p) = ctx.input.pointer else { return };
+        ctx.cursor = rust_glass::context::Cursor::Grab;
+        let s = ctx.screen;
+        let w = 236f32.min((s.width() - 16.).max(140.));
+        let h = 56.;
+        let x = (p.x + 14.).clamp(s.left() + 8., (s.right() - w - 8.).max(s.left() + 8.));
+        let y = (p.y - h * 0.5).clamp(s.top() + 8., (s.bottom() - h - 8.).max(s.top() + 8.));
+        let a = rect(x, y, w, h);
+        let already = self.saved(&item.uri);
+        let over = self.v.library_drop_over;
+        let layer = ctx.layer(Id::new("library-drag-preview"), Order::Tooltip);
+        let mut ui = Ui::new(ctx, layer, Id::new("library-drag-preview"), a);
+        if css::spotify() {
+            let edge = if over { accent_color().fade(0.85) } else { Color::white(0.18) };
+            ui.painter().fill(a, 10., spotify::card_color());
+            ui.painter().stroke(a, 10., 1.2, edge);
+        } else {
+            let mut g = rust_glass::material::Glass::new(a, Corner::Radius(16.), ui.ctx.theme.thick);
+            ui.ctx.prepare_glass(Id::new("library-drag-glass"), &mut g, true);
+            ui.painter().glass(&g);
+            if over {
+                ui.painter().stroke(a, 16., 1.5, accent_color().fade(0.75));
+            }
+        }
+        self.cover(&mut ui, sub(a, 9., 9., 38., 38.), &item.art, item.kind == LibraryKind::Artist, item_icon(&item));
+        text(&mut ui, sub(a, 56., 9., w - 92., 20.), item_title(&item.uri, &item.name), 13.5, Weight::Semibold, WHITE);
+        let (status, status_color) = if already {
+            (if item.kind == LibraryKind::Artist { tr("Following|done") } else { tr("Saved to Your Library") }.to_string(), accent_color())
+        } else if over {
+            (if item.kind == LibraryKind::Artist { tr("Follow") } else { tr("Save") }.to_string(), accent_color())
+        } else if item.subtitle.is_empty() {
+            (tr("Your Library").to_string(), MUTED)
+        } else {
+            (i18n::subtitle(&item.subtitle), MUTED)
+        };
+        text(&mut ui, sub(a, 56., 29., w - 92., 18.), &status, 12., Weight::Regular, status_color);
+        let (ic, ic_color) = if already {
+            (Icon::Check, accent_color())
+        } else {
+            (Icon::Plus, if over { accent_color() } else { MUTED })
+        };
+        ui.painter().icon(vec2(a.right() - 22., a.center().y), 16., ic, ic_color);
+    }
     /// The library column: the places, everything saved, and the settings.
     pub fn shelf(&mut self, ui: &mut Ui) {
         let a = ui.available();
