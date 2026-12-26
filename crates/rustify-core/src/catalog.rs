@@ -1150,6 +1150,21 @@ fn parse_recent_entity(wrapper: &Value) -> Option<Card> {
     })
 }
 
+/// Adds a shelf, or its cards to the one of that name after the first `skip`. Spotify sends some
+/// names twice, and a page tells its shelves apart by them.
+fn add_shelf(shelves: &mut Vec<HomeSection>, skip: usize, new: HomeSection) {
+    match shelves.iter_mut().skip(skip).find(|s| s.title == new.title) {
+        Some(shelf) => {
+            for c in new.cards {
+                if shelf.cards.iter().all(|o| o.uri != c.uri) {
+                    shelf.cards.push(c)
+                }
+            }
+        }
+        None => shelves.push(new),
+    }
+}
+
 pub fn parse_home(v: &Value) -> HomeData {
     let root = v.pointer("/data/home").unwrap_or(&Value::Null);
     let greeting = root
@@ -1221,11 +1236,8 @@ pub fn parse_home(v: &Value) -> HomeData {
                 }
             }
             if !cards.is_empty() {
-                sections.push(HomeSection {
-                    title,
-                    subtitle,
-                    cards,
-                });
+                // The first one is the grid at the top, which has no name.
+                add_shelf(&mut sections, 1, HomeSection { title, subtitle, cards });
             }
         }
     }
@@ -1316,11 +1328,7 @@ pub fn parse_genre(v: &Value) -> Option<GenrePage> {
         if cards.is_empty() {
             continue;
         }
-        // The page tells its shelves apart by their names.
-        match page.shelves.iter_mut().find(|s| s.title == title) {
-            Some(shelf) => shelf.cards.extend(cards),
-            None => page.shelves.push(HomeSection { title, subtitle: String::new(), cards }),
-        }
+        add_shelf(&mut page.shelves, 0, HomeSection { title, subtitle: String::new(), cards });
     }
     let mut seen = std::collections::HashSet::new();
     page.more.retain(|c| seen.insert(c.uri.clone()));
@@ -3670,6 +3678,24 @@ mod tests {
             cards[2].art.pick(300).as_deref(),
             Some("https://misc.scdn.co/liked-songs/liked-songs-300.png")
         );
+    }
+
+    #[test]
+    fn home_shelves_of_one_name_are_one() {
+        let shelf = |title: Option<&str>, ids: &[&str]| {
+            let cards: Vec<_> = ids.iter().map(|id| json!({"content": {"__typename": "AlbumResponseWrapper", "data": {"__typename": "Album", "uri": format!("spotify:album:{id}"), "name": id}}})).collect();
+            json!({"data": {"title": title.map(|t| json!({"transformedLabel": t}))}, "sectionItems": {"items": cards}})
+        };
+        let items = [
+            shelf(None, &["a", "b"]),
+            shelf(Some("Recommended for today"), &["a", "c"]),
+            shelf(Some("Recents"), &["a"]),
+            shelf(Some("Recommended for today"), &["c", "d"]),
+            shelf(None, &["e"]),
+        ];
+        let home = parse_home(&json!({"data": {"home": {"sectionContainer": {"sections": {"items": items}}}}}));
+        let got: Vec<_> = home.sections.iter().map(|s| (s.title.as_str(), s.cards.iter().map(|c| c.title.as_str()).collect::<String>())).collect();
+        assert_eq!(got, [("Listen now", "ab".into()), ("Recommended for today", "acd".into()), ("Recents", "a".into()), ("Listen now", "e".to_string())]);
     }
 
     #[test]
