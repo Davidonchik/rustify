@@ -501,7 +501,9 @@ impl App for Rustify {
         }
     }
     fn see_through(&self) -> bool {
-        cfg!(target_os = "macos") && self.skin() == Some(Skin::Apple)
+        // A transparent CAMetalLayer disables macOS Direct-to-Display scanout and forces
+        // WindowServer to alpha-composite the full window every frame (~3x GPU cost at 4K).
+        false
     }
     fn minimized_interval(&self) -> Option<Duration> {
         Some(Duration::from_millis(if self.desk.as_ref().is_some_and(Desk::remote_ab_active) { 125 } else { 400 }))
@@ -627,10 +629,6 @@ impl App for Rustify {
             self.mini.observe(w);
             if !self.mini.active() {
                 chrome::match_skin(w)
-            }
-            if let Some(d) = self.desk.as_ref() {
-                let side = if css::apple() && !self.mini.active() { apple::SIDE * ctx.pixels_per_point / w.scale_factor() as f32 } else { 0. };
-                chrome::see_through(w, side, !d.v.apple.bright)
             }
         }
         let mut drew_mini = false;
