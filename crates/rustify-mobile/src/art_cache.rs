@@ -102,29 +102,43 @@ impl ArtCache {
         drop(net_tx);
         std::thread::spawn(move || {
             let need_network: Vec<String> = net_rx.iter().collect();
-            if !need_network.is_empty() {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .unwrap();
-                for url in need_network {
-                    let cache_file =
-                        cache_dir_net.as_ref().map(|d| d.join(super::img_cache_key(&url)));
-                    if let Ok(resp_bytes) = rt.block_on(async {
-                        let resp = reqwest::get(&url).await?;
-                        resp.bytes().await
-                    }) {
-                        let raw = resp_bytes.to_vec();
-                        if let Some(f) = &cache_file {
-                            let _ = std::fs::write(f, &raw);
-                        }
-                        if let Ok(img) = image::load_from_memory(&raw) {
-                            let rgba = img.resize_to_fill(SIDE, SIDE, image::imageops::FilterType::Triangle).into_rgba8().into_raw();
-                            let _ = tx_net.send(Decoded { url, rgba, raw });
-                        }
-                    }
-                }
+            if need_network.is_empty() {
+                return;
             }
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(12));
+                let mut tasks = Vec::with_capacity(need_network.len());
+                for url in need_network {
+                    let tx = tx_net.clone();
+                    let cache_dir = cache_dir_net.clone();
+                    let sem = semaphore.clone();
+                    tasks.push(tokio::spawn(async move {
+                        let _permit = sem.acquire().await;
+                        let cache_file =
+                            cache_dir.as_ref().map(|d| d.join(super::img_cache_key(&url)));
+                        if let Ok(resp_bytes) = async {
+                            let resp = reqwest::get(&url).await?;
+                            resp.bytes().await
+                        }.await {
+                            let raw = resp_bytes.to_vec();
+                            if let Some(f) = &cache_file {
+                                let _ = std::fs::write(f, &raw);
+                            }
+                            if let Ok(img) = image::load_from_memory(&raw) {
+                                let rgba = img.resize_to_fill(SIDE, SIDE, image::imageops::FilterType::Triangle).into_rgba8().into_raw();
+                                let _ = tx.send(Decoded { url, rgba, raw });
+                            }
+                        }
+                    }));
+                }
+                for task in tasks {
+                    let _ = task.await;
+                }
+            });
         });
     }
 
