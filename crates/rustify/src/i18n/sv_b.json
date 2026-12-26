@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Temainställningar, zoom och prestanda",
  "Theme settings": "Temainställningar",
  "Reset theme settings": "Återställ temainställningar",
- "Color from the cover": "Färg från omslaget"
+ "Color from the cover": "Färg från omslaget",
+ "Listen to the same music as your friends.": "Lyssna på samma musik som dina vänner.",
+ "Start a Jam": "Starta ett Jam",
+ "Paste a Jam link": "Klistra in en Jam-länk",
+ "Join": "Gå med",
+ "{name}’s Jam": "Jam hos {name}",
+ "Host|Jam": "Värd",
+ "Leave Jam": "Lämna Jam",
+ "End Jam": "Avsluta Jam",
+ "Friends can scan the code or open the link.": "Vänner kan skanna koden eller öppna länken.",
+ "This is not a link to a Jam.": "Det här är ingen länk till ett Jam.",
+ "This Jam has ended.": "Detta Jam är slut.",
+ "Spotify didn’t let you into this Jam.": "Spotify släppte inte in dig i detta Jam.",
+ "Spotify didn’t let you start a Jam.": "Spotify lät dig inte starta ett Jam.",
+ "Invite friends": "Bjud in vänner",
+ "Link copied. Send it to {name}.": "Länken har kopierats. Skicka den till {name}."
 }

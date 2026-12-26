@@ -3,6 +3,7 @@ mod ab_repeat;
 pub(crate) use ab_repeat::{AbKey, RemoteAbRepeat};
 mod commands;
 mod event_sender;
+pub mod jam;
 mod state;
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -338,6 +339,8 @@ pub struct ConnectState {
     pub revision: u64,
     pub error_seq: u64,
     pub error: Option<String>,
+    pub jam: Option<jam::Jam>,
+    pub jam_busy: bool,
 }
 
 fn remote_track(t: &ProvidedTrack) -> RemoteTrackView {
@@ -807,6 +810,7 @@ fn initial(id: &str, volume: f32) -> PutStateRequest {
 
 enum Request {
     Refresh,
+    Jam(jam::Ask),
     Command {
         target: String,
         command: Value,
@@ -963,6 +967,8 @@ impl Receiver {
                         s.connected = false;
                         s.status = "Off".into();
                         s.cluster = None;
+                        s.jam = None;
+                        s.jam_busy = false;
                     });
                     if flag.changed().await.is_err() {
                         break;
@@ -1221,6 +1227,9 @@ impl Link {
                 handle_request(req, &worker, &worker_view).await;
             }
         });
+        let (jam_tx, jam_rx) = tokio::sync::mpsc::unbounded_channel();
+        let _ = jam_tx.send(jam::Ask::Look);
+        tokio::spawn(jam::work(self.client.clone(), view.clone(), jam_rx));
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
@@ -1240,7 +1249,11 @@ impl Link {
                     continue;
                 }
                 Some(req) = commands_rx.recv() => {
-                    let _ = wire_tx.send(req);
+                    if let Request::Jam(ask) = req {
+                        let _ = jam_tx.send(ask);
+                    } else {
+                        let _ = wire_tx.send(req);
+                    }
                     continue;
                 }
                 _ = tick.tick() => {
@@ -1320,6 +1333,10 @@ impl Link {
                 Some("pong") => ping = None,
                 Some("ping") => self.send(json!({"type":"pong"})).await?,
                 Some("message") => {
+                    if v["uri"].as_str().is_some_and(jam::is_news) {
+                        let _ = jam_tx.send(jam::Ask::Look);
+                        continue;
+                    }
                     let Some(uri) = v["uri"]
                         .as_str()
                         .and_then(|u| u.strip_prefix("hm://connect-state/v1/"))
@@ -1400,6 +1417,7 @@ impl Link {
 
 async fn handle_request(req: Request, client: &Client, view: &watch::Sender<ConnectState>) {
     match req {
+        Request::Jam(_) => {}
         Request::Refresh => match client.cluster().await {
             Ok(cluster) => {
                 publish_cluster(view, &cluster, &client.id, None);

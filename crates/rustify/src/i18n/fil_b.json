@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Mga setting ng theme, zoom at performance",
  "Theme settings": "Mga setting ng theme",
  "Reset theme settings": "I-reset ang mga setting ng theme",
- "Color from the cover": "Kulay mula sa cover"
+ "Color from the cover": "Kulay mula sa cover",
+ "Listen to the same music as your friends.": "Makinig sa parehong musika kasama ang mga kaibigan mo.",
+ "Start a Jam": "Magsimula ng Jam",
+ "Paste a Jam link": "Mag-paste ng link ng Jam",
+ "Join": "Sumali",
+ "{name}’s Jam": "Jam ni {name}",
+ "Host|Jam": "Host",
+ "Leave Jam": "Umalis sa Jam",
+ "End Jam": "Tapusin ang Jam",
+ "Friends can scan the code or open the link.": "Puwedeng i-scan ng mga kaibigan ang code o buksan ang link.",
+ "This is not a link to a Jam.": "Hindi ito link sa isang Jam.",
+ "This Jam has ended.": "Tapos na ang Jam na ito.",
+ "Spotify didn’t let you into this Jam.": "Hindi ka pinapasok ng Spotify sa Jam na ito.",
+ "Spotify didn’t let you start a Jam.": "Hindi ka pinayagan ng Spotify na magsimula ng Jam.",
+ "Invite friends": "Mag-imbita ng mga kaibigan",
+ "Link copied. Send it to {name}.": "Nakopya ang link. Ipadala ito kay {name}."
 }

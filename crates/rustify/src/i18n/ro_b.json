@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Setările temei, zoom și performanță",
  "Theme settings": "Setările temei",
  "Reset theme settings": "Resetează setările temei",
- "Color from the cover": "Culoarea copertei"
+ "Color from the cover": "Culoarea copertei",
+ "Listen to the same music as your friends.": "Ascultă aceeași muzică cu prietenii tăi.",
+ "Start a Jam": "Începe un Jam",
+ "Paste a Jam link": "Lipește un link de Jam",
+ "Join": "Alătură-te",
+ "{name}’s Jam": "Jam: {name}",
+ "Host|Jam": "Gazdă",
+ "Leave Jam": "Părăsește Jamul",
+ "End Jam": "Încheie Jamul",
+ "Friends can scan the code or open the link.": "Prietenii pot scana codul sau deschide linkul.",
+ "This is not a link to a Jam.": "Acesta nu este un link către un Jam.",
+ "This Jam has ended.": "Acest Jam s-a încheiat.",
+ "Spotify didn’t let you into this Jam.": "Spotify nu te-a lăsat să intri în acest Jam.",
+ "Spotify didn’t let you start a Jam.": "Spotify nu te-a lăsat să începi un Jam.",
+ "Invite friends": "Invită prieteni",
+ "Link copied. Send it to {name}.": "Link copiat. Trimite-l către {name}."
 }

@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Tetapan tema, zum dan prestasi",
  "Theme settings": "Tetapan tema",
  "Reset theme settings": "Tetapkan semula tetapan tema",
- "Color from the cover": "Warna daripada seni kulit"
+ "Color from the cover": "Warna daripada seni kulit",
+ "Listen to the same music as your friends.": "Dengar muzik yang sama dengan rakan anda.",
+ "Start a Jam": "Mulakan Jam",
+ "Paste a Jam link": "Tampal pautan Jam",
+ "Join": "Sertai",
+ "{name}’s Jam": "Jam {name}",
+ "Host|Jam": "Hos",
+ "Leave Jam": "Tinggalkan Jam",
+ "End Jam": "Tamatkan Jam",
+ "Friends can scan the code or open the link.": "Rakan boleh mengimbas kod atau membuka pautan.",
+ "This is not a link to a Jam.": "Ini bukan pautan ke Jam.",
+ "This Jam has ended.": "Jam ini telah tamat.",
+ "Spotify didn’t let you into this Jam.": "Spotify tidak membenarkan anda menyertai Jam ini.",
+ "Spotify didn’t let you start a Jam.": "Spotify tidak membenarkan anda memulakan Jam.",
+ "Invite friends": "Jemput rakan",
+ "Link copied. Send it to {name}.": "Pautan disalin. Hantarkannya kepada {name}."
 }

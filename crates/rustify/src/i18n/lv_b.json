@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Motīva iestatījumi, tālummaiņa un veiktspēja",
  "Theme settings": "Motīva iestatījumi",
  "Reset theme settings": "Atiestatīt motīva iestatījumus",
- "Color from the cover": "Krāsa no vāciņa"
+ "Color from the cover": "Krāsa no vāciņa",
+ "Listen to the same music as your friends.": "Klausieties to pašu mūziku, ko draugi.",
+ "Start a Jam": "Sākt Jam",
+ "Paste a Jam link": "Ielīmējiet Jam saiti",
+ "Join": "Pievienoties",
+ "{name}’s Jam": "Jam: {name}",
+ "Host|Jam": "Rīkotājs",
+ "Leave Jam": "Pamest Jam",
+ "End Jam": "Beigt Jam",
+ "Friends can scan the code or open the link.": "Draugi var noskenēt kodu vai atvērt saiti.",
+ "This is not a link to a Jam.": "Šī nav Jam saite.",
+ "This Jam has ended.": "Šis Jam ir beidzies.",
+ "Spotify didn’t let you into this Jam.": "Spotify neielaida jūs šajā Jam.",
+ "Spotify didn’t let you start a Jam.": "Spotify neļāva jums sākt Jam.",
+ "Invite friends": "Uzaicināt draugus",
+ "Link copied. Send it to {name}.": "Saite nokopēta. Nosūtiet to: {name}."
 }

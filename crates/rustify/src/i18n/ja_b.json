@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "テーマの設定、ズーム、パフォーマンス",
  "Theme settings": "テーマの設定",
  "Reset theme settings": "テーマの設定をリセット",
- "Color from the cover": "アートワークの色"
+ "Color from the cover": "アートワークの色",
+ "Listen to the same music as your friends.": "友だちと同じ音楽を聴きましょう。",
+ "Start a Jam": "Jamを開始",
+ "Paste a Jam link": "Jamのリンクを貼り付け",
+ "Join": "参加",
+ "{name}’s Jam": "{name}のJam",
+ "Host|Jam": "ホスト",
+ "Leave Jam": "Jamから退出",
+ "End Jam": "Jamを終了",
+ "Friends can scan the code or open the link.": "友だちはコードをスキャンするか、リンクを開いて参加できます。",
+ "This is not a link to a Jam.": "これはJamのリンクではありません。",
+ "This Jam has ended.": "このJamは終了しました。",
+ "Spotify didn’t let you into this Jam.": "SpotifyがこのJamへの参加を許可しませんでした。",
+ "Spotify didn’t let you start a Jam.": "SpotifyがJamの開始を許可しませんでした。",
+ "Invite friends": "友だちを招待",
+ "Link copied. Send it to {name}.": "リンクをコピーしました。{name}さんに送ってください。"
 }

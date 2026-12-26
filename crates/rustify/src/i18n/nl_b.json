@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Thema-instellingen, zoom en prestaties",
  "Theme settings": "Thema-instellingen",
  "Reset theme settings": "Thema-instellingen resetten",
- "Color from the cover": "Kleur van de hoes"
+ "Color from the cover": "Kleur van de hoes",
+ "Listen to the same music as your friends.": "Luister naar dezelfde muziek als je vrienden.",
+ "Start a Jam": "Jam starten",
+ "Paste a Jam link": "Plak een Jam-link",
+ "Join": "Deelnemen",
+ "{name}’s Jam": "Jam van {name}",
+ "Host|Jam": "Host",
+ "Leave Jam": "Jam verlaten",
+ "End Jam": "Jam beëindigen",
+ "Friends can scan the code or open the link.": "Vrienden kunnen de code scannen of de link openen.",
+ "This is not a link to a Jam.": "Dit is geen link naar een Jam.",
+ "This Jam has ended.": "Deze Jam is afgelopen.",
+ "Spotify didn’t let you into this Jam.": "Spotify heeft je niet toegelaten tot deze Jam.",
+ "Spotify didn’t let you start a Jam.": "Spotify heeft je geen Jam laten starten.",
+ "Invite friends": "Vrienden uitnodigen",
+ "Link copied. Send it to {name}.": "Link gekopieerd. Stuur hem naar {name}."
 }

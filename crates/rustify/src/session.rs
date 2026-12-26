@@ -184,6 +184,10 @@ fn connect_toast(message: &str) -> String {
         "Connect request timed out" | "Connect unavailable" => {
             tr("Couldn't reach Spotify Connect. Check your connection.").into()
         }
+        "This is not a link to a Jam." => tr("This is not a link to a Jam.").into(),
+        "This Jam has ended." => tr("This Jam has ended.").into(),
+        "Spotify didn’t let you into this Jam." => tr("Spotify didn’t let you into this Jam.").into(),
+        "Spotify didn’t let you start a Jam." => tr("Spotify didn’t let you start a Jam.").into(),
         _ => tr("Spotify Connect request failed.").into(),
     }
 }
@@ -344,6 +348,7 @@ impl Desk {
         let search_history_migrated = !extra.search_history_v2;
         if search_history_migrated {
             extra.local_recent.clear();
+            extra.jam_people.clear();
             extra.search_history_v2 = true;
         }
         if !extra.quality_split {
@@ -1970,6 +1975,7 @@ impl Desk {
             self.v.loading_since = Some(ctx.time);
         }
         self.sync_connect(ctx);
+        self.pump_jam(ctx);
         let local = self.player.snapshot();
         self.local = local.clone();
         self.mix_tick();

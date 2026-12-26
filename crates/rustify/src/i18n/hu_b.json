@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Témabeállítások, nagyítás és teljesítmény",
  "Theme settings": "Témabeállítások",
  "Reset theme settings": "Témabeállítások visszaállítása",
- "Color from the cover": "Szín a borítóról"
+ "Color from the cover": "Szín a borítóról",
+ "Listen to the same music as your friends.": "Hallgasd ugyanazt a zenét, mint a barátaid.",
+ "Start a Jam": "Jam indítása",
+ "Paste a Jam link": "Illessz be egy Jam-linket",
+ "Join": "Csatlakozás",
+ "{name}’s Jam": "{name} Jamje",
+ "Host|Jam": "Házigazda",
+ "Leave Jam": "Kilépés a Jamből",
+ "End Jam": "Jam befejezése",
+ "Friends can scan the code or open the link.": "A barátaid beolvashatják a kódot vagy megnyithatják a linket.",
+ "This is not a link to a Jam.": "Ez nem egy Jam linkje.",
+ "This Jam has ended.": "Ez a Jam véget ért.",
+ "Spotify didn’t let you into this Jam.": "A Spotify nem engedett be ebbe a Jambe.",
+ "Spotify didn’t let you start a Jam.": "A Spotify nem engedte, hogy Jamet indíts.",
+ "Invite friends": "Barátok meghívása",
+ "Link copied. Send it to {name}.": "Link másolva. Küldd el neki: {name}."
 }

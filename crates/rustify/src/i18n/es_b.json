@@ -961,5 +961,20 @@
  "Theme settings, zoom and performance": "Ajustes del tema, zoom y rendimiento",
  "Theme settings": "Ajustes del tema",
  "Reset theme settings": "Restablecer ajustes del tema",
- "Color from the cover": "Color de la portada"
+ "Color from the cover": "Color de la portada",
+ "Listen to the same music as your friends.": "Escucha la misma música que tus amigos.",
+ "Start a Jam": "Iniciar un Jam",
+ "Paste a Jam link": "Pega un enlace de Jam",
+ "Join": "Unirse",
+ "{name}’s Jam": "Jam de {name}",
+ "Host|Jam": "Anfitrión",
+ "Leave Jam": "Salir del Jam",
+ "End Jam": "Terminar el Jam",
+ "Friends can scan the code or open the link.": "Tus amigos pueden escanear el código o abrir el enlace.",
+ "This is not a link to a Jam.": "Esto no es un enlace a un Jam.",
+ "This Jam has ended.": "Este Jam ha terminado.",
+ "Spotify didn’t let you into this Jam.": "Spotify no te ha dejado entrar en este Jam.",
+ "Spotify didn’t let you start a Jam.": "Spotify no te ha dejado iniciar un Jam.",
+ "Invite friends": "Invitar a amigos",
+ "Link copied. Send it to {name}.": "Enlace copiado. Envíaselo a {name}."
 }

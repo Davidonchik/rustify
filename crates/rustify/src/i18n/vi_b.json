@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Cài đặt chủ đề, thu phóng và hiệu năng",
  "Theme settings": "Cài đặt chủ đề",
  "Reset theme settings": "Đặt lại cài đặt chủ đề",
- "Color from the cover": "Màu từ ảnh bìa"
+ "Color from the cover": "Màu từ ảnh bìa",
+ "Listen to the same music as your friends.": "Nghe cùng một bản nhạc với bạn bè.",
+ "Start a Jam": "Bắt đầu Jam",
+ "Paste a Jam link": "Dán liên kết Jam",
+ "Join": "Tham gia",
+ "{name}’s Jam": "Jam của {name}",
+ "Host|Jam": "Chủ phòng",
+ "Leave Jam": "Rời Jam",
+ "End Jam": "Kết thúc Jam",
+ "Friends can scan the code or open the link.": "Bạn bè có thể quét mã hoặc mở liên kết.",
+ "This is not a link to a Jam.": "Đây không phải là liên kết đến Jam.",
+ "This Jam has ended.": "Jam này đã kết thúc.",
+ "Spotify didn’t let you into this Jam.": "Spotify không cho bạn vào Jam này.",
+ "Spotify didn’t let you start a Jam.": "Spotify không cho bạn bắt đầu Jam.",
+ "Invite friends": "Mời bạn bè",
+ "Link copied. Send it to {name}.": "Đã sao chép liên kết. Hãy gửi cho {name}."
 }

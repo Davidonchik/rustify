@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Настройки на темата, мащаб и производителност",
  "Theme settings": "Настройки на темата",
  "Reset theme settings": "Нулиране на настройките на темата",
- "Color from the cover": "Цвят от обложката"
+ "Color from the cover": "Цвят от обложката",
+ "Listen to the same music as your friends.": "Слушайте същата музика като приятелите си.",
+ "Start a Jam": "Начало на Jam",
+ "Paste a Jam link": "Поставете връзка към Jam",
+ "Join": "Присъединяване",
+ "{name}’s Jam": "Jam на {name}",
+ "Host|Jam": "Домакин",
+ "Leave Jam": "Напускане на Jam",
+ "End Jam": "Край на Jam",
+ "Friends can scan the code or open the link.": "Приятелите могат да сканират кода или да отворят връзката.",
+ "This is not a link to a Jam.": "Това не е връзка към Jam.",
+ "This Jam has ended.": "Този Jam приключи.",
+ "Spotify didn’t let you into this Jam.": "Spotify не ви допусна до този Jam.",
+ "Spotify didn’t let you start a Jam.": "Spotify не ви позволи да започнете Jam.",
+ "Invite friends": "Покани приятели",
+ "Link copied. Send it to {name}.": "Връзката е копирана. Изпратете я на {name}."
 }

@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Temaindstillinger, zoom og ydeevne",
  "Theme settings": "Temaindstillinger",
  "Reset theme settings": "Nulstil temaindstillinger",
- "Color from the cover": "Farve fra coveret"
+ "Color from the cover": "Farve fra coveret",
+ "Listen to the same music as your friends.": "Hør den samme musik som dine venner.",
+ "Start a Jam": "Start et Jam",
+ "Paste a Jam link": "Indsæt et Jam-link",
+ "Join": "Deltag",
+ "{name}’s Jam": "Jam hos {name}",
+ "Host|Jam": "Vært",
+ "Leave Jam": "Forlad Jam",
+ "End Jam": "Afslut Jam",
+ "Friends can scan the code or open the link.": "Venner kan scanne koden eller åbne linket.",
+ "This is not a link to a Jam.": "Dette er ikke et link til et Jam.",
+ "This Jam has ended.": "Dette Jam er slut.",
+ "Spotify didn’t let you into this Jam.": "Spotify lod dig ikke deltage i dette Jam.",
+ "Spotify didn’t let you start a Jam.": "Spotify lod dig ikke starte et Jam.",
+ "Invite friends": "Inviter venner",
+ "Link copied. Send it to {name}.": "Linket er kopieret. Send det til {name}."
 }

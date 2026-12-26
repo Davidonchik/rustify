@@ -963,5 +963,20 @@
  "Theme settings, zoom and performance": "Налаштування теми, масштаб і продуктивність",
  "Theme settings": "Налаштування теми",
  "Reset theme settings": "Скинути налаштування теми",
- "Color from the cover": "Колір з обкладинки"
+ "Color from the cover": "Колір з обкладинки",
+ "Listen to the same music as your friends.": "Слухайте ту саму музику, що й друзі.",
+ "Start a Jam": "Почати Jam",
+ "Paste a Jam link": "Вставте посилання на Jam",
+ "Join": "Приєднатися",
+ "{name}’s Jam": "Jam: {name}",
+ "Host|Jam": "Ведучий",
+ "Leave Jam": "Вийти з Jam",
+ "End Jam": "Завершити Jam",
+ "Friends can scan the code or open the link.": "Друзі можуть відсканувати код або відкрити посилання.",
+ "This is not a link to a Jam.": "Це не посилання на Jam.",
+ "This Jam has ended.": "Цей Jam завершено.",
+ "Spotify didn’t let you into this Jam.": "Spotify не пустив вас до цього Jam.",
+ "Spotify didn’t let you start a Jam.": "Spotify не дозволив вам почати Jam.",
+ "Invite friends": "Запросити друзів",
+ "Link copied. Send it to {name}.": "Посилання скопійовано. Надішліть його: {name}."
 }
