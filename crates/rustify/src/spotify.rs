@@ -553,7 +553,7 @@ impl Desk {
         }
         // What the other tools leave next to the timeline. The slider gets shorter before it goes.
         let dj = if self.dj_access == Some(true) { 42. } else { 0. };
-        let room = (w - 146. - dj - (w + mid) * 0.5 - 8.).min(134.);
+        let room = (w - 146. - dj - (w + mid) * 0.5 - 8.).min(170.);
         let loud = room >= 90.;
         let mut x = w - 44.;
         self.more_button(ui, sub(a, x, 23., 34., 34.), loud);

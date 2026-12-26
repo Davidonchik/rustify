@@ -312,8 +312,8 @@ impl Desk {
             Action::SeekBack | Action::SeekAhead => (),
             Action::GlobalSeekBack => self.seek_by(ctx, -5000),
             Action::GlobalSeekAhead => self.seek_by(ctx, 5000),
-            Action::Louder | Action::GlobalLouder => self.set_volume_active((self.audio.volume + 0.05).min(1.)),
-            Action::Quieter | Action::GlobalQuieter => self.set_volume_active((self.audio.volume - 0.05).max(0.)),
+            Action::Louder | Action::GlobalLouder => self.set_volume_active(playback::volume_steps(self.audio.volume, 1.)),
+            Action::Quieter | Action::GlobalQuieter => self.set_volume_active(playback::volume_steps(self.audio.volume, -1.)),
             Action::Mute | Action::GlobalMute => self.mute(),
             // The DJ decides the order of its set.
             Action::Shuffle | Action::Repeat if self.audio.context_uri == rustify_core::dj::URI => (),

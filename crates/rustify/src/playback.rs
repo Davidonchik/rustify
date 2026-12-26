@@ -343,6 +343,12 @@ impl Tool {
         (out, left)
     }
 }
+pub(crate) fn volume_steps(v: f32, steps: f32) -> f32 {
+    (v + steps * VOLUME_STEP).clamp(0., 1.)
+}
+fn volume_percent(v: f32) -> String {
+    format!("{:.0}%", v.clamp(0., 1.) * 100.)
+}
 impl Desk {
     pub fn progress(&mut self, ui: &mut Ui, a: Rect) {
         let duration = self.audio.duration_ms.max(1);
@@ -480,13 +486,16 @@ impl Desk {
             return;
         }
         let b = sub(a, 36., 1., a.width() - 36., 32.);
+        let percent = b.width() >= 90.;
+        let slider_w = if percent { b.width() - 42. } else { b.width() };
         let changed = ui
             .in_rect("volume", b, |ui| {
                 let r = ui.add_enabled(!locked, |ui| {
                     ui.add(
                         Slider::new(&mut v, 0.0..=1.0)
+                            .step(VOLUME_STEP)
                             .scale(0.59)
-                            .width(b.width())
+                            .width(slider_w)
                             .tint(WHITE)
                             .track_color(Color::white(0.18)),
                     )
@@ -496,7 +505,7 @@ impl Desk {
                 if !locked {
                     let wheel = ui.scroll_wheel(ui.make_id("volume-wheel"), b, false, true);
                     if wheel.y != 0.0 {
-                        let next = (v + wheel.y / 56.0 * 0.05).clamp(0.0, 1.0);
+                        let next = volume_steps(v, wheel.y / 56.0);
                         if next != v {
                             v = next;
                             changed = true;
@@ -505,6 +514,9 @@ impl Desk {
                 }
                 changed
             });
+        if percent {
+            right(ui, sub(b, b.width() - 38., 0., 38., b.height()), &volume_percent(v), 11.5, Weight::Medium, MUTED)
+        }
         if changed {
             self.change_volume(remote, v, ui.ctx.time);
         }
@@ -825,7 +837,7 @@ impl Desk {
         let loud = tools.contains(&Tool::Volume);
         let mut x = w - 10.;
         for tool in Tool::FROM_THE_RIGHT.into_iter().filter(|t| tools.contains(t)) {
-            let size = tool.width() + if tool == Tool::Volume { spare.min(50.) } else { 0. };
+            let size = tool.width() + if tool == Tool::Volume { spare.min(86.) } else { 0. };
             x -= size;
             let b = sub(a, x, 24., 36., 36.);
             let pane = |ui: &mut Ui, desk: &mut Self, i: Icon, label: &'static str, pane: Pane| {
@@ -1273,6 +1285,21 @@ mod tests {
         assert_eq!(active_line(&l, 1400), Some(1));
         l.sync_type = "UNSYNCED".into();
         assert_eq!(active_line(&l, 1400), None)
+    }
+    #[test]
+    fn volume_readout_is_whole_percent() {
+        assert_eq!(volume_percent(0.), "0%");
+        assert_eq!(volume_percent(0.42), "42%");
+        assert_eq!(volume_percent(1.), "100%");
+        assert_eq!(volume_percent(1.4), "100%");
+    }
+    #[test]
+    fn volume_moves_in_one_percent_steps() {
+        assert!((volume_steps(0.5, 1.) - 0.51).abs() < 1e-6);
+        assert!((volume_steps(0.5, -1.) - 0.49).abs() < 1e-6);
+        assert!((volume_steps(0.5, 56. / 56.) - 0.51).abs() < 1e-6);
+        assert_eq!(volume_steps(0.995, 1.), 1.);
+        assert_eq!(volume_steps(0.005, -1.), 0.);
     }
     #[test]
     fn progress_updates_once_per_playback_tick() {
