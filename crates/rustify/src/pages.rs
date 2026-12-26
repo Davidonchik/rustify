@@ -549,6 +549,7 @@ impl Desk {
             }
             Page::Track(t) => self.song(ui, t, h.rows),
             Page::List(l) => {
+                let above = self.mix_beside(ui, l);
                 let picked = if css::apple() {
                     // The button next to the search field has the orders there.
                     self.playlist_sort_for(&l.uri, liked_list)
@@ -566,7 +567,7 @@ impl Desk {
                 }
                 // Next to Play in the Apple Music version, see `actions_apple`.
                 if !css::apple() {
-                    self.mix_tools(ui, l, own);
+                    self.mix_tools(ui, l, own, above);
                     if !css::spotify() {
                         ui.space(8.)
                     }
@@ -598,7 +599,7 @@ impl Desk {
         }
         let labels: Vec<&str> = choices.iter().map(|k| playlist_sort_label(*k, liked)).collect();
         let mut idx = choices.iter().position(|k| *k == current.key).unwrap_or(0);
-        let combo = self.order_place(ui, 38.);
+        let combo = self.order_place(ui, 38., labels[idx]);
         if css::spotify() && self.mixes(uri) {
             let r = ui.interact(ui.make_id(("mixed-sort", uri)), combo, Sense::Hover);
             text(ui, sub(combo, 12., 0., combo.width() - 36., combo.height()), tr("Custom order"), 14., Weight::Medium, MUTED);
@@ -646,7 +647,7 @@ impl Desk {
         let choices = EpisodeSort::ALL;
         let labels: Vec<&str> = choices.iter().map(|k| k.label()).collect();
         let mut idx = choices.iter().position(|k| *k == current).unwrap_or(0);
-        let combo = self.order_place(ui, 0.);
+        let combo = self.order_place(ui, 0., labels[idx]);
         let picked = ui.in_rect(("episode-sort", uri), combo, |ui| {
             ComboBox::new(&mut idx, &labels)
                 .width(combo.width())
@@ -900,16 +901,18 @@ impl Desk {
         x + side
     }
     /// Where the choice of an order goes: to the end of the line of buttons above, `spare` before
-    /// its edge, or to a line of its own if the buttons leave no room.
-    fn order_place(&mut self, ui: &mut Ui, spare: f32) -> Rect {
-        const W: f32 = 176.;
+    /// its edge, or to a line of its own if the buttons leave no room. `label` is the present one: a
+    /// [`ComboBox`] gets wider for it, and would lie on what is behind it.
+    fn order_place(&mut self, ui: &mut Ui, spare: f32, label: &str) -> Rect {
+        let need = (ui.ctx.measure(label, ui.ctx.theme.body_size, Weight::Semibold).x + 48.).ceil();
         let (flat, free) = (css::spotify(), self.v.head_actions);
-        if flat && free.width() >= W + spare {
-            return sub(free, free.width() - W - spare, 11., W, 34.);
+        let w = need.max(176.);
+        if flat && free.width() >= w + spare {
+            return sub(free, free.width() - w - spare, 11., w, 34.);
         }
         let a = row(ui, if flat { 46. } else { 38. });
         self.v.head_actions = a;
-        sub(a, 0., 2., if flat { W } else { (a.width() * 0.4).clamp(150., 240.) }, 34.)
+        sub(a, 0., 2., if flat { w } else { (a.width() * 0.4).clamp(150., 240.).max(need) }, 34.)
     }
     /// Running text cut to a few lines, with a way to read the rest.
     pub fn blurb(&mut self, ui: &mut Ui, key: &str, s: &str, lines: usize) {

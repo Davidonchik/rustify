@@ -373,6 +373,40 @@ async fn every_size() {
         assert!(!w.desk().v.expanded && !w.desk().v.fullscreen);
     }
 }
+/// In the Spotify version Mix stands behind the three dots, and the order of a list does not lie on the
+/// arrow behind it, however long its name is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn mix_stands_with_the_buttons() {
+    use crate::i18n;
+    for language in [i18n::Language::English, i18n::Language::Russian] {
+        for (skin, size, tag) in [(Skin::Spotify, NORMAL, "sp"), (Skin::Spotify, SMALL, "sp-small"), (Skin::Glass, NORMAL, "glass"), (Skin::Glass, SMALL, "glass-small")] {
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            i18n::set(language);
+            for (name, route) in [("liked", Route::item(LIKED)), ("own", list("m_road")), ("other", list("m_rain")), ("show", Route::item("spotify:show:pod_city"))] {
+                w.go(route).await;
+                w.wait().await;
+                w.save(&format!("mix-row-{tag}-{name}-{language:?}"));
+                let page = |w: &Walk, labels: [&str; 2]| w.host.ctx.access_nodes().iter().filter(|n| labels.contains(&n.label.as_str()) && n.rect.left() > 60.).map(|n| n.rect).collect::<Vec<_>>();
+                if name != "show" {
+                    let mix = page(&w, [i18n::tr("Mix"); 2]);
+                    assert_eq!(mix.len(), 1, "{tag} {name}: {mix:?}");
+                    let dots = page(&w, [i18n::tr("More options"); 2]);
+                    let beside = dots.iter().any(|d| (d.center().y - mix[0].center().y).abs() < 1. && d.right() <= mix[0].left());
+                    assert!(skin != Skin::Spotify || size != NORMAL || beside, "{tag} {name}: {mix:?} and {dots:?}");
+                }
+                let combos: Vec<Rect> = w.host.ctx.access_nodes().iter().filter(|n| matches!(n.role, rust_glass::accessibility::Role::ComboBox)).map(|n| n.rect).collect();
+                let arrows = page(&w, [i18n::tr("Descending"), i18n::tr("Ascending")]);
+                let mix = page(&w, [i18n::tr("Mix"); 2]);
+                for c in &combos {
+                    assert!(arrows.iter().chain(&mix).all(|a| !a.intersects(c)), "{tag} {name}: {c:?} lies on {arrows:?} or {mix:?}")
+                }
+            }
+        }
+    }
+    i18n::set(i18n::Language::English);
+}
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn songs_are_mixed() {
