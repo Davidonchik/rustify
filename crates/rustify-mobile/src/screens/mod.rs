@@ -36,11 +36,14 @@ fn songs(n: usize) -> String {
 
 impl Rustify {
     pub(crate) fn screens(&mut self, ctx: &mut Context) {
-        let slide = ctx.animate(
-            Id::new("player slide"),
-            self.nav.player as u8 as f32,
-            Tuning::SMOOTH,
-        );
+        let slide = match self.player_drag {
+            Some(progress) => progress,
+            None => ctx.animate(
+                Id::new("player slide"),
+                self.nav.player as u8 as f32,
+                Tuning::SMOOTH,
+            ),
+        };
         self.wide = ctx.screen.width() > ctx.screen.height();
         let gate = Rustify::gate(self);
         if gate != Gate::Open {

@@ -175,6 +175,12 @@ pub struct Rustify {
     /// Address of the BT device currently being connected, if any.
     bt_connecting: Option<String>,
     show_audio_outputs: bool,
+    /// Horizontal offset of the mini player during a swipe-to-dismiss gesture.
+    mini_swipe_x: f32,
+    /// The mini player is animating out after a successful swipe.
+    mini_dismissing: bool,
+    /// Interactive drag of the player: 0.0 = mini, 1.0 = full screen. `None` = not dragging.
+    player_drag: Option<f32>,
 }
 
 impl Default for Rustify {
@@ -262,6 +268,9 @@ impl Rustify {
             paired_bluetooth: Vec::new(),
             bt_connecting: None,
             show_audio_outputs: false,
+            mini_swipe_x: 0.0,
+            mini_dismissing: false,
+            player_drag: None,
         }
     }
 

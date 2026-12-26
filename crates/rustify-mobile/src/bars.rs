@@ -71,6 +71,54 @@ impl Rustify {
         let Some(t) = self.playback.current() else {
             return;
         };
+
+        // Swipe-to-dismiss: animate out then stop playback.
+        if self.mini_dismissing {
+            let target = at.width() + 40.0;
+            self.mini_swipe_x += (target - self.mini_swipe_x) * 0.25;
+            if self.mini_swipe_x.abs() > at.width() {
+                self.mini_dismissing = false;
+                self.mini_swipe_x = 0.0;
+                self.playback.playing = false;
+                self.playback.queue.clear();
+                self.playback.index = 0;
+                self.playback.position = 0.0;
+                ctx.request_relayout();
+                return;
+            }
+            ctx.request_relayout();
+        }
+
+        // Track horizontal swipe gestures on the mini player bar.
+        let pressing = ctx.input.down && at.contains(ctx.input.press_origin);
+        if pressing {
+            if let Some(p) = ctx.input.pointer {
+                let dx = p.x - ctx.input.press_origin.x;
+                let dy = (p.y - ctx.input.press_origin.y).abs();
+                if dx.abs() > 12.0 && dx.abs() > dy * 1.5 {
+                    if dx > 0.0 {
+                        self.mini_swipe_x = dx;
+                    } else {
+                        self.mini_swipe_x = dx * 0.25;
+                    }
+                    ctx.request_relayout();
+                }
+            }
+        } else if !self.mini_dismissing {
+            if self.mini_swipe_x > at.width() * 0.35 {
+                self.mini_dismissing = true;
+                ctx.request_relayout();
+            } else if self.mini_swipe_x != 0.0 {
+                self.mini_swipe_x *= 0.6;
+                if self.mini_swipe_x.abs() < 1.0 {
+                    self.mini_swipe_x = 0.0;
+                }
+                ctx.request_relayout();
+            }
+        }
+
+        let swipe_offset = self.mini_swipe_x;
+        let at = rect(at.min.x + swipe_offset, at.min.y, at.width(), at.height());
         let library = self.playback.library.clone();
         let track = &library.tracks[t];
         let material = ctx.theme.thick;
@@ -169,9 +217,14 @@ impl Rustify {
                     Corner::Capsule,
                     ACCENT,
                 );
-                if open {
-                    self.nav.player = true;
-                    ui.ctx.request_relayout();
+                if open && self.mini_swipe_x.abs() < 2.0 {
+                    if let Some(p) = ui.ctx.input.pointer {
+                        let d = p - ui.ctx.input.press_origin;
+                        if d.x.abs() < 10.0 && d.y.abs() < 10.0 {
+                            self.nav.player = true;
+                            ui.ctx.request_relayout();
+                        }
+                    }
                 }
             });
     }
