@@ -612,6 +612,9 @@ impl Desk {
         }
     }
     pub fn switch(&mut self, r: Route) {
+        // The page that is left lies under the lyrics or the big player. It does not show up again
+        // only to go.
+        let covered = self.v.expanded || css::spotify() && self.v.pane == Pane::Lyrics;
         self.v.menu = None;
         self.v.selecting = false;
         self.v.selected_tracks.clear();
@@ -638,6 +641,12 @@ impl Desk {
             .v
             .next_transition
             .take()
+            .filter(|t| !covered || match t {
+                Transition::None => true,
+                // A cover may still fly in from the library.
+                Transition::Morph => self.v.cover_morph.as_ref().is_some_and(|m| !m.reverse),
+                _ => false,
+            })
             .unwrap_or(Transition::Reveal);
         if !(matches!(transition, Transition::None)
             && matches!((&old_route, &r), (Route::Home(_), Route::Home(_))))
@@ -655,7 +664,8 @@ impl Desk {
         if matches!(
             transition,
             Transition::Slide(_) | Transition::SlideX(_) | Transition::Morph | Transition::Unfold
-        ) {
+        ) && !covered
+        {
             self.v.prev_route = Some(old_route.clone());
             self.v.prev_page = old_page;
         } else {
