@@ -763,7 +763,6 @@
  "Blur": "Estompare",
  "Refraction": "Refracție",
  "Edge highlights": "Reflexii pe margini",
- "Rounded corners": "Colțuri rotunjite",
  "5 seconds back": "Înapoi 5 secunde",
  "5 seconds ahead": "Înainte 5 secunde",
  "Volume up": "Mărește volumul",
@@ -955,5 +954,12 @@
  "Silver": "Argintiu",
  "Midnight": "Miezul nopții",
  "Classic": "Clasică",
- "The menu of apps keeps its icon, since this package can’t change it.": "Pictograma din meniul de aplicații rămâne aceeași, deoarece acest pachet nu o poate schimba."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Pictograma din meniul de aplicații rămâne aceeași, deoarece acest pachet nu o poate schimba.",
+ "These settings belong to the theme in use. Every theme has its own.": "Aceste setări țin de tema folosită. Fiecare temă le are pe ale ei.",
+ "For every theme": "Pentru toate temele",
+ "Performance": "Performanță",
+ "Theme settings, zoom and performance": "Setările temei, zoom și performanță",
+ "Theme settings": "Setările temei",
+ "Reset theme settings": "Resetează setările temei",
+ "Color from the cover": "Culoarea copertei"
 }

@@ -763,7 +763,6 @@
  "Blur": "Elmosás",
  "Refraction": "Fénytörés",
  "Edge highlights": "Csillogó élek",
- "Rounded corners": "Lekerekített sarkok",
  "5 seconds back": "5 másodperc vissza",
  "5 seconds ahead": "5 másodperc előre",
  "Volume up": "Hangosítás",
@@ -955,5 +954,12 @@
  "Silver": "Ezüst",
  "Midnight": "Éjfél",
  "Classic": "Klasszikus",
- "The menu of apps keeps its icon, since this package can’t change it.": "Az alkalmazásmenüben az ikon változatlan marad, mert ez a csomag nem tudja módosítani."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Az alkalmazásmenüben az ikon változatlan marad, mert ez a csomag nem tudja módosítani.",
+ "These settings belong to the theme in use. Every theme has its own.": "Ezek a beállítások a használt témához tartoznak. Minden témának saját beállításai vannak.",
+ "For every theme": "Minden témához",
+ "Performance": "Teljesítmény",
+ "Theme settings, zoom and performance": "Témabeállítások, nagyítás és teljesítmény",
+ "Theme settings": "Témabeállítások",
+ "Reset theme settings": "Témabeállítások visszaállítása",
+ "Color from the cover": "Szín a borítóról"
 }

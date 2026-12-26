@@ -763,7 +763,6 @@
  "Blur": "Desfoque",
  "Refraction": "Refração",
  "Edge highlights": "Brilho nas bordas",
- "Rounded corners": "Cantos arredondados",
  "5 seconds back": "Voltar 5 segundos",
  "5 seconds ahead": "Avançar 5 segundos",
  "Volume up": "Aumentar volume",
@@ -955,5 +954,12 @@
  "Silver": "Prata",
  "Midnight": "Meia-noite",
  "Classic": "Clássico",
- "The menu of apps keeps its icon, since this package can’t change it.": "O ícone no menu de aplicativos continua o mesmo, porque este pacote não pode mudá-lo."
+ "The menu of apps keeps its icon, since this package can’t change it.": "O ícone no menu de aplicativos continua o mesmo, porque este pacote não pode mudá-lo.",
+ "These settings belong to the theme in use. Every theme has its own.": "Estas configurações são do tema em uso. Cada tema tem as suas.",
+ "For every theme": "Para todos os temas",
+ "Performance": "Desempenho",
+ "Theme settings, zoom and performance": "Configurações do tema, zoom e desempenho",
+ "Theme settings": "Configurações do tema",
+ "Reset theme settings": "Redefinir configurações do tema",
+ "Color from the cover": "Cor da capa"
 }

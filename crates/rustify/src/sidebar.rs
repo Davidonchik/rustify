@@ -260,7 +260,7 @@ impl Desk {
     }
     /// Whether the sheet with the queue begins with the song that plays, as Spotify shows it.
     pub fn song_first(&self) -> bool {
-        css::apple() && self.extra.spotify_panel
+        css::apple() && self.extra.theme_switch("spotify-player")
     }
     /// Shows what comes next (0) or what was played (1).
     pub fn pick_queue_tab(&mut self, ctx: &Context, tab: u8) {

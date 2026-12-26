@@ -763,7 +763,6 @@
  "Blur": "ब्लर",
  "Refraction": "रिफ़्रैक्शन",
  "Edge highlights": "किनारों की चमक",
- "Rounded corners": "गोल कोने",
  "5 seconds back": "5 सेकंड पीछे",
  "5 seconds ahead": "5 सेकंड आगे",
  "Volume up": "वॉल्यूम बढ़ाएं",
@@ -955,5 +954,12 @@
  "Silver": "सिल्वर",
  "Midnight": "मिडनाइट",
  "Classic": "क्लासिक",
- "The menu of apps keeps its icon, since this package can’t change it.": "ऐप मेन्यू में आइकन वही रहता है, क्योंकि यह पैकेज उसे बदल नहीं सकता।"
+ "The menu of apps keeps its icon, since this package can’t change it.": "ऐप मेन्यू में आइकन वही रहता है, क्योंकि यह पैकेज उसे बदल नहीं सकता।",
+ "These settings belong to the theme in use. Every theme has its own.": "ये सेटिंग इस्तेमाल हो रही थीम की हैं। हर थीम की अपनी सेटिंग होती हैं।",
+ "For every theme": "सभी थीम के लिए",
+ "Performance": "परफ़ॉर्मेंस",
+ "Theme settings, zoom and performance": "थीम की सेटिंग, ज़ूम और परफ़ॉर्मेंस",
+ "Theme settings": "थीम की सेटिंग",
+ "Reset theme settings": "थीम की सेटिंग रीसेट करें",
+ "Color from the cover": "कवर का रंग"
 }

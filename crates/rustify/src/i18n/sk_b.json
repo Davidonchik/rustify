@@ -763,7 +763,6 @@
  "Blur": "Rozmazanie",
  "Refraction": "Lom svetla",
  "Edge highlights": "Odlesky na hranách",
- "Rounded corners": "Zaoblené rohy",
  "5 seconds back": "O 5 sekúnd späť",
  "5 seconds ahead": "O 5 sekúnd dopredu",
  "Volume up": "Zvýšiť hlasitosť",
@@ -955,5 +954,12 @@
  "Silver": "Strieborná",
  "Midnight": "Polnočná",
  "Classic": "Klasická",
- "The menu of apps keeps its icon, since this package can’t change it.": "V ponuke aplikácií zostane pôvodná ikona, tento balík ju nemôže zmeniť."
+ "The menu of apps keeps its icon, since this package can’t change it.": "V ponuke aplikácií zostane pôvodná ikona, tento balík ju nemôže zmeniť.",
+ "These settings belong to the theme in use. Every theme has its own.": "Tieto nastavenia patria k použitému motívu. Každý motív má vlastné.",
+ "For every theme": "Pre všetky motívy",
+ "Performance": "Výkon",
+ "Theme settings, zoom and performance": "Nastavenia motívu, priblíženie a výkon",
+ "Theme settings": "Nastavenia motívu",
+ "Reset theme settings": "Resetovať nastavenia motívu",
+ "Color from the cover": "Farba z obalu"
 }

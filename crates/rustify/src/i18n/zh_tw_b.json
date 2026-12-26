@@ -763,7 +763,6 @@
  "Blur": "模糊",
  "Refraction": "折射",
  "Edge highlights": "邊緣亮光",
- "Rounded corners": "圓角",
  "5 seconds back": "倒轉 5 秒",
  "5 seconds ahead": "快轉 5 秒",
  "Volume up": "調高音量",
@@ -955,5 +954,12 @@
  "Silver": "銀色",
  "Midnight": "午夜",
  "Classic": "經典",
- "The menu of apps keeps its icon, since this package can’t change it.": "應用程式選單中的圖示維持不變，因為此套件無法變更它。"
+ "The menu of apps keeps its icon, since this package can’t change it.": "應用程式選單中的圖示維持不變，因為此套件無法變更它。",
+ "These settings belong to the theme in use. Every theme has its own.": "這些設定屬於目前使用的主題。每個主題都有自己的設定。",
+ "For every theme": "適用於所有主題",
+ "Performance": "效能",
+ "Theme settings, zoom and performance": "主題設定、縮放和效能",
+ "Theme settings": "主題設定",
+ "Reset theme settings": "重設主題設定",
+ "Color from the cover": "封面顏色"
 }

@@ -165,7 +165,7 @@ impl Desk {
         self.extra.skin = Some(skin);
         css::set_skin(skin);
         fonts(ctx, skin);
-        self.look = Look::of(skin, &self.extra.glass);
+        self.look = Look::of(skin);
         self.look.apply(ctx);
         if apple::Place::of(&self.route).is_some() {
             // Only that version has these pages.

@@ -763,7 +763,6 @@
  "Blur": "Θόλωμα",
  "Refraction": "Διάθλαση",
  "Edge highlights": "Λάμψη στις άκρες",
- "Rounded corners": "Στρογγυλεμένες γωνίες",
  "5 seconds back": "5 δευτερόλεπτα πίσω",
  "5 seconds ahead": "5 δευτερόλεπτα μπροστά",
  "Volume up": "Αύξηση έντασης",
@@ -955,5 +954,12 @@
  "Silver": "Ασημί",
  "Midnight": "Μεσάνυχτα",
  "Classic": "Κλασικό",
- "The menu of apps keeps its icon, since this package can’t change it.": "Το εικονίδιο στο μενού εφαρμογών μένει ίδιο, γιατί αυτό το πακέτο δεν μπορεί να το αλλάξει."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Το εικονίδιο στο μενού εφαρμογών μένει ίδιο, γιατί αυτό το πακέτο δεν μπορεί να το αλλάξει.",
+ "These settings belong to the theme in use. Every theme has its own.": "Αυτές οι ρυθμίσεις ανήκουν στο θέμα που χρησιμοποιείται. Κάθε θέμα έχει τις δικές του.",
+ "For every theme": "Για όλα τα θέματα",
+ "Performance": "Απόδοση",
+ "Theme settings, zoom and performance": "Ρυθμίσεις θέματος, ζουμ και απόδοση",
+ "Theme settings": "Ρυθμίσεις θέματος",
+ "Reset theme settings": "Επαναφορά ρυθμίσεων θέματος",
+ "Color from the cover": "Χρώμα από το εξώφυλλο"
 }

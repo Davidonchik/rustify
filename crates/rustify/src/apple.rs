@@ -11,6 +11,13 @@ use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_p
 use rust_glass::{accessibility::Role, geometry::lerp, paint::Feather};
 use std::{borrow::Cow, hash::Hash, rc::Rc};
 
+/// What this theme lets people change.
+pub const SETTINGS: &[appearance::Setting] = &[
+    appearance::Setting::own("appearance", "Light or dark", Desk::light_or_dark),
+    appearance::Setting::own("glass", "Glass", Desk::glass_settings),
+    appearance::Setting::switch("spotify-player", "Bring back the Spotify player", false)
+        .note("The panel on the right also shows the song that plays with its lyrics, artist and credits. The lyrics button opens the big player."),
+];
 /// The blue of the system, which Music has for its symbols, in dark windows and in light ones.
 pub const BLUE: Color = Color::hex(0x0091ff);
 pub const BLUE_LIGHT: Color = Color::hex(0x0088ff);
@@ -806,7 +813,8 @@ impl Desk {
         let s = ctx.screen;
         let content = self.pages.get(&self.route).cloned();
         let light = self.light(ctx.time);
-        if content.is_some() || self.errors.contains_key(&self.route) {
+        // While a page loads the color of the one before stays. Settings and themes have nothing to wait for.
+        if content.is_some() || !self.loading.contains_key(&self.route) {
             self.v.apple.tint = self.tint_of(content.as_deref(), light)
         }
         // A page in the color of its cover has white text, whatever the others are like.

@@ -1,7 +1,7 @@
 //! What can be changed on the page of a theme: its shape, which the settings keep, or the colors of a color
 //! theme of the listener's own, which are in its file.
 use super::*;
-use library::{color_row, setting_row};
+use library::{color_row, setting_row, slider_in};
 
 /// What the sizes of [`css::SIZES`] are called, in their order. The last two of them are not here: the
 /// settings of the glass have them.
@@ -119,9 +119,11 @@ impl Desk {
             }
         }
     }
-    /// Corners and sizes of the theme that is on.
-    pub(super) fn shape_editor(&mut self, ui: &mut Ui, skin: Skin) {
-        section_title(ui, tr("Shape|theme"));
+    /// Corners and sizes of the theme that is on. The search of the settings finds them one by one.
+    pub fn shape_editor(&mut self, ui: &mut Ui, skin: Skin) {
+        if self.v.settings_query.trim().is_empty() {
+            section_title(ui, tr("Shape|theme"))
+        }
         let usual = OFFICIAL.iter().find(|o| o.1 == skin).map(|o| Theme::read(o.0, o.2).colors.sizes()).unwrap_or_default();
         let own = shape(&self.extra).sizes();
         let (mut change, mut done) = (None, false);
@@ -131,31 +133,14 @@ impl Desk {
             if skin == Skin::Apple && !matches!(var, "--button-radius" | "--cover-radius" | "--cover-size" | "--cover-space") {
                 continue;
             }
-            // The settings of the glass have a slider for this one, which goes before.
-            let round = self.extra.glass.radius().filter(|_| n == 0 && skin == Skin::Glass);
             let usual = usual[n].unwrap_or(least);
-            let now = round.or(own[n]).unwrap_or(usual);
-            let b = setting_row(ui, tr(name), (ui.available_width() * 0.47).clamp(190., 266.));
-            let mut value = now;
-            let r = ui.in_rect(var, sub(b, 0., 1., b.width() - 78., 32.), |ui| {
-                let slider = Slider::new(&mut value, least..=most).step(1.);
-                ui.add(slider.scale(0.59).width(ui.available_width()).tint(accent_color()).track_color(Color::white(0.18)))
-            });
-            ui.ctx.access_label(r.id, tr(name));
-            right(ui, sub(b, b.width() - 78., 0., 48., 34.), &format!("{value:.0} px"), 13., Weight::Medium, MUTED);
-            if r.changed() {
-                change = Some((n, Some(value.round())))
-            }
-            // A drag is written down when it ends.
-            done |= r.released || r.changed() && !r.held;
-            if (now - usual).abs() > 0.4 && icon(ui, (var, "reset"), sub(b, b.width() - 28., 3., 28., 28.), Icon::Undo, tr("Reset"), false) {
-                (change, done) = (Some((n, None)), true)
-            }
+            let now = own[n].unwrap_or(usual);
+            let Some(b) = self.setting(ui, tr(name)) else { continue };
+            let (value, ended) = slider_in(ui, b, var, tr(name), now, least..=most, " px", (now - usual).abs() > 0.4);
+            change = value.map(|v| (n, v)).or(change);
+            done |= ended
         }
         if let Some((n, value)) = change {
-            if n == 0 && skin == Skin::Glass {
-                self.extra.glass.round = None
-            }
             let sizes = self.extra.shapes.entry(official(skin).into()).or_default();
             match value {
                 Some(value) => sizes.insert(css::SIZES[n].0.into(), value),

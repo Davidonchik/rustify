@@ -763,7 +763,6 @@
  "Blur": "ความเบลอ",
  "Refraction": "การหักเหของแสง",
  "Edge highlights": "แสงสะท้อนที่ขอบ",
- "Rounded corners": "มุมโค้งมน",
  "5 seconds back": "ย้อนกลับ 5 วินาที",
  "5 seconds ahead": "ข้ามไป 5 วินาที",
  "Volume up": "เพิ่มระดับเสียง",
@@ -955,5 +954,12 @@
  "Silver": "สีเงิน",
  "Midnight": "เที่ยงคืน",
  "Classic": "คลาสสิก",
- "The menu of apps keeps its icon, since this package can’t change it.": "ไอคอนในเมนูแอปจะยังเหมือนเดิม เพราะแพ็กเกจนี้เปลี่ยนไม่ได้"
+ "The menu of apps keeps its icon, since this package can’t change it.": "ไอคอนในเมนูแอปจะยังเหมือนเดิม เพราะแพ็กเกจนี้เปลี่ยนไม่ได้",
+ "These settings belong to the theme in use. Every theme has its own.": "การตั้งค่าเหล่านี้เป็นของธีมที่ใช้อยู่ แต่ละธีมมีการตั้งค่าของตัวเอง",
+ "For every theme": "สำหรับทุกธีม",
+ "Performance": "ประสิทธิภาพ",
+ "Theme settings, zoom and performance": "การตั้งค่าธีม การซูม และประสิทธิภาพ",
+ "Theme settings": "การตั้งค่าธีม",
+ "Reset theme settings": "รีเซ็ตการตั้งค่าธีม",
+ "Color from the cover": "สีจากภาพปก"
 }

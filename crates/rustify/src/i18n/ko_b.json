@@ -763,7 +763,6 @@
  "Blur": "흐림",
  "Refraction": "굴절",
  "Edge highlights": "가장자리 하이라이트",
- "Rounded corners": "둥근 모서리",
  "5 seconds back": "5초 뒤로",
  "5 seconds ahead": "5초 앞으로",
  "Volume up": "볼륨 높이기",
@@ -955,5 +954,12 @@
  "Silver": "실버",
  "Midnight": "미드나이트",
  "Classic": "클래식",
- "The menu of apps keeps its icon, since this package can’t change it.": "이 패키지에서는 바꿀 수 없어서 앱 메뉴의 아이콘은 그대로 유지됩니다."
+ "The menu of apps keeps its icon, since this package can’t change it.": "이 패키지에서는 바꿀 수 없어서 앱 메뉴의 아이콘은 그대로 유지됩니다.",
+ "These settings belong to the theme in use. Every theme has its own.": "사용 중인 테마의 설정입니다. 테마마다 설정이 따로 있습니다.",
+ "For every theme": "모든 테마",
+ "Performance": "성능",
+ "Theme settings, zoom and performance": "테마 설정, 확대/축소, 성능",
+ "Theme settings": "테마 설정",
+ "Reset theme settings": "테마 설정 초기화",
+ "Color from the cover": "커버 아트 색상"
 }

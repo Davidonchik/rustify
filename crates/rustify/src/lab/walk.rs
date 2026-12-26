@@ -119,6 +119,11 @@ impl Walk {
         self.app.0.go(r);
         self.wait().await;
     }
+    /// Opens the tab with the settings of the theme.
+    async fn adjust(&mut self) {
+        self.app.0.adjust_theme();
+        self.wait().await;
+    }
     /// Plays a fixture album and freezes it at `ms`, so the seek line is the same on every run.
     async fn play(&mut self, album: &str, index: usize, ms: u64, paused: bool) {
         let r = Route::item(&format!("spotify:album:{album}"));
@@ -1295,7 +1300,7 @@ async fn apple_sheet_returns() {
     let mut w = Walk::new((1496, 939)).await;
     w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
     for (song, pane) in [(false, Pane::Queue), (true, Pane::Queue), (false, Pane::Lyrics), (false, Pane::None)] {
-        w.desk().extra.spotify_panel = song;
+        w.desk().extra.set_theme_setting("spotify-player", Some(song.into()));
         w.go(list("m_road")).await;
         w.desk().v.pane = pane;
         w.wait().await;
@@ -1576,7 +1581,7 @@ async fn apple_sparks() {
     // A song is only kept when the list it goes to is there.
     w.go(Route::item(LIKED)).await;
     w.go(Route::item("spotify:album:water")).await;
-    w.desk().extra.spotify_panel = true;
+    w.desk().extra.set_theme_setting("spotify-player", Some(true.into()));
     w.desk().flip(Pane::Queue);
     w.wait().await;
     w.save("am-sparks-page");
@@ -1874,7 +1879,7 @@ async fn apple_credits() {
 async fn apple_song_leads() {
     let mut w = Walk::new((1496, 939)).await;
     w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
-    w.desk().extra.spotify_panel = true;
+    w.desk().extra.set_theme_setting("spotify-player", Some(true.into()));
     w.desk().flip(Pane::Queue);
     w.go(list("m_road")).await;
     let page = w.desk().pages[&list("m_road")].clone();
@@ -1903,7 +1908,7 @@ async fn apple_side_menus() {
     let mut w = Walk::playing((1496, 939)).await;
     w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
     w.desk().extra.appearance = Appearance::Dark;
-    w.desk().extra.spotify_panel = true;
+    w.desk().extra.set_theme_setting("spotify-player", Some(true.into()));
     w.desk().flip(Pane::Queue);
     w.wait().await;
     let song = w.desk().audio.now_playing.clone().expect("a song");
@@ -2391,7 +2396,7 @@ async fn apple_song_tab() {
     assert!(w.find("Show more").is_none() && w.find("Recently played").is_some(), "only when it is asked for");
     w.desk().flip(Pane::Queue);
     w.wait().await;
-    // The switch is below the one for light and dark.
+    // The search of the settings finds what belongs to the theme.
     w.go(Route::Settings).await;
     const SWITCH: &str = "Bring back the Spotify player";
     w.desk().v.settings_query = "Spotify player".into();
@@ -2399,7 +2404,7 @@ async fn apple_song_tab() {
     w.save("am-98-setting");
     w.click(SWITCH);
     w.wait().await;
-    assert!(w.desk().extra.spotify_panel);
+    assert!(w.desk().extra.theme_switch("spotify-player"));
     w.desk().v.settings_query.clear();
     w.go(list("m_road")).await;
     w.click("Queue");
@@ -6582,7 +6587,7 @@ async fn icon_of_the_app_in_settings() {
         for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
             let mut w = Walk::playing(size).await;
             w.app.0.set_skin(&mut w.host.ctx, skin);
-            w.go(Route::Settings).await;
+            w.adjust().await;
             w.scroll_to("App icon: Midnight", 300.).await;
             for (icon, look) in AppIcon::ALL {
                 w.click(&format!("App icon: {look}"));
@@ -6594,6 +6599,7 @@ async fn icon_of_the_app_in_settings() {
             w.click("App icon: Dark");
             w.wait().await;
             w.save(&format!("97-icons-{name}-{tag}"));
+            w.go(Route::Settings).await;
             w.desk().v.settings_query = "logo".into();
             w.wait().await;
             assert!(w.node("App icon: Classic").is_some() && w.node("Language").is_none());
@@ -6649,8 +6655,8 @@ async fn controls_answer_to_the_pointer() {
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn covers_and_debug_info_in_settings() {
     let mut w = Walk::playing(NORMAL).await;
-    w.go(Route::Settings).await;
-    w.scroll_to("Blurred artwork", 200.).await;
+    w.adjust().await;
+    w.scroll_to("Library as covers only", 200.).await;
     for quality in [ArtworkQuality::Low, ArtworkQuality::Highest, ArtworkQuality::Default] {
         w.click(quality.label());
         w.wait().await;
@@ -6658,6 +6664,7 @@ async fn covers_and_debug_info_in_settings() {
         assert!(w.desk().art.idle(), "covers have arrived again");
         w.save(&format!("95-covers-{}", quality.label().to_lowercase()));
     }
+    w.go(Route::Settings).await;
     w.scroll_to("Copy debug info", 420.).await;
     w.host.ctx.host_commands.clear();
     w.click("Copy debug info");
@@ -6726,7 +6733,7 @@ async fn glass_layout() {
     w.save("86-place-search");
 
     w.host.ctx.set_focus(None);
-    w.go(Route::Settings).await;
+    w.adjust().await;
     w.scroll_to("Transparency", 300.).await;
     w.save("87-glass-usual");
     let usual = w.host.ctx.theme.clone();
@@ -6736,8 +6743,9 @@ async fn glass_layout() {
         assert_ne!(w.host.ctx.theme.glass_tint, usual.glass_tint, "{preset}");
         w.save(&format!("87-glass-{}", preset.to_lowercase()));
     }
-    let round = w.find("Rounded corners").expect("a slider");
-    for (dx, tag, radius) in [(-160., "square", 4.), (160., "round", 42.)] {
+    let usual_radius = w.desk().look.radius;
+    let round = w.find("Corners of the panels").expect("a slider");
+    for (dx, tag, radius) in [(-200., "square", 0.), (200., "round", 42.)] {
         w.at(round);
         w.events(&[E::PointerDown]);
         for n in 1..=8 {
@@ -6748,10 +6756,14 @@ async fn glass_layout() {
         assert_eq!(w.desk().look.radius, radius);
         w.save(&format!("87-glass-{tag}"));
     }
-    w.desk().extra.glass = Default::default();
-    w.frames(3);
-    assert_eq!(w.host.ctx.theme, usual);
+    w.scroll_to("Reset theme settings", 500.).await;
+    w.save("87-glass-reset");
+    w.click("Reset theme settings");
+    w.wait().await;
+    assert!(w.host.ctx.theme == usual && w.desk().look.radius == usual_radius && w.find("Reset theme settings").is_none());
     // The search finds all of it, and one part alone.
+    w.go(Route::Settings).await;
+    assert!(w.find("Blur").is_none(), "only the search has it here");
     for (query, all) in [("glass", true), ("blur", false)] {
         w.desk().v.settings_query = query.into();
         w.wait().await;
@@ -6846,7 +6858,7 @@ async fn menus_read_without_blur() {
     let bare = GlassStyle { blur: Some(0), ..Default::default() };
     for (style, tag) in [(GlassStyle::default(), "usual"), (GlassStyle::PRESETS[0].1, "clear"), (bare, "bare"), (GlassStyle { clear: Some(100), ..bare }, "bare-clear")] {
         let mut w = Walk::playing(NORMAL).await;
-        w.desk().extra.glass = style;
+        *w.desk().extra.glass_mut() = style;
         w.go(list("m_road")).await;
         w.right_press(vec2(345., 520.));
         w.wait().await;
@@ -6869,7 +6881,7 @@ async fn menus_read_without_blur() {
         w.wait().await;
         w.save(&format!("99-{tag}-mix"));
         w.desk().toggle_mix("spotify:playlist:m_road");
-        w.desk().extra.glass = Default::default();
+        w.desk().extra.glasses.clear();
         w.wait().await;
     }
 }
@@ -7120,7 +7132,8 @@ async fn what_the_keyboard_and_screen_readers_find() {
     let titles = |w: &Walk| -> Vec<String> { w.host.ctx.access_nodes().iter().filter(|n| n.role == Role::Heading).map(|n| n.label.clone()).collect() };
     w.go(Route::Settings).await;
     assert!(titles(&w).iter().any(|t| t == "Settings") && titles(&w).iter().any(|t| t == "Playback"), "{:?}", titles(&w));
-    assert!(w.host.ctx.access_nodes().iter().any(|n| n.label == "Reduce motion"));
+    const OTHER: &str = "Close button should minimize the Rustify window";
+    assert!(w.host.ctx.access_nodes().iter().any(|n| n.label == OTHER));
     for query in ["zoom", "proxy", "language", "nothing like this"] {
         w.desk().v.settings_query = query.into();
         w.wait().await;
@@ -7128,7 +7141,7 @@ async fn what_the_keyboard_and_screen_readers_find() {
         let nodes = w.host.ctx.access_nodes();
         let away: Vec<_> = nodes.iter().filter(|n| n.rect.left() < -1000. && n.focusable).map(|n| &n.label).collect();
         assert!(away.is_empty(), "{query}: {away:?} are out of sight");
-        assert!(nodes.iter().all(|n| n.label != "Reduce motion"));
+        assert!(nodes.iter().all(|n| n.label != OTHER && n.label != "Reduce motion"));
     }
     w.desk().v.settings_query.clear();
 
@@ -7315,7 +7328,8 @@ async fn themes_are_a_page() {
     let folder = user_data::data_dir().join("themes");
     let _ = std::fs::remove_dir_all(&folder);
     let mut w = Walk::playing((1340, 1100)).await;
-    (w.desk().extra.theme, w.desk().extra.theme_background) = (None, false);
+    w.desk().extra.theme = None;
+    w.desk().extra.theme_settings.clear();
     w.desk().extra.shapes.clear();
     css::set_backdrop(false, false);
     w.click("Themes");
@@ -7386,7 +7400,7 @@ async fn themes_are_a_page() {
     w.save("63-themes-nord-music");
     w.click("From the theme");
     w.wait().await;
-    assert!(w.desk().extra.theme_background && css::active().wallpaper_alpha() == 0.);
+    assert!(w.desk().extra.theme_choice("background") == "From the theme" && css::active().wallpaper_alpha() == 0.);
     w.save("63-themes-nord");
     w.go(list("m_rain")).await;
     w.desk().v.pane = Pane::Queue;
@@ -7419,10 +7433,25 @@ async fn themes_are_a_page() {
     w.scroll_to("Color themes", 300.).await;
     w.click("All");
     w.wait().await;
-    // The shape of the theme in use is changed on its page. There is no other theme because of that.
+    // The shape of the theme in use is changed on the other tab. Its card and its page lead there. There is
+    // no other theme because of that.
     w.scroll_up().await;
+    let card = w.node("Liquid Glass").unwrap().rect;
+    w.at(card.center());
+    w.frames(40);
+    w.save("63-themes-over-worn");
+    w.click("Theme settings");
+    w.wait().await;
+    assert!(w.desk().route == Route::Themes && w.desk().themes.adjusting && !label(&w, "Nord"));
+    w.save("63-appearance");
+    w.click("Themes");
+    w.wait().await;
+    assert!(!w.desk().themes.adjusting && label(&w, "Liquid Glass"));
     w.click("Liquid Glass");
     w.wait().await;
+    w.click("Theme settings");
+    w.wait().await;
+    assert!(w.desk().route == Route::Themes && w.desk().themes.adjusting);
     w.scroll_to("Corners of the panels", 400.).await;
     w.save("63-theme-shape");
     let slide = |w: &mut Walk, name: &str, part: f32| {
@@ -7443,28 +7472,40 @@ async fn themes_are_a_page() {
         w.save(&format!("63-own-{name}"));
         w.desk().v.pane = Pane::None;
     }
-    // The settings of the glass know the same corners. The last change counts.
-    w.desk().extra.glass.round = Some(100);
-    w.go(Route::Theme("liquid-glass".into())).await;
-    assert_eq!(w.desk().look.radius, 42.);
-    w.scroll_to("Corners of the panels", 400.).await;
-    slide(&mut w, "Corners of the panels", 0.05);
-    w.wait().await;
-    assert!(w.desk().look.radius < 6. && w.desk().extra.glass.round.is_none());
-    // Spotify has a shape of its own.
+    // Spotify has a shape and settings of its own. The tab changes with the theme.
+    w.adjust().await;
+    assert!(label(&w, "Refraction") && label(&w, "Blurred artwork") && !label(&w, "Color from the cover"));
     w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
     w.wait().await;
     assert_eq!(w.desk().look, Look::usual(Skin::Spotify));
+    assert!(label(&w, "Color from the cover") && !label(&w, "Refraction") && !label(&w, "Blurred artwork") && !label(&w, "Reset theme settings"));
+    w.scroll_up().await;
+    w.save("63-appearance-spotify");
+    slide(&mut w, "Color from the cover", 0.02);
+    w.wait().await;
+    assert!(w.desk().extra.theme_number("cover-color") < 8.);
+    w.scroll_to("Reset theme settings", 600.).await;
+    w.go(list("m_rain")).await;
+    w.save("63-spotify-without-color");
+    w.adjust().await;
+    // The zoom level further down has a button with that name too.
+    let reset = w.top("Reset");
+    w.press(reset);
+    w.wait().await;
+    assert_eq!(w.desk().extra.theme_number("cover-color"), 100.);
     w.app.0.set_skin(&mut w.host.ctx, Skin::Glass);
-    w.go(Route::Theme("liquid-glass".into())).await;
+    w.wait().await;
     w.scroll_to("Corners of the panels", 400.).await;
     for _ in 0..2 {
-        w.click("Reset");
+        let reset = w.top("Reset");
+        w.press(reset);
         w.wait().await;
     }
     assert!(w.desk().look == Look::usual(Skin::Glass) && w.desk().extra.shapes["liquid-glass"].is_empty());
     // A color theme of the listener's own begins with the colors that are shown, and is changed on its page.
-    w.go(Route::Themes).await;
+    w.scroll_up().await;
+    w.click("Themes");
+    w.wait().await;
     w.scroll_to("Open folder", 500.).await;
     assert!(w.host.ctx.access_nodes().iter().filter(|n| n.label == "Open folder").count() == 1 && label(&w, "Open file"));
     w.save("63-themes-below");
@@ -7598,6 +7639,8 @@ async fn themes_are_a_page() {
     w.host.settle(&mut w.app, 4.);
     assert!(w.desk().extra.theme.is_none());
     let mut w = Walk::playing(SMALL).await;
+    w.adjust().await;
+    w.save("63-appearance-small");
     w.click("Themes");
     w.wait().await;
     w.save("63-themes-small");
@@ -8196,8 +8239,7 @@ async fn apple_key() {
     }
     w.desk().extra.appearance = Default::default();
 }
-/// The glass of Music is chosen in the settings and on its own page, always between its light side and the
-/// Spotify player.
+/// The glass of Music is chosen between its light side and the Spotify player, and only there.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn apple_glass() {
@@ -8205,23 +8247,23 @@ async fn apple_glass() {
     w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
     for (look, tag) in [(Appearance::Dark, "dark"), (Appearance::Light, "light")] {
         w.desk().extra.appearance = look;
-        for (route, name) in [(Route::Settings, "settings"), (Route::Theme("apple-music".into()), "music")] {
-            w.desk().v.pane = Pane::None;
-            w.go(route).await;
-            w.scroll_to("Bring back the Spotify player", 700.).await;
-            w.save(&format!("am-glass-{tag}-{name}"));
-            let y = |w: &Walk, label: &str| w.host.ctx.access_nodes().iter().find(|n| n.label == label).map(|n| n.rect.top());
-            let (side, clear, player) = (y(&w, "Light"), y(&w, "Clear"), y(&w, "Bring back the Spotify player"));
-            assert!(side.is_some() && side < clear && clear < player, "{name}: {side:?} {clear:?} {player:?}");
-            for label in ["Transparency", "Blur", "Refraction", "Edge highlights"] {
-                assert!(y(&w, label).is_some(), "{name}: {label}")
-            }
+        w.desk().v.pane = Pane::None;
+        w.adjust().await;
+        w.save(&format!("am-glass-{tag}-settings"));
+        assert_eq!(w.desk().v.apple.bright, look == Appearance::Light, "the color of the playlist before is gone");
+        let y = |w: &Walk, label: &str| w.host.ctx.access_nodes().iter().find(|n| n.label == label).map(|n| n.rect.top());
+        let (side, clear, player) = (y(&w, "Light"), y(&w, "Clear"), y(&w, "Bring back the Spotify player"));
+        assert!(side.is_some() && side < clear && clear < player, "{side:?} {clear:?} {player:?}");
+        for label in ["Transparency", "Blur", "Refraction", "Edge highlights"] {
+            assert!(y(&w, label).is_some(), "{label}")
         }
-        w.go(Route::Themes).await;
-        assert!(w.find("Bring back the Spotify player").is_none() && w.find("Transparency").is_none(), "only the cards are there");
+        for route in [Route::Settings, Route::Theme("apple-music".into()), Route::Themes] {
+            w.go(route.clone()).await;
+            assert!(y(&w, "Bring back the Spotify player").is_none() && y(&w, "Transparency").is_none(), "{route:?} is no place for them");
+        }
         let usual = w.host.ctx.theme.glass_tint;
         for preset in ["Clear", "Default", "Tinted"] {
-            w.go(Route::Theme("apple-music".into())).await;
+            w.adjust().await;
             w.scroll_to("Clear", 500.).await;
             let line = w.node("Clear").expect("the glass is there").rect.center().y;
             let at = w.host.ctx.access_nodes().iter().find(|n| n.label == preset && (n.rect.center().y - line).abs() < 1.).expect(preset).rect.center();
@@ -8234,11 +8276,11 @@ async fn apple_glass() {
             assert_eq!(w.host.ctx.theme.glass_tint == usual, preset == "Default", "{preset}");
             w.desk().v.pane = Pane::None
         }
-        w.desk().extra.glass = Default::default()
+        w.desk().extra.glasses.clear()
     }
     w.desk().extra.appearance = Default::default();
 }
-/// Music among the themes: it comes with its pictures, and its light side is chosen on its page too.
+/// Music among the themes: it comes with its pictures, and its page leads to its light side.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn apple_theme_page() {
@@ -8255,12 +8297,16 @@ async fn apple_theme_page() {
     w.save("am-theme-1-themes");
     w.go(Route::Theme("apple-music".into())).await;
     w.save("am-theme-3-music");
+    w.click(tr("Theme settings"));
+    w.wait().await;
     w.scroll_to(tr("Light"), 500.).await;
     w.click(tr("Light"));
     w.wait().await;
     w.save("am-theme-3-music-light");
     assert!(w.desk().extra.appearance == Appearance::Light && w.desk().v.apple.bright);
-    w.go(Route::Themes).await;
+    w.scroll_up().await;
+    w.click(tr("Themes"));
+    w.wait().await;
     w.save("am-theme-2-themes-light");
     w.go(Route::Theme("apple-music".into())).await;
     w.click(tr("Next picture"));
@@ -8270,16 +8316,16 @@ async fn apple_theme_page() {
     w.events(&down);
     w.wait().await;
     w.save("am-theme-4-music-below");
-    w.scroll_up().await;
+    w.adjust().await;
     w.scroll_to(tr("Dark"), 300.).await;
     w.click(tr("Dark"));
     w.wait().await;
     assert!(!w.desk().v.apple.bright);
-    let before = w.desk().extra.spotify_panel;
+    let before = w.desk().extra.theme_switch("spotify-player");
     for on in [!before, before] {
         w.click(tr("Bring back the Spotify player"));
         w.wait().await;
-        assert_eq!(w.desk().extra.spotify_panel, on);
+        assert_eq!(w.desk().extra.theme_switch("spotify-player"), on);
     }
     // The colors of a theme are dark. They go when the light side is chosen.
     w.click(tr("Light"));

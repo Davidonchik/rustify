@@ -763,7 +763,6 @@
  "Blur": "Bulanıklık",
  "Refraction": "Kırılma",
  "Edge highlights": "Kenar parlamaları",
- "Rounded corners": "Yuvarlatılmış köşeler",
  "5 seconds back": "5 saniye geri",
  "5 seconds ahead": "5 saniye ileri",
  "Volume up": "Sesi artır",
@@ -955,5 +954,12 @@
  "Silver": "Gümüş",
  "Midnight": "Gece yarısı",
  "Classic": "Klasik",
- "The menu of apps keeps its icon, since this package can’t change it.": "Bu paket değiştiremediği için uygulama menüsündeki simge aynı kalır."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Bu paket değiştiremediği için uygulama menüsündeki simge aynı kalır.",
+ "These settings belong to the theme in use. Every theme has its own.": "Bu ayarlar kullanılan temaya aittir. Her temanın kendi ayarları vardır.",
+ "For every theme": "Tüm temalar için",
+ "Performance": "Performans",
+ "Theme settings, zoom and performance": "Tema ayarları, yakınlaştırma ve performans",
+ "Theme settings": "Tema ayarları",
+ "Reset theme settings": "Tema ayarlarını sıfırla",
+ "Color from the cover": "Kapaktan gelen renk"
 }

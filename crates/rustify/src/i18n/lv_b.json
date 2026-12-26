@@ -763,7 +763,6 @@
  "Blur": "Izpludinājums",
  "Refraction": "Gaismas laušana",
  "Edge highlights": "Malu atspīdumi",
- "Rounded corners": "Noapaļoti stūri",
  "5 seconds back": "5 sekundes atpakaļ",
  "5 seconds ahead": "5 sekundes uz priekšu",
  "Volume up": "Skaļāk",
@@ -955,5 +954,12 @@
  "Silver": "Sudrabs",
  "Midnight": "Pusnakts",
  "Classic": "Klasiskā",
- "The menu of apps keeps its icon, since this package can’t change it.": "Lietotņu izvēlnē ikona paliek tā pati, jo šī pakotne to nevar mainīt."
+ "The menu of apps keeps its icon, since this package can’t change it.": "Lietotņu izvēlnē ikona paliek tā pati, jo šī pakotne to nevar mainīt.",
+ "These settings belong to the theme in use. Every theme has its own.": "Šie iestatījumi pieder izmantotajam motīvam. Katram motīvam ir savi.",
+ "For every theme": "Visiem motīviem",
+ "Performance": "Veiktspēja",
+ "Theme settings, zoom and performance": "Motīva iestatījumi, tālummaiņa un veiktspēja",
+ "Theme settings": "Motīva iestatījumi",
+ "Reset theme settings": "Atiestatīt motīva iestatījumus",
+ "Color from the cover": "Krāsa no vāciņa"
 }

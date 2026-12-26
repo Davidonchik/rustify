@@ -763,7 +763,6 @@
  "Blur": "טשטוש",
  "Refraction": "שבירת אור",
  "Edge highlights": "ברק בקצוות",
- "Rounded corners": "פינות מעוגלות",
  "5 seconds back": "5 שניות אחורה",
  "5 seconds ahead": "5 שניות קדימה",
  "Volume up": "הגברת עוצמת הקול",
@@ -955,5 +954,12 @@
  "Silver": "כסף",
  "Midnight": "חצות",
  "Classic": "קלאסי",
- "The menu of apps keeps its icon, since this package can’t change it.": "הסמל בתפריט האפליקציות נשאר כפי שהוא, כי החבילה הזו לא יכולה לשנות אותו."
+ "The menu of apps keeps its icon, since this package can’t change it.": "הסמל בתפריט האפליקציות נשאר כפי שהוא, כי החבילה הזו לא יכולה לשנות אותו.",
+ "These settings belong to the theme in use. Every theme has its own.": "ההגדרות האלה שייכות לערכת הנושא שבשימוש. לכל ערכת נושא יש הגדרות משלה.",
+ "For every theme": "לכל ערכות הנושא",
+ "Performance": "ביצועים",
+ "Theme settings, zoom and performance": "הגדרות ערכת הנושא, זום וביצועים",
+ "Theme settings": "הגדרות ערכת הנושא",
+ "Reset theme settings": "איפוס הגדרות ערכת הנושא",
+ "Color from the cover": "צבע מהעטיפה"
 }
