@@ -30,6 +30,12 @@ fn fs(in: VOut) -> @location(0) vec4f {
     return c / 8.0;
 }
 
+// The picture of the bed as it is, see `Bed` in the renderer.
+@fragment
+fn copy(in: VOut) -> @location(0) vec4f {
+    return textureLoad(src, vec2i(in.pos.xy), 0);
+}
+
 // Copy to the swapchain with a dither from 10 to 8 bits. The window corners
 // are rounded by `corner` pixels, in premultiplied alpha.
 @fragment

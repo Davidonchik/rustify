@@ -8633,6 +8633,60 @@ async fn apple_drawn_in_a_second() {
     }
     assert!(whole["stage"] < FRAMES / 3, "{} frames draw the whole big player", whole["stage"]);
 }
+/// What a frame costs while a page is scrolled in a maximized window of a usual laptop, in every theme.
+/// It only prints the times, since they belong to the computer. With `RUST_GLASS_SOFTWARE=1` the processor
+/// draws, in a window of half the size, which shows how much work a frame is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn what_a_scroll_costs() {
+    let soft = std::env::var_os("RUST_GLASS_SOFTWARE").is_some();
+    let mut w = if soft { Walk::scaled((960, 520), 0.53).await } else { Walk::scaled((1920, 1040), 1.06).await };
+    w.play("water", 1, 74_000, false).await;
+    for (skin, name) in [(Skin::Spotify, "Spotify"), (Skin::Glass, "Liquid Glass"), (Skin::Apple, "Apple Music")] {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        for (route, page) in [(list("m_road"), "playlist"), (Route::home(), "home"), (Route::item("spotify:artist:juno"), "artist")] {
+            w.go(route).await;
+            w.wait().await;
+            w.at(vec2(1000., 500.));
+            w.wait().await;
+            let mut all: [Vec<f32>; 6] = Default::default();
+            let mut kept = 0;
+            for n in 0..if soft { 32 } else { 240 } {
+                // A turn of the wheel every few frames, down and up again.
+                let turn = if n / (if soft { 16 } else { 60 }) % 2 == 0 { -40. } else { 40. };
+                let events = if n % 4 == 0 { vec![E::Scroll(vec2(0., turn))] } else { vec![] };
+                let start = Instant::now();
+                w.host.step(&mut w.app, 1. / 120., &events);
+                let whole = start.elapsed().as_secs_f32() * 1000.;
+                let (last, gpu) = (w.host.info.last, w.host.info.gpu);
+                kept = gpu.kept.max(kept);
+                if n >= 8 {
+                    let row = [last.ui_ms, last.encode_ms, last.gpu_ms.unwrap_or(0.), gpu.redrawn_px as f32 / 1e6, gpu.passes as f32, whole];
+                    all.iter_mut().zip(row).for_each(|(a, v)| a.push(v))
+                }
+            }
+            let at = |v: &mut Vec<f32>, k: f32| {
+                v.sort_by(f32::total_cmp);
+                v[((v.len() - 1) as f32 * k) as usize]
+            };
+            let [ui, encode, gpu, px, passes, whole] = &mut all;
+            println!(
+                "SCROLL {name}, {page}, {kept} shapes kept: ui {:.2} ({:.2}), encode {:.2} ({:.2}), gpu {:.2} ({:.2}) ms, {:.2} million pixels, {} passes, {:.2} ms in all",
+                at(ui, 0.5), at(ui, 0.95), at(encode, 0.5), at(encode, 0.95), at(gpu, 0.5), at(gpu, 0.95), at(px, 0.5), at(passes, 0.5), at(whole, 0.5)
+            );
+            assert!(kept > 0 || skin == Skin::Apple, "{name}, {page}: the picture behind the page is painted again and again");
+            // The same moment, once as it is and once with nothing kept from the frames before.
+            w.host.step(&mut w.app, 0., &[]);
+            let quick = w.host.pixels();
+            w.host.set_full_redraw(true);
+            w.host.step(&mut w.app, 0., &[]);
+            w.host.set_full_redraw(false);
+            let off = quick.iter().zip(&w.host.pixels()).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(off <= Some(1), "{name}, {page}: {off:?} off");
+        }
+    }
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Glass);
+}
 /// The names of the columns sort a record and a playlist: one way, the other way, and back.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

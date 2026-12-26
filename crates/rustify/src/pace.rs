@@ -1,6 +1,6 @@
 //! Finds how often the window is drawn and how fine its glass is, so that motion does not fill up the
 //! graphics card or the processor. It gives up what is hardest to see first: frames that only a very
-//! fast display shows, then the finest light in the glass.
+//! fast display shows, then the finest light in the glass, and frames that are seen last of all.
 use rust_glass::FrameInfo;
 use std::time::Duration;
 
@@ -8,6 +8,11 @@ use std::time::Duration;
 /// down when there is less to do, so its share stays high even when it is as good as idle.
 const GPU: f32 = 0.5;
 const CPU: f32 = 0.35;
+/// The same before frames are left out that are seen.
+const GPU_SEEN: f32 = 0.75;
+const CPU_SEEN: f32 = 0.6;
+/// More frames per second than this are hard to tell from fewer.
+const SEEN: f32 = 110.;
 /// The card is busy for longer than the passes of a frame take, at least by these milliseconds.
 const HANDOVER: f32 = 0.5;
 /// Fewer frames per second would be seen, so they are only left out where they come too late anyway.
@@ -75,22 +80,29 @@ impl Pace {
         self.cpu = smooth(self.cpu, cpu);
 
         let most = (refresh / LEAST).floor().max(1.);
+        let unseen = (refresh / SEEN).floor().max(1.);
         // With `room` below 1 the load has to stay clearly under the limit.
         let wanted = |room: f32| {
-            let fps = (GPU * 1000. / (self.gpu + HANDOVER)).min(CPU * 1000. / self.cpu.max(0.01)) * room;
-            (refresh / fps).ceil().clamp(1., most) as u32
+            let every = |gpu: f32, cpu: f32| {
+                let fps = (gpu * 1000. / (self.gpu + HANDOVER)).min(cpu * 1000. / self.cpu.max(0.01)) * room;
+                (refresh / fps).ceil()
+            };
+            every(GPU, CPU).min(unseen).max(every(GPU_SEEN, CPU_SEEN)).clamp(1., most) as u32
         };
+        // Simpler glass may spare the frames that are seen.
+        let tight = |room: f32| known && most > unseen && self.gpu + HANDOVER > GPU * room * (unseen * step).max(limit);
         let (now, later) = (wanted(1.), wanted(0.75));
         // Milliseconds between two frames when as many are left out as nobody sees.
         let slowest = (most * step).max(limit);
         let full = |share: f32| self.gpu > slowest * share;
-        let less = now > self.every || !self.simple && full(0.55) || self.simple && !self.half && full(0.85) && self.late > LATE;
-        let more = later < self.every || self.half && !full(0.8) || self.simple && !self.half && !full(0.25);
+        let less = now > self.every || !self.simple && (full(0.55) || self.every >= unseen as u32 && tight(1.)) || self.simple && !self.half && full(0.85) && self.late > LATE;
+        let light = self.simple && !self.half && !full(0.25) && !tight(0.75);
+        let more = later < self.every || self.half && !full(0.8) || light;
         self.over = if less { self.over + dt } else { 0. };
         self.under = if more && !less { self.under + dt } else { 0. };
         if self.over > 0.25 {
             self.over = 0.;
-            let frames = now > self.every;
+            let frames = now > self.every && (self.simple || now <= unseen as u32 || !tight(1.));
             if frames {
                 self.every = now
             } else if !self.simple {
@@ -101,14 +113,14 @@ impl Pace {
             if !frames || !known {
                 self.patience = (self.patience * 2.).min(240.)
             }
-        } else if self.under > if self.simple || !known { self.patience } else { 2. } {
+        } else if self.under > if self.half || self.simple && later >= self.every || !known { self.patience } else { 2. } {
             self.under = 0.;
             if self.half {
                 self.half = false
-            } else if self.simple {
-                self.simple = false
-            } else {
+            } else if later < self.every {
                 self.every = later
+            } else {
+                self.simple = false
             }
         }
     }
@@ -179,12 +191,31 @@ mod tests {
         assert!(ms > 1000. / 540. && ms < 2000. / 540., "{ms}: in time for the second refresh");
     }
     #[test]
-    fn a_slow_card_gives_up_frames_first_then_light() {
+    fn a_slow_card_gives_up_what_is_seen_last() {
+        // Frames that nobody misses, then light, then frames that are seen.
         let mut p = Pace::default();
-        run(&mut p, 144., (4., 3., 1.), 10.);
-        assert_eq!((fps(&p), p.simple()), (72., false));
-        run(&mut p, 144., (11., 8., 1.), 10.);
-        assert_eq!((fps(&p), p.simple()), (72., true));
+        run(&mut p, 240., (3., 2.5, 1.), 10.);
+        assert_eq!((fps(&p), p.simple()), (120., false));
+        run(&mut p, 240., (4., 3., 1.), 10.);
+        assert_eq!((fps(&p), p.simple()), (120., true));
+        run(&mut p, 240., (11., 9., 1.), 10.);
+        assert_eq!((fps(&p), p.simple()), (60., true));
+        for refresh in [120., 144.] {
+            let mut p = Pace::default();
+            run(&mut p, refresh, (4., 3., 2.), 10.);
+            assert_eq!((fps(&p), p.simple()), (refresh, true), "a laptop with {refresh} Hz");
+            run(&mut p, refresh, (11., 9., 2.), 10.);
+            assert_eq!((fps(&p), p.simple()), (refresh / 2., true));
+            // It is not the glass when the processor is slow.
+            let mut p = Pace::default();
+            run(&mut p, refresh, (1., 0.8, 3.5), 10.);
+            assert_eq!((fps(&p), p.simple()), (refresh, false));
+            run(&mut p, refresh, (1., 0.8, 7.), 10.);
+            assert_eq!((fps(&p), p.simple()), (refresh / 2., false));
+            // Everything comes back.
+            run(&mut p, refresh, (1., 0.8, 1.), 10.);
+            assert_eq!((p.interval(), p.simple()), (None, false));
+        }
         // No frames are left out below 58 while the card can draw them.
         let mut p = Pace::default();
         run(&mut p, 60., (8., 6., 2.), 10.);

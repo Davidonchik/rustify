@@ -49,7 +49,9 @@ impl Headless {
     }
 
     fn with(width: u32, height: u32, ppp: f32, see_through: bool) -> Result<Self, String> {
-        let gpu = Gpu::new(Gpu::instance(), None, true)?;
+        // The processor draws, which shows how much work a frame is on every computer alike.
+        let software = std::env::var_os("RUST_GLASS_SOFTWARE").is_some_and(|v| v != "0");
+        let gpu = if software { Gpu::new_software(Gpu::instance(), None, true) } else { Gpu::new(Gpu::instance(), None, true) }?;
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let renderer = Renderer::new(&gpu, format, see_through);
         let mut ctx = Context::new();
@@ -233,6 +235,52 @@ mod tests {
             for (blur, wanted) in [(24., &blurred), (0.5, &clear), (24., &blurred), (0.5, &clear)] {
                 let off = drawn(&mut host, blur).iter().zip(wanted).map(|(a, b)| a.abs_diff(*b)).max();
                 assert!(off <= Some(1), "blur {blur}, see through {see_through}: {off:?} off");
+            }
+        }
+    }
+
+    /// A page that scrolls below glass, over layers as large as the window that seldom change.
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn what_lies_still_below_a_page_looks_the_same_when_it_is_kept() {
+        struct Layers(crate::ImageId, u32);
+        impl App for Layers {
+            fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+                self.1 += 1;
+                let (all, n) = (ctx.screen, self.1);
+                let top = if n < 60 { Color::hex(0x4a1fa8) } else { Color::hex(0x1f6ea8) };
+                let mut p = ctx.background();
+                p.image(all, 0., self.0, Rect::from_min_size(Vec2::ZERO, vec2(1., 1.)), Color::WHITE);
+                p.gradient(all, 0., top.fade(0.4), Color::black(0.6), vec2(0.3, 1.));
+                p.gradient(all, 0., Color::black(0.3), Color::black(0.), vec2(0., 1.));
+                for i in 0..12 {
+                    let y = i as f32 * 40. - (n % 90) as f32 * 1.7;
+                    p.shadow(Rect::from_min_size(vec2(20., y), vec2(300., 30.)), 8., 6., Color::black(0.4));
+                    p.fill(Rect::from_min_size(vec2(20., y), vec2(300., 30.)), 8., Color::white(0.1 + 0.05 * i as f32));
+                }
+                let mut g = Glass::new(Rect::from_min_size(vec2(60., 40.), vec2(200., 110.)), 20., ctx.theme.regular);
+                ctx.prepare_glass(Id::new("pane"), &mut g, false);
+                ctx.background().glass(&g)
+            }
+        }
+        for see_through in [false, true] {
+            let run = |full: bool| {
+                let mut host = Headless::with(400, 200, 1., see_through).unwrap();
+                host.set_full_redraw(full);
+                let pixels = (0..16u32).flat_map(|i| [(i * 16) as u8, (255 - i * 9) as u8, 120, 255]).collect();
+                let mut page = Layers(host.ctx.add_image(4, 4, pixels), 0);
+                let mut out = Vec::new();
+                for n in 0..100 {
+                    // The light of the glass follows the pointer.
+                    host.step(&mut page, 0.016, &[Event::PointerMoved(vec2(n as f32 * 4., 30.))]);
+                    out.push((host.pixels(), host.info.gpu.kept));
+                }
+                out
+            };
+            let (kept, whole) = (run(false), run(true));
+            assert!(kept[40].1 == 3 && kept[90].1 == 3 && whole.iter().all(|f| f.1 == 0), "{} {}", kept[40].1, kept[90].1);
+            for (n, (a, b)) in kept.iter().zip(&whole).enumerate() {
+                assert!(a.0 == b.0, "frame {n}, see through {see_through}");
             }
         }
     }
