@@ -37,7 +37,7 @@ jobs:
         run: |
           cargo check --target aarch64-linux-android \
             -p rustify-proto -p rustify-core -p rustify-audio -p rustify-player 2>&1 | tee check.log
-          cargo check --target aarch64-linux-android -p rustify 2>&1 | tee check-app.log || true
+          cargo check --target aarch64-linux-android -p rustify 2>&1 | tee check-app.log
       - name: Upload log
         if: always()
         uses: actions/upload-artifact@v4
