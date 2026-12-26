@@ -62,8 +62,15 @@ jobs:
         run: |
           if [ -n "$ANDROID_KEYSTORE_B64" ]; then
             echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-            export ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          else
+            # No release secret (e.g. a fork): sign with a throwaway key so the APK still installs.
+            echo "::warning::ANDROID_KEYSTORE_B64 is not set; the APK is signed with a throwaway debug key."
+            keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.keystore" -storepass android \
+              -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            export ANDROID_KEYSTORE_PASSWORD=android ANDROID_KEY_ALIAS=androiddebugkey ANDROID_KEY_PASSWORD=android
           fi
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
           cd android && gradle --no-daemon :app:assembleRelease
       - name: Name the APK
         id: name
