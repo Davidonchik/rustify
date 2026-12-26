@@ -206,14 +206,16 @@ impl<'a> Ui<'a> {
         self.interact(id, r, sense)
     }
 
-    /// Senses input on `rect` without taking space.
+    /// Senses input on `rect` without taking space. On Android the area that answers to a press
+    /// grows to a touch target; the drawing stays as it is.
     pub fn interact(&mut self, id: Id, rect: Rect, sense: Sense) -> Response {
+        let area = if cfg!(target_os = "android") { touch_target(rect) } else { rect };
         if !self.enabled {
             // It still covers what is below it.
-            let res = self.ctx.interact(id, rect, self.clip, self.layer, Sense::Hover);
+            let res = self.ctx.interact(id, area, self.clip, self.layer, Sense::Hover);
             return Response::idle(id, rect, res.pointer);
         }
-        self.ctx.interact(id, rect, self.clip, self.layer, sense)
+        self.ctx.interact(id, area, self.clip, self.layer, sense)
     }
 
     /// Lets `id` take keyboard focus with Tab while this `Ui` is enabled. Call it every frame the
@@ -655,5 +657,45 @@ impl<'a> Ui<'a> {
             let c = self.ctx.theme.accent;
             self.painter().stroke(rect.expand(3.5), corner, 2.5, c.alpha(0.85));
         }
+    }
+}
+
+/// The smallest side of a touch target, in points (Material and Android guidelines).
+const TOUCH_TARGET: f32 = 48.0;
+
+/// The area that answers to presses for a control drawn at `rect`: at least 48 points on each
+/// side, grown evenly around the drawing. A control already that big is returned as it is.
+pub(crate) fn touch_target(rect: Rect) -> Rect {
+    let grow_x = (TOUCH_TARGET - rect.width()).max(0.0) * 0.5;
+    let grow_y = (TOUCH_TARGET - rect.height()).max(0.0) * 0.5;
+    Rect { min: rect.min - vec2(grow_x, grow_y), max: rect.max + vec2(grow_x, grow_y) }
+}
+
+#[cfg(test)]
+mod touch_target_tests {
+    use super::*;
+
+    #[test]
+    fn a_small_control_grows_to_48_points_around_its_drawing() {
+        let small = Rect { min: vec2(10.0, 10.0), max: vec2(30.0, 30.0) };
+        let area = touch_target(small);
+        assert_eq!(area.width(), 48.0);
+        assert_eq!(area.height(), 48.0);
+        assert_eq!(area.center(), small.center(), "grown evenly");
+    }
+
+    #[test]
+    fn a_big_control_is_left_alone() {
+        let big = Rect { min: vec2(0.0, 0.0), max: vec2(200.0, 80.0) };
+        assert_eq!(touch_target(big).min, big.min);
+        assert_eq!(touch_target(big).max, big.max);
+    }
+
+    #[test]
+    fn a_wide_but_short_row_grows_only_in_height() {
+        let row = Rect { min: vec2(0.0, 0.0), max: vec2(300.0, 36.0) };
+        let area = touch_target(row);
+        assert_eq!(area.width(), 300.0);
+        assert_eq!(area.height(), 48.0);
     }
 }
