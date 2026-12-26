@@ -6573,6 +6573,35 @@ async fn playback_shortcuts() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn icon_of_the_app_in_settings() {
+    use crate::icons::{chosen, AppIcon};
+    for (skin, name) in Skin::ALL {
+        for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
+            let mut w = Walk::playing(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.go(Route::Settings).await;
+            w.scroll_to("App icon: Midnight", 300.).await;
+            for (icon, look) in AppIcon::ALL {
+                w.click(&format!("App icon: {look}"));
+                w.wait().await;
+                assert_eq!((w.desk().extra.icon, chosen()), (icon, icon));
+                let nodes: Vec<_> = w.host.ctx.access_nodes().iter().filter(|n| n.label.starts_with("App icon: ")).map(|n| n.rect).collect();
+                assert!(nodes.len() == 6 && nodes.iter().all(|r| w.host.ctx.screen.contains(r.min) && w.host.ctx.screen.contains(r.max)), "{name} {tag}: {nodes:?}");
+            }
+            w.click("App icon: Dark");
+            w.wait().await;
+            w.save(&format!("97-icons-{name}-{tag}"));
+            w.desk().v.settings_query = "logo".into();
+            w.wait().await;
+            assert!(w.node("App icon: Classic").is_some() && w.node("Language").is_none());
+            w.click("App icon: Glass");
+            w.wait().await;
+        }
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn covers_and_debug_info_in_settings() {
     let mut w = Walk::playing(NORMAL).await;
     w.go(Route::Settings).await;

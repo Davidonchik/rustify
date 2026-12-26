@@ -949,5 +949,11 @@
  "Open cover": "Deschide coperta",
  "Some of this page couldn’t be loaded.": "O parte din această pagină nu a putut fi încărcată.",
  "{time} left": "Au mai rămas {time}",
- "Finished": "Terminat"
+ "Finished": "Terminat",
+ "App icon": "Pictograma aplicației",
+ "Graphite": "Grafit",
+ "Silver": "Argintiu",
+ "Midnight": "Miezul nopții",
+ "Classic": "Clasică",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Pictograma din meniul de aplicații rămâne aceeași, deoarece acest pachet nu o poate schimba."
 }

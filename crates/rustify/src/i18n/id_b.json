@@ -954,5 +954,11 @@
  "One player on all devices": "Satu pemutar di semua perangkat",
  "Every device plays its own music": "Tiap perangkat punya musiknya",
  "Rustify plays on its own": "Rustify memutar sendiri",
- "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "Perangkat lain dan aplikasi Spotify bisa memutar hal lain pada saat yang sama. Nyalakan sinkronisasi untuk melihat dan mengontrolnya di sini."
+ "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "Perangkat lain dan aplikasi Spotify bisa memutar hal lain pada saat yang sama. Nyalakan sinkronisasi untuk melihat dan mengontrolnya di sini.",
+ "App icon": "Ikon aplikasi",
+ "Graphite": "Grafit",
+ "Silver": "Perak",
+ "Midnight": "Tengah malam",
+ "Classic": "Klasik",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Ikon di menu aplikasi tetap sama karena paket ini tidak bisa mengubahnya."
 }

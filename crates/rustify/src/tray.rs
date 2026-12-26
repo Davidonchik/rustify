@@ -104,6 +104,12 @@ pub fn refresh_language() {
     imp::refresh_language();
 }
 
+/// After [`crate::icons`] has another icon.
+pub fn refresh_icon() {
+    #[cfg(any(windows, target_os = "linux"))]
+    imp::refresh_icon();
+}
+
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod imp {
     use super::Command;
@@ -128,6 +134,7 @@ mod imp {
 mod imp {
     use super::Command;
     use crate::i18n::tr;
+    use crate::icons::{self, AppIcon};
     use std::collections::{HashMap, VecDeque};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{Mutex, OnceLock};
@@ -151,7 +158,6 @@ mod imp {
     static VISIBLE: AtomicBool = AtomicBool::new(true);
     static TIP: Mutex<String> = Mutex::new(String::new());
     static QUEUE: Mutex<VecDeque<Command>> = Mutex::new(VecDeque::new());
-    static ICON: OnceLock<Vec<Pixmap>> = OnceLock::new();
     static CONN: OnceLock<zbus::blocking::Connection> = OnceLock::new();
     static REV: AtomicU32 = AtomicU32::new(1);
 
@@ -189,15 +195,19 @@ mod imp {
     }
 
     fn icon_pixmap() -> Vec<Pixmap> {
-        ICON.get_or_init(|| {
-            let icon = crate::chrome::app_icon();
-            let mut data = Vec::with_capacity(icon.rgba.len());
-            for px in icon.rgba.chunks_exact(4) {
-                data.extend_from_slice(&[px[3], px[0], px[1], px[2]]);
-            }
-            vec![(icon.width as i32, icon.height as i32, data)]
-        })
-        .clone()
+        let icon = icons::chosen();
+        [16, 24, 32, 48, 64]
+            .map(|size| {
+                let p = icon.picture(size);
+                let argb = p.rgba.chunks_exact(4).flat_map(|px| [px[3], px[0], px[1], px[2]]).collect();
+                (p.width as i32, p.height as i32, argb)
+            })
+            .to_vec()
+    }
+
+    /// The desktop has the usual icon by this name. Another one it can only get as a picture.
+    fn icon_name() -> String {
+        if icons::chosen() == AppIcon::default() { crate::APP_ID.into() } else { String::new() }
     }
 
     fn sval(s: &str) -> OwnedValue {
@@ -236,7 +246,7 @@ mod imp {
         }
         #[zbus(property)]
         fn icon_name(&self) -> String {
-            crate::APP_ID.into()
+            icon_name()
         }
         #[zbus(property)]
         fn icon_pixmap(&self) -> Vec<Pixmap> {
@@ -265,7 +275,7 @@ mod imp {
         #[zbus(property)]
         fn tool_tip(&self) -> (String, Vec<Pixmap>, String, String) {
             let t = tip();
-            (crate::APP_ID.into(), icon_pixmap(), t.clone(), t)
+            (icon_name(), icon_pixmap(), t.clone(), t)
         }
         #[zbus(property)]
         fn item_is_menu(&self) -> bool {
@@ -551,6 +561,15 @@ mod imp {
 
     pub fn refresh_language() {
         refresh_menu();
+    }
+
+    pub fn refresh_icon() {
+        let Some(conn) = CONN.get() else { return };
+        for signal in ["NewIcon", "NewToolTip"] {
+            let _ = conn.emit_signal(None::<&str>, ITEM_PATH, ITEM, signal, &());
+        }
+        // KDE keeps the icons of its menu until it hears this.
+        let _ = conn.emit_signal(None::<&str>, "/KIconLoader", "org.kde.KIconLoader", "iconChanged", &(0i32,));
     }
 
     #[cfg(test)]
@@ -904,7 +923,6 @@ mod imp {
     const RETRY: usize = 0x5254;
 
     static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
-    static HICON_RAW: AtomicIsize = AtomicIsize::new(0);
     static BUTTON_CREATED: AtomicU32 = AtomicU32::new(0);
     static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
     static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -924,6 +942,13 @@ mod imp {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    /// The small icon of the window.
+    fn window_icon(window: HWND) -> HICON {
+        let icon = unsafe { SendMessageW(window, WM_GETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(0))) };
+        let icon = HICON(icon.0 as *mut _);
+        if icon.is_invalid() { unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default() } else { icon }
+    }
+
     fn icon_data() -> NOTIFYICONDATAW {
         let mut data = NOTIFYICONDATAW::default();
         data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -931,7 +956,7 @@ mod imp {
         data.uID = TRAY_ID;
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         data.uCallbackMessage = CALLBACK;
-        data.hIcon = HICON(HICON_RAW.load(Ordering::Relaxed) as *mut _);
+        data.hIcon = window_icon(data.hWnd);
         let tip = TIP.lock().map(|s| s.clone()).unwrap_or_default();
         let tip = if tip.is_empty() {
             "Rustify".to_owned()
@@ -1130,23 +1155,8 @@ mod imp {
             return;
         };
         let hwnd = HWND(raw.hwnd.get() as _);
-        let mut icon = HICON(
-            unsafe {
-                SendMessageW(
-                    hwnd,
-                    WM_GETICON,
-                    Some(WPARAM(ICON_SMALL as usize)),
-                    Some(LPARAM(0)),
-                )
-            }
-            .0 as *mut _,
-        );
-        if icon.0.is_null() {
-            icon = unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or(HICON::default()) };
-        }
         crate::instance::mark(hwnd.0 as isize);
         HWND_RAW.store(hwnd.0 as isize, Ordering::Relaxed);
-        HICON_RAW.store(icon.0 as isize, Ordering::Relaxed);
         BUTTON_CREATED.store(thumbnail::register(), Ordering::Relaxed);
         let created = wide("TaskbarCreated");
         let message = unsafe { RegisterWindowMessageW(PCWSTR(created.as_ptr())) };
@@ -1176,7 +1186,13 @@ mod imp {
                 }
             })
             .unwrap_or(false);
-        if changed && ACTIVE.load(Ordering::Relaxed) {
+        if changed {
+            refresh_icon()
+        }
+    }
+
+    pub fn refresh_icon() {
+        if ACTIVE.load(Ordering::Relaxed) {
             let data = icon_data();
             unsafe {
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &data);

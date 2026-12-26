@@ -949,5 +949,11 @@
  "Open cover": "فتح الغلاف",
  "Some of this page couldn’t be loaded.": "تعذر تحميل جزء من هذه الصفحة.",
  "{time} left": "الوقت المتبقي: {time}",
- "Finished": "انتهت"
+ "Finished": "انتهت",
+ "App icon": "أيقونة التطبيق",
+ "Graphite": "غرافيت",
+ "Silver": "فضي",
+ "Midnight": "منتصف الليل",
+ "Classic": "كلاسيكي",
+ "The menu of apps keeps its icon, since this package can’t change it.": "تبقى الأيقونة في قائمة التطبيقات كما هي، لأن هذه الحزمة لا يمكنها تغييرها."
 }

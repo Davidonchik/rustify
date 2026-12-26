@@ -949,5 +949,11 @@
  "Open cover": "アートワークを開く",
  "Some of this page couldn’t be loaded.": "このページの一部を読み込めませんでした。",
  "{time} left": "残り{time}",
- "Finished": "再生済み"
+ "Finished": "再生済み",
+ "App icon": "アプリアイコン",
+ "Graphite": "グラファイト",
+ "Silver": "シルバー",
+ "Midnight": "ミッドナイト",
+ "Classic": "クラシック",
+ "The menu of apps keeps its icon, since this package can’t change it.": "このパッケージでは変更できないため、アプリメニューのアイコンは変わりません。"
 }

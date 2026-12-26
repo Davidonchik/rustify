@@ -949,5 +949,11 @@
  "Open cover": "कवर खोलें",
  "Some of this page couldn’t be loaded.": "इस पेज का कुछ हिस्सा लोड नहीं हो सका।",
  "{time} left": "{time} बाकी",
- "Finished": "पूरा सुन लिया"
+ "Finished": "पूरा सुन लिया",
+ "App icon": "ऐप आइकन",
+ "Graphite": "ग्रेफ़ाइट",
+ "Silver": "सिल्वर",
+ "Midnight": "मिडनाइट",
+ "Classic": "क्लासिक",
+ "The menu of apps keeps its icon, since this package can’t change it.": "ऐप मेन्यू में आइकन वही रहता है, क्योंकि यह पैकेज उसे बदल नहीं सकता।"
 }

@@ -949,5 +949,11 @@
  "Open cover": "פתיחת העטיפה",
  "Some of this page couldn’t be loaded.": "לא ניתן לטעון חלק מהדף הזה.",
  "{time} left": "נותרו {time}",
- "Finished": "הסתיים"
+ "Finished": "הסתיים",
+ "App icon": "סמל האפליקציה",
+ "Graphite": "גרפיט",
+ "Silver": "כסף",
+ "Midnight": "חצות",
+ "Classic": "קלאסי",
+ "The menu of apps keeps its icon, since this package can’t change it.": "הסמל בתפריט האפליקציות נשאר כפי שהוא, כי החבילה הזו לא יכולה לשנות אותו."
 }

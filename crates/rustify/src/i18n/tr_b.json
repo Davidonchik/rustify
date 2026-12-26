@@ -949,5 +949,11 @@
  "Open cover": "Kapağı aç",
  "Some of this page couldn’t be loaded.": "Bu sayfanın bir kısmı yüklenemedi.",
  "{time} left": "{time} kaldı",
- "Finished": "Tamamlandı"
+ "Finished": "Tamamlandı",
+ "App icon": "Uygulama simgesi",
+ "Graphite": "Grafit",
+ "Silver": "Gümüş",
+ "Midnight": "Gece yarısı",
+ "Classic": "Klasik",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Bu paket değiştiremediği için uygulama menüsündeki simge aynı kalır."
 }

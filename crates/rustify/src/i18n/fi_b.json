@@ -949,5 +949,11 @@
  "Open cover": "Avaa kansikuva",
  "Some of this page couldn’t be loaded.": "Osaa tästä sivusta ei voitu ladata.",
  "{time} left": "{time} jäljellä",
- "Finished": "Kuunneltu"
+ "Finished": "Kuunneltu",
+ "App icon": "Sovelluksen kuvake",
+ "Graphite": "Grafiitti",
+ "Silver": "Hopea",
+ "Midnight": "Keskiyö",
+ "Classic": "Klassinen",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Sovellusvalikon kuvake pysyy samana, koska tämä paketti ei voi vaihtaa sitä."
 }

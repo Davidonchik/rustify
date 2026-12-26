@@ -949,5 +949,11 @@
  "Open cover": "커버 아트 열기",
  "Some of this page couldn’t be loaded.": "이 페이지의 일부를 불러오지 못했습니다.",
  "{time} left": "{time} 남음",
- "Finished": "재생 완료"
+ "Finished": "재생 완료",
+ "App icon": "앱 아이콘",
+ "Graphite": "그래파이트",
+ "Silver": "실버",
+ "Midnight": "미드나이트",
+ "Classic": "클래식",
+ "The menu of apps keeps its icon, since this package can’t change it.": "이 패키지에서는 바꿀 수 없어서 앱 메뉴의 아이콘은 그대로 유지됩니다."
 }

@@ -740,6 +740,9 @@ pub struct Extras {
     pub skin: Option<Skin>,
     #[serde(default)]
     pub appearance: Appearance,
+    /// Change it with [`icons::set`].
+    #[serde(deserialize_with = "crate::icons::known")]
+    pub icon: crate::icons::AppIcon,
     pub last_volume: Option<f32>,
     pub history: Vec<String>,
     /// Songs played here, the latest first.
@@ -1018,6 +1021,8 @@ pub struct View {
     pub library_query: String,
     /// Text filtering the settings rows.
     pub settings_query: String,
+    /// The icons of the app in the settings, once they were shown.
+    pub app_icons: Option<[rust_glass::ImageId; 6]>,
     /// The button that the menu of sort orders and views grows from.
     pub library_sort: Rect,
     /// The list that played last, and since when which ones did. Spotify learns that later.

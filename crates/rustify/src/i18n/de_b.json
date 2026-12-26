@@ -947,5 +947,11 @@
  "One player on all devices": "Ein Player auf allen Geräten",
  "Every device plays its own music": "Jedes Gerät spielt eigene Musik",
  "Rustify plays on its own": "Rustify spielt für sich",
- "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "Andere Geräte und die Spotify-App können gleichzeitig etwas anderes spielen. Schalte die Kopplung ein, um sie hier zu sehen und zu steuern."
+ "Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them.": "Andere Geräte und die Spotify-App können gleichzeitig etwas anderes spielen. Schalte die Kopplung ein, um sie hier zu sehen und zu steuern.",
+ "App icon": "App-Symbol",
+ "Graphite": "Graphit",
+ "Silver": "Silber",
+ "Midnight": "Mitternacht",
+ "Classic": "Klassisch",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Im App-Menü bleibt das Symbol gleich, weil dieses Paket es nicht ändern kann."
 }

@@ -395,7 +395,7 @@ fn finalize_update(_r: &UpdateRelease, part: &Path) -> Result<(PathBuf, PathBuf,
 }
 
 #[cfg(target_os = "macos")]
-fn mac_app_bundle() -> Result<PathBuf, String> {
+pub(crate) fn mac_app_bundle() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| format!("current exe: {e}"))?;
     for ancestor in exe.ancestors() {
         if ancestor.extension().and_then(|e| e.to_str()) == Some("app") {

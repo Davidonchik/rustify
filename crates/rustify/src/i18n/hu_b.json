@@ -949,5 +949,11 @@
  "Open cover": "Borító megnyitása",
  "Some of this page couldn’t be loaded.": "Az oldal egy részét nem sikerült betölteni.",
  "{time} left": "{time} van hátra",
- "Finished": "Meghallgatva"
+ "Finished": "Meghallgatva",
+ "App icon": "Alkalmazásikon",
+ "Graphite": "Grafit",
+ "Silver": "Ezüst",
+ "Midnight": "Éjfél",
+ "Classic": "Klasszikus",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Az alkalmazásmenüben az ikon változatlan marad, mert ez a csomag nem tudja módosítani."
 }

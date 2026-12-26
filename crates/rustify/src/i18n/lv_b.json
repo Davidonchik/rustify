@@ -949,5 +949,11 @@
  "Open cover": "Atvērt vāciņu",
  "Some of this page couldn’t be loaded.": "Daļu šīs lapas neizdevās ielādēt.",
  "{time} left": "Vēl {time}",
- "Finished": "Noklausīta"
+ "Finished": "Noklausīta",
+ "App icon": "Lietotnes ikona",
+ "Graphite": "Grafīts",
+ "Silver": "Sudrabs",
+ "Midnight": "Pusnakts",
+ "Classic": "Klasiskā",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Lietotņu izvēlnē ikona paliek tā pati, jo šī pakotne to nevar mainīt."
 }

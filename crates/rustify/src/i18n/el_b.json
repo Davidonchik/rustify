@@ -949,5 +949,11 @@
  "Open cover": "Άνοιγμα εξωφύλλου",
  "Some of this page couldn’t be loaded.": "Η φόρτωση ενός μέρους της σελίδας απέτυχε.",
  "{time} left": "Απομένουν {time}",
- "Finished": "Ολοκληρώθηκε"
+ "Finished": "Ολοκληρώθηκε",
+ "App icon": "Εικονίδιο εφαρμογής",
+ "Graphite": "Γραφίτης",
+ "Silver": "Ασημί",
+ "Midnight": "Μεσάνυχτα",
+ "Classic": "Κλασικό",
+ "The menu of apps keeps its icon, since this package can’t change it.": "Το εικονίδιο στο μενού εφαρμογών μένει ίδιο, γιατί αυτό το πακέτο δεν μπορεί να το αλλάξει."
 }
