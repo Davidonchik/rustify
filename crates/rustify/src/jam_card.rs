@@ -44,8 +44,8 @@ fn picture(url: &Option<String>) -> ImageSet {
 fn pick_friends(recent: &[JamFriend], known: &[JamFriend], here: &[connect::jam::JamMember]) -> Vec<JamFriend> {
     let mut picked: Vec<JamFriend> = vec![];
     for f in recent.iter().chain(known) {
-        let same = |id: &str, name: &str| id == f.id || name == f.name;
-        if !f.name.is_empty() && !here.iter().any(|m| same(&m.id, &m.name)) && !picked.iter().any(|p| same(&p.id, &p.name)) {
+        let same = |user: &str, name: &str| user == f.user || name == f.name;
+        if !f.name.is_empty() && !f.user.is_empty() && !here.iter().any(|m| same(&m.user, &m.name)) && !picked.iter().any(|p| same(&p.user, &p.name)) {
             picked.push(f.clone())
         }
     }
@@ -114,25 +114,39 @@ impl Desk {
         let mut all: Vec<JamFriend> = jam
             .members
             .iter()
-            .filter(|m| !m.is_self && !m.id.is_empty() && !m.name.is_empty())
-            .map(|m| JamFriend { id: m.id.clone(), name: m.name.clone(), image: m.image.clone() })
+            .filter(|m| !m.is_self && !m.user.is_empty() && !m.name.is_empty())
+            .map(|m| JamFriend { user: m.user.clone(), name: m.name.clone(), image: m.image.clone() })
             .collect();
         if all.iter().all(|f| known.contains(f)) {
             return;
         }
-        all.extend(known.iter().filter(|k| !jam.members.iter().any(|m| m.id == k.id)).cloned());
+        all.extend(known.iter().filter(|k| !k.user.is_empty() && !jam.members.iter().any(|m| m.user == k.user)).cloned());
         all.truncate(KNOWN);
         self.extra.jam_people = all;
         self.save()
     }
-    fn hand_out(&mut self, ctx: &mut Context, friend: &JamFriend, jam: &Jam) {
-        ctx.copy_text(jam.link());
-        ctx.toast(Some(Icon::Copy), tf("Link copied. Send it to {name}.", &[("name", &friend.name)]));
-        self.v.jam_invited = Some((friend.id.clone(), Instant::now()))
+    fn hand_out(&mut self, friend: JamFriend, jam: &Jam) {
+        self.v.jam_sending = Some(friend.user.clone());
+        self.jobs.invite_to_jam(friend, jam.link())
     }
-    fn invite_friend(&mut self, ctx: &mut Context, friend: JamFriend) {
+    pub fn jam_invited(&mut self, ctx: &mut Context, friend: JamFriend, link: String, sent: bool) {
+        self.v.jam_sending = None;
+        if sent {
+            ctx.toast(Some(Icon::Check), tf("Invitation sent to {name}.", &[("name", &friend.name)]));
+            self.v.jam_invited = Some((friend.user, Instant::now()))
+        } else {
+            ctx.copy_text(link);
+            ctx.toast(Some(Icon::Warning), tr("Couldn’t send the invitation. The link is copied instead."))
+        }
+        ctx.request_repaint()
+    }
+    fn invite_friend(&mut self, friend: JamFriend) {
+        let just_sent = self.v.jam_invited.as_ref().is_some_and(|(user, at)| *user == friend.user && at.elapsed() < INVITED);
+        if just_sent || self.v.jam_sending.is_some() || self.v.jam_waits.is_some() {
+            return;
+        }
         match self.v.connect.jam.clone() {
-            Some(jam) => self.hand_out(ctx, &friend, &jam),
+            Some(jam) => self.hand_out(friend, &jam),
             None => {
                 self.connect.start_jam();
                 self.v.jam_waits = Some((friend, Instant::now()))
@@ -151,7 +165,7 @@ impl Desk {
                 people
                     .filter_map(|c| {
                         let id = c.uri.strip_prefix("spotify:user:")?;
-                        Some(JamFriend { id: id.into(), name: c.title.clone(), image: c.art.pick(80) })
+                        Some(JamFriend { user: id.into(), name: c.title.clone(), image: c.art.pick(80) })
                     })
                     .collect(),
             )
@@ -167,7 +181,7 @@ impl Desk {
         for (n, line) in friends.chunks(faces_in(a.width())).take(FACE_LINES).enumerate() {
             let b = sub(a, 0., 26. + n as f32 * (FACE + 8.), a.width(), FACE);
             let room = b.width() - FACE - (line.len() - 1) as f32 * FACE * 0.55 - 18.;
-            let ids: Vec<Id> = line.iter().map(|f| ui.make_id(("jam-friend", &f.id))).collect();
+            let ids: Vec<Id> = line.iter().map(|f| ui.make_id(("jam-friend", &f.user))).collect();
             let open: Vec<f32> = ids.iter().map(|id| ui.ctx.try_get::<Spring>(id.with("open")).map_or(0., |s| s.value.max(0.))).collect();
             let words: Vec<f32> = line.iter().map(|f| ui.ctx.measure(&f.name, 13.5, Weight::Semibold).x.min(room.max(0.)) + 18.).collect();
             let extra: Vec<f32> = open.iter().zip(&words).map(|(t, w)| t * w).collect();
@@ -177,12 +191,12 @@ impl Desk {
             for i in order {
                 let f = &line[i];
                 let c = sub(b, places[i].0, 0., places[i].1, FACE);
-                let (r, _) = hit(ui, ("jam-friend", &f.id), c, &f.name);
+                let (r, _) = hit(ui, ("jam-friend", &f.user), c, &f.name);
                 let wide = r.hovered || r.held || ui.ctx.shows_focus(r.id);
                 ui.ctx.animate_bool(ids[i].with("open"), wide, Tuning::new(0.36, 0.82));
                 let press = ui.ctx.animate_bool(ids[i].with("press"), r.held, Tuning::PRESS);
                 let born = from_zero(ui.ctx, ids[i].with("born"), Tuning::new(0.42 + 0.05 * i as f32, 0.72));
-                let sent = self.v.jam_invited.as_ref().is_some_and(|(id, at)| *id == f.id && at.elapsed() < INVITED);
+                let sent = self.v.jam_invited.as_ref().is_some_and(|(user, at)| *user == f.user && at.elapsed() < INVITED);
                 let sent = ui.ctx.animate_bool(ids[i].with("sent"), sent, Tuning::BOUNCY);
                 let k = born.max(0.) * (1. - 0.06 * press);
                 let shape = c.scale_from_center(k, k);
@@ -192,6 +206,11 @@ impl Desk {
                 }
                 let face = Rect::from_center_size(vec2(c.left() + FACE * 0.5, c.center().y), Vec2::splat(FACE * k));
                 self.cover(ui, face, &picture(&f.image), true, Icon::User);
+                let waits = self.v.jam_waits.as_ref().is_some_and(|(w, _)| w.user == f.user);
+                if waits || self.v.jam_sending.as_ref() == Some(&f.user) {
+                    ui.painter().fill(face, face.width() * 0.5, Color::black(0.55));
+                    spinner(ui, face.center(), 0.7)
+                }
                 if sent > 0.01 {
                     ui.painter().fill(face, face.width() * 0.5, accent_color().fade(sent.min(1.)));
                     ui.painter().icon(face.center(), 17. * sent, Icon::Check, ink_color())
@@ -208,7 +227,7 @@ impl Desk {
             }
         }
         if let Some(friend) = chosen {
-            self.invite_friend(ui.ctx, friend)
+            self.invite_friend(friend)
         }
         if let Some((_, at)) = &self.v.jam_invited {
             if at.elapsed() < INVITED {
@@ -222,7 +241,7 @@ impl Desk {
         self.remember_jam();
         if let Some((friend, since)) = self.v.jam_waits.take() {
             match self.v.connect.jam.clone() {
-                Some(jam) => self.hand_out(ctx, &friend, &jam),
+                Some(jam) => self.hand_out(friend, &jam),
                 None if since.elapsed() < Duration::from_secs(20) => self.v.jam_waits = Some((friend, since)),
                 None => {}
             }
@@ -373,9 +392,9 @@ mod tests {
 
     #[test]
     fn people_of_the_last_jams_come_first_and_only_once() {
-        let friend = |id: &str| JamFriend { id: id.into(), name: id.to_uppercase(), image: None };
-        let here = [connect::jam::JamMember { id: "b".into(), name: "B".into(), ..Default::default() }];
-        let picked = pick_friends(&[friend("c"), friend("b")], &[friend("a"), friend("c")], &here);
+        let friend = |id: &str| JamFriend { user: id.into(), name: id.to_uppercase(), image: None };
+        let here = [connect::jam::JamMember { user: "b".into(), name: "B".into(), ..Default::default() }];
+        let picked = pick_friends(&[friend("c"), friend("b")], &[friend("a"), friend("c"), JamFriend { name: "No user".into(), ..Default::default() }], &here);
         assert_eq!(picked, [friend("c"), friend("a")]);
     }
 

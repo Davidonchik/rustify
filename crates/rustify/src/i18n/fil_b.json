@@ -979,8 +979,9 @@
  "Spotify didn’t let you start a Jam.": "Hindi ka pinayagan ng Spotify na magsimula ng Jam.",
  "Join this Jam?": "Sumali sa Jam na ito?",
  "Invite friends": "Mag-imbita ng mga kaibigan",
- "Link copied. Send it to {name}.": "Nakopya ang link. Ipadala ito kay {name}.",
  "Open Spotify links in Rustify": "Buksan ang mga link ng Spotify sa Rustify",
  "Couldn’t change which app opens Spotify links.": "Hindi mapalitan ang app na nagbubukas ng mga link ng Spotify.",
- "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Bubuksan ng Windows ang settings nito para dito. Piliin doon ang Rustify para sa mga link na SPOTIFY."
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Bubuksan ng Windows ang settings nito para dito. Piliin doon ang Rustify para sa mga link na SPOTIFY.",
+ "Invitation sent to {name}.": "Naipadala ang imbitasyon kay {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Hindi naipadala ang imbitasyon. Kinopya na lang ang link."
 }

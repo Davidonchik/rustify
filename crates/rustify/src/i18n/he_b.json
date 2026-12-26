@@ -979,8 +979,9 @@
  "Spotify didn’t let you start a Jam.": "Spotify לא אפשרה לכם להתחיל Jam.",
  "Join this Jam?": "להצטרף ל-Jam הזה?",
  "Invite friends": "הזמנת חברים",
- "Link copied. Send it to {name}.": "הקישור הועתק. אפשר לשלוח אותו אל {name}.",
  "Open Spotify links in Rustify": "פתיחת קישורי Spotify ב-Rustify",
  "Couldn’t change which app opens Spotify links.": "לא ניתן היה לשנות את האפליקציה שפותחת קישורי Spotify.",
- "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows פותח לשם כך את ההגדרות שלו. יש לבחור שם ב-Rustify עבור קישורי SPOTIFY."
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows פותח לשם כך את ההגדרות שלו. יש לבחור שם ב-Rustify עבור קישורי SPOTIFY.",
+ "Invitation sent to {name}.": "ההזמנה נשלחה אל {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "לא ניתן היה לשלוח את ההזמנה. הקישור הועתק במקום זאת."
 }

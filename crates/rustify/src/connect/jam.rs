@@ -6,6 +6,7 @@ const EVERY: Duration = Duration::from_secs(10);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JamMember {
     pub id: String,
+    pub user: String,
     pub name: String,
     pub image: Option<String>,
     pub is_host: bool,
@@ -119,6 +120,7 @@ pub(super) fn parse(v: &Value) -> Option<Jam> {
             let id = text(&m["id"]);
             let name = [&m["display_name"], &m["username"]].into_iter().map(text).find(|s| !s.is_empty());
             JamMember {
+                user: text(&m["username"]),
                 name: name.unwrap_or_default(),
                 image: m["image_url"].as_str().filter(|u| u.starts_with("https://")).map(str::to_owned),
                 is_host: !id.is_empty() && id == owner,
@@ -409,7 +411,7 @@ mod tests {
         assert_eq!(jam.link(), "https://open.spotify.com/socialsession/Tok-en_1");
         assert!(!jam.is_host);
         assert_eq!(jam.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["ben", "Ann"]);
-        assert_eq!(jam.host().map(|m| m.id.as_str()), Some("b"));
+        assert_eq!(jam.host().map(|m| (m.id.as_str(), m.user.as_str())), Some(("b", "ben")));
         assert!(jam.members[1].is_self && jam.members[1].image.is_none() && jam.members[0].image.is_some());
     }
 

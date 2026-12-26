@@ -6368,7 +6368,7 @@ async fn a_jam_has_a_code_and_its_people() {
         let alone = ConnectState { enabled: true, connected: true, local_id: "me".into(), cluster: Some(cluster), ..Default::default() };
         w.desk().v.connect = alone.clone();
         w.desk().v.pane = Pane::Connect;
-        let friend = |n: usize, name: &str| JamFriend { id: format!("friend-{n}"), name: name.into(), image: None };
+        let friend = |n: usize, name: &str| JamFriend { user: format!("friend-{n}"), name: name.into(), image: None };
         let names = ["Iben", "Tove", "A friend with a very long name", "Rasmus", "Juno", "Vera", "Ansel", "Mio", "Pia", "Odd"];
         w.desk().v.jam_friends = Some(names.iter().enumerate().map(|(n, name)| friend(n, name)).collect());
         w.wait().await;
@@ -6394,7 +6394,7 @@ async fn a_jam_has_a_code_and_its_people() {
         assert!(!w.desk().v.jam_link.is_empty());
         w.save(&format!("28-jam-{tag}-no-link"));
         w.desk().v.jam_link.clear();
-        let person = |id: &str, name: &str| JamMember { id: id.into(), name: name.into(), is_host: id == "a", is_self: id == "b", ..Default::default() };
+        let person = |id: &str, name: &str| JamMember { id: id.into(), user: id.into(), name: name.into(), is_host: id == "a", is_self: id == "b", ..Default::default() };
         let members = vec![person("a", "Marea"), person("b", "Someone with quite a long name for this column"), person("c", "Oda")];
         let jam = Jam { id: "00ff".into(), token: "0123456789abcdefABCDEF".into(), is_host: false, members };
         w.desk().v.connect = ConnectState { jam: Some(jam.clone()), ..alone.clone() };
@@ -6414,7 +6414,12 @@ async fn a_jam_has_a_code_and_its_people() {
         w.at(last);
         w.events(&[E::Scroll(vec2(0., -600.))]);
         w.wait().await;
+        w.click("Rasmus");
+        w.wait().await;
+        assert!(w.desk().v.jam_invited.is_none() && w.desk().v.jam_sending.is_none());
+        w.save(&format!("28-jam-{tag}-not-sent"));
         w.click("Tove");
+        w.wait().await;
         w.frames(20);
         assert_eq!(w.desk().v.jam_invited.as_ref().map(|(id, _)| id.as_str()), Some("friend-1"));
         w.save(&format!("28-jam-{tag}-invited"));

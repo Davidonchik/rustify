@@ -2414,6 +2414,7 @@ impl Desk {
                 }
                 // The next menu asks again.
                 Event::Ignored(None) => self.v.ignored = None,
+                Event::JamInvited(friend, link, sent) => self.jam_invited(ctx, friend, link, sent),
                 Event::IgnoreChanged(uri, ignore, done) => {
                     let songs = self.v.ignored.get_or_insert_default();
                     if ignore == done {

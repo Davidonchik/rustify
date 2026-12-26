@@ -977,8 +977,9 @@
  "Spotify didn’t let you start a Jam.": "Spotify не дал вам начать джем.",
  "Join this Jam?": "Войти в этот джем?",
  "Invite friends": "Пригласить друзей",
- "Link copied. Send it to {name}.": "Ссылка скопирована. Отправьте её: {name}.",
  "Open Spotify links in Rustify": "Открывать ссылки Spotify в Rustify",
  "Couldn’t change which app opens Spotify links.": "Не удалось сменить приложение для ссылок Spotify.",
- "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Для этого Windows откроет свои параметры. Выберите там Rustify для ссылок SPOTIFY."
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Для этого Windows откроет свои параметры. Выберите там Rustify для ссылок SPOTIFY.",
+ "Invitation sent to {name}.": "Приглашение отправлено: {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Не удалось отправить приглашение. Вместо этого ссылка скопирована."
 }

@@ -979,8 +979,9 @@
  "Spotify didn’t let you start a Jam.": "Spotify не дозволив вам почати Jam.",
  "Join this Jam?": "Приєднатися до цього Jam?",
  "Invite friends": "Запросити друзів",
- "Link copied. Send it to {name}.": "Посилання скопійовано. Надішліть його: {name}.",
  "Open Spotify links in Rustify": "Відкривати посилання Spotify у Rustify",
  "Couldn’t change which app opens Spotify links.": "Не вдалося змінити програму для посилань Spotify.",
- "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Для цього Windows відкриє свої параметри. Виберіть там Rustify для посилань SPOTIFY."
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Для цього Windows відкриє свої параметри. Виберіть там Rustify для посилань SPOTIFY.",
+ "Invitation sent to {name}.": "Запрошення надіслано: {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Не вдалося надіслати запрошення. Натомість посилання скопійовано."
 }

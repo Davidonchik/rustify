@@ -42,7 +42,7 @@ fn timestamp() -> u64 {
 pub(crate) fn ab_clock_ms() -> u64 { timestamp() }
 
 // Only labels, `commands::shape` and numbers. Transport errors may contain the access token.
-fn diagnostic(event: &str, detail: u64) {
+pub(crate) fn diagnostic(event: &str, detail: u64) {
     use std::io::Write;
     if cfg!(test) {
         return;

@@ -979,8 +979,9 @@
  "Spotify didn’t let you start a Jam.": "Spotify 未允許你發起 Jam。",
  "Join this Jam?": "加入此 Jam？",
  "Invite friends": "邀請好友",
- "Link copied. Send it to {name}.": "連結已複製。傳送給 {name} 吧。",
  "Open Spotify links in Rustify": "在 Rustify 中開啟 Spotify 連結",
  "Couldn’t change which app opens Spotify links.": "無法變更開啟 Spotify 連結的應用程式。",
- "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows 會為此開啟設定。請在其中為 SPOTIFY 連結選擇 Rustify。"
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows 會為此開啟設定。請在其中為 SPOTIFY 連結選擇 Rustify。",
+ "Invitation sent to {name}.": "邀請已傳送給 {name}。",
+ "Couldn’t send the invitation. The link is copied instead.": "無法傳送邀請，已改為複製連結。"
 }

@@ -979,8 +979,9 @@
  "Spotify didn’t let you start a Jam.": "„Spotify“ neleido jums pradėti Jam.",
  "Join this Jam?": "Prisijungti prie šio Jam?",
  "Invite friends": "Pakviesti draugų",
- "Link copied. Send it to {name}.": "Nuoroda nukopijuota. Nusiųskite ją: {name}.",
  "Open Spotify links in Rustify": "Atidaryti „Spotify“ nuorodas „Rustify“",
  "Couldn’t change which app opens Spotify links.": "Nepavyko pakeisti programos, atidarančios „Spotify“ nuorodas.",
- "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Tam „Windows“ atidaro savo nustatymus. Ten SPOTIFY nuorodoms pasirinkite „Rustify“."
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Tam „Windows“ atidaro savo nustatymus. Ten SPOTIFY nuorodoms pasirinkite „Rustify“.",
+ "Invitation sent to {name}.": "Kvietimas išsiųstas: {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Nepavyko išsiųsti kvietimo. Vietoj to nukopijuota nuoroda."
 }

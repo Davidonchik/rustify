@@ -979,8 +979,9 @@
  "Spotify didn’t let you start a Jam.": "Spotify không cho bạn bắt đầu Jam.",
  "Join this Jam?": "Tham gia Jam này?",
  "Invite friends": "Mời bạn bè",
- "Link copied. Send it to {name}.": "Đã sao chép liên kết. Hãy gửi cho {name}.",
  "Open Spotify links in Rustify": "Mở liên kết Spotify trong Rustify",
  "Couldn’t change which app opens Spotify links.": "Không thể đổi ứng dụng mở liên kết Spotify.",
- "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows sẽ mở phần cài đặt cho việc này. Hãy chọn Rustify ở đó cho liên kết SPOTIFY."
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows sẽ mở phần cài đặt cho việc này. Hãy chọn Rustify ở đó cho liên kết SPOTIFY.",
+ "Invitation sent to {name}.": "Đã gửi lời mời đến {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "Không thể gửi lời mời. Thay vào đó, liên kết đã được sao chép."
 }

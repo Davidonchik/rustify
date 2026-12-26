@@ -979,8 +979,9 @@
  "Spotify didn’t let you start a Jam.": "Spotify heeft je geen Jam laten starten.",
  "Join this Jam?": "Deelnemen aan deze Jam?",
  "Invite friends": "Vrienden uitnodigen",
- "Link copied. Send it to {name}.": "Link gekopieerd. Stuur hem naar {name}.",
  "Open Spotify links in Rustify": "Spotify-links openen in Rustify",
  "Couldn’t change which app opens Spotify links.": "Kan de app die Spotify-links opent niet wijzigen.",
- "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows opent hiervoor de instellingen. Kies daar Rustify voor SPOTIFY-links."
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows opent hiervoor de instellingen. Kies daar Rustify voor SPOTIFY-links.",
+ "Invitation sent to {name}.": "Uitnodiging verstuurd naar {name}.",
+ "Couldn’t send the invitation. The link is copied instead.": "De uitnodiging kon niet worden verstuurd. In plaats daarvan is de link gekopieerd."
 }
