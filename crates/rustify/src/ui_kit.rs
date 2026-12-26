@@ -2120,31 +2120,14 @@ impl Desk {
         self.cover_ex(ui, a, art, round, fallback, true, alpha_mul, shade, None)
     }
 
-    /// A picture over all of `a`, on the background and without the frame that covers have.
-    /// `focus` is the part of its height that stays when it is too tall, from 0 at the top. Returns
-    /// whether it is there already. `mirror` swaps its left and its right.
-    #[allow(clippy::too_many_arguments)]
-    pub fn photo_behind(&mut self, ctx: &mut Context, a: Rect, clip: Rect, art: &ImageSet, focus: f32, alpha: f32, mirror: bool) -> bool {
-        let Some((id, born, aspect, _)) = self.art.picture(ctx, &self.jobs, art, a.width().max(a.height()), self.extra.artwork) else {
-            return false;
-        };
+    /// Loads a header/backdrop picture fitting `side` points and returns `(image, fade_in, aspect)`.
+    pub fn photo_ready(&mut self, ctx: &mut Context, art: &ImageSet, side: f32) -> Option<(ImageId, f32, f32)> {
+        let (id, born, aspect, _) = self.art.picture(ctx, &self.jobs, art, side, self.extra.artwork)?;
         let seen = if ctx.theme.reduce_motion || born == f64::NEG_INFINITY { 1. } else { ((ctx.time - born) * 3.).clamp(0., 1.) as f32 };
         if seen < 1. {
             ctx.request_repaint()
         }
-        let (aspect, target) = (aspect.max(0.01), (a.width() / a.height().max(1.)).max(0.01));
-        let uv = if aspect > target {
-            let w = target / aspect;
-            rect((1. - w) * 0.5, 0., w, 1.)
-        } else {
-            let h = aspect / target;
-            rect(0., (1. - h) * focus, 1., h)
-        };
-        let uv = if mirror { Rect { min: vec2(uv.max.x, uv.min.y), max: vec2(uv.min.x, uv.max.y) } } else { uv };
-        let mut p = ctx.background();
-        p.clip = p.clip.intersect(clip);
-        p.image(a, 0., id, uv, Color::white(alpha * seen));
-        true
+        Some((id, seen, aspect))
     }
     /// The colors of a cover on `layer`, in `s`, drifting slowly while it plays.
     pub fn haze_on(&mut self, ctx: &mut Context, layer: usize, s: Rect, art: &ImageSet, alpha: f32, moving: bool) {

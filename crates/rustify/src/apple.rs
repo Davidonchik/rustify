@@ -493,9 +493,8 @@ fn dated_record(p: &ArtistPage, c: &Card, when: Option<&str>) -> Card {
     let when = when.map(str::to_owned).or_else(|| facts.and_then(|f| f.year).or_else(|| year(&c.subtitle)).map(|y| y.to_string()));
     Card { subtitle: when.map_or(kind.to_owned(), |w| format!("{w} · {kind}")), ..c.clone() }
 }
-/// The picture gets softer the lower one looks, down to its end: where each step begins and how long it
-/// takes to come, in parts of its width, and its part of the blur.
-const PHOTO_STEPS: [(f32, f32, f32); 4] = [(0.385, 0.04, 0.12), (0.425, 0.06, 0.28), (0.48, 0.07, 0.5), (0.545, 0.08, 0.8)];
+/// Where the lower part of an artist picture begins to soften into the page, in parts of its width.
+const PHOTO_BLUR_START: f32 = 0.385;
 /// How tall the picture is, in parts of its width.
 const PHOTO_TALL: f32 = 0.655;
 /// How much of the way of the page it goes.
@@ -1085,47 +1084,74 @@ impl Desk {
         }
         let w = page.width();
         let b = rect(page.left(), -PHOTO_SLOWER * y.max(0.), w, w * PHOTO_TALL);
+        let Some((id, seen, aspect)) = self.photo_ready(ctx, art, w.max(b.height())) else {
+            return;
+        };
+        let (aspect, target) = (aspect.max(0.01), (b.width() / b.height().max(1.)).max(0.01));
+        let uv = if aspect > target {
+            let k = target / aspect;
+            rect((1. - k) * 0.5, 0., k, 1.)
+        } else {
+            let k = aspect / target;
+            rect(0., (1. - k) * 0.25, 1., k)
+        };
+        let mirror_uv = Rect { min: vec2(uv.max.x, uv.min.y), max: vec2(uv.min.x, uv.max.y) };
         let side = shown * (1. - gone);
         let far = ctx.screen.expand(64.);
         let edge = page.right();
-        let parts = [
-            (Rect { min: vec2(SIDE, far.top()), max: vec2(edge, far.bottom()) }, 0., shown),
-            (Rect { min: vec2(edge, far.top()), max: far.max }, w, shown),
-            (Rect { min: far.min, max: vec2(SIDE, far.bottom()) }, -w, side),
-        ];
-        for (clip, x, shown) in parts {
+        // The energy saver goes without.
+        let blur = if ctx.quality == Quality::Low { 0. } else { PHOTO_BLUR };
+        let side_blur = if ctx.quality == Quality::Low { 0. } else { VEIL_BLUR };
+        let (blur_start, tint_start) = (PHOTO_BLUR_START / PHOTO_TALL, 0.4 / PHOTO_TALL);
+        for (clip, x, u) in [
+            (Rect { min: vec2(SIDE, far.top()), max: vec2(edge, far.bottom()) }, 0., uv),
+            (Rect { min: vec2(edge, far.top()), max: far.max }, w, mirror_uv),
+        ] {
             if clip.width() < 1. {
                 continue;
             }
-            let b = b.translate(vec2(x, 0.));
-            if !self.photo_behind(ctx, b, clip, art, 0.25, shown, x != 0.) {
-                return;
-            }
             let mut p = ctx.background();
             p.clip = p.clip.intersect(clip);
-            p.gradient(sub(b, 0., 0., w, 90.), 0., Color::black(0.28 * shown), Color::black(0.), vec2(0., 1.));
+            p.soft_image(
+                b.translate(vec2(x, 0.)),
+                id,
+                u,
+                tint.alpha(shown * seen),
+                blur * gone,
+                blur,
+                blur_start,
+                tint_start,
+                gone,
+                90.,
+                0.28,
+            );
         }
-        // The energy saver goes without.
-        let blur = if ctx.quality == Quality::Low { 0. } else { PHOTO_BLUR };
-        let mut p = ctx.background();
-        p.clip = p.clip.intersect(Rect { min: vec2(SIDE, far.top()), max: far.max });
-        if blur > 0. {
-            for (at, soft, strength) in PHOTO_STEPS {
-                let part = Rect { min: vec2(SIDE, b.top() + w * at), max: vec2(far.right(), b.bottom()) };
-                if part.bottom() > 0. {
-                    let mask = p.add_mask(part, 0., false, Feather { top: w * soft, ..Feather::default() });
-                    p.with_mask(mask, |p| p.blur(Rect { min: vec2(SIDE, part.top().max(far.top())), ..part }, 0., blur * strength))
-                }
-            }
-            p.blur(Rect { min: vec2(SIDE, far.top()), max: vec2(far.right(), b.bottom()) }, 0., blur * gone)
-        }
-        for (clip, shown) in [(Rect { min: vec2(SIDE, far.top()), max: far.max }, shown), (Rect { min: far.min, max: vec2(SIDE, far.bottom()) }, side)] {
+        // Behind the sidebar, draw the mirrored photo already blurred so the sidebar needs no live blur pass.
+        let side_clip = Rect { min: far.min, max: vec2(SIDE, far.bottom()) };
+        if side_clip.width() >= 1. && side > 0.001 && b.bottom() > far.top() {
             let mut p = ctx.background();
-            p.clip = p.clip.intersect(clip);
-            let (from, tint) = (w * 0.4, tint.fade(shown));
-            let all = rect(far.left(), b.top(), far.width(), b.height() + 1.);
-            p.gradient(sub(all, 0., from, all.width(), all.height() - from), 0., tint.alpha(0.), tint, vec2(0., 1.));
-            p.fill(all, 0., tint.fade(gone))
+            p.clip = p.clip.intersect(side_clip);
+            let mask = p.add_mask(
+                Rect { min: vec2(far.left(), far.top()), max: vec2(SIDE, b.bottom()) },
+                0.,
+                false,
+                Feather { bottom: w * (PHOTO_TALL - 0.4), ..Feather::default() },
+            );
+            p.with_mask(mask, |p| {
+                p.soft_image(
+                    b.translate(vec2(-w, 0.)),
+                    id,
+                    mirror_uv,
+                    tint.alpha(side * seen),
+                    side_blur,
+                    0.,
+                    1.,
+                    tint_start,
+                    gone,
+                    90.,
+                    0.28,
+                )
+            });
         }
         self.v.apple.pictured = self.v.apple.pictured.max(side);
     }
@@ -1319,10 +1345,6 @@ impl Desk {
             ui.clip = a;
             ui.spacing = 0.;
             if photo > 0.001 {
-                // As long as anything is left of the picture it is blurred, or its lines would be seen.
-                ui.opacity = shown * (photo * 20.).min(1.);
-                // Unlike `blur` this fades.
-                ui.painter().glass(&Glass::new(a, 0., Material::blur(VEIL_BLUR)));
                 ui.opacity = shown * photo;
                 ui.painter().fill(a, 0., tint.fade(0.42));
                 ui.painter().fill(a, 0., Color::white(0.055));

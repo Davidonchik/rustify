@@ -233,6 +233,7 @@ impl ScrollArea {
         });
         let wheel = ui.scroll_wheel(id, view, self.x, self.y);
         let wheel = [wheel.x, wheel.y];
+        let precise = ui.ctx.input.scroll_precise;
         let limit = if ui.ctx.theme.reduce_motion { 0.5 } else { 46.0 };
         let mut shown = [0.0; 2];
         for a in 0..2 {
@@ -242,7 +243,29 @@ impl ScrollArea {
                 continue;
             }
             if wheel[a] != 0.0 {
-                ax.target -= wheel[a];
+                if precise {
+                    // Trackpads and high-res wheels already carry OS smoothing and inertia;
+                    // follow them 1:1 from the visible offset with smooth edge resistance.
+                    let cur = ax.offset.value;
+                    let step = -wheel[a];
+                    let next = cur + step;
+                    let edge = next.clamp(0.0, max[a]);
+                    if next == edge {
+                        ax.target = next;
+                    } else {
+                        let prev_over = cur - cur.clamp(0.0, max[a]);
+                        if prev_over != 0.0 && prev_over.signum() != step.signum() {
+                            ax.target = next;
+                        } else {
+                            let past = if prev_over != 0.0 { step } else { next - edge };
+                            let resist = (1.0 - (prev_over.abs() / limit).min(1.0)).powi(2);
+                            let over = (prev_over + past * resist * 0.5).clamp(-limit, limit);
+                            ax.target = edge + over;
+                        }
+                    }
+                } else {
+                    ax.target -= wheel[a];
+                }
                 s.last_move = ui.ctx.time;
                 ui.ctx.add_scroll_energy(wheel[a] * 0.004);
             }
@@ -251,12 +274,17 @@ impl ScrollArea {
             let end = ax.target.clamp(0.0, max[a]);
             let over = ax.target - end;
             if over != 0.0 {
-                let over =
-                    if wheel[a] != 0.0 { rubber_band(over, limit) } else { over * (-dt * RETURN * self.speed).exp() };
+                let over = if wheel[a] != 0.0 {
+                    if precise { over } else { rubber_band(over, limit) }
+                } else {
+                    over * (-dt * RETURN * self.speed).exp()
+                };
                 ax.target = end + if over.abs() < 0.4 { 0.0 } else { over };
                 ui.ctx.request_repaint();
             }
-            if ax.offset.step_within(ax.target, Tuning::new(0.17, 1.0).paced(self.speed), dt, POINTS) {
+            if precise && wheel[a] != 0.0 {
+                ax.offset.set(ax.target);
+            } else if ax.offset.step_within(ax.target, Tuning::new(0.10, 1.0).paced(self.speed), dt, POINTS) {
                 s.last_move = ui.ctx.time;
                 ui.ctx.request_repaint();
             }
@@ -567,6 +595,38 @@ mod tests {
             ctx.end_frame();
         }
         assert_eq!(at.min.x, 300.0);
+    }
+
+    #[test]
+    fn precise_scroll_tracks_without_spring_lag_and_rebounds_at_ends() {
+        let mut ctx = Context::new();
+        let step = |ctx: &mut Context, t: f64, ev: &[Event]| -> f32 {
+            let mut y = 0.0;
+            ctx.begin_frame(vec2(400.0, 300.0), 1.0, t, ev);
+            region(ctx, "page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                ScrollArea::new().show(ui, |ui| ui.space(2000.0));
+                y = scroll_position(ui, "scroll").y;
+            });
+            ctx.end_frame();
+            y
+        };
+        // Prime hit targets and content height.
+        step(&mut ctx, 0.0, &[Event::PointerMoved(vec2(50.0, 50.0))]);
+        step(&mut ctx, 0.016, &[Event::PointerMoved(vec2(50.0, 50.0))]);
+        // Continuous trackpad delta applies 1:1 on the very same frame.
+        let mut pos = step(&mut ctx, 0.032, &[Event::ScrollPrecise(vec2(0.0, -42.0))]);
+        assert!((pos - 42.0).abs() < 0.01, "expected immediate 42.0, got {pos}");
+        pos = step(&mut ctx, 0.048, &[Event::ScrollPrecise(vec2(0.0, -18.0))]);
+        assert!((pos - 60.0).abs() < 0.01, "expected immediate 60.0, got {pos}");
+        // Pulling past the top resists monotonically and springs back once released.
+        pos = step(&mut ctx, 0.064, &[Event::ScrollPrecise(vec2(0.0, 90.0))]);
+        assert!(pos < 0.0, "pulled past top: {pos}");
+        let further = step(&mut ctx, 0.080, &[Event::ScrollPrecise(vec2(0.0, 10.0))]);
+        assert!(further < pos, "pulling further must not jump backward: {pos} -> {further}");
+        for i in 1..40 {
+            pos = step(&mut ctx, 0.080 + i as f64 / 60.0, &[]);
+        }
+        assert_eq!(pos, 0.0, "rebounded cleanly to top");
     }
 
     #[test]
