@@ -46,6 +46,7 @@ fn other(i: Icon) -> Option<(Icon, bool)> {
         Icon::PlusCircle => (Icon::CheckCircle, true),
         Icon::CheckCircle => (Icon::PlusCircle, false),
         Icon::Shuffle => (Icon::Shuffle, true),
+        Icon::SmartShuffle => (Icon::Shuffle, false),
         _ => return None,
     })
 }
@@ -58,13 +59,13 @@ pub fn start(ctx: &mut Context, id: Id, from: Icon) {
         ctx.request_repaint()
     }
 }
-/// The same for a switch that is also changed from elsewhere.
-pub fn when_changed(ctx: &mut Context, id: Id, from: Icon, on: bool) {
+/// The same for a switch that is also changed from elsewhere, with the symbol it has `now`.
+pub fn when_changed(ctx: &mut Context, id: Id, now: Icon, on: bool) {
     let was = id.with("sparks-was");
-    if ctx.try_get::<bool>(was).is_some_and(|w| w != on) {
+    if let Some((from, _)) = ctx.try_get::<(Icon, bool)>(was).filter(|w| *w != (now, on)) {
         start(ctx, id, from)
     }
-    ctx.set(was, on)
+    ctx.set(was, (now, on))
 }
 
 /// A curve of CSS.
@@ -87,13 +88,16 @@ fn part(f: f32, from: f32, to: f32) -> f32 {
 /// at rest and `c` its color, `lit` that of the ring.
 pub fn draw(ui: &mut Ui, id: Id, at: Vec2, size: f32, now: Icon, c: Color, lit: Color) -> bool {
     let Some(p) = ui.ctx.try_get::<Pressed>(id.with("sparks")) else { return false };
-    let Some((to, adds)) = other(p.from) else { return false };
+    // Shuffle goes on to Smart Shuffle or off.
+    let smart = (p.from, now) == (Icon::Shuffle, Icon::SmartShuffle);
+    let next = if smart { Some((now, false)) } else { other(p.from) };
+    let Some((to, adds)) = next else { return false };
     let since = (ui.ctx.time - p.at).max(0.);
     // Until the change is there, or after it was taken back, there is nothing to show.
     if to != now || ui.ctx.theme.reduce_motion {
         return false;
     }
-    if now == Icon::Shuffle {
+    if (p.from, now) == (Icon::Shuffle, Icon::Shuffle) {
         let t = (since / ARROWS) as f32;
         if t < 1. {
             ui.ctx.request_repaint();

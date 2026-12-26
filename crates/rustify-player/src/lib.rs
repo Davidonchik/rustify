@@ -712,14 +712,13 @@ impl QueueModel {
     }
 
     /// While a suggestion is on, the context's own song before it, or the next one if there is none.
-    fn before_pick(&self) -> Option<&Track> {
+    fn before_pick(&self) -> Option<usize> {
         let own = self.own_len();
         if self.context_index < own {
             return None;
         }
         let (played, ahead) = self.shuffle_order.split_at(self.shuffle_pos.min(self.shuffle_order.len()));
-        let from = played.iter().rev().chain(ahead).find(|i| **i < own)?;
-        self.context_tracks.get(*from)
+        played.iter().rev().chain(ahead).find(|i| **i < own).copied()
     }
 
     #[cfg(test)]
@@ -1634,14 +1633,16 @@ impl Engine {
     fn sync_queue_state(&mut self) {
         self.state.context_uri = self.queue.context_uri.clone();
         self.state.context_label = self.queue.context_label.clone();
-        self.state.context_len = self.queue.context_tracks.len();
+        // Others only know the songs of the context itself, and count those.
+        let before = self.queue.before_pick();
+        self.state.context_len = self.queue.own_len();
         self.state.context_revision = self.queue.revision;
-        self.state.context_index = self.queue.context_index;
+        self.state.context_index = before.unwrap_or(self.queue.context_index);
         self.state.shuffle = self.queue.shuffle;
         self.state.smart_shuffle = self.queue.smart && self.queue.shuffle;
         let picks = &self.queue.context_tracks[self.queue.own_len()..];
         self.state.suggested = Arc::new(picks.iter().map(|t| t.uri.clone()).collect());
-        self.state.before_suggested = self.queue.before_pick().map(|t| t.uri.clone());
+        self.state.before_suggested = before.map(|i| self.queue.context_tracks[i].uri.clone());
         self.state.repeat = self.queue.repeat;
         self.state.auto_advance = self.queue.auto_advance;
         self.state.upcoming = Arc::new(self.queue.upcoming(64));
@@ -3407,7 +3408,7 @@ mod tests {
             assert_eq!(q.next_track(true).unwrap().uri, q.current_track().unwrap().uri);
             let now = q.current_track().unwrap().uri;
             if q.is_pick(&now) {
-                assert_eq!(q.before_pick().unwrap().uri, own);
+                assert_eq!(q.context_tracks[q.before_pick().unwrap()].uri, own);
             } else {
                 assert!(q.before_pick().is_none());
                 own = now;
@@ -3416,7 +3417,7 @@ mod tests {
         // One that was clicked begins a new order, with no song before it.
         let n = q.upcoming(usize::MAX).iter().position(|u| u.track.title.starts_with('x')).unwrap();
         q.select_upcoming(n).unwrap();
-        assert_eq!(q.before_pick().unwrap().uri, q.context_tracks[q.shuffle_order[1]].uri);
+        assert_eq!(q.before_pick(), Some(q.shuffle_order[1]));
         assert!(QueueModel::new().before_pick().is_none());
     }
 
@@ -4047,6 +4048,13 @@ mod blends {
         engine.absorb_picks();
         assert!(engine.picks.is_none() && engine.state.is_suggested("spotify:track:x"));
         assert!(!engine.state.is_suggested("spotify:track:1"));
+        // For other devices the list is as long as it was, also while the suggestion plays.
+        while engine.queue.next_track(true).unwrap().title != "x" {}
+        engine.sync_queue_state();
+        assert_eq!(engine.state.context_len, 13);
+        assert_eq!(engine.queue.context_index, 13);
+        assert!(engine.state.context_index < 13);
+        assert_eq!(engine.state.before_suggested, Some(format!("spotify:track:{}", engine.state.context_index)));
 
         answer(&mut engine, Ok(vec![track("y")]));
         engine.queue.set_context("b".into(), "spotify:playlist:b".into(), list(), 0);

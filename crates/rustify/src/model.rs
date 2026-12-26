@@ -813,6 +813,8 @@ pub struct Extras {
     #[serde(default)]
     pub hotkeys: bool,
     pub no_connect: bool,
+    /// The shuffle button only shuffles.
+    pub no_smart_shuffle: bool,
     pub custom_css: bool,
     /// From before every theme was a part of the app: a style sheet that changed one.
     /// [`themes::convert`] takes it apart.

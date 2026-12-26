@@ -3845,6 +3845,26 @@ async fn smart_shuffle() {
             w.wait().await;
             assert_eq!((w.desk().audio.shuffle, w.desk().audio.smart_shuffle), now, "{name}");
         }
+        // Who does not want it has two steps again.
+        w.go(Route::Settings).await;
+        w.scroll_to("Auto-advance", 420.).await;
+        w.save(&format!("smart-shuffle-setting-{}", name.replace(' ', "-").to_lowercase()));
+        // The button of the player has the same name.
+        let switch = w.top("Smart Shuffle");
+        w.press(switch);
+        w.wait().await;
+        assert!(w.desk().extra.no_smart_shuffle && w.desk().audio.shuffle && !w.desk().audio.smart_shuffle, "{name}");
+        for on in [false, true, false] {
+            w.desk().toggle_shuffle_active();
+            w.wait().await;
+            assert_eq!((w.desk().audio.shuffle, w.desk().audio.smart_shuffle), (on, false), "{name}");
+        }
+        w.desk().extra.no_smart_shuffle = false;
+        for _ in 0..2 {
+            w.desk().toggle_shuffle_active();
+            w.wait().await;
+        }
+        w.go(Route::home()).await;
         // There is no network that would bring any.
         let mut audio = (*w.desk().audio).clone();
         let playing = audio.now_playing.iter().map(|t| t.uri.clone());
@@ -8812,6 +8832,57 @@ async fn apple_drawn_in_a_second() {
         whole.insert(scene, all);
     }
     assert!(whole["stage"] < FRAMES / 3, "{} frames draw the whole big player", whole["stage"]);
+}
+/// What a frame costs while the words of a song light up in the big player and on the whole screen, in
+/// every theme. Like [`what_a_scroll_costs`] it prints the times.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn what_the_lyrics_cost() {
+    let soft = std::env::var_os("RUST_GLASS_SOFTWARE").is_some();
+    let mut w = if soft { Walk::scaled((960, 540), 0.53).await } else { Walk::scaled((1920, 1080), 1.).await };
+    for (skin, name) in [(Skin::Spotify, "Spotify"), (Skin::Glass, "Liquid Glass"), (Skin::Apple, "Apple Music")] {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.play("water", 1, 74_000, false).await;
+        for (place, wide) in [("panel", false), ("big player", true), ("whole screen", true)] {
+            w.desk().v.pane = Pane::None;
+            if wide && !w.desk().v.expanded {
+                w.desk().expand_player();
+                w.desk().show_mode(1);
+            } else if !wide {
+                w.desk().v.pane = Pane::Lyrics;
+            }
+            w.desk().v.fullscreen = place == "whole screen";
+            w.wait().await;
+            w.at(vec2(3., 3.));
+            w.wait().await;
+            w.save(&format!("cost-{}-{}", name.replace(' ', "").to_lowercase(), place.replace(' ', "-")));
+            let mut all: [Vec<f32>; 6] = Default::default();
+            let mut kept = 0;
+            for n in 0..if soft { 24 } else { 960 } {
+                Arc::make_mut(&mut w.desk().audio).position_ms += 8;
+                let start = Instant::now();
+                w.host.step(&mut Still(&mut w.app), 1. / 120., &[]);
+                let whole = start.elapsed().as_secs_f32() * 1000.;
+                let (last, gpu) = (w.host.info.last, w.host.info.gpu);
+                kept = gpu.kept.max(kept);
+                if n >= 8 {
+                    let row = [last.ui_ms, last.encode_ms, last.gpu_ms.unwrap_or(0.), gpu.redrawn_px as f32 / 1e6, gpu.passes as f32, whole];
+                    all.iter_mut().zip(row).for_each(|(a, v)| a.push(v))
+                }
+            }
+            // In every twentieth frame or so a line gives way to the next one, which moves them all.
+            let [ui, encode, gpu, px, passes, whole] = all.map(|mut v| {
+                v.sort_by(f32::total_cmp);
+                let at = |percent: usize| v[(v.len() - 1) * percent / 100];
+                format!("{:.2} ({:.2}, {:.2})", at(50), at(95), at(100))
+            });
+            println!("LYRICS {name}, {place}, {kept} shapes kept: ui {ui}, encode {encode}, gpu {gpu} ms, {px} million pixels, {passes} passes, {whole} ms in all");
+        }
+        w.desk().v.fullscreen = false;
+        w.desk().v.expanded = false;
+        w.wait().await;
+    }
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Glass);
 }
 /// What a frame costs while a page is scrolled in a maximized window of a usual laptop, in every theme.
 /// It only prints the times, since they belong to the computer. With `RUST_GLASS_SOFTWARE=1` the processor

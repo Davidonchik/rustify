@@ -669,7 +669,7 @@ pub fn glyph(ui: &mut Ui, key: impl Hash, at: Vec2, size: f32, i: Icon, label: &
     if circle > 0.001 {
         ui.painter().fill(Rect::from_center_size(at, Vec2::splat(a.width().min(30.))), Corner::Capsule, Color::white(circle))
     }
-    if i == Icon::Shuffle {
+    if matches!(i, Icon::Shuffle | Icon::SmartShuffle) {
         sparks::when_changed(ui.ctx, r.id, i, on)
     }
     let c = Color::white(lerp(rest, 1., h)).lerp(accent_color(), t).fade(stays);

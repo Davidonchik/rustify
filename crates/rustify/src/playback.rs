@@ -768,7 +768,7 @@ impl Desk {
             };
             if shown && icon(ui, dx as i32, Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k)), drawn, label, on) {
                 match i {
-                    Icon::Shuffle | Icon::Sparkles => self.toggle_shuffle_active(),
+                    Icon::Shuffle | Icon::SmartShuffle => self.toggle_shuffle_active(),
                     Icon::Backward => self.skip(-1),
                     Icon::Forward => self.skip(1),
                     Icon::Music => self.dj_skip_speech(ui.ctx),

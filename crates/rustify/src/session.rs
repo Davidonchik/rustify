@@ -400,7 +400,7 @@ impl Desk {
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
         player.set_shuffle(prefs.shuffle);
-        player.set_smart_shuffle(prefs.shuffle && prefs.smart_shuffle);
+        player.set_smart_shuffle(prefs.shuffle && prefs.smart_shuffle && !extra.no_smart_shuffle);
         player.set_repeat(match prefs.repeat.as_str() {
             "track" => RepeatMode::Track,
             "context" => RepeatMode::Context,
@@ -1247,9 +1247,11 @@ impl Desk {
             self.player.set_volume(volume);
         }
     }
-    /// Off, shuffle, Smart Shuffle and off again. Another device only has the first two.
+    /// Off, shuffle, Smart Shuffle and off again. Another device only has the first two, and so has this
+    /// one if the listener wants it.
     pub fn toggle_shuffle_active(&mut self) {
-        if self.remote_target().is_none() && self.audio.shuffle && !self.audio.smart_shuffle {
+        let smart = !self.extra.no_smart_shuffle && self.remote_target().is_none();
+        if smart && self.audio.shuffle && !self.audio.smart_shuffle {
             self.player.set_smart_shuffle(true)
         } else {
             self.set_shuffle_active(!self.audio.shuffle)
@@ -1257,7 +1259,7 @@ impl Desk {
     }
     /// Symbol and name of the button for that. `on` is whether it belongs to what plays.
     pub fn shuffle_look(&self, on: bool) -> (Icon, &'static str) {
-        if on && self.audio.smart_shuffle { (Icon::Sparkles, tr("Smart Shuffle")) } else { (Icon::Shuffle, tr("Shuffle")) }
+        if on && self.audio.smart_shuffle { (Icon::SmartShuffle, tr("Smart Shuffle")) } else { (Icon::Shuffle, tr("Shuffle")) }
     }
     pub fn set_shuffle_active(&mut self, on: bool) {
         if let Some(id) = self.remote_target().map(str::to_owned) {

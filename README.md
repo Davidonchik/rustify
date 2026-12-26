@@ -181,13 +181,13 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - OAuth device-flow login;
 - Home with filters, search, library, playlists, albums, artists, and podcasts;
 - Podcasts at half to three times their speed, which go on where you stopped;
-- queue, shuffle, repeat, autoplay, and smooth track transitions;
+- queue, shuffle, Smart Shuffle with similar songs, repeat, autoplay, and smooth track transitions;
 - Incremental playback of Ogg Vorbis, FLAC, and local files with a small audio buffer and a disk cache;
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - Three versions of the interface, Spotify, Liquid Glass and Apple Music, chosen on the first start and on the **Themes** page;
 - 39 languages, and the first start picks the one your system is in;
 - [Themes](#themes): three themes, a gallery of color themes made by people, and CSS for changes of your own;
-- Mix: songs of a playlist blend into each other on the beat, with tempo, key and an editor for every transition;
+- Mix: songs of a playlist or an album blend into each other on the beat, with tempo, key and an editor for every transition;
 - Lyrics from Spotify and LRCLIB, highlighted by word, by line, or as a fill;
 - Furigana above kanji, and Japanese, Korean and Chinese lyrics in Latin letters, worked out offline;
 - Canvas and Discord Rich Presence with a built-in application;
