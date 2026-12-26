@@ -311,7 +311,7 @@ impl Desk {
         }
     }
     pub fn new(s: AuthSession) -> Self {
-        let prefs = user_data::load_preferences();
+        let mut prefs = user_data::load_preferences();
         let mut extra: Extras = match user_data::read_settings(&extras_path()) {
             Some(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(extra) => extra,
@@ -354,6 +354,9 @@ impl Desk {
             extra.quality_split = true;
         }
         extra.validate_eq();
+        if prefs.curve_volume() {
+            extra.last_volume = extra.last_volume.map(|v| v.clamp(0., 1.).cbrt())
+        }
         css::set_colors(extra.colors);
         css::set_backdrop(extra.theme_choice("background") == "From the theme", false);
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
@@ -391,6 +394,7 @@ impl Desk {
         let player = Player::spawn_with(s.clone(), cache);
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
+        player.normalize(extra.normalized());
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
         player.equalizer().configure(extra.eq_config());

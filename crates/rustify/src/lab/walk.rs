@@ -3874,6 +3874,28 @@ async fn smart_shuffle() {
         w.save(&format!("smart-shuffle-{}", name.replace(' ', "-").to_lowercase()));
     }
 }
+/// All songs play equally loud unless the listener wants them as they were made.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn equally_loud() {
+    for (skin, name) in Skin::ALL {
+        let mut w = Walk::playing((1340, 844)).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(Route::Settings).await;
+        w.scroll_to("Normalize volume", 300.).await;
+        w.save(&format!("equally-loud-{}", name.replace(' ', "-").to_lowercase()));
+        assert_eq!(w.desk().extra.normalized(), Some(VolumeLevel::Normal));
+        for (label, now) in [("Quiet", Some(VolumeLevel::Quiet)), ("Loud", Some(VolumeLevel::Loud)), ("Normalize volume", None)] {
+            w.click(label);
+            w.wait().await;
+            assert_eq!(w.desk().extra.normalized(), now, "{name}");
+        }
+        assert!(w.find("Volume level").is_none() && w.find("Quiet").is_none());
+        w.click("Normalize volume");
+        w.wait().await;
+        assert_eq!(w.desk().extra.normalized(), Some(VolumeLevel::Loud), "it comes back as it was");
+    }
+}
 /// The devices of Connect in the sheet, with this one playing. The button next to the volume opens them.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

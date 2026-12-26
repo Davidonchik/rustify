@@ -1,6 +1,7 @@
 use super::*;
 pub use crate::i18n::Language;
 pub use rustify_core::spclient::AudioQuality;
+pub use rustify_core::VolumeLevel;
 
 pub const LIKED: &str = COLLECTION_TRACKS_URI;
 pub const LOCAL: &str = "rustify:files";
@@ -895,6 +896,9 @@ pub struct Extras {
     pub mixes: HashMap<String, mixer::Mix>,
     /// Semitones songs are moved by. Change it with [`Desk::change_transpose`].
     pub transpose: rustify_player::Transpose,
+    /// Songs are played as loud as they were made.
+    pub no_normalize: bool,
+    pub volume_level: VolumeLevel,
     /// Whether the new Mix effects and looping controls were opted into.
     #[serde(default)]
     pub mix_effects: bool,
@@ -963,12 +967,16 @@ impl Extras {
         let over = self.hidden_recent.len().saturating_sub(500);
         self.hidden_recent.drain(..over);
     }
+    /// How loud all songs are played.
+    pub fn normalized(&self) -> Option<VolumeLevel> {
+        (!self.no_normalize).then_some(self.volume_level)
+    }
     pub fn toggle_mute(&mut self, current: f32) -> f32 {
         if current > 0.0 {
             self.last_volume = Some(current);
             0.0
         } else {
-            self.last_volume.unwrap_or(0.3)
+            self.last_volume.unwrap_or(0.65)
         }
     }
 
@@ -1588,7 +1596,7 @@ mod tests {
     #[test]
     fn mute_preserves_quiet_volume_across_restart() {
         let mut prefs: Extras = serde_json::from_str("{}").unwrap();
-        assert_eq!(prefs.toggle_mute(0.0), 0.3);
+        assert_eq!(prefs.toggle_mute(0.0), 0.65);
         assert_eq!(prefs.toggle_mute(0.02), 0.0);
         let mut restored: Extras =
             serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();

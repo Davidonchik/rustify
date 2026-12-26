@@ -424,6 +424,8 @@ pub(crate) struct Blender {
     /// The frame of each song to mix next.
     pub(crate) from: Vec<f32>,
     pub(crate) to: Vec<f32>,
+    /// What to multiply each of them by.
+    pub(crate) levels: [f32; 2],
     no_lows: Biquad,
     highs: Biquad,
     sweep: Option<Biquad>,
@@ -445,6 +447,7 @@ impl Blender {
             rate,
             from: vec![0.; channels],
             to: vec![0.; channels],
+            levels: [1.; 2],
             no_lows: Biquad::highpass(rate, LOWS_HZ, FLAT_Q),
             highs: Biquad::highpass(rate, HIGHS_HZ, FLAT_Q),
             sweep: None,
@@ -507,7 +510,7 @@ impl Blender {
         let mids = ramp(progress, 0.33, 0.43) as f64;
         let (out_filter, in_filter) = (self.sweep, self.sweep_in);
         for (c, out) in out.iter_mut().enumerate() {
-            let (mut from, mut to) = (self.from[c] as f64, self.to[c] as f64);
+            let (mut from, mut to) = ((self.from[c] * self.levels[0]) as f64, (self.to[c] * self.levels[1]) as f64);
             let [swept, from_lows, to_lows, to_highs, swept_in] = &mut self.states[c];
             if let Some(f) = out_filter {
                 from += (swept.run(f, from) - from) * sweep;

@@ -202,12 +202,20 @@ pub struct StreamDecoder {
     growing: Option<(Arc<GrowingAudio>, bool)>,
     /// How many semitones higher it is played.
     pub(crate) shift: f32,
+    /// What its samples are multiplied by.
+    pub(crate) gain: f32,
 }
 
 impl StreamDecoder {
     /// Plays in another key, as fast as before.
     pub fn transposed(mut self, semitones: f32) -> Self {
         self.shift = if semitones.is_finite() { semitones.clamp(-MAX_SHIFT, MAX_SHIFT) } else { 0. };
+        self
+    }
+
+    /// Plays louder or quieter than it was made, whatever the volume is.
+    pub fn levelled(mut self, gain: f32) -> Self {
+        self.gain = if gain.is_finite() { gain.clamp(0., 8.) } else { 1. };
         self
     }
 
@@ -327,6 +335,7 @@ impl StreamDecoder {
             duration_ms: 0,
             growing: None,
             shift: 0.,
+            gain: 1.,
         };
         if !stream.advance()? {
             return Err("decoded zero audio samples".into());

@@ -3,6 +3,7 @@
 //! read immutable snapshots.
 
 mod ab_repeat;
+mod level;
 mod loader;
 mod preview;
 mod transpose;
@@ -15,7 +16,8 @@ pub use rustify_audio::{EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 pub use rustify_audio::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use rustify_audio::{eq::{EqConfig, EqEffect, EqShared, BASIC, PRO_FREQ}, Spectrum};
 use rustify_core::catalog::{self, Track};
-use rustify_core::{ApiClient, AudioCache, AuthSession, SpClient, SpotifyError};
+pub use rustify_core::VolumeLevel;
+use rustify_core::{loudness::Levels, ApiClient, AudioCache, AuthSession, Loudness, SongLoudness, SpClient, SpotifyError};
 
 /// How many consecutive license-restricted tracks auto-advance may skip before
 /// stopping with the last error.
@@ -269,6 +271,8 @@ pub enum PlayerCommand {
         enabled: bool,
         gains: [f32; EQ_BANDS],
     },
+    /// Plays all songs equally loud, or as they are.
+    Normalize(Option<VolumeLevel>),
     /// Plays songs in other keys from here on.
     SetTranspose(Transpose),
     ToggleShuffle,
@@ -423,6 +427,11 @@ impl Player {
 
     pub fn set_equalizer(&self, enabled: bool, gains: [f32; EQ_BANDS]) {
         self.eq.set(enabled, &gains);
+    }
+
+    /// Plays all songs equally loud, or as they are.
+    pub fn normalize(&self, level: Option<VolumeLevel>) {
+        self.send(PlayerCommand::Normalize(level));
     }
 
     pub fn set_transpose(&self, transpose: Transpose) {
@@ -1287,6 +1296,12 @@ struct Engine {
     picks_suppress: Option<(String, String)>,
     eq: Arc<EqShared>,
     transpose: Transpose,
+    normalize: Option<VolumeLevel>,
+    levels: Arc<Levels>,
+    /// The state of `levels` that is in the sound.
+    levels_seen: u64,
+    /// Songs whose loudness was or is being measured since the start.
+    measured: HashSet<String>,
     /// The pending track was chosen by playback finishing, not by a user action.
     pending_auto: bool,
     auto_skips: u8,
@@ -1318,6 +1333,10 @@ impl Engine {
             rx,
             loader,
             active: None,
+            levels: cache.levels(),
+            levels_seen: 0,
+            measured: HashSet::new(),
+            normalize: Some(VolumeLevel::default()),
             cache,
             queue: QueueModel::new(),
             state,
@@ -1590,6 +1609,7 @@ impl Engine {
     }
 
     fn prefetch_uri(&mut self, uri: &str) {
+        self.measure(uri);
         if uri.is_empty()
             || rustify_core::local_files::is_local_uri(uri)
             || self.cache.open(uri).is_some()
@@ -1816,6 +1836,7 @@ impl Engine {
                 self.coming = Some(ComingSong { track, blend, stage: ComingStage::Fetching });
             }
         }
+        let gain = self.coming.as_ref().map_or(1., |c| self.gain(&c.track.uri));
         let (Some(coming), Some(player)) = (&mut self.coming, &self.player) else { return };
         match &coming.stage {
             ComingStage::Fetching if coming.blend.leave_ms - pos <= BLEND_OPEN_MS => {
@@ -1841,7 +1862,7 @@ impl Engine {
                 Ok(Ok((format, audio))) => {
                     let rate = audio.sample_rate();
                     let label = Self::audio_format_label(format, rate);
-                    let audio = audio.transposed(self.transpose.shift(&coming.track));
+                    let audio = audio.transposed(self.transpose.shift(&coming.track)).levelled(gain);
                     coming.stage = if player.blend_into(audio, coming.track.duration_ms, coming.blend) {
                         ComingStage::Ready(label, format, rate)
                     } else {
@@ -1894,6 +1915,7 @@ impl Engine {
             changed = true;
             // It may have been changed while the output went over to this song.
             self.apply_transpose();
+            self.apply_gain();
         }
         if changed {
             self.publish();
@@ -2081,8 +2103,9 @@ impl Engine {
 
     fn play_stream(&mut self, track: Track, format: u32, audio: StreamDecoder) {
         let sample_rate = audio.sample_rate();
+        self.measure(&track.uri);
         let output = AudioOutput::play_decoder(
-            audio.transposed(self.transpose.shift(&track)), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
+            audio.transposed(self.transpose.shift(&track)).levelled(self.gain(&track.uri)), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
         );
         self.start_output(output, track.duration_ms, format, sample_rate);
     }
@@ -2347,6 +2370,13 @@ impl Engine {
             PlayerCommand::SetEqualizer { enabled, gains } => {
                 self.eq.set(enabled, &gains);
             }
+            PlayerCommand::Normalize(level) => {
+                self.normalize = level;
+                if let Some(uri) = self.state.now_playing.as_ref().map(|t| t.uri.clone()) {
+                    self.measure(&uri)
+                }
+                self.apply_gain()
+            }
             PlayerCommand::SetTranspose(transpose) => {
                 self.transpose = transpose;
                 self.apply_transpose();
@@ -2581,6 +2611,8 @@ impl Engine {
     fn play_audio(&mut self, track: Track, format: u32, mut audio: DecodedAudio) {
         // Level DJ narration before master volume, outside music EQ/effects.
         level_narration(&mut audio.samples);
+        let gain = self.voice_gain();
+        audio.samples.iter_mut().for_each(|x| *x *= gain);
         let output = AudioOutput::play_owned(audio.samples, audio.sample_rate, audio.channels,
             self.output.as_deref(), Arc::new(EqShared::new()), self.state.volume, &stream_title(&track));
         self.start_output(output, track.duration_ms, format, audio.sample_rate);
@@ -2788,6 +2820,7 @@ impl Engine {
                 pos = self.state.position_ms;
             }
             self.prepare_blend(pos);
+            self.follow_levels();
             let Some(player) = self.player.as_ref() else {
                 return;
             };
@@ -3614,6 +3647,10 @@ mod blends {
         assert_eq!((q.context_index, q.peek_next().unwrap().title.as_str()), (2, "x"));
     }
 
+    fn no_cache() -> AudioCache {
+        AudioCache::new(std::env::current_exe().unwrap().with_extension("no-cache"), 0)
+    }
+
     /// Four local songs of three seconds, and a player that is neither heard nor signed in.
     fn play(start: usize) -> (Player, Vec<Track>) {
         static SONGS: std::sync::LazyLock<Vec<Track>> = std::sync::LazyLock::new(|| {
@@ -3624,6 +3661,7 @@ mod blends {
             std::env::set_var("SPOTIFY_ACCESS_TOKEN", "none");
             std::env::set_var("RUSTIFY_FIXTURE", &dir);
             std::fs::create_dir_all(&dir).unwrap();
+            let _ = std::fs::remove_dir_all(no_cache().dir());
             let files: Vec<_> = ["a", "b", "c", "d"].map(|title| {
                 let path = dir.join(format!("{title}.wav"));
                 let mut wav = b"RIFF\xa4\xbb\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
@@ -3642,7 +3680,7 @@ mod blends {
         let tracks = SONGS.clone();
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let session = rt.block_on(AuthSession::from_default()).unwrap();
-        let player = Player::spawn_with(session, AudioCache::new(std::env::current_exe().unwrap().with_extension("no-cache"), 0));
+        let player = Player::spawn_with(session, no_cache());
         player.play_context("Mix".into(), CONTEXT.into(), tracks.clone(), start);
         until(&player, "the start", |s| s.playing);
         assert_eq!(player.snapshot().audio_backend, "silent lab output");
@@ -3662,6 +3700,17 @@ mod blends {
     }
     fn title(state: &PlayerState) -> &str {
         &state.now_playing.as_ref().unwrap().title
+    }
+
+    #[test]
+    fn songs_on_this_computer_are_measured_when_they_play_and_when_they_are_next() {
+        let (player, tracks) = play(0);
+        let levels = no_cache().levels();
+        until(&player, "both levels", |_| tracks[..2].iter().all(|t| levels.get(&t.uri).is_some()));
+        let song = levels.get(&tracks[0].uri).unwrap().song;
+        // A saw of 100 Hz with peaks at a quarter of full scale.
+        assert!((-20. ..-14.).contains(&song.level) && (song.peak + 12.2).abs() < 0.1, "{song:?}");
+        assert_eq!(levels.get(&tracks[1].uri).unwrap().song, song);
     }
 
     #[test]

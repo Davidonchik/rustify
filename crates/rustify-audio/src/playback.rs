@@ -14,6 +14,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const FADE_SECS: f32 = 0.12;
+/// How long the loudness of a song takes from nothing to its own. It changes while the song plays, and
+/// nobody should notice.
+const LEVEL_SECS: f32 = 1.;
+
+/// What the samples are multiplied by at this place of the slider. Ears hear loudness by its order of
+/// magnitude, so a slider that multiplies directly does nearly everything at its lower end. This is the
+/// curve of Spotify's web player.
+fn amplitude(slider: f32) -> f32 {
+    slider.clamp(0., 1.5).powi(3)
+}
 
 /// On Windows cpal starts the output thread at normal priority unless its `realtime` feature is
 /// on. Register it with MMCSS so heavy CPU or disk load cannot starve the callback.
@@ -247,6 +257,10 @@ struct StreamQueue {
     played: u64,
     /// How many semitones higher the song is played.
     shift: f32,
+    /// What the samples are to be multiplied by, and what they are multiplied by now.
+    gain: f32,
+    level: f32,
+    level_step: f32,
     /// While a seek for a live timing edit is decoding, keep the old audio audible.
     retiming: bool,
     joined: bool,
@@ -279,6 +293,10 @@ impl StreamQueue {
         self.error = None;
         self.generation = self.generation.wrapping_add(1);
     }
+    fn next_level(&mut self) -> f32 {
+        self.level += (self.gain - self.level).clamp(-self.level_step, self.level_step);
+        self.level
+    }
     /// The decoder has to catch up. At the end of a song there is nothing to wait for.
     fn is_late(&self) -> bool {
         self.samples.is_empty() && !self.eof
@@ -298,6 +316,13 @@ struct Song {
     duration_ms: u64,
 }
 impl Song {
+    fn of(reader: &StreamDecoder, rate: u32, channels: usize, duration_ms: u64) -> Self {
+        let mut song = Self::new(rate, channels, duration_ms, reader.shift);
+        if let Ok(q) = song.queue.get_mut() {
+            (q.gain, q.level) = (reader.gain, reader.gain)
+        }
+        song
+    }
     /// Two seconds of room.
     fn new(rate: u32, channels: usize, duration_ms: u64, shift: f32) -> Self {
         Self {
@@ -310,6 +335,9 @@ impl Song {
                 pace: 1.,
                 played: 0,
                 shift,
+                gain: 1.,
+                level: 1.,
+                level_step: 1. / (LEVEL_SECS * rate.max(1) as f32),
                 retiming: false,
                 joined: false,
                 phrase: None,
@@ -433,9 +461,12 @@ impl Mix {
                         if let Some(phrase) = &mut q.phrase {
                             phrase.apply(&next.blend, next.at, next.length, &mut blender.from);
                         }
+                        blender.levels = [q.next_level(), n.next_level()];
                         blender.mix(&next.blend, next.at, next.length, frame);
                         if next.bypassed {
-                            frame.copy_from_slice(&blender.to);
+                            for (out, x) in frame.iter_mut().zip(&blender.to) {
+                                *out = x * blender.levels[1]
+                            }
                         }
                         next.at += 1;
                     }
@@ -460,6 +491,12 @@ impl Mix {
             let got = self.song.take(&mut q, &mut out[..count], channels);
             if got == 0 {
                 break;
+            }
+            if q.gain != 1. || q.level != 1. {
+                for frame in out[..got].chunks_exact_mut(channels) {
+                    let level = q.next_level();
+                    frame.iter_mut().for_each(|x| *x *= level)
+                }
             }
             done += got;
         }
@@ -1011,7 +1048,7 @@ impl Player {
         let position = Arc::new(AtomicU64::new(0));
         let playing = Arc::new(AtomicBool::new(true));
         let finished = Arc::new(AtomicBool::new(false));
-        let volume = Arc::new(AtomicU32::new(initial_volume.clamp(0., 1.5).to_bits()));
+        let volume = Arc::new(AtomicU32::new(amplitude(initial_volume).to_bits()));
         let gain = Arc::new(AtomicU32::new(0.0f32.to_bits()));
         let heard = Arc::new(Mutex::new(Heard::default()));
         let pos = position.clone();
@@ -1023,7 +1060,7 @@ impl Player {
         let eq_rt = eq.clone();
         let fade_step = 1.0 / (FADE_SECS * out_rate.max(1) as f32).max(1.0);
         let mut fx = EqRuntime::new(eq_rt, out_rate as f32, out_channels as usize);
-        let mut level = initial_volume.clamp(0., 1.5);
+        let mut level = amplitude(initial_volume);
         let mut splice = Splice::new(out_channels as usize, out_rate);
         let mut next = 0;
         let stream = output.play(out_rate, title, lost.clone(), move |output: &mut [f32], delay| {
@@ -1176,7 +1213,7 @@ impl Player {
         let output = Output::find(id)?;
         let (out_rate, out_channels) = output.format(reader.rate);
         let out_ch = out_channels.max(1) as usize;
-        let song = Arc::new(Song::new(out_rate, out_ch, duration_ms, reader.shift));
+        let song = Arc::new(Song::of(&reader, out_rate, out_ch, duration_ms));
         let shared = Arc::new(StreamShared {
             mix: Mutex::new(Mix::new(song.clone(), out_ch)),
             heard: Mutex::new(Heard::default()),
@@ -1184,7 +1221,7 @@ impl Player {
             mixing: AtomicBool::new(false),
             playing: AtomicBool::new(playing),
             finished: AtomicBool::new(false),
-            volume: AtomicU32::new(initial_volume.clamp(0., 1.5).to_bits()),
+            volume: AtomicU32::new(amplitude(initial_volume).to_bits()),
             gain: AtomicU32::new(0.0f32.to_bits()),
             eq,
         });
@@ -1192,7 +1229,7 @@ impl Player {
         let fade_step = 1.0 / (FADE_SECS * out_rate.max(1) as f32).max(1.0);
         let eq_rt = shared.eq.clone();
         let mut fx = EqRuntime::new(eq_rt, out_rate as f32, out_ch);
-        let mut level = initial_volume.clamp(0., 1.5);
+        let mut level = amplitude(initial_volume);
         let mut splice = Splice::new(out_ch, out_rate);
         let mut blender = Blender::new(out_rate, out_ch);
         let mut cuts = 0;
@@ -1297,7 +1334,7 @@ impl Player {
         let Some(blend) = blend.fit(song_ms, duration_ms) else { return false };
         let frames = |ms: u64| ms * s.out_rate as u64 / 1000;
         let length = frames(blend.length_ms);
-        let song = Arc::new(Song::new(s.out_rate, channels, duration_ms, reader.shift));
+        let song = Arc::new(Song::of(&reader, s.out_rate, channels, duration_ms));
         if let Ok(mut q) = song.queue.lock() {
             q.tempo = Tempo::matched(frames(blend.enter_ms), blend.speed, length, s.out_rate);
             q.generation = 1;
@@ -1451,6 +1488,20 @@ impl Player {
         }
     }
 
+    /// Changes what the song that is heard is multiplied by, and the one that comes after it.
+    pub fn set_gain(&self, now: f32, next: f32) {
+        let PlayerInner::Stream(s) = &self.inner else { return };
+        let Ok(mix) = s.shared.mix.lock() else { return };
+        if let Ok(mut q) = mix.shown().queue.lock() {
+            q.gain = now
+        }
+        if let Some(next_song) = mix.next.as_ref().filter(|n| n.at == 0) {
+            if let Ok(mut q) = next_song.song.queue.lock() {
+                (q.gain, q.level) = (next, next)
+            }
+        }
+    }
+
     /// Forgets the song that was to be mixed in. `false` when it already sounds.
     pub fn drop_next(&self) -> bool {
         let PlayerInner::Stream(s) = &self.inner else { return true };
@@ -1489,8 +1540,9 @@ impl Player {
         }
     }
 
-    pub fn set_volume(&self, value: f32) {
-        let bits = value.clamp(0.0, 1.5).to_bits();
+    /// `slider` goes from 0 to 1.
+    pub fn set_volume(&self, slider: f32) {
+        let bits = amplitude(slider).to_bits();
         match &self.inner {
             PlayerInner::Full(f) => f.volume.store(bits, Ordering::Relaxed),
             PlayerInner::Stream(s) => s.shared.volume.store(bits, Ordering::Relaxed),
@@ -2144,6 +2196,31 @@ mod blends {
     }
 
     #[test]
+    fn every_song_has_a_level_of_its_own_also_while_two_of_them_sound() {
+        let flat = |level: f32| wav(RATE, 1, (0..RATE * 6).map(|_| level));
+        let first = start(flat(0.5), None);
+        let second = start(flat(0.1), Some(Tempo::normal(0)));
+        for (song, gain) in [(&first, 0.4), (&second, 2.)] {
+            let mut q = song.queue.lock().unwrap();
+            (q.gain, q.level) = (gain, gain);
+        }
+        let mut mix = Mix::new(first, 1);
+        mix.next = Some(next(second, blend(VolumeBlend::Linear)));
+        let mut blender = Blender::new(RATE, 1);
+        // Both come out at 0.2, and so does what they make together.
+        let heard = play(&mut mix, &mut blender, 44_100 + 22_050 + 4410);
+        assert!(mix.handovers == 1 && mix.next.is_none());
+        assert!(heard.iter().all(|x| (x - 0.2).abs() < 1e-3), "{:?}", heard.iter().find(|x| (*x - 0.2).abs() >= 1e-3));
+        // A change comes slowly, and stays.
+        mix.song.queue.lock().unwrap().gain = 1.;
+        let heard = play(&mut mix, &mut blender, 66_150);
+        let step = heard.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max);
+        assert!(step < 1e-5 && heard[4410] > 0.18, "{step}");
+        assert!((heard[66_149] - 0.1).abs() < 1e-3, "{}", heard[66_149]);
+        mix.song.stop();
+    }
+
+    #[test]
     fn a_seek_drops_one_song_and_a_place_that_was_missed_starts_none() {
         let silence = || wav(RATE, 1, (0..RATE * 4).map(|_| 0.));
         let mut blender = Blender::new(RATE, 1);
@@ -2172,6 +2249,11 @@ mod blends {
         play(&mut mix, &mut blender, 30_000);
         assert!(!mix.is_mixing() && mix.handovers == 0 && mix.position() == 70_000);
     }
+}
+
+#[test]
+fn the_slider_goes_down_like_the_one_of_spotify() {
+    assert_eq!((amplitude(0.), amplitude(0.5), amplitude(1.), amplitude(9.)), (0., 0.125, 1., 3.375));
 }
 
 #[test]
