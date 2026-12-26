@@ -70,6 +70,9 @@ pub enum Event {
     Forward,
     /// The wheel or touchpad scrolled by this many points.
     Scroll(Vec2),
+    /// Continuous pixel-accurate scrolling from a trackpad or high-resolution
+    /// wheel, already smoothed by the system.
+    ScrollPrecise(Vec2),
     /// A key was pressed.
     Key(Key),
     /// The same key again, because it is held.
@@ -139,6 +142,9 @@ pub struct Input {
     pub press_origin: Vec2,
     /// Wheel movement this frame. Shift turns vertical movement sideways.
     pub scroll: Vec2,
+    /// `true` when [`Self::scroll`] came from continuous pixel-accurate input
+    /// such as a trackpad, which should track 1:1 without a wheel spring.
+    pub scroll_precise: bool,
     /// Keys pressed this frame. Widgets remove the ones they handle with
     /// [`Input::take_key`].
     pub keys: Vec<(Key, Modifiers)>,
@@ -211,6 +217,7 @@ impl Input {
         self.forward = false;
         self.double_clicked = false;
         self.scroll = Vec2::ZERO;
+        self.scroll_precise = false;
         self.keys.clear();
         self.repeat = false;
         self.place = None;
@@ -252,6 +259,10 @@ impl Input {
                 Event::Back => self.back = true,
                 Event::Forward => self.forward = true,
                 Event::Scroll(d) => self.scroll += d,
+                Event::ScrollPrecise(d) => {
+                    self.scroll += d;
+                    self.scroll_precise = true;
+                }
                 Event::Place(c) if self.keys.is_empty() => self.place = Some(c),
                 Event::Place(_) => {}
                 Event::Key(k) => self.push_key(k, self.modifiers),
