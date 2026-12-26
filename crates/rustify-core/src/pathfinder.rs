@@ -87,6 +87,20 @@ impl Pathfinder {
         .await
     }
 
+    /// `[verified]` browsePage query: `spotify:page:<id>`, or the same id as a genre.
+    pub async fn browse_page(&self, uri: &str) -> Result<Value, SpotifyError> {
+        self.persisted(
+            "browsePage",
+            json!({
+                "uri": uri,
+                "pagePagination": { "offset": 0, "limit": 20 },
+                "sectionPagination": { "offset": 0, "limit": 50 },
+                "browseEndUserIntegration": "INTEGRATION_DESKTOP"
+            }),
+        )
+        .await
+    }
+
     /// `[verified]` searchDesktop query.
     pub async fn search_desktop(&self, search_term: &str) -> Result<Value, SpotifyError> {
         self.persisted(

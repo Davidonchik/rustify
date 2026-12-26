@@ -647,16 +647,14 @@ impl Desk {
                     }
                     _ => u.clone(),
                 };
-                list.push(Entry::new(
-                    Icon::Play,
-                    tr("Play"),
-                    Do::Play(Route::item(&u)),
-                ));
-                list.push(Entry::new(
-                    Icon::ChevronRight,
-                    tr("Open"),
-                    Do::Open(Route::item(&u)),
-                ));
+                let route = if u.starts_with("spotify:author:") {
+                    Route::Search(name.clone())
+                } else {
+                    let route = Route::link(&u).filter(|r| matches!(r, Route::Genre(_))).unwrap_or_else(|| Route::item(&u));
+                    list.push(Entry::new(Icon::Play, tr("Play"), Do::Play(route.clone())));
+                    route
+                };
+                list.push(Entry::new(Icon::ChevronRight, tr("Open"), Do::Open(route)));
                 if let Some(i) = item {
                     list.push(Entry::new(
                         Icon::Pin,

@@ -273,9 +273,13 @@ fn search(q: &str) -> Page {
     let has = |s: &str| s.to_lowercase().contains(&q);
     let tracks: Vec<Track> = all_tracks().into_iter().filter(|t| has(&t.title) || has(&t.artist_names)).collect();
     let artists: Vec<Card> = ARTISTS.iter().filter(|a| has(a.1)).map(artist_card).collect();
+    // Spotify answers the name of a genre with the genre.
+    let Page::Browse(genres) = browse() else { unreachable!() };
+    let genre = genres.iter().find(|g| g.title.to_lowercase() == q);
+    let genre = genre.map(|g| Card { art: g.art.clone(), ..card(g.uri.clone(), EntityKind::Other, &g.title, "Genre", "") });
     let data = SearchData {
         query: q.clone(),
-        top: artists.first().cloned().map(TopResult::Card).or_else(|| tracks.first().cloned().map(TopResult::Track)),
+        top: genre.map(TopResult::Card).or_else(|| artists.first().cloned().map(TopResult::Card)).or_else(|| tracks.first().cloned().map(TopResult::Track)),
         albums: ALBUMS.iter().filter(|a| has(a.1) || has(&artist_ref(a.2).name)).map(album_card).collect(),
         playlists: if tracks.is_empty() { Vec::new() } else { PLAYLISTS.iter().map(list_card).collect() },
         artists,
@@ -290,6 +294,19 @@ fn browse() -> Page {
             .map(|(t, color, c)| BrowseCard { uri: format!("spotify:genre:{c}"), title: t.into(), color, art: art(c) })
             .to_vec(),
     )
+}
+fn genre(id: &str) -> Option<Page> {
+    let Page::Browse(all) = browse() else { return None };
+    let at = all.iter().position(|c| c.uri.ends_with(&format!(":{id}")))?;
+    let shelf = |title: &str, cards| HomeSection { title: title.into(), subtitle: String::new(), cards };
+    let lists = PLAYLISTS.iter().skip(1).map(list_card).collect();
+    // The last one is only a list of lists.
+    let (shelves, more) = if at + 1 == all.len() {
+        (vec![shelf(&all[at].title, lists)], Vec::new())
+    } else {
+        (vec![shelf("Playlists from our Editors", lists), shelf("New releases", ALBUMS.iter().map(album_card).collect())], all[at + 1..].to_vec())
+    };
+    Some(Page::Genre(GenrePage { title: all[at].title.clone(), color: Some(all[at].color), shelves, more }))
 }
 fn recents() -> Page {
     let cards = ALBUMS.iter().map(album_card).chain(PLAYLISTS.iter().map(list_card)).chain(ARTISTS.iter().map(artist_card));
@@ -347,6 +364,7 @@ fn build(r: &Route) -> Option<Page> {
         Route::Library(f) if f.is_empty() => Some(Page::Library(library())),
         Route::Library(_) => Some(Page::Library(LibraryV3 { items: library().items.into_iter().filter(|i| i.kind == LibraryKind::Playlist).collect(), total_count: 4 })),
         Route::Item(u, _) => item(u),
+        Route::Genre(u) => genre(u.rsplit(':').next()?),
         Route::Cards(_) => None,
         Route::Recents(_) => Some(recents()),
         Route::Profile | Route::Settings => Some(Page::Profile(actions::UserProfile { uri: "spotify:user:mira".into(), username: "mira".into(), display_name: "Mira".into(), avatar: art("avatar"), ..Default::default() })),
