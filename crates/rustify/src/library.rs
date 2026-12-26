@@ -1574,6 +1574,24 @@ impl Desk {
         if let Some(a) = self.setting(ui, tr("Volume")) {
             self.volume(ui, a);
         }
+        let normalized = self.extra.normalized();
+        if self.setting_switch(ui, tr("Normalize volume"), normalized.is_some()) {
+            self.extra.no_normalize ^= true;
+        }
+        note(ui, tr("All songs play equally loud."));
+        if !self.extra.no_normalize {
+            if let Some(b) = self.setting(ui, tr("Volume level")) {
+                let labels = [tr("Loud|level"), tr("Normal|level"), tr("Quiet|level")];
+                let mut level = VolumeLevel::ALL.iter().position(|l| *l == self.extra.volume_level).unwrap_or(1);
+                if ui.in_rect("volume-level", b, |ui| ui.add(Segmented::new(&mut level, &labels).width(b.width()))).changed() {
+                    self.extra.volume_level = VolumeLevel::ALL[level]
+                }
+            }
+        }
+        if self.extra.normalized() != normalized {
+            self.player.normalize(self.extra.normalized());
+            self.save()
+        }
         if let Some(b) = self.setting(ui, tr("Audio output")) {
             if pill(ui, "output", b, tr("Choose device"), Some(Icon::Devices), false) {
                 self.v.pane = Pane::AudioOutput;

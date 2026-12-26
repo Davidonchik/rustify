@@ -209,6 +209,25 @@ impl Biquad {
             a2: (1. - alpha / a) * norm,
         }
     }
+    /// The two filters of ITU-R BS.1770, for any sample rate.
+    pub(crate) fn hearing(fs: f64) -> [Self; 2] {
+        let k = (std::f64::consts::PI * 1681.974450955533 / fs).tan();
+        let (high, q) = (10f64.powf(3.999843853973347 / 20.), 0.7071752369554196);
+        let band = high.powf(0.4996667741545416);
+        let norm = 1. / (1. + k / q + k * k);
+        let head = Self {
+            b0: (high + band * k / q + k * k) * norm,
+            b1: 2. * (k * k - high) * norm,
+            b2: (high - band * k / q + k * k) * norm,
+            a1: 2. * (k * k - 1.) * norm,
+            a2: (1. - k / q + k * k) * norm,
+        };
+        let k = (std::f64::consts::PI * 38.13547087602444 / fs).tan();
+        let q = 0.5003270373238773;
+        let norm = 1. / (1. + k / q + k * k);
+        let ear = Self { b0: 1., b1: -2., b2: 1., a1: 2. * (k * k - 1.) * norm, a2: (1. - k / q + k * k) * norm };
+        [head, ear]
+    }
     pub(crate) fn lowpass(fs: f32, freq: f32, q: f32) -> Self {
         let fs = fs.max(1000.) as f64;
         let w = std::f64::consts::TAU * (freq as f64 / fs).clamp(0.0001, 0.45);

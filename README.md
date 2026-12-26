@@ -183,6 +183,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - Podcasts at half to three times their speed, which go on where you stopped;
 - queue, shuffle, Smart Shuffle with similar songs, repeat, autoplay, and smooth track transitions;
 - Incremental playback of Ogg Vorbis, FLAC, and local files with a small audio buffer and a disk cache;
+- all songs equally loud, like in Spotify, with the levels Loud, Normal and Quiet;
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
 - Three versions of the interface, Spotify, Liquid Glass and Apple Music, chosen on the first start and on the **Themes** page;
 - 39 languages, and the first start picks the one your system is in;

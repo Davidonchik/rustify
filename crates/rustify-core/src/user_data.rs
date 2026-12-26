@@ -111,8 +111,11 @@ pub fn save_liked(tracks: &[Track]) {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
-    /// 0.0..=1.0 output volume.
+    /// Place of the volume slider, 0.0..=1.0.
     pub volume: f32,
+    /// Up to 0.2.1 the slider multiplied the sound directly.
+    #[serde(default)]
+    pub volume_curve: bool,
     pub shuffle: bool,
     /// Similar songs are mixed into what is shuffled.
     pub smart_shuffle: bool,
@@ -141,6 +144,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             volume: 0.8,
+            volume_curve: true,
             shuffle: false,
             smart_shuffle: false,
             repeat: "off".into(),
@@ -159,6 +163,16 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    /// Moves a volume from before the curve to the place where it sounds as loud as it did.
+    /// `false` when that is done.
+    pub fn curve_volume(&mut self) -> bool {
+        let old = !std::mem::replace(&mut self.volume_curve, true);
+        if old {
+            self.volume = self.volume.clamp(0., 1.).cbrt()
+        }
+        old
+    }
+
     /// Notes one audio file. `false` when it is known, or a folder has it anyway. The scan of a
     /// folder passes over links.
     pub fn add_local_file(&mut self, path: &Path) -> bool {
@@ -253,6 +267,15 @@ pub fn save_preferences(prefs: &Preferences) -> Result<(), SpotifyError> {
 mod tests {
     use super::*;
     use crate::catalog::Track;
+
+    #[test]
+    fn an_old_volume_moves_to_where_it_sounds_the_same() {
+        let mut old: Preferences = serde_json::from_str(r#"{"volume": 0.512}"#).unwrap();
+        assert!(old.curve_volume() && (old.volume - 0.8).abs() < 1e-6);
+        assert!(!old.curve_volume() && (old.volume - 0.8).abs() < 1e-6);
+        let mut again: Preferences = serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+        assert!(!again.curve_volume() && !Preferences::default().curve_volume());
+    }
 
     #[test]
     fn a_folder_takes_over_its_single_files() {

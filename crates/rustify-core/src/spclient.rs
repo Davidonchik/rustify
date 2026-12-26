@@ -1,6 +1,7 @@
 use crate::cache::AudioCache;
 use crate::client::ApiClient;
 use crate::error::SpotifyError;
+use crate::loudness::SongLoudness;
 use crate::playplay::{PlayPlayEngine, PLAYPLAY_TOKEN, PLAYPLAY_VERSION};
 use crate::proto::{
     field_bytes, field_string, field_varint, first_bytes, first_varint, parse_fields,
@@ -868,14 +869,15 @@ impl SpClient {
         parse_alternatives(extension_value(&raw)?)
     }
 
-    /// Fetch extended-metadata audio file entries (Ogg/FLAC/AAC formats).
+    /// Fetch extended-metadata audio file entries (Ogg/FLAC/AAC formats), and how loud the song is.
     pub async fn audio_files_for_track(
         &self,
         track_uri: &str,
-    ) -> Result<Vec<AudioFileEntry>, SpotifyError> {
+    ) -> Result<(Vec<AudioFileEntry>, Option<SongLoudness>), SpotifyError> {
         // Audio files = extension kind 5 (verified against live backend).
         let raw = self.extended_metadata(&[track_uri], 5).await?;
         let value_fields = parse_fields(extension_value(&raw)?)?;
+        let loudness = SongLoudness::of_files(&value_fields);
 
         let mut out = Vec::new();
         for field in value_fields {
@@ -904,7 +906,7 @@ impl SpClient {
         if out.is_empty() {
             return Err(metadata_error("xmeta: no audio files found"));
         }
-        Ok(out)
+        Ok((out, loudness))
     }
 
     /// `[verified]` POST /playplay/v1/key/{file_id} -> 24-byte raw response.
@@ -984,7 +986,7 @@ impl SpClient {
             });
         }
         crate::playplay::preload();
-        let files = self.audio_files_for_track(track_uri).await?;
+        let (files, _) = self.audio_files_for_track(track_uri).await?;
         let candidates = shared_format_access()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1177,7 +1179,10 @@ impl SpClient {
             self.audio_files_for_track(track_uri),
             self.client_token_cached()
         );
-        let files = files?;
+        let (files, loudness) = files?;
+        if let (Some(cache), Some(loudness)) = (cache, loudness) {
+            cache.levels().note(cache_uri, loudness)
+        }
         let mut token = token?;
         let candidates = shared_format_access()
             .lock()
