@@ -100,12 +100,14 @@ pub fn choose(ctx: &mut Context) -> Option<Skin> {
     region(ctx, "choose-skin", area, |ui| {
         let (title, note) = (tr("How should Rustify look?"), tr("You can switch at any time on the Themes page."));
         let (a, b) = (sub(area, 0., 0., w, 44.), sub(area, 0., 48., w, 24.));
+        let title_size = fit_size(ui, title, 32., Weight::Bold, w);
+        let note_size = fit_size(ui, note, 15., Weight::Regular, w);
         mark_heading(ui, a, title);
-        center(ui, a, title, 32., Weight::Bold, WHITE);
+        center(ui, a, title, title_size, Weight::Bold, WHITE);
         if let Some(n) = ui.access(ui.make_id("note"), Role::Label, b) {
             n.label(note);
         }
-        center(ui, b, note, 15., Weight::Regular, MUTED);
+        center(ui, b, note, note_size, Weight::Regular, MUTED);
         cards(ui, sub(area, 0., 104., w, h), None)
     })
 }
