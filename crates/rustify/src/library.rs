@@ -1103,21 +1103,21 @@ impl Desk {
             text(ui, sub(a, if flat { 46. } else { text_x }, 0., 120., 26.), tr("Title"), size, Weight::Medium, MUTED);
             if tempo_w > 0. {
                 text(ui, sub(a, tempo_x, 0., 60., 26.), tr("BPM"), size, Weight::Medium, MUTED);
-                text(ui, sub(a, tempo_x + 76., 0., 70., 26.), tr("Key"), size, Weight::Medium, MUTED)
+                text_snug(ui, sub(a, tempo_x + 76., 0., 70., 26.), tr("Key"), size, Weight::Medium, MUTED)
             }
             if album {
                 text(ui, sub(a, album_x, 0., 120., 26.), tr("Album"), size, Weight::Medium, MUTED);
             }
             if added {
-                text(ui, sub(a, date_x, 0., DATE_W, 26.), tr("Date added"), size, Weight::Medium, MUTED);
+                text_snug(ui, sub(a, date_x, 0., DATE_W - 8., 26.), tr("Date added"), size, Weight::Medium, MUTED);
             }
             if plays {
-                right(ui, sub(a, plays_x, 0., 92., 26.), tr("Plays"), size, Weight::Medium, MUTED);
+                right(ui, sub(a, plays_x - 20., 0., 112., 26.), tr("Plays"), size, Weight::Medium, MUTED);
             }
             if flat {
                 ui.painter().icon(vec2(a.left() + time_x + 42., a.top() + 13.), 17., Icon::Clock, muted_color())
             } else {
-                right(ui, sub(a, time_x, 0., 50., 26.), tr("Time"), size, Weight::Medium, MUTED)
+                right(ui, sub(a, time_x - 24., 0., 74., 26.), tr("Time"), size, Weight::Medium, MUTED)
             }
         }
         let full = ui.opacity;
@@ -1145,18 +1145,22 @@ impl Desk {
             } else {
                 item_title(&t.uri, &t.title)
             };
-            let (r, _) = hit(ui, id, b, name);
+            // Up to the next song, so that the pointer is never between two of them.
+            let all = if flat || mix { b } else { sub(b, 0., -1., w, h) };
+            let (r, _) = hit(ui, id, all, name);
             let menu_open = matches!(&self.v.menu, Some(Menu::Song(song, _)) if song.uri == t.uri);
-            let inside = r.hovered || self.over(ui, b) || menu_open;
+            let inside = r.hovered || self.over(ui, all) || menu_open;
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP);
+            // It comes at once and leaves slowly, which looks calm while the pointer goes over the songs.
+            let light = ui.ctx.animate_bool(id.with("light"), inside, Tuning::new(if inside { 0.16 } else { 0.5 }, 1.));
             let on = self.current(&t.uri);
             let pickable = offline::can_download(t);
             let picked = choosing && pickable && self.v.selected_tracks.contains(&t.uri);
             if flat {
-                let base = Color::white(0.1 * hover);
+                let base = Color::white(0.1 * light);
                 ui.painter().fill(b, 4., base.lerp(accent_color().fade(0.2), if picked { 1. } else { 0. }));
             } else {
-                let base = Color::white(0.075 * hover).lerp(accent_color().fade(0.13), if on { 1. } else { 0. });
+                let base = Color::white(0.075 * light).lerp(accent_color().fade(0.13), if on { 1. } else { 0. });
                 ui.painter().fill(b, h * 0.24, base.lerp(accent_color().fade(0.16), if picked { 1. } else { 0. }));
             }
             let index = mid(0., 42.);
@@ -1287,6 +1291,7 @@ impl Desk {
         let names = [tr("Local files"), tr("Downloads")];
         let tab = self.v.files_tab.min(1) as usize;
         page_title(ui, names[tab]);
+        ui.space(6.);
         let labels = order.map(|n: usize| names[n]);
         let mut current = order.iter().position(|n| *n == tab).unwrap_or(0);
         if ui.add(Segmented::new(&mut current, &labels).width(ui.available_width().min(280.))).changed() {
@@ -1903,7 +1908,7 @@ impl Desk {
         );
         if !searching { group(ui, tr("Lyrics")); }
         if let Some(b) = self.setting(ui, tr("Text size")) {
-            let lyric_sizes = [tr("Small"), tr("Normal"), tr("Large")];
+            let lyric_sizes = [tr("Small"), tr("Normal|size"), tr("Large")];
             if ui
                 .in_rect("text-size", b, |ui| {
                     ui.add(
@@ -2064,8 +2069,11 @@ impl Desk {
             note(ui, &about);
             note(ui, tr("PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0."));
             let u = row(ui, 42.);
-            text(ui, sub(u, 0., 0., u.width() - 200., 42.), &debug_info::build(), 14., Weight::Medium, MUTED);
-            if pill(ui, "copy-debug-info", sub(u, u.width() - 176., 2., 176., 38.), tr("Copy debug info"), Some(Icon::Copy), false) {
+            // Both buttons below each other have one width.
+            let [copy, check] = [tr("Copy debug info"), tr("Check for updates")];
+            let wide = button_width(ui, copy, 14., 56., 176.).max(button_width(ui, check, 14., 56., 176.)).min(u.width() * 0.6);
+            text(ui, sub(u, 0., 0., u.width() - wide - 24., 42.), &debug_info::build(), 14., Weight::Medium, MUTED);
+            if pill(ui, "copy-debug-info", sub(u, u.width() - wide, 2., wide, 38.), copy, Some(Icon::Copy), false) {
                 self.v.copy_debug_info = true
             }
             note(ui, tr("For bug reports: this build, your system and how playback does. No account, file or song names."));
@@ -2079,7 +2087,7 @@ impl Desk {
                 let x = if spinning { 26. } else { 0. };
                 text(
                     ui,
-                    sub(u, x, 0., u.width() - 180. - x, 42.),
+                    sub(u, x, 0., u.width() - wide - 4. - x, 42.),
                     &self.updater.summary(),
                     14.,
                     Weight::Medium,
@@ -2088,8 +2096,8 @@ impl Desk {
                 if pill(
                     ui,
                     "check-update",
-                    sub(u, u.width() - 176., 2., 176., 38.),
-                    tr("Check for updates"),
+                    sub(u, u.width() - wide, 2., wide, 38.),
+                    check,
                     Some(Icon::Download),
                     false,
                 ) && !checking
@@ -2118,13 +2126,14 @@ impl Desk {
         let [larger, smaller, usual] = [shortcuts::Action::Larger, shortcuts::Action::Smaller, shortcuts::Action::UsualSize].map(|a| self.extra.shortcuts.caps(a).join(" "));
         let keys = [("larger", larger.as_str()), ("smaller", &smaller), ("usual", &usual)];
         let hint = if keys.iter().all(|k| !k.1.is_empty()) { tf("{larger} and {smaller} change it anywhere, {usual} goes back to 100%.", &keys) } else { String::new() };
-        let hint = ui.layout_text(&hint, &TextStyle::new(13.).wrap(w - 122.));
+        let reset = button_width(ui, tr("Reset"), 14., 32., 78.).min(w * 0.4);
+        let hint = ui.layout_text(&hint, &TextStyle::new(13.).wrap(w - reset - 44.));
         let a = row(ui, hint.size.y + 224.);
         ui.painter().fill(a, 13., Color::white(0.044));
-        text(ui, sub(a, 15., 12., w - 122., 22.), tr("Zoom level"), 15., Weight::Medium, WHITE);
+        text(ui, sub(a, 15., 12., w - reset - 44., 22.), tr("Zoom level"), 15., Weight::Medium, WHITE);
         ui.painter().text(vec2(a.left() + 15., a.top() + 36.), &hint, MUTED);
         let mut to = None;
-        if ui.add_enabled(now != 0, |ui| pill(ui, "zoom-reset", sub(a, w - 92., 12., 78., 34.), tr("Reset"), None, false)) {
+        if ui.add_enabled(now != 0, |ui| pill(ui, "zoom-reset", sub(a, w - reset - 14., 12., reset, 34.), tr("Reset"), None, false)) {
             to = Some(0)
         }
         ui.ctx.access_label(ui.make_id("zoom-reset"), tr("Reset zoom level"));
@@ -2153,7 +2162,10 @@ impl Desk {
             for i in 0..covers * ((61. - y) / z).round() as i32 {
                 tile(7. + (i % covers) as f32 * z, y + (i / covers) as f32 * z, z - 2., z - 2.)
             }
-            center(ui, rect(x(n) - 42., b.bottom() + 4., 84., 22.), name, 13., Weight::Medium, WHITE.lerp(accent_color(), t));
+            // Up to the edge of the panel, and to the name next to it.
+            let side = (w * 0.5 - 3. * step - 4.).clamp(42., (1.5 * step).max(42.));
+            let half = if n == 0 { 3. * step - side - 8. } else { side };
+            center_snug(ui, rect(x(n) - half, b.bottom() + 4., 2. * half, 22.), name, 13., Weight::Medium, WHITE.lerp(accent_color(), t));
             if r.clicked() {
                 to = Some(n)
             }
@@ -2436,7 +2448,7 @@ fn place_moved(ui: &mut Ui, a: Rect, round: f32, i: Icon, label: &'static str, o
         }
         let b = a.translate(vec2(-gone, 0.));
         ui.painter().icon(vec2(b.left() + 22., b.center().y), 19. - down * 2., i, place_color(i, h, t));
-        text(ui, sub(b, 44., 0., b.width() - 52., b.height()), tr(label), 14.5, Weight::Semibold, muted_color().lerp(WHITE, h.max(t)));
+        text_snug(ui, sub(b, 44., 0., b.width() - 52., b.height()), tr(label), 14.5, Weight::Semibold, muted_color().lerp(WHITE, h.max(t)));
         (ui.opacity, ui.mask) = (opacity, mask)
     }
     clicked
@@ -2505,17 +2517,18 @@ pub fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
 
 /// A settings row with a hex label, color swatch and per-color reset.
 pub fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option<u32>, fallback: Color) -> bool {
-    let control = setting_row(ui, label, 168.);
+    let words = (ui.ctx.measure(tr("Default"), 12., Weight::Medium).x + 12.).ceil().clamp(68., 120.);
+    let control = setting_row(ui, label, words + 100.);
     let mut swatch = value.map(Color::hex).unwrap_or(fallback);
     let before = *value;
     let hex = value.map(|v| format!("#{v:06X}")).unwrap_or_else(|| tr("Default").to_string());
-    let l = ui.layout_text(&hex, &TextStyle::new(12.).weight(Weight::Medium));
+    let l = clamp(ui, &hex, 12., Weight::Medium, words - 4., 1);
     ui.painter().text(
         vec2(control.left(), (control.center().y - l.size.y * 0.5).round()),
         &l,
         muted_color(),
     );
-    let pick = rect(control.left() + 68., control.top() + 2., 46., 30.);
+    let pick = rect(control.left() + words, control.top() + 2., 46., 30.);
     let r = ui.in_rect(("color-pick", key), pick, |ui| ui.add(ColorPicker::new(&mut swatch)));
     ui.ctx.access_label(r.id, label);
     if css::spotify() {

@@ -138,13 +138,16 @@ impl Widget for Slider<'_> {
         let px = ox + d.pos.value;
 
         let cy = r.rect.center().y;
+        // It gives a little towards the pointer.
+        let near = ui.ctx.animate_bool(r.id.with("near"), ui.enabled && (r.hovered || r.held), Tuning::SNAP).clamp(0.0, 1.0);
+        let track_h = track_h * (1.0 + 0.3 * near);
         // A flat slider shows its thumb and the accent only while it is in use.
         let used = r.hovered || r.held || r.focused;
         let accent = self.tint.filter(|_| !flat || !used).unwrap_or(ui.ctx.theme.accent);
         let track_c = self.track.unwrap_or(ui.surface.strong_fill_color());
         let knob = self.knob.unwrap_or(ui.surface.thumb_color());
         let track = Rect::from_center_size(r.rect.center(), vec2(w, track_h));
-        let thumb = thumb_rect(ui.ctx, vec2(px, cy), &f);
+        let thumb = thumb_rect(ui.ctx, vec2(px, cy), &f).expand(if flat { 0.0 } else { 2.4 * k * near });
         let glass = thumb_glass(ui.ctx, thumb, &f, knob, k);
         let step = self.step;
         let mut p = ui.painter();

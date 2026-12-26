@@ -586,7 +586,9 @@ impl Desk {
 
         let show_bars = b.bars > 0 && !bars.is_empty();
         let flat = css::spotify();
-        let (size, bar_size) = if flat { (vec2(48., 32.), vec2(80., 32.)) } else { (Vec2::splat(46.), vec2(88., 36.)) };
+        let (size, mut bar_size) = if flat { (vec2(48., 32.), vec2(80., 32.)) } else { (Vec2::splat(46.), vec2(88., 36.)) };
+        let words = tf("{n} bars", &[("n", &b.bars.to_string())]);
+        bar_size.x = bar_size.x.max((ui.ctx.measure(&words, 12., Weight::Medium).x + if flat { 36. } else { 46. }).ceil());
         let btn = Rect::from_center_size(card.center() - vec2(if show_bars { (bar_size.x + 6.) * 0.5 } else { 0. }, 0.), size);
         let bar_area = rect(btn.right() + 6., btn.center().y - bar_size.y * 0.5, bar_size.x, bar_size.y);
         let over_controls = btn.expand(4.).contains(ui.ctx.pointer_or(vec2(-10000., -10000.)))
@@ -948,7 +950,7 @@ impl Desk {
                     let labels: Vec<_> = bars.iter().map(|n| tf("{n} bars", &[("n", &n.to_string())])).collect();
                     let selected = bars.iter().position(|&n| n == b.bars).unwrap_or(0);
                     let inset = if flat { 0. } else { 4. };
-                    center(ui, sub(now, inset, 0., now.width() - 16. - inset, now.height()), &labels[selected], 12., Weight::Medium, ink);
+                    center(ui, sub(now, inset, 0., now.width() - 18. - 2. * inset, now.height()), &labels[selected], 12., Weight::Medium, ink);
                     ui.painter().icon(vec2(now.right() - 12. - inset, now.center().y), 14., Icon::ChevronDown, ink);
                     if r.clicked() {
                         ui.ctx.toggle_popup(r.id);

@@ -133,6 +133,14 @@ pub struct Node {
     pub(crate) layer: usize,
 }
 
+impl Node {
+    /// The layer it was painted in, to find controls that lie on each other.
+    #[cfg(feature = "marks")]
+    pub fn layer(&self) -> usize {
+        self.layer
+    }
+}
+
 /// What a text field shows, for screen readers that follow the caret.
 #[derive(Clone, Debug)]
 pub(crate) struct FieldText {

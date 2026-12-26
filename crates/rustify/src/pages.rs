@@ -413,7 +413,7 @@ impl Desk {
         let key = (route.clone(), if search { self.v.search_filter } else { 0 });
         let column = if css::spotify() && !search {
             if *route == Route::Settings {
-                area.width()
+                area.width() - 48.
             } else {
                 spotify::page_column(area.width())
             }
@@ -2547,7 +2547,7 @@ impl Desk {
         let (r, h) = hit(ui, key, a, if on { tr("Remove from Liked Songs") } else { tr("Add to Liked Songs") });
         let c = if on { PINK.fade(0.86 + 0.14 * h) } else { muted_color().lerp(WHITE, h).fade(shown.max(h)) };
         let d = press(ui, &r);
-        ui.painter().icon(a.center(), 17. - d * 2., Icon::Heart, c);
+        ui.painter().icon(a.center(), 17. + h * 1.5 - d * 3., Icon::Heart, c);
         if r.clicked() {
             self.like(ui.ctx, t)
         }

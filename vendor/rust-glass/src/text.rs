@@ -7,9 +7,10 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use cosmic_text::{
-    Align as CtAlign, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, Metrics, Shaping,
-    SwashCache, SwashContent, Weight as CtWeight, Wrap, fontdb,
+    Align as CtAlign, Attrs, Buffer, CacheKey, CacheKeyFlags, Fallback, Family, FontSystem, Metrics,
+    PlatformFallback, Shaping, SwashCache, SwashContent, Weight as CtWeight, Wrap, fontdb,
 };
+use unicode_script::{Script, UnicodeScript};
 
 use crate::geometry::{Vec2, vec2};
 use crate::icon::Icon;
@@ -32,6 +33,95 @@ fn is_rtl(c: char) -> bool {
         c as u32,
         0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF
     )
+}
+
+/// Letters that an interface font for Latin and Cyrillic does not have, and the language they are
+/// written in where one letter looks different in several.
+type Letters = (Script, &'static str);
+
+/// What draws a part of a text.
+#[derive(Clone, Debug, PartialEq)]
+enum Part {
+    Own,
+    Cyrillic,
+    Other(Letters),
+}
+
+/// The language whose forms of the shared Chinese characters fit `text`: kana and Hangul tell it,
+/// otherwise the language of the interface does.
+fn han_language(text: &str, locale: &str) -> &'static str {
+    let has = |all: &[Script]| text.chars().any(|c| all.contains(&c.script()));
+    if has(&[Script::Hiragana, Script::Katakana]) {
+        return "ja";
+    }
+    if has(&[Script::Hangul]) {
+        return "ko";
+    }
+    ["ja", "ko", "zh-HK", "zh-TW"].into_iter().find(|l| locale.starts_with(l)).unwrap_or("zh-CN")
+}
+
+/// Cuts `text` where another font draws it. Marks and punctuation of other scripts stay with their letters.
+fn parts(text: &str, locale: &str) -> Vec<(std::ops::Range<usize>, Part)> {
+    let mut han = None;
+    let belongs = |c: char| matches!(c as u32, 0x0590..=0x1FFF | 0x2E80..=0xFFEF) && c.script() == Script::Common;
+    let mut out: Vec<(std::ops::Range<usize>, Part)> = Vec::new();
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        let part = if is_cyrillic(c) {
+            Part::Cyrillic
+        } else if (c as u32) < 0x0370 {
+            Part::Own
+        } else {
+            match c.script() {
+                Script::Hiragana | Script::Katakana => Part::Other((Script::Han, "ja")),
+                Script::Hangul => Part::Other((Script::Hangul, "ko")),
+                Script::Han | Script::Bopomofo => {
+                    Part::Other((Script::Han, *han.get_or_insert_with(|| han_language(text, locale))))
+                }
+                Script::Latin | Script::Unknown => Part::Own,
+                Script::Common | Script::Inherited => match out.last() {
+                    Some((_, p @ Part::Other(_))) if c.script() == Script::Inherited || belongs(c) => p.clone(),
+                    _ => Part::Own,
+                },
+                script => Part::Other((script, "")),
+            }
+        };
+        match out.last_mut() {
+            Some((range, p)) if *p == part => range.end = end,
+            Some((range, Part::Own)) if matches!(part, Part::Other(_)) => {
+                // An opening bracket goes with what follows it.
+                let from = range.start + text[range.clone()].trim_end_matches(belongs).len();
+                if from == range.start {
+                    out.pop();
+                } else {
+                    range.end = from;
+                }
+                out.push((from..end, part));
+            }
+            _ => out.push((i..end, part)),
+        }
+    }
+    out
+}
+
+/// Families for such letters, the best first. The names of all systems are together: only its own are there.
+fn families((script, language): Letters, locale: &str) -> Vec<&'static str> {
+    let good: &[&str] = match (script, language) {
+        (Script::Han, "ja") => &["Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP"],
+        (Script::Han, "ko") | (Script::Hangul, _) => &["Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", "NanumGothic"],
+        (Script::Han, "zh-HK") => &["Microsoft JhengHei UI", "PingFang HK", "Noto Sans CJK HK", "Noto Sans HK", "Noto Sans CJK TC"],
+        (Script::Han, "zh-TW") => &["Microsoft JhengHei UI", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC"],
+        (Script::Han, _) => &["Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "WenQuanYi Micro Hei"],
+        (Script::Arabic, _) => &["Segoe UI", "Geeza Pro", "Noto Sans Arabic"],
+        (Script::Hebrew, _) => &["Segoe UI", "Arial Hebrew", "Noto Sans Hebrew"],
+        (Script::Thai, _) => &["Leelawadee UI", "Thonburi", "Noto Sans Thai"],
+        (Script::Devanagari, _) => &["Nirmala UI", "Kohinoor Devanagari", "Noto Sans Devanagari"],
+        (Script::Greek, _) => &["Segoe UI", "Helvetica Neue", "Noto Sans", "Inter"],
+        _ => &[],
+    };
+    let platform = PlatformFallback;
+    let locale = if language.is_empty() { locale } else { language };
+    good.iter().chain(platform.script_fallback(script, locale)).chain(platform.common_fallback()).copied().collect()
 }
 
 /// Font weight.
@@ -191,6 +281,8 @@ pub struct TextLayout {
     pub font_size: f32,
     pub(crate) glyphs: Vec<Glyph>,
     pub(crate) lines: Vec<Line>,
+    #[cfg(feature = "marks")]
+    pub(crate) text: Rc<str>,
 }
 
 impl TextLayout {
@@ -310,6 +402,21 @@ enum Key {
     Arrows(u32, u32),
 }
 
+/// What draws one glyph, see [`TextEngine::faces`].
+#[cfg(feature = "marks")]
+pub struct Face {
+    /// Byte of the text it stands for.
+    pub start: usize,
+    /// No font has it, so there is only an empty box.
+    pub missing: bool,
+    /// Name of the font.
+    pub family: String,
+    /// Its weight. An interface with one that is bold needs bold ones everywhere.
+    pub weight: u16,
+    /// Upper and lower edge of what is painted, below the top of the text.
+    pub ink: Option<(f32, f32)>,
+}
+
 /// Lays out text and keeps the fonts. Reach it through
 /// [`Context::text`](crate::Context::text).
 pub struct TextEngine {
@@ -339,6 +446,8 @@ pub struct TextEngine {
     /// The interface font has every weight, as the system font of macOS does. Otherwise it is
     /// taken to have only a regular and a bold one.
     all_weights: bool,
+    /// Family and weight for letters that the interface font lacks, by the weight asked for.
+    others: HashMap<(Letters, u16, bool), Option<(Rc<str>, u16)>>,
     frame: u64,
     full: bool,
     ppp: f32,
@@ -403,6 +512,7 @@ impl TextEngine {
             title_cyrillic: String::new(),
             mono,
             all_weights: false,
+            others: HashMap::new(),
             frame: 0,
             full: false,
             ppp: 1.0,
@@ -417,6 +527,7 @@ impl TextEngine {
     /// Adds a font file. Its family becomes available by name.
     pub fn add_font(&mut self, bytes: Vec<u8>) {
         self.fonts.db_mut().load_font_data(bytes);
+        self.others.clear();
         self.layouts.clear();
     }
 
@@ -431,6 +542,7 @@ impl TextEngine {
         let (_, db) = std::mem::replace(&mut self.fonts, empty).into_locale_and_db();
         self.fonts = FontSystem::new_with_locale_and_db(locale.into(), db);
         self.buffer = Buffer::new(&mut self.fonts, Metrics::new(16.0, 20.0));
+        self.others.clear();
         self.layouts.clear();
     }
 
@@ -450,6 +562,7 @@ impl TextEngine {
         self.sans_cyrillic.clear();
         self.title_cyrillic.clear();
         self.all_weights = all_weights;
+        self.others.clear();
         self.layouts.clear();
     }
 
@@ -464,6 +577,7 @@ impl TextEngine {
         self.sans_cyrillic = sans_cyrillic.into();
         self.title_cyrillic = title_cyrillic.into();
         self.all_weights = false;
+        self.others.clear();
         self.layouts.clear();
     }
 
@@ -542,6 +656,39 @@ impl TextEngine {
         l
     }
 
+    /// The font for letters such as `c` and the weight it has nearest to `weight`. Nothing where `own`, the
+    /// interface font, has them itself. cosmic-text only takes fonts of exactly the weight asked for, and any
+    /// font there is when the good ones do not have it.
+    fn font_for(&mut self, letters: Letters, c: char, own: &str, weight: u16, display: bool) -> Option<(Rc<str>, u16)> {
+        if let Some(known) = self.others.get(&(letters, weight, display)) {
+            return known.clone();
+        }
+        let names = families(letters, self.fonts.locale());
+        let found = std::iter::once(own).chain(names).find_map(|name| {
+            let of_family = |f: &&fontdb::FaceInfo| f.style == fontdb::Style::Normal && f.families.iter().any(|x| x.0 == name);
+            let mut faces: Vec<_> = self
+                .fonts
+                .db()
+                .faces()
+                .filter(of_family)
+                .map(|f| (f.stretch.to_number().abs_diff(5), f.weight.0.abs_diff(weight), f.weight.0, f.id))
+                .collect();
+            faces.sort_unstable_by_key(|f| (f.0, f.1, f.2));
+            faces.into_iter().find_map(|(_, _, has, id)| {
+                let font = self.fonts.get_font(id, CtWeight(weight))?;
+                let font = font.as_swash();
+                if font.charmap().map(c) == 0 {
+                    return None;
+                }
+                let axis = font.variations().find(|v| v.tag() == u32::from_be_bytes(*b"wght"));
+                Some((name, axis.map_or(has, |v| weight.clamp(v.min_value() as u16, v.max_value() as u16))))
+            })
+        });
+        let found = found.filter(|(name, _)| *name != own).map(|(name, weight)| (name.into(), weight));
+        self.others.insert((letters, weight, display), found.clone());
+        found
+    }
+
     fn shape(&mut self, text: &str, st: &TextStyle) -> TextLayout {
         let ppp = self.ppp;
         let px = st.size * ppp;
@@ -578,7 +725,23 @@ impl TextEngine {
         } else {
             &self.sans_cyrillic
         };
-        let has_cyrillic = !cyrillic.is_empty() && text.chars().any(is_cyrillic);
+        let cyrillic = cyrillic.to_string();
+        let plain = st.mono || text.chars().all(|c| (c as u32) < 0x0370);
+        let parts = if plain { Vec::new() } else { parts(text, self.fonts.locale()) };
+        let parts: Vec<_> = parts
+            .into_iter()
+            .map(|(range, part)| {
+                let font = match part {
+                    Part::Own => None,
+                    Part::Cyrillic => (!cyrillic.is_empty()).then(|| (Rc::from(cyrillic.as_str()), weight)),
+                    Part::Other(letters) => {
+                        let first = text[range.clone()].chars().find(|c| !matches!(c.script(), Script::Common | Script::Inherited));
+                        first.and_then(|c| self.font_for(letters, c, &family, weight, display))
+                    }
+                };
+                (range, part == Part::Cyrillic, font)
+            })
+            .collect();
         let align = match st.align {
             TextAlign::Left => None,
             TextAlign::Center => Some(CtAlign::Center),
@@ -591,24 +754,16 @@ impl TextEngine {
         let wraps = st.wrap.is_some() || text.chars().any(is_rtl);
         b.set_wrap(if wraps { Wrap::WordOrGlyph } else { Wrap::None });
         b.set_size(st.wrap.map(|w| w * ppp), None);
-        if has_cyrillic {
-            let cyrillic_attrs = attrs.clone().family(Family::Name(cyrillic));
-            let mut spans = Vec::new();
-            let mut start = 0;
-            let mut cyrillic_run = None;
-            for (i, c) in text.char_indices() {
-                let cyr = is_cyrillic(c);
-                if cyrillic_run.is_some_and(|run| run != cyr) {
-                    let run_attrs = if cyrillic_run == Some(true) { cyrillic_attrs.clone() } else { attrs.clone() };
-                    spans.push((&text[start..i], run_attrs));
-                    start = i;
-                }
-                cyrillic_run = Some(cyr);
-            }
-            if let Some(run) = cyrillic_run {
-                let run_attrs = if run { cyrillic_attrs } else { attrs.clone() };
-                spans.push((&text[start..], run_attrs));
-            }
+        if parts.iter().any(|p| p.2.is_some()) {
+            let spans = parts.iter().map(|(range, cyrillic, font)| {
+                let attrs = match font {
+                    // The tight tracking is made for Latin and Cyrillic. Arabic letters would run into another.
+                    Some((name, w)) if !cyrillic => Attrs::new().family(Family::Name(name)).weight(CtWeight(*w)),
+                    Some((name, _)) => attrs.clone().family(Family::Name(name)),
+                    None => attrs.clone(),
+                };
+                (&text[range.clone()], attrs)
+            });
             b.set_rich_text(spans, &attrs, Shaping::Advanced, align);
         } else {
             b.set_text(text, &attrs, Shaping::Advanced, align);
@@ -689,7 +844,29 @@ impl TextEngine {
             }
         }
         let height = lines.last().map_or(line_h / ppp, |l| l.top + l.height);
-        TextLayout { size: vec2(width, height), font_size: st.size, glyphs, lines }
+        TextLayout {
+            size: vec2(width, height),
+            font_size: st.size,
+            glyphs,
+            lines,
+            #[cfg(feature = "marks")]
+            text: text.into(),
+        }
+    }
+
+    /// The font of every glyph of `l`, to check that text looks right in all languages.
+    #[cfg(feature = "marks")]
+    pub fn faces(&mut self, l: &TextLayout) -> Vec<Face> {
+        let px = l.font_size * self.ppp;
+        let mut out = Vec::with_capacity(l.glyphs.len());
+        for g in &l.glyphs {
+            let (family, weight) = self.fonts.db().face(g.font).map(|f| (f.families.first().map_or(String::new(), |x| x.0.clone()), f.weight.0)).unwrap_or_default();
+            let key = CacheKey::new(g.font, g.glyph, px, (0.0, 0.0), g.weight, g.flags).0;
+            let ink = self.swash.get_image_uncached(&mut self.fonts, key).map(|i| i.placement).filter(|p| p.height > 0);
+            let ink = ink.map(|p| (g.pos.y - p.top as f32 / self.ppp, g.pos.y + (p.height as f32 - p.top as f32) / self.ppp));
+            out.push(Face { start: g.start, missing: g.glyph == 0, family, weight, ink });
+        }
+        out
     }
 
     /// Rasterize (or fetch) a glyph drawn at pixel position `pos`. Returns the
@@ -832,6 +1009,42 @@ mod tests {
         host.step(&mut Buttons(false), 0.016, &[]);
         let changed = host.pixels().iter().zip(&clean).filter(|(a, b)| a != b).count();
         assert_eq!(changed, 0, "neighbor pixels leaked into the filtered icon");
+    }
+
+    #[test]
+    fn a_text_is_cut_where_another_font_draws_it() {
+        let cut = |s: &str, locale: &str| -> Vec<(String, Part)> {
+            parts(s, locale).into_iter().map(|(r, p)| (s[r].to_string(), p)).collect()
+        };
+        let han = |l| Part::Other((Script::Han, l));
+        assert_eq!(cut("Ода 2", "en-US"), [("Ода".into(), Part::Cyrillic), (" 2".into(), Part::Own)]);
+        // Kana tells that the characters next to it are Japanese, whatever the language of the interface is.
+        assert_eq!(cut("東京タワー", "zh-CN"), [("東京タワー".into(), han("ja"))]);
+        assert_eq!(cut("東京", "ja"), [("東京".into(), han("ja"))]);
+        assert_eq!(cut("東京", "en-US"), [("東京".into(), han("zh-CN"))]);
+        // Brackets and marks stay with their letters, spaces and digits have the font of the interface.
+        assert_eq!(cut("Mix「東京」。 5", "ja"), [("Mix".into(), Part::Own), ("「東京」。".into(), han("ja")), (" 5".into(), Part::Own)]);
+        assert_eq!(cut("ที่", "th"), [("ที่".into(), Part::Other((Script::Thai, "")))]);
+        assert_eq!(cut("“a” – …", "en-US").len(), 1);
+    }
+
+    /// Before, large titles in these scripts got any font that had the weight, sometimes two for one word.
+    #[test]
+    fn a_large_title_has_one_font_in_every_script() {
+        for (locale, s) in [("ja", "東京タワー"), ("ja", "別々の音楽"), ("ko", "서울의밤"), ("zh-CN", "上一个"), ("zh-TW", "什麼"), ("el", "Ελλάδα"), ("he", "שלום"), ("ar", "مرحبا"), ("th", "สวัสดี"), ("hi", "नमस्ते")] {
+            let mut t = TextEngine::new();
+            t.set_locale(locale);
+            let usual = t.layout(s, &TextStyle::new(14.0));
+            let title = t.layout(s, &TextStyle::new(60.0).weight(Weight::Black));
+            if usual.glyphs.iter().chain(&title.glyphs).any(|g| g.glyph == 0) {
+                // No font on this system has it.
+                continue;
+            }
+            let family = |g: &Glyph| t.fonts.db().face(g.font).unwrap().families[0].0.clone();
+            let mut all: Vec<String> = usual.glyphs.iter().chain(&title.glyphs).map(family).collect();
+            all.dedup();
+            assert_eq!(all.len(), 1, "{s} in {all:?}");
+        }
     }
 
     #[test]

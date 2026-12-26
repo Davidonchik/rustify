@@ -212,10 +212,12 @@ impl Setup {
                 MUTED,
             );
         } else {
-            ui.in_rect("path", sub(a, 0., 175., w - 112., 42.), |ui| {
+            let browse = button_width(ui, tr("Browse…"), 14., 32., 102.).min(w * 0.5);
+            let field = w - browse - 10.;
+            ui.in_rect("path", sub(a, 0., 175., field, 42.), |ui| {
                 let prev = ui.ctx.theme.body_size;
                 ui.ctx.theme.body_size = 13.5;
-                let changed = ui.add(TextEdit::new(&mut self.dir).width(w - 112.)).changed;
+                let changed = ui.add(TextEdit::new(&mut self.dir).width(field)).changed;
                 ui.ctx.theme.body_size = prev;
                 if changed {
                     self.error.clear();
@@ -224,7 +226,7 @@ impl Setup {
             if pill(
                 ui,
                 "browse",
-                sub(a, w - 102., 175., 102., 40.),
+                sub(a, w - browse, 175., browse, 40.),
                 tr("Browse…"),
                 None,
                 false,
@@ -267,7 +269,7 @@ impl Setup {
         };
         welcome_header(ui, title, &subtitle, t, busy);
         if self.remove {
-            center(
+            center_snug(
                 ui,
                 sub(a, 0., 165., w, 32.),
                 tr("Your music, account and preferences will stay on this PC."),
@@ -275,7 +277,7 @@ impl Setup {
                 Weight::Medium,
                 WHITE,
             );
-            center(
+            center_snug(
                 ui,
                 sub(a, 0., 201., w, 26.),
                 &self.dir,
@@ -292,7 +294,7 @@ impl Setup {
             } else {
                 tr("Installing Rustify…")
             };
-            center(
+            center_snug(
                 ui,
                 sub(a, 0., 265., w, 32.),
                 msg,
@@ -306,7 +308,7 @@ impl Setup {
             return;
         }
         if !self.error.is_empty() {
-            center(
+            center_snug(
                 ui,
                 sub(a, 0., 273., w, 29.),
                 &self.error,
@@ -379,6 +381,38 @@ impl App for Setup {
         if let Some(window) = &self.window {
             chrome::controls(ctx, window);
         }
+    }
+}
+
+#[cfg(all(test, feature = "lab"))]
+#[test]
+#[ignore = "needs a GPU"]
+fn audit_of_the_setup() {
+    use rust_glass::{headless::Headless, input::Event as E};
+    struct Preview(updater::News, ImageId);
+    impl App for Preview {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            background(ctx, self.1, 0x8364ff);
+            self.0.show(ctx);
+        }
+    }
+    for name in ["install", "again", "remove", "error", "updated"] {
+        crate::lab::walk::audit::screen_in_all_languages(&format!("setup-{name}"), || {
+            let mut host = Headless::new(610, 506, 1.).unwrap();
+            host.ctx.set_accessibility(true);
+            let mut app = Setup { dir: r"C:\Users\Listener\AppData\Local\Programs\Rustify".into(), desktop: true, drives: drives::Picker::preview(), existing: name == "again", remove: name == "remove", ..Default::default() };
+            if name == "error" {
+                app.error = tr("Installed. Couldn’t start Rustify. Try the Start menu.").into()
+            }
+            app.setup(&mut host.ctx);
+            if name == "updated" {
+                host.settle(&mut Preview(updater::News::default(), app.glow.unwrap()), 1.)
+            } else {
+                host.step(&mut app, 0.02, &[E::Focus(true)]);
+                host.settle(&mut app, 0.8)
+            }
+            host
+        })
     }
 }
 

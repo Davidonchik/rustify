@@ -483,7 +483,13 @@ impl Desk {
             } else {
                 tr("6 bands   ·   Drag to adjust   ·   Double-click to reset")
             };
-            text(ui, hint, hint_text, 12.5, Weight::Regular, MUTED);
+            // The end of it goes where there is no room for all.
+            let mut hint_text = hint_text;
+            while ui.ctx.measure(hint_text, 12.5, Weight::Regular).x > hint.width() {
+                let Some((first, _)) = hint_text.rsplit_once('·') else { break };
+                hint_text = first.trim_end()
+            }
+            text_snug(ui, hint, hint_text, 12.5, Weight::Regular, MUTED);
         }
         if chip(ui, "eq-response", sub(b, response_x, 0., response_w, 30.), response_label, 13., self.v.eq.response) {
             self.v.eq.response ^= true;
@@ -509,10 +515,12 @@ impl Desk {
             self.extra.eq_preamp = (!auto).then(|| self.v.eq.manual.unwrap_or((amp * 2.).round() * 0.5));
             self.extra.edited();
         }
+        let limiter = if self.extra.eq_enabled { tr("Limiter on") } else { tr("Equalizer off") };
+        let said = (ui.ctx.measure(limiter, 13., Weight::Medium).x + 2.).ceil().clamp(98., (w - x - 76.).clamp(98., 170.));
         let mut value = self.extra.eq_preamp.unwrap_or(amp);
         text(ui, sub(b, x, 0., 68., 36.), &format!("{} dB", signed(value)), 14., Weight::Medium, WHITE);
         if manual {
-            let a = if narrow { sub(b, 0., 38., w, 32.) } else { sub(b, x + 68., 2., (w - x - 174.).min(320.), 32.) };
+            let a = if narrow { sub(b, 0., 38., w, 32.) } else { sub(b, x + 68., 2., (w - x - 76. - said).min(320.), 32.) };
             let r = ui.in_rect("eq-trim", a, |ui| {
                 ui.add(Slider::new(&mut value, -18.0..=6.).width(a.width()).scale(0.59).step(0.5).tint(WHITE).track_color(Color::white(0.18)))
             });
@@ -525,26 +533,25 @@ impl Desk {
         }
         // The switch says it too where there is no room.
         if self.extra.eq_enabled || !tiny {
-            right(
-                ui,
-                sub(b, w - 98., 0., 98., 36.),
-                if self.extra.eq_enabled { tr("Limiter on") } else { tr("Equalizer off") },
-                13.,
-                Weight::Medium,
-                MUTED,
-            );
+            let size = snug(ui, limiter, TextStyle::new(13.).weight(Weight::Medium), said).size;
+            right(ui, sub(b, w - said, 0., said, 36.), limiter, size, Weight::Medium, MUTED);
         }
 
         let b = line(392. + view + trim, 36.);
-        text(ui, sub(b, 0., 0., 52., 36.), tr("Effect"), 14., Weight::Semibold, WHITE);
+        let words = (ui.ctx.measure(tr("Effect"), 14., Weight::Semibold).x + 16.).ceil().max(60.);
+        text(ui, sub(b, 0., 0., words, 36.), tr("Effect"), 14., Weight::Semibold, WHITE);
         let mut effect = EqEffect::from_index(self.extra.eq_effect as usize).index();
         let effect_names: Vec<&str> = EqEffect::ALL.iter().map(|e| tr(e.label())).collect();
-        if picker(ui, "eq-effect", sub(b, 60., 0., 172., 36.), &mut effect, &effect_names) {
+        if picker(ui, "eq-effect", sub(b, words, 0., 172., 36.), &mut effect, &effect_names) {
             self.extra.eq_effect = effect as u8;
         }
         let fx = EqEffect::ALL.get(effect).copied().unwrap_or(EqEffect::None);
-        let fx_color = if fx != EqEffect::None && self.extra.eq_enabled { accent_color() } else { MUTED };
-        text(ui, sub(b, 244., 0., if tiny { 0. } else { (w - 244.).max(0.) }, 36.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
+        let fx_color = if fx != EqEffect::None && self.extra.eq_enabled { accent_color() } else { muted_color() };
+        let room = w - words - 184.;
+        if room > 90. {
+            let l = clamp(ui, effect_hint(fx), 12.5, Weight::Regular, room, 2);
+            ui.painter().text(vec2(b.left() + words + 184., (b.center().y - l.size.y * 0.5).round()), &l, fx_color)
+        }
 
         if before != self.extra.profile() {
             if !self.v.eq.dragging {

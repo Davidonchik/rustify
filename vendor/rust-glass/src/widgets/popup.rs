@@ -87,6 +87,11 @@ impl PopupFrom {
     }
 }
 
+/// The width that the items of the popup being drawn ask for.
+pub(crate) fn widest() -> Id {
+    Id::new("popup-widest")
+}
+
 /// How far a popup has formed, 0 to 1. The anchor fades out with it.
 pub fn popup_progress(ctx: &mut Context, id: Id) -> f32 {
     let s: PopupState = ctx.get(id.with("popup"));
@@ -110,7 +115,8 @@ pub fn popup_shown(ctx: &mut Context, id: Id) -> bool {
 
 /// Glass bubble that grows out of `from` while [`Context::popup_open`] is set
 /// for `id`, and flows back when it closes. `width` is the width of the open
-/// popup, and `f` draws its content.
+/// popup, which grows for a longer [`MenuItem`](crate::widgets::menu::MenuItem),
+/// and `f` draws its content.
 pub fn popup(ctx: &mut Context, id: Id, from: impl Into<PopupFrom>, width: f32, f: impl FnOnce(&mut Ui)) {
     popup_at(ctx, id, from, None, width, f)
 }
@@ -142,11 +148,13 @@ pub fn popup_at(
         None => place(from.rect(), size, ctx.screen),
     };
     let mut used = size;
-    let shape = Bubble { id: key, from, full, open, pad: 8.0 }.show(ctx, |ui| {
+    ctx.set(widest(), 0.0f32);
+    let shape = Bubble { id: key, from, full, open, pad: PAD }.show(ctx, |ui| {
         ui.max_rect.max.y = 1.0e5;
-        ui.spacing = 2.0;
+        ui.spacing = GAP;
         f(ui);
-        used = vec2(width, ui.used().height() + 16.0);
+        let width = width.max(ui.ctx.get::<f32>(widest()) + 2.0 * PAD).min(ui.ctx.screen.width() - 16.0);
+        used = vec2(width, ui.used().height() + 2.0 * PAD);
     });
     let Some(shape) = shape else { return };
     if (used - known).length() > 0.5 {
@@ -334,6 +342,10 @@ fn apart(a: Rect, b: Rect) -> f32 {
     let d = (a.min - b.min).abs().max((a.max - b.max).abs());
     d.x.max(d.y)
 }
+
+/// Room between the edge of a popup and its content, and between the lines in it.
+pub(crate) const PAD: f32 = 8.0;
+pub(crate) const GAP: f32 = 2.0;
 
 /// How the glass of a popup opens, with a give of about a hundredth of the way.
 const GROW: Tuning = Tuning::new(0.38, 0.82);

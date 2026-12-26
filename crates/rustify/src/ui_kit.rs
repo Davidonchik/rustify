@@ -103,6 +103,21 @@ impl Look {
         ctx.theme.flat = css::spotify().then_some(Color::hex(0x282828));
     }
 }
+/// Adds the typefaces that come with the app. [`fonts`] takes them by name.
+pub fn load_fonts(ctx: &mut Context) {
+    for font in [
+        include_bytes!("../../../assets/fonts/SpotifyMixUI-Regular.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUI-Bold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Regular.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Bold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Extrabold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Extrabold.ttf").as_slice(),
+    ] {
+        ctx.text.add_font(font.to_vec())
+    }
+}
 /// The typefaces of a version. Music has the font of the system, which only macOS brings along.
 pub fn fonts(ctx: &mut Context, skin: Skin) {
     const SYSTEM: &str = ".SF NS";
@@ -205,8 +220,8 @@ pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bo
         );
     }
     drop(p);
-    center(ui, sub(a, 0., 66., w, 38.), title, 30., Weight::Bold, WHITE);
-    center(ui, sub(a, 0., 105., w, 24.), subtitle, 14., Weight::Medium, MUTED);
+    center_snug(ui, sub(a, 0., 66., w, 38.), title, 30., Weight::Bold, WHITE);
+    center_snug(ui, sub(a, 0., 105., w, 24.), subtitle, 14., Weight::Medium, MUTED);
 }
 
 pub fn row(ui: &mut Ui, h: f32) -> Rect {
@@ -236,6 +251,21 @@ pub fn text(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) 
 }
 pub fn center(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
     draw_text(ui, a, s, size, weight, themed_text_color(c), true)
+}
+/// [`center`] for words of the interface, a little smaller where a translation is too long.
+pub fn center_snug(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
+    let size = snug(ui, s, TextStyle::new(size).weight(weight), a.width()).size;
+    center(ui, a, s, size, weight, c)
+}
+/// [`text`] for words of the interface, a little smaller where a translation is too long.
+pub fn text_snug(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
+    let size = snug(ui, s, TextStyle::new(size).weight(weight), a.width()).size;
+    text(ui, a, s, size, weight, c)
+}
+/// The longest of these that fits into `w`, or the last one.
+pub fn longest<'a>(ui: &mut Ui, all: &[&'a str], size: f32, w: f32) -> &'a str {
+    let fits = all.iter().find(|s| ui.ctx.measure(s, size, Weight::Regular).x <= w);
+    fits.or(all.last()).copied().unwrap_or("")
 }
 /// `s` cut to `w` with an ellipsis, or nothing when it fits as it is.
 pub fn fitted(ui: &mut Ui, s: &str, style: &TextStyle, w: f32) -> Option<std::rc::Rc<String>> {
@@ -633,7 +663,7 @@ pub fn mark_heading(ui: &mut Ui, a: Rect, s: &str) {
 pub fn heading(ui: &mut Ui, s: &str) {
     let a = row(ui, 35.);
     mark_heading(ui, a, s);
-    text(ui, a, s, 22., Weight::Bold, WHITE)
+    text_snug(ui, a, s, 22., Weight::Bold, WHITE)
 }
 pub fn para(ui: &mut Ui, s: &str) {
     if !s.is_empty() {
@@ -1012,12 +1042,19 @@ pub fn touch_light(p: &mut Painter<'_>, gel: &PressEffect, corner: Corner, stren
         p.with_mask(inside, |p| p.shadow(Rect::from_center_size(at, Vec2::splat(h * 0.7)), Corner::Capsule, h * 0.42, Color::white(strength * k)))
     }
 }
+/// `style`, or a little smaller where `s` is too long for `w`. Translations often are.
+pub fn snug(ui: &mut Ui, s: &str, style: TextStyle, w: f32) -> TextStyle {
+    let whole = ui.layout_text(s, &style).size.x;
+    if whole <= w + 0.05 { style } else { TextStyle { size: (style.size * w / whole * 0.995).max(style.size * 0.84), ..style } }
+}
 /// The words of a button, with an icon in front of them. They grow together with its surface, and
 /// are cut to the size it has at rest.
 pub fn button_words(ui: &mut Ui, a: Rect, gel: &PressEffect, s: &str, i: Option<Icon>, size: f32, weight: Weight, c: Color) {
     let style = TextStyle::new(size).weight(weight);
     let (side, gap) = if i.is_some() { (18., 6.) } else { (0., 0.) };
-    let short = fitted(ui, s, &style, a.width() - 16. - side - gap);
+    let room = a.width() - 16. - side - gap;
+    let style = snug(ui, s, style, room);
+    let short = fitted(ui, s, &style, room);
     let l = ui.layout_text(short.as_ref().map_or(s, |t| t.as_str()), &style);
     let (mid, k) = (gel.rect.center(), gel.scale);
     let left = mid.x - (l.size.x + side + gap) * k * 0.5;
@@ -1122,13 +1159,16 @@ pub fn bars_in(ui: &mut Ui, mid: Vec2, size: f32, playing: bool, color: Color) {
 
 /// A centered message with its action right below it.
 pub fn state(ui: &mut Ui, i: Icon, title: &str, detail: &str, action: Option<(&str, Icon)>) -> bool {
-    let a = row(ui, if action.is_some() { 226. } else { 164. });
+    let l = ui.layout_text(detail, &TextStyle::new(14.).wrap((ui.available_width() - 16.).max(80.)).align(TextAlign::Center));
+    // More lines than one move the button down.
+    let more = if detail.is_empty() { 0. } else { (l.size.y - ui.layout_text("A", &TextStyle::new(14.)).size.y).max(0.) };
+    let a = row(ui, more + if action.is_some() { 226. } else { 164. });
     ui.painter().icon(vec2(a.center().x, a.top() + 56.), 34., i, muted_color());
-    center(ui, sub(a, 0., 86., a.width(), 28.), title, 18., Weight::Semibold, text_color());
-    center(ui, sub(a, 0., 114., a.width(), 24.), detail, 14., Weight::Regular, muted_color());
+    center_snug(ui, sub(a, 0., 86., a.width(), 28.), title, 18., Weight::Semibold, text_color());
+    ui.painter().text(vec2((a.center().x - l.size.x * 0.5).round(), (a.top() + 126. - (l.size.y - more) * 0.5).round()), &l, muted_color());
     action.is_some_and(|(label, i)| {
         let w = ui.ctx.measure(label, 14., Weight::Semibold).x + 58.;
-        pill(ui, label, Rect::from_center_size(vec2(a.center().x, a.top() + 176.), vec2(w, 38.)), label, Some(i), true)
+        pill(ui, label, Rect::from_center_size(vec2(a.center().x, a.top() + 176. + more), vec2(w, 38.)), label, Some(i), true)
     })
 }
 
@@ -1184,7 +1224,10 @@ pub fn flow(widths: &[f32], gap: f32, w: f32) -> Vec<(f32, usize)> {
 
 /// Wrapped text, cut to `lines`.
 pub fn clamp(ui: &mut Ui, s: &str, size: f32, weight: Weight, w: f32, lines: usize) -> std::rc::Rc<rust_glass::text::TextLayout> {
-    let style = TextStyle::new(size).weight(weight).wrap(w);
+    clamp_style(ui, s, TextStyle::new(size).weight(weight), w, lines)
+}
+pub fn clamp_style(ui: &mut Ui, s: &str, style: TextStyle, w: f32, lines: usize) -> std::rc::Rc<rust_glass::text::TextLayout> {
+    let style = style.wrap(w);
     let whole = ui.layout_text(s, &style);
     let max = ui.layout_text("A", &style).size.y * (lines as f32 + 0.5);
     if whole.size.y <= max {

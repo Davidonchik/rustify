@@ -93,7 +93,9 @@ impl Widget for Toggle<'_> {
 
         let t = ((d.pos.value - x0) / (x1 - x0)).clamp(0.0, 1.0);
         let off = ui.surface.strong_fill_color();
+        // A white knob would be lost on white.
         let knob = ui.surface.thumb_color();
+        let knob = if self.tint.luma() > 0.9 { knob.lerp(Color::hex(0x1c1c1e), t) } else { knob };
         let thumb = thumb_rect(ui.ctx, vec2(ox + d.pos.value, track.center().y), &f);
         let glass = thumb_glass(ui.ctx, thumb, &f, knob, k);
         let tc = ui.surface.text_color();

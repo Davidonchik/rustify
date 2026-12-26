@@ -1701,7 +1701,7 @@ impl Desk {
         }
         let usual = std::mem::replace(&mut ui.ctx.theme.control_height, 32.);
         let w = a.width() - 4.;
-        let hint = if w < 200. { tr("Search") } else if w < 380. { tr("Search or paste a link") } else { tr("Search songs, artists, podcasts or paste a link") };
+        let hint = toolbar::search_hint(ui, w);
         self.search_box(ui, w, hint);
         ui.ctx.theme.control_height = usual
     }

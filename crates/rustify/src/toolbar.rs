@@ -44,6 +44,11 @@ pub fn afloat<R>(ctx: &mut Context, id: &str, a: Rect, shown: f32, f: impl FnOnc
     f(&mut ui)
 }
 
+/// What the search field of width `w` says while it is empty, as much as fits.
+pub fn search_hint(ui: &mut Ui, w: f32) -> &'static str {
+    longest(ui, &[tr("Search songs, artists, podcasts or paste a link"), tr("Search or paste a link"), tr("Search")], ui.ctx.theme.body_size, w - 70.)
+}
+
 impl Desk {
     pub fn toolbar(&mut self, ctx: &mut Context, a: Rect, shown: f32, lang_alpha: f32) {
         let ppp = ctx.pixels_per_point;
@@ -56,7 +61,7 @@ impl Desk {
             let opacity = ui.opacity;
             ui.opacity = opacity * lang_alpha;
             let w = field.width();
-            let hint = if w < 380. { tr("Search or paste a link") } else { tr("Search songs, artists, podcasts or paste a link") };
+            let hint = search_hint(ui, w);
             self.search_box(ui, w - 8., hint);
             ui.opacity = opacity;
         });

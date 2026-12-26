@@ -267,7 +267,7 @@ impl Picker {
         let icon = self.icons.unwrap()[drive.is_some_and(|d| d.removable) as usize];
         ui.painter()
             .image(sub(a, 9., 5., 38., 38.), 0., icon, UV, Color::WHITE);
-        text(
+        text_snug(
             ui,
             sub(a, 54., 6., a.width() - 84., 21.),
             &label,

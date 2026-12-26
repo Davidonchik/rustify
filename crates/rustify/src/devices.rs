@@ -84,7 +84,7 @@ impl Desk {
         let a = row(ui, ACTIVE);
         card(ui, "this-computer", a, ROUND, 0.);
         badge(ui, vec2(a.left() + 38., a.center().y), 46., Icon::Desktop, WHITE, 1.);
-        text(ui, sub(a, 76., 0., a.width() - 128., ACTIVE), tr("This computer"), 16.5, Weight::Bold, WHITE);
+        text_snug(ui, sub(a, 76., 0., a.width() - 128., ACTIVE), tr("This computer"), 16.5, Weight::Bold, WHITE);
         if icon(ui, "refresh-outputs", sub(a, a.width() - 50., 22., 38., 38.), Icon::Repeat, tr("Refresh outputs"), false) {
             self.v.outputs = None;
             self.jobs.outputs()
@@ -180,8 +180,9 @@ impl Desk {
                 } else {
                     ui.opacity = opacity * alone;
                     ui.space(6.);
-                    let b = row(ui, 24.);
-                    text(ui, b, tr("Rustify plays on its own"), 15.5, Weight::Semibold, text_color());
+                    let l = ui.layout_text(tr("Rustify plays on its own"), &TextStyle::new(15.5).weight(Weight::Semibold).wrap(ui.available_width()));
+                    let b = row(ui, l.size.y + 3.);
+                    ui.painter().text(b.min, &l, text_color());
                     para(ui, tr("Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them."));
                 }
                 ui.opacity = opacity;
@@ -347,12 +348,12 @@ impl Desk {
             card(ui, "sync", a, ROUND, 0.)
         }
         let (label, w) = (tr("Sync with Connect"), a.width() - 36.);
-        text(ui, sub(a, 18., 13., w - 62., 32.), label, 15., Weight::Semibold, text_color());
+        text_snug(ui, sub(a, 18., 13., w - 56., 32.), label, 15., Weight::Semibold, text_color());
         let opacity = ui.opacity;
         for (detail, k) in [(tr("One player on all devices"), 2. * t - 1.), (tr("Every device plays its own music"), 1. - 2. * t)] {
             if k > 0.001 {
                 ui.opacity = opacity * k;
-                text(ui, sub(a, 18., 46., w, 19.), detail, 12.5, Weight::Regular, muted_color())
+                text_snug(ui, sub(a, 18., 46., w, 19.), detail, 12.5, Weight::Regular, muted_color())
             }
         }
         ui.opacity = opacity;

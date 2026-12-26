@@ -1208,6 +1208,12 @@ impl Context {
         }
     }
 
+    /// Returns what has been painted in this frame, each layer from back to front.
+    #[cfg(feature = "marks")]
+    pub fn marks(&self) -> &[crate::paint::Mark] {
+        &self.paint.marks
+    }
+
     /// Returns the nodes described so far this frame.
     pub fn access_nodes(&self) -> &[Node] {
         &self.access.nodes
