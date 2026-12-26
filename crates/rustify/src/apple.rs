@@ -1253,12 +1253,15 @@ impl Desk {
         // Lists only say that they are there. How far a download has come is seen on their pages.
         let kept = face.is_none() && list.is_some_and(|l| l.starts_with("spotify:") && self.kept(l) == offline::Kept::Yes);
         let taken = if plays { 20. } else { 0. };
+        // The names of lists are of one size, whatever their length.
+        let named = list.is_some_and(|l| l.starts_with("spotify:playlist:"));
+        let room = a.width() - 71. - taken;
+        // Others go without this mark when they are cut because of it.
+        let kept = kept && (named || ui.ctx.measure(label, 13., Weight::Semibold).x * 0.84 <= room - 16.);
         if kept {
             self.kept_mark(ui, list.unwrap_or_default(), b.right() - 20. - taken, b.center().y);
         }
-        let words = sub(a, 55., 0., a.width() - 71. - taken - if kept { 16. } else { 0. }, LINE);
-        // The names of lists are of one size, whatever their length.
-        let named = list.is_some_and(|l| l.starts_with("spotify:playlist:"));
+        let words = sub(a, 55., 0., room - if kept { 16. } else { 0. }, LINE);
         let size = if named { 13. } else { snug(ui, label, TextStyle::new(13.).weight(Weight::Semibold), words.width()).size };
         text(ui, words, label, size, if on { Weight::Semibold } else { Weight::Medium }, WHITE);
         if plays {
