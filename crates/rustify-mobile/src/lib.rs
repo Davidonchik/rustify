@@ -165,6 +165,7 @@ pub struct Rustify {
     pub(crate) eq_gains: [f32; 6],
     pub(crate) eq_preset: usize,
     pub(crate) eq_effect: usize,
+    pub(crate) frame_rate: usize,
     like_toast_text: String,
     like_toast_at: Option<f64>,
     /// The outputs found when the picker was last opened.
@@ -254,6 +255,7 @@ impl Rustify {
             eq_gains: [0.0; 6],
             eq_preset: 0,
             eq_effect: 0,
+            frame_rate: 0,
             like_toast_text: String::new(),
             like_toast_at: None,
             audio_outputs: Vec::new(),
@@ -1418,11 +1420,15 @@ impl App for Rustify {
         }
     }
 
-    // On a Xiaomi 13T Pro (Mali, 120 Hz) a frame handed over while the GPU still draws the one
-    // before now and then holds everything up for 130 ms. At 60 a second they do not meet.
     #[cfg(target_os = "android")]
     fn frame_limit(&self) -> Option<Duration> {
-        Some(Duration::from_nanos(16_666_667))
+        match self.frame_rate {
+            0 => None,                                    // Max (display refresh)
+            1 => Some(Duration::from_nanos(8_333_333)),   // 120 Hz
+            2 => Some(Duration::from_nanos(11_111_111)),  // 90 Hz
+            3 => Some(Duration::from_nanos(16_666_667)),  // 60 Hz
+            _ => None,
+        }
     }
 
     // With the window gone there are no frames, but the next song still has to start. On
@@ -1442,6 +1448,7 @@ pub fn options() -> Options {
         title: "Rustify mobile preview".into(),
         size: (412.0, 915.0),
         min_size: (320.0, 360.0),
+        vsync: false,
         ..Default::default()
     }
 }

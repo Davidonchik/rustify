@@ -73,6 +73,8 @@ impl Rustify {
         ui.space(12.0);
         self.playback_card(ui);
         ui.space(12.0);
+        self.display_card(ui);
+        ui.space(12.0);
         self.account_card(ui);
         ui.space(12.0);
         self.storage_card(ui);
@@ -295,6 +297,29 @@ impl Rustify {
             Weight::Regular,
             MUTED,
         );
+    }
+
+    fn display_card(&mut self, ui: &mut Ui) {
+        let card_h = 16.0 + 30.0 + 8.0 + 24.0 + 36.0 + 16.0;
+        let card = padded_row(ui, card_h);
+        plate(ui, card, 16.0, 0.0);
+        let inner = card.shrink2(vec2(PAD, 0.0));
+        let w = inner.width();
+
+        text(ui, sub(inner, 0.0, 16.0, w, 30.0), "Display", 18.0, Weight::Bold, WHITE);
+        text(ui, sub(inner, 0.0, 54.0, w, 24.0), "Frame rate", 15.0, Weight::Regular, WHITE);
+
+        let combo_w = (w - 8.0).min(256.0);
+        let options = ["Max", "120 Hz", "90 Hz", "60 Hz"];
+        let mut selected = self.frame_rate;
+        let changed = ui.in_rect(
+            "fps-combo",
+            sub(inner, 0.0, 78.0, combo_w, 36.0),
+            |ui| ComboBox::new(&mut selected, &options).width(combo_w).show(ui),
+        );
+        if changed {
+            self.frame_rate = selected;
+        }
     }
 
     fn account_card(&mut self, ui: &mut Ui) {
