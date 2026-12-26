@@ -15,6 +15,7 @@ The first stable version since 0.1.8. It has everything from 0.2.0-alpha.1 and w
 - Menus grow out of their button and flow back into it. Covers and lyrics move to their places instead of jumping.
 - DJ is a conversation with ideas to pick from, and its button stops a request that is still running.
 - Every shortcut can be changed, and eight of them can work in other windows on Windows, macOS, X11 and Wayland.
+- Genres and the categories of Browse have pages with their playlists, and a genre in the search results can be played right there.
 - Settings have a search, a zoom level and colors for single elements.
 - French and Indonesian are new, next to English, Russian, Polish, German and Spanish.
 
