@@ -1240,6 +1240,7 @@ impl Link {
         let mut last_state = None;
         let mut last_key = String::new();
         let mut tracker = event_sender::PlayTracker::new();
+        let mut guest = jam::Guest::default();
         loop {
             let v = tokio::select! {
                 _ = heartbeat.tick() => {
@@ -1261,6 +1262,10 @@ impl Link {
                         return Err("Dealer heartbeat timed out");
                     }
                     let snapshot = player.snapshot();
+                    let is_guest = view.borrow().jam.as_ref().is_some_and(|j| !j.is_host);
+                    if let Some(command) = guest.observe(&snapshot, is_guest, Instant::now()) {
+                        let _ = jam_tx.send(jam::Ask::Tell(command));
+                    }
                     if let Some(report) = tracker.observe(&snapshot, Instant::now(), timestamp()) {
                         self.client.sender.report(report);
                     }
@@ -1394,6 +1399,9 @@ impl Link {
                                         .into(),
                                     body["message_id"].as_u64().unwrap_or_default() as u32,
                                 );
+                                if start || cmd["endpoint"].as_str().is_some_and(|e| e.starts_with("skip_")) {
+                                    guest.told(Instant::now());
+                                }
                                 if start {
                                     state.activate();
                                 }
