@@ -877,6 +877,7 @@ pub fn android_main(app: rust_glass::AndroidApp) {
     if let Some(dir) = app.internal_data_path() {
         rustify_core::user_data::set_android_data_dir(dir);
     }
+    rustify_core::login::set_android_java_vm(app.vm_as_ptr());
     rust_glass::set_android_app(app);
     let _ = i18n::init_for_launch();
     if let Err(error) = run_app() {
