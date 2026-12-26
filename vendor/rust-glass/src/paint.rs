@@ -111,6 +111,7 @@ const IMAGE: u32 = 3;
 const NV12: u32 = 7;
 const WAVES: u32 = 8;
 pub(crate) const LEANING: u32 = 9;
+pub(crate) const SOFT_IMAGE: u32 = 10;
 const ARC: u32 = 4;
 const LINE: u32 = 5;
 
@@ -397,7 +398,7 @@ impl Painter<'_> {
             return;
         }
         #[cfg(feature = "marks")]
-        if matches!(s.kind, RRECT | IMAGE | NV12) && s.stroke == 0.0 && s.soft == 0.0 {
+        if matches!(s.kind, RRECT | IMAGE | NV12 | SOFT_IMAGE) && s.stroke == 0.0 && s.soft == 0.0 {
             let [x0, y0, x1, y1] = s.rect.map(|v| v / self.paint.ppp);
             self.mark(Painted::Cover, Rect { min: vec2(x0, y0), max: vec2(x1, y1) }, s.color[3].max(s.color2[3]));
         }
@@ -580,6 +581,43 @@ impl Painter<'_> {
         s.color2 = [lean.x, lean.y, eye * self.paint.ppp, glare];
         s.radius = [most, 0.0];
         s.kind = LEANING;
+        self.push(s, image);
+    }
+
+    /// Draws an image with progressive vertical blur, top dark scrim, and tint fade in one pass
+    /// by sampling its GPU mipmap pyramid with bicubic filtering.
+    ///
+    /// - `tint`: page tint color (`tint.a` is the overall opacity of the drawn image).
+    /// - `base_blur`, `bottom_blur`: uniform and lower-edge blur radii in points.
+    /// - `blur_start`, `tint_start`: normalized vertical positions (`0..1`) where the bottom blur
+    ///   and bottom tint gradient begin.
+    /// - `fade`: uniform blend (`0..1`) toward `tint.rgb`.
+    /// - `scrim_height`, `scrim_alpha`: top darkening gradient height in points and top opacity.
+    #[allow(clippy::too_many_arguments)]
+    pub fn soft_image(
+        &mut self,
+        rect: Rect,
+        image: ImageId,
+        uv: Rect,
+        tint: Color,
+        base_blur: f32,
+        bottom_blur: f32,
+        blur_start: f32,
+        tint_start: f32,
+        fade: f32,
+        scrim_height: f32,
+        scrim_alpha: f32,
+    ) {
+        if tint.a * self.opacity <= 0.0 {
+            return;
+        }
+        let ppp = self.paint.ppp;
+        let mut s = self.base(rect, tint);
+        s.uv = [uv.min.x, uv.min.y, uv.max.x, uv.max.y];
+        s.color2 = [base_blur.max(0.0) * ppp, bottom_blur.max(0.0) * ppp, blur_start, fade.clamp(0.0, 1.0)];
+        s.radius = [scrim_height.max(0.0) * ppp, scrim_alpha.clamp(0.0, 1.0)];
+        s.power = tint_start;
+        s.kind = SOFT_IMAGE;
         self.push(s, image);
     }
 
