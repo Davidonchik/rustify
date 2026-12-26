@@ -669,7 +669,7 @@ pub fn glyph(ui: &mut Ui, key: impl Hash, at: Vec2, size: f32, i: Icon, label: &
     if circle > 0.001 {
         ui.painter().fill(Rect::from_center_size(at, Vec2::splat(a.width().min(30.))), Corner::Capsule, Color::white(circle))
     }
-    if i == Icon::Shuffle {
+    if matches!(i, Icon::Shuffle | Icon::SmartShuffle) {
         sparks::when_changed(ui.ctx, r.id, i, on)
     }
     let c = Color::white(lerp(rest, 1., h)).lerp(accent_color(), t).fade(stays);
@@ -1813,7 +1813,8 @@ impl Desk {
             self.skip(1)
         }
         if !dj && !speech && sizes[2] > 4. {
-            if glyph(ui, "shuffle", at[0], sizes[2], Icon::Shuffle, tr("Shuffle"), rest * 0.8, a.shuffle).clicked() {
+            let (i, label) = self.shuffle_look(true);
+            if glyph(ui, "shuffle", at[0], sizes[2], i, label, rest * 0.8, a.shuffle).clicked() {
                 self.toggle_shuffle_active()
             }
             let (i, label) = match a.repeat {
@@ -2673,7 +2674,11 @@ impl Desk {
         let label = if playing { tr("Pause") } else { tr("Play") };
         let random = count > 1 && !uri.starts_with("spotify:show:");
         let more = !self.more_on_top(uri);
-        let mixes = !raw.is_empty() && self.pages.get(&self.route).is_some_and(|p| matches!(&**p, Page::List(_)));
+        let mixes = self.pages.get(&self.route).is_some_and(|p| match &**p {
+            Page::List(_) => !raw.is_empty(),
+            Page::Album(_) => raw.len() > 1,
+            _ => false,
+        });
         let rounds = [random, h.saves.is_some(), h.download.is_some(), more].into_iter().filter(|there| *there).count();
         let word = ui.ctx.measure(label, 14.5, Weight::Semibold).x;
         // At the other end, in line with the songs, where it has room for its name.
@@ -2688,7 +2693,8 @@ impl Desk {
         let mut x = a.left() + 18.;
         if count > 0 {
             if random {
-                if round(ui, "random", vec2(x, mid), 36., Icon::Shuffle, tr("Shuffle"), on && self.audio.shuffle) {
+                let (i, label) = self.shuffle_look(on);
+                if round(ui, "random", vec2(x, mid), 36., i, label, on && self.audio.shuffle) {
                     if on {
                         self.toggle_shuffle_active()
                     } else {
@@ -2736,7 +2742,9 @@ impl Desk {
             } else {
                 round(ui, "mix", vec2(x, mid), 36., Icon::Crossfade, tr("Mix"), on)
             };
-            if pressed {
+            if pressed && uri.starts_with("spotify:album:") {
+                self.request_mix_action(mixer::MixAction::Toggle(uri.into()), ui.ctx)
+            } else if pressed {
                 self.toggle_mix(uri)
             }
         }
@@ -4080,7 +4088,8 @@ impl Desk {
             }
             if let Some(a) = artist.filter(|a| whole.is_none() && !a.top_tracks.is_empty()) {
                 let on = self.audio.is_context_active(&a.uri);
-                if round(ui, ("random", &i.uri), vec2(end - 36., mid), 25., Icon::Shuffle, tr("Shuffle"), on && self.audio.shuffle) {
+                let (icon, label) = self.shuffle_look(on);
+                if round(ui, ("random", &i.uri), vec2(end - 36., mid), 25., icon, label, on && self.audio.shuffle) {
                     if on {
                         self.toggle_shuffle_active()
                     } else {

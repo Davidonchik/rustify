@@ -114,6 +114,8 @@ pub struct Preferences {
     /// 0.0..=1.0 output volume.
     pub volume: f32,
     pub shuffle: bool,
+    /// Similar songs are mixed into what is shuffled.
+    pub smart_shuffle: bool,
     /// "off" | "context" | "track"
     pub repeat: String,
     pub auto_advance: bool,
@@ -140,6 +142,7 @@ impl Default for Preferences {
         Self {
             volume: 0.8,
             shuffle: false,
+            smart_shuffle: false,
             repeat: "off".into(),
             auto_advance: true,
             autoplay: true,
@@ -360,11 +363,12 @@ mod tests {
         let mut p = Preferences::default();
         p.volume = 0.42;
         p.shuffle = true;
+        p.smart_shuffle = true;
         p.repeat = "track".into();
         save_preferences_to(&path, &p).unwrap();
         let loaded = load_preferences_from(&path);
         assert!((loaded.volume - 0.42).abs() < 1e-6);
-        assert!(loaded.shuffle);
+        assert!(loaded.shuffle && loaded.smart_shuffle);
         assert_eq!(loaded.repeat, "track");
         p.last_account = "listener".into();
         p.last_track_uri = "spotify:track:test".into();

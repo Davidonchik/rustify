@@ -10,6 +10,28 @@ fn restore_for_account(saved: &str, current: &str) -> bool {
     saved.is_empty() || current.is_empty() || saved.eq_ignore_ascii_case(current)
 }
 
+/// The song to open again next time, and where in it.
+fn left_at(a: &PlayerState, on: &Track) -> (String, u64) {
+    // A suggestion is not in its list, so the list would not be found by it.
+    if let Some(own) = a.before_suggested.as_ref().filter(|_| a.is_suggested(&on.uri)) {
+        return (own.clone(), 0);
+    }
+    let position = if a.position_ms >= a.duration_ms { 0 } else { a.position_ms };
+    (on.uri.clone(), position)
+}
+#[test]
+fn a_suggestion_leaves_its_list_to_open_again() {
+    let song = |uri: &str| Track { uri: uri.into(), ..Default::default() };
+    let mut a = PlayerState { position_ms: 5, duration_ms: 9, ..Default::default() };
+    assert_eq!(left_at(&a, &song("a")), ("a".into(), 5));
+    a.suggested = Arc::new(["x".to_string()].into());
+    a.before_suggested = Some("b".into());
+    assert_eq!(left_at(&a, &song("x")), ("b".into(), 0), "it is not in the list, which could not be found by it");
+    assert_eq!(left_at(&a, &song("queued")), ("queued".into(), 5));
+    a.position_ms = 9;
+    assert_eq!(left_at(&a, &song("a")), ("a".into(), 0));
+}
+
 fn same_folder(a: &str, b: &str) -> bool {
     if cfg!(any(windows, target_os = "macos")) { a.eq_ignore_ascii_case(b) } else { a == b }
 }
@@ -248,7 +270,8 @@ impl Desk {
     }
     /// The order of the songs of a record, where the listener picked one.
     pub fn album_order(&self, a: &AlbumPage) -> Option<Vec<usize>> {
-        let sort = Some(self.playlist_sort_for(&a.uri, false)).filter(|s| css::apple() && s.key != PlaylistSort::Custom)?;
+        let sort = Some(self.playlist_sort_for(&a.uri, false))
+            .filter(|s| css::apple() && !self.mixes(&a.uri) && s.key != PlaylistSort::Custom)?;
         Some(playlist_sort_order(&a.tracks, sort))
     }
     pub fn episode_sort_for(&self, uri: &str) -> EpisodeSort {
@@ -377,6 +400,7 @@ impl Desk {
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
         player.set_shuffle(prefs.shuffle);
+        player.set_smart_shuffle(prefs.shuffle && prefs.smart_shuffle && !extra.no_smart_shuffle);
         player.set_repeat(match prefs.repeat.as_str() {
             "track" => RepeatMode::Track,
             "context" => RepeatMode::Context,
@@ -588,6 +612,7 @@ impl Desk {
             p.autoplay = a.autoplay;
             if a.context_uri != rustify_core::dj::URI {
                 p.shuffle = a.shuffle;
+                p.smart_shuffle = a.smart_shuffle;
                 p.auto_advance = a.auto_advance;
                 p.repeat = format!("{:?}", a.repeat).to_lowercase();
             }
@@ -596,18 +621,13 @@ impl Desk {
             if !self.jobs.user.is_empty() {
                 p.last_account = self.jobs.user.clone();
             }
-            p.last_track_uri = t.uri.clone();
+            (p.last_track_uri, p.last_position_ms) = left_at(&a, t);
             p.last_context_uri = if a.context_uri == rustify_core::dj::URI {
                 t.uri.clone()
             } else {
                 a.context_uri.clone()
             };
             p.last_context_label = a.context_label.clone();
-            p.last_position_ms = if a.position_ms >= a.duration_ms {
-                0
-            } else {
-                a.position_ms
-            };
         }
         self.v.unsaved = user_data::save_preferences(p).is_err();
         if let Ok(bytes) = serde_json::to_vec(&self.extra) {
@@ -1227,8 +1247,21 @@ impl Desk {
             self.player.set_volume(volume);
         }
     }
+    /// Off, shuffle, Smart Shuffle and off again. Another device only has the first two, and so has this
+    /// one if the listener wants it.
     pub fn toggle_shuffle_active(&mut self) {
-        let on = !self.audio.shuffle;
+        let smart = !self.extra.no_smart_shuffle && self.remote_target().is_none();
+        if smart && self.audio.shuffle && !self.audio.smart_shuffle {
+            self.player.set_smart_shuffle(true)
+        } else {
+            self.set_shuffle_active(!self.audio.shuffle)
+        }
+    }
+    /// Symbol and name of the button for that. `on` is whether it belongs to what plays.
+    pub fn shuffle_look(&self, on: bool) -> (Icon, &'static str) {
+        if on && self.audio.smart_shuffle { (Icon::SmartShuffle, tr("Smart Shuffle")) } else { (Icon::Shuffle, tr("Shuffle")) }
+    }
+    pub fn set_shuffle_active(&mut self, on: bool) {
         if let Some(id) = self.remote_target().map(str::to_owned) {
             self.connect.set_shuffle(&id, on);
         } else if on && css::spotify() && self.mixes(&self.audio.context_uri) {

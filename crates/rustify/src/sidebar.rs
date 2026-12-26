@@ -391,6 +391,9 @@ impl Desk {
             });
             ui.painter().icon(row_menu(b).center(), 20., Icon::Ellipsis, muted_color().fade(h))
         }
+        if self.audio.is_suggested(&i.uri) {
+            suggested_badge(ui, art)
+        }
         let x = ROW_PAD + 54.5;
         let w = b.width() - x - lerp(8., 42., h);
         text(ui, sub(b, x, 8.8, w, 20.), item_title(&i.uri, &i.title), TEXT, Weight::Medium, if on { accent_color() } else { WHITE });

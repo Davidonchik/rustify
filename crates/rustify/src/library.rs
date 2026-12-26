@@ -1742,7 +1742,17 @@ impl Desk {
             }
         }
         if self.setting_switch(ui, tr("Shuffle"), self.audio.shuffle) {
-            self.toggle_shuffle_active()
+            self.set_shuffle_active(!self.audio.shuffle)
+        }
+        if self.setting_switch(ui, tr("Smart Shuffle"), !self.extra.no_smart_shuffle) {
+            self.extra.no_smart_shuffle ^= true;
+            if self.extra.no_smart_shuffle {
+                self.player.set_smart_shuffle(false)
+            }
+            self.save()
+        }
+        if !self.extra.no_smart_shuffle {
+            note(ui, tr("Press shuffle twice to mix in similar songs."))
         }
         if self.setting_switch(ui, tr("Auto-advance"), self.audio.auto_advance) {
             self.player.set_auto_advance(!self.audio.auto_advance)
