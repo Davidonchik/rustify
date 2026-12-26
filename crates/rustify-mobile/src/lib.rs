@@ -106,11 +106,12 @@ pub struct Rustify {
     /// The query that the online search last ran.
     online_query: String,
     /// What came back from Spotify.
-    online_results: Vec<OnlineTrack>,
+    online_results: streaming::OnlineSearchResults,
     /// A search is running on a background thread.
     online_searching: bool,
     /// The background thread sends its answer here.
-    online_receiver: Option<Receiver<Result<Vec<OnlineTrack>, String>>>,
+    online_receiver: Option<Receiver<Result<streaming::OnlineSearchResults, String>>>,
+    pub(crate) search_filter: usize,
     /// When the search query last changed, so the request is debounced.
     online_changed: Option<f64>,
     /// URL-based art cache for all Spotify thumbnails (home, search, library, browse, recents, detail).
@@ -204,9 +205,10 @@ impl Rustify {
             keeper: None,
             streaming: None,
             online_query: String::new(),
-            online_results: Vec::new(),
+            online_results: streaming::OnlineSearchResults::new(),
             online_searching: false,
             online_receiver: None,
+            search_filter: 0,
             online_changed: None,
             art_cache: art_cache::ArtCache::new(),
             spotify_home: None,
@@ -545,16 +547,22 @@ impl Rustify {
     pub(crate) fn poll_online_search(&mut self, _ctx: &mut Context) {
         if let Some(rx) = &self.online_receiver {
             match rx.try_recv() {
-                Ok(Ok(tracks)) => {
-                    let urls: Vec<String> = tracks
+                Ok(Ok(results)) => {
+                    let mut urls: Vec<String> = results
+                        .tracks
                         .iter()
                         .filter_map(|t| t.art_url.clone())
                         .collect();
+                    for card in results.albums.iter().chain(results.artists.iter()).chain(results.playlists.iter()) {
+                        if let Some(url) = &card.art_url {
+                            urls.push(url.clone());
+                        }
+                    }
                     if !urls.is_empty() {
                         let cache_dir = self.streaming.as_ref().map(|s| s.img_cache_dir().to_owned());
                         self.art_cache.request(urls, cache_dir);
                     }
-                    self.online_results = tracks;
+                    self.online_results = results;
                     self.online_searching = false;
                     self.online_receiver = None;
                 }
@@ -1039,6 +1047,30 @@ impl Rustify {
             }
         }
         self.library_loaded_once = false;
+    }
+
+    pub(crate) fn is_following_artist(&self, uri: &str) -> bool {
+        self.spotify_library
+            .as_ref()
+            .map_or(false, |lib| {
+                lib.items.iter().any(|item| {
+                    item.kind == catalog::LibraryKind::Artist && item.uri == uri
+                })
+            })
+    }
+
+    pub(crate) fn toggle_follow_artist(&mut self, uri: &str, name: &str, currently_following: bool, time: f64) {
+        if let Some(s) = &self.streaming {
+            if currently_following {
+                s.unfollow_artist(uri);
+                self.like_toast_text = format!("Unfollowed {name}");
+            } else {
+                s.follow_artist(uri);
+                self.like_toast_text = format!("Following {name}");
+            }
+            self.like_toast_at = Some(time);
+            self.library_loaded_once = false;
+        }
     }
 
     pub(crate) fn open_spotify_detail(&mut self, uri: &str) {

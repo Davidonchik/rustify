@@ -32,6 +32,41 @@ pub struct OnlineTrack {
     pub cover: Option<Vec<u8>>,
 }
 
+#[derive(Clone)]
+pub struct SearchCard {
+    pub title: String,
+    pub subtitle: String,
+    pub uri: String,
+    pub art_url: Option<String>,
+    pub kind: rustify_core::catalog::EntityKind,
+    pub round: bool,
+}
+
+pub struct OnlineSearchResults {
+    pub top: Option<SearchCard>,
+    pub tracks: Vec<OnlineTrack>,
+    pub albums: Vec<SearchCard>,
+    pub artists: Vec<SearchCard>,
+    pub playlists: Vec<SearchCard>,
+}
+
+impl OnlineSearchResults {
+    pub fn new() -> Self {
+        Self { top: None, tracks: Vec::new(), albums: Vec::new(), artists: Vec::new(), playlists: Vec::new() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tracks.is_empty() && self.albums.is_empty() && self.artists.is_empty() && self.playlists.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.tracks.clear();
+        self.albums.clear();
+        self.artists.clear();
+        self.playlists.clear();
+    }
+}
+
 struct Session {
     sp: SpClient,
     pathfinder: Pathfinder,
@@ -202,7 +237,7 @@ impl Streaming {
             .map_err(|e| e.to_string())
     }
 
-    pub fn search(&self, query: &str) -> Result<Vec<OnlineTrack>, String> {
+    pub fn search(&self, query: &str) -> Result<OnlineSearchResults, String> {
         let session = self
             .session
             .lock()
@@ -234,7 +269,32 @@ impl Streaming {
                 cover: None,
             })
             .collect();
-        Ok(tracks)
+        let to_card = |c: catalog::Card| SearchCard {
+            title: c.title,
+            subtitle: c.subtitle,
+            uri: c.uri,
+            art_url: c.art.pick(300),
+            kind: c.kind,
+            round: c.round,
+        };
+        let top = data.top.map(|t| match t {
+            catalog::TopResult::Card(c) => to_card(c),
+            catalog::TopResult::Track(t) => SearchCard {
+                title: t.title,
+                subtitle: t.artist_names,
+                uri: t.uri,
+                art_url: t.art.pick(300),
+                kind: catalog::EntityKind::Track,
+                round: false,
+            },
+        });
+        Ok(OnlineSearchResults {
+            top,
+            tracks,
+            albums: data.albums.into_iter().map(to_card).collect(),
+            artists: data.artists.into_iter().map(to_card).collect(),
+            playlists: data.playlists.into_iter().map(to_card).collect(),
+        })
     }
 
     pub fn load_browse(&self) -> Result<Vec<catalog::BrowseCard>, String> {
@@ -415,6 +475,37 @@ impl Streaming {
         });
     }
 
+    pub fn follow_artist(&self, uri: &str) {
+        let api = self
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|s| s.sp.api().clone());
+        let Some(api) = api else { return };
+        let usernames = vec![uri.to_owned()];
+        self.rt.spawn(async move {
+            if let Err(e) = actions::follow_users(&api, &usernames).await {
+                eprintln!("rustify: follow failed: {e}");
+            }
+        });
+    }
+
+    pub fn unfollow_artist(&self, uri: &str) {
+        let api = self
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|s| s.sp.api().clone());
+        let Some(api) = api else { return };
+        let usernames = vec![uri.to_owned()];
+        self.rt.spawn(async move {
+            if let Err(e) = actions::unfollow_users(&api, &usernames).await {
+                eprintln!("rustify: unfollow failed: {e}");
+            }
+        });
+    }
 
     pub fn load_lyrics(&self, track_uri: &str) -> Result<lyrics::Lyrics, String> {
         let api = self

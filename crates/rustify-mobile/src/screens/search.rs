@@ -9,7 +9,12 @@ use crate::Rustify;
 use crate::kit::*;
 use crate::library::Library;
 use crate::sample::{GENRES, genre};
-use crate::streaming::LoginState;
+use crate::streaming::{LoginState, SearchCard};
+
+const SEARCH_FILTERS: &[&str] = &["All", "Tracks", "Albums", "Artists", "Playlists"];
+
+#[derive(Clone, Copy)]
+enum CardCategory { Albums, Artists, Playlists }
 
 /// Tracks whose title, artist, album or genre contain `query`, and collections whose name or
 /// artist do.
@@ -42,9 +47,9 @@ impl Rustify {
         });
         if field.changed() {
             self.online_changed = Some(ui.ctx.time);
+            self.search_filter = 0;
             ui.ctx.request_relayout();
         }
-        // The cross of the field is small: give it a target a finger can hit.
         if typed {
             let cross = sub(a, a.width() - 46.0, 2.0, TOUCH, TOUCH);
             if tap(ui, "clear", cross, "Clear search").0 {
@@ -52,6 +57,7 @@ impl Rustify {
                 self.online_results.clear();
                 self.online_query.clear();
                 self.online_changed = None;
+                self.search_filter = 0;
                 ui.ctx.request_relayout();
             }
         }
@@ -84,9 +90,16 @@ impl Rustify {
             }
             return;
         }
+        let has_online = !self.online_results.is_empty();
+        if has_online {
+            ui.space(4.0);
+            if let Some(f) = chips(ui, SEARCH_FILTERS, self.search_filter) {
+                self.search_filter = f;
+                ui.ctx.request_relayout();
+            }
+        }
         let (tracks, collections) = matches(&library, &self.query);
         let has_local = !tracks.is_empty() || !collections.is_empty();
-        let has_online = !self.online_results.is_empty();
         if !has_local && !has_online && !self.online_searching {
             ui.space(24.0);
             nothing(
@@ -97,60 +110,124 @@ impl Rustify {
             );
             return;
         }
-        if !tracks.is_empty() {
-            if has_online {
-                section(ui, "On this device");
-            } else {
-                section(ui, "Songs");
-            }
-            for t in tracks {
-                let album = library.tracks[t].album;
+        let filter = self.search_filter;
+        if filter == 0 && !tracks.is_empty() {
+            section(ui, "On this device");
+            for t in &tracks {
+                let album = library.tracks[*t].album;
                 let at = library.collections[album]
                     .tracks
                     .iter()
-                    .position(|&n| n == t)
+                    .position(|&n| n == *t)
                     .unwrap_or(0);
-                self.track_row(ui, album, at, t);
+                self.track_row(ui, album, at, *t);
             }
         }
-        if !collections.is_empty() {
+        if filter == 0 && !collections.is_empty() {
             section(ui, "Albums and playlists");
-            for n in collections {
-                self.collection_row(ui, n);
+            for n in &collections {
+                self.collection_row(ui, *n);
             }
         }
         if has_online {
-            section(ui, "Spotify");
-            self.online_track_rows(ui);
+            match filter {
+                0 => self.search_all(ui),
+                1 => { section(ui, "Tracks"); self.online_track_rows(ui); }
+                2 => { section(ui, "Albums"); self.search_card_rows(ui, CardCategory::Albums); }
+                3 => { section(ui, "Artists"); self.search_card_rows(ui, CardCategory::Artists); }
+                4 => { section(ui, "Playlists"); self.search_card_rows(ui, CardCategory::Playlists); }
+                _ => {}
+            }
         } else if self.online_searching {
-            section(ui, "Spotify");
             ui.space(8.0);
             let a = padded_row(ui, 24.0);
-            text(
-                ui,
-                a,
-                "Searching\u{2026}",
-                14.0,
-                Weight::Regular,
-                MUTED,
-            );
+            text(ui, a, "Searching\u{2026}", 14.0, Weight::Regular, MUTED);
+        }
+    }
+
+    fn search_all(&mut self, ui: &mut Ui) {
+        self.best_match_card(ui);
+        if !self.online_results.tracks.is_empty() {
+            section(ui, "Songs");
+            self.online_track_rows_limit(ui, 4);
+        }
+        if !self.online_results.albums.is_empty() {
+            section(ui, "Albums");
+            self.search_card_rows_limit(ui, CardCategory::Albums, 4);
+        }
+        if !self.online_results.artists.is_empty() {
+            section(ui, "Artists");
+            self.search_card_rows_limit(ui, CardCategory::Artists, 4);
+        }
+        if !self.online_results.playlists.is_empty() {
+            section(ui, "Playlists");
+            self.search_card_rows_limit(ui, CardCategory::Playlists, 4);
+        }
+    }
+
+    fn best_match_card(&mut self, ui: &mut Ui) {
+        let top = match &self.online_results.top {
+            Some(t) => t.clone(),
+            None => return,
+        };
+        section(ui, "Best match");
+        let a = padded_row(ui, 120.0);
+        let (tapped, down) = tap(ui, "best-match", a, &top.title);
+        plate(ui, a, 18.0, down);
+        let art_size = 88.0;
+        let corner = if top.round { Corner::Capsule } else { 14.0.into() };
+        let art_rect = sub(a, 16.0, 16.0, art_size, art_size);
+        if let Some(id) = top.art_url.as_ref().and_then(|url| self.art_cache.get(url)) {
+            ui.painter().image(art_rect, corner, id, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
+        } else {
+            ui.painter().fill(art_rect, corner, Color::white(0.08));
+            let icon = if top.round { Icon::User } else { Icon::Music };
+            ui.painter().icon(art_rect.center(), 28.0, icon, MUTED);
+        }
+        let x = 16.0 + art_size + 16.0;
+        let w = a.width() - x - 16.0;
+        text(ui, sub(a, x, 24.0, w, 28.0), &top.title, 20.0, Weight::Bold, WHITE);
+        let kind_label = match top.kind {
+            EntityKind::Artist => "Artist",
+            EntityKind::Album => "Album",
+            EntityKind::Playlist => "Playlist",
+            EntityKind::Track => "Song",
+            _ => "",
+        };
+        let sub_text = if top.subtitle.is_empty() {
+            kind_label.to_string()
+        } else {
+            format!("{kind_label} \u{b7} {}", top.subtitle)
+        };
+        text(ui, sub(a, x, 56.0, w, 19.0), &sub_text, 13.5, Weight::Regular, MUTED);
+        if tapped {
+            if top.kind == EntityKind::Track {
+                if let Some(idx) = self.online_results.tracks.iter().position(|t| t.uri == top.uri) {
+                    let tracks: Vec<_> = self.online_results.tracks.drain(..).collect();
+                    self.play_online(ui.ctx, &tracks, idx);
+                    self.online_results.tracks = tracks;
+                }
+            } else {
+                self.open_spotify_detail(&top.uri);
+            }
+            ui.ctx.request_relayout();
         }
     }
 
     fn online_track_rows(&mut self, ui: &mut Ui) {
+        self.online_track_rows_limit(ui, usize::MAX);
+    }
+
+    fn online_track_rows_limit(&mut self, ui: &mut Ui, limit: usize) {
         let results: Vec<(usize, String, String, f32, Option<ImageId>)> = self
             .online_results
+            .tracks
             .iter()
             .enumerate()
+            .take(limit)
             .map(|(i, t)| {
                 let thumb = t.art_url.as_ref().and_then(|url| self.art_cache.get(url));
-                (
-                    i,
-                    t.title.clone(),
-                    t.artist.clone(),
-                    t.seconds,
-                    thumb,
-                )
+                (i, t.title.clone(), t.artist.clone(), t.seconds, thumb)
             })
             .collect();
         for (i, title, artist, seconds, thumb) in results {
@@ -166,37 +243,90 @@ impl Rustify {
             let x = if thumb.is_some() { PAD + 52.0 } else { PAD + 12.0 };
             if let Some(id) = thumb {
                 let art = sub(a, PAD, 7.0, 46.0, 46.0);
-                ui.painter().image(
-                    art,
-                    8.0,
-                    id,
-                    rect(0.0, 0.0, 1.0, 1.0),
-                    Color::WHITE,
-                );
+                ui.painter().image(art, 8.0, id, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
             }
             let w = a.width() - x - 16.0;
-            text(
-                ui,
-                sub(a, x, 10.0, w, 22.0),
-                &title,
-                16.0,
-                Weight::Semibold,
-                WHITE,
-            );
+            text(ui, sub(a, x, 10.0, w, 22.0), &title, 16.0, Weight::Semibold, WHITE);
             let line = format!("{} \u{b7} {}", artist, clock(seconds));
-            text(
-                ui,
-                sub(a, x, 33.0, w, 19.0),
-                &line,
-                13.0,
-                Weight::Regular,
-                MUTED,
-            );
+            text(ui, sub(a, x, 33.0, w, 19.0), &line, 13.0, Weight::Regular, MUTED);
             if tapped {
-                let results: Vec<_> = self.online_results.drain(..).collect();
-                self.play_online(ui.ctx, &results, i);
-                self.online_results = results;
+                let tracks: Vec<_> = self.online_results.tracks.drain(..).collect();
+                self.play_online(ui.ctx, &tracks, i);
+                self.online_results.tracks = tracks;
                 ui.ctx.request_relayout();
+            }
+        }
+    }
+
+    fn search_card_rows(&mut self, ui: &mut Ui, category: CardCategory) {
+        self.search_card_rows_limit(ui, category, usize::MAX);
+    }
+
+    fn search_card_rows_limit(&mut self, ui: &mut Ui, category: CardCategory, limit: usize) {
+        let cards: Vec<(usize, String, String, bool, Option<ImageId>)> = {
+            let list = match category {
+                CardCategory::Albums => &self.online_results.albums,
+                CardCategory::Artists => &self.online_results.artists,
+                CardCategory::Playlists => &self.online_results.playlists,
+            };
+            list.iter()
+                .enumerate()
+                .take(limit)
+                .map(|(i, c)| {
+                    let thumb = c.art_url.as_ref().and_then(|url| self.art_cache.get(url));
+                    (i, c.title.clone(), c.subtitle.clone(), c.round, thumb)
+                })
+                .collect()
+        };
+        for (i, card_title, subtitle, round, thumb) in cards {
+            let a = row(ui, 72.0);
+            if !a.intersects(&ui.clip) {
+                continue;
+            }
+            let tag = match category {
+                CardCategory::Albums => "album",
+                CardCategory::Artists => "artist",
+                CardCategory::Playlists => "playlist",
+            };
+            let (tapped, down) = tap(ui, (tag, i), a, &card_title);
+            if down > 0.01 {
+                ui.painter()
+                    .fill(a.shrink2(vec2(8.0, 2.0)), 14.0, Color::white(0.08 * down));
+            }
+            let art_size = 56.0;
+            let corner = if round { art_size / 2.0 } else { 10.0 };
+            let art_rect = sub(a, PAD, 8.0, art_size, art_size);
+            if let Some(id) = thumb {
+                ui.painter().image(art_rect, corner, id, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
+            } else {
+                let icon = match category {
+                    CardCategory::Artists => Icon::User,
+                    _ => Icon::Music,
+                };
+                ui.painter().fill(art_rect, corner, Color::white(0.08));
+                ui.painter().icon(art_rect.center(), 22.0, icon, MUTED);
+            }
+            let x = PAD + art_size + 14.0;
+            let w = a.width() - x - 16.0;
+            text(ui, sub(a, x, 14.0, w, 22.0), &card_title, 16.0, Weight::Semibold, WHITE);
+            let kind_label = match category {
+                CardCategory::Albums => "Album",
+                CardCategory::Artists => "Artist",
+                CardCategory::Playlists => "Playlist",
+            };
+            let sub_text = if subtitle.is_empty() {
+                kind_label.to_string()
+            } else {
+                format!("{kind_label} \u{b7} {subtitle}")
+            };
+            text(ui, sub(a, x, 38.0, w, 19.0), &sub_text, 13.0, Weight::Regular, MUTED);
+            if tapped {
+                let uri = match category {
+                    CardCategory::Albums => self.online_results.albums[i].uri.clone(),
+                    CardCategory::Artists => self.online_results.artists[i].uri.clone(),
+                    CardCategory::Playlists => self.online_results.playlists[i].uri.clone(),
+                };
+                self.open_spotify_detail(&uri);
             }
         }
     }

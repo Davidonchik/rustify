@@ -298,10 +298,29 @@ impl Rustify {
         ui.space(16.0);
 
         let name_at = padded_row(ui, 38.0);
+        let name_w = ui.ctx.measure(&page.name, 28.0, Weight::Bold).x;
         text(ui, name_at, &page.name, 28.0, Weight::Bold, WHITE);
-        let listeners = format!("{} monthly listeners", format_number(page.monthly_listeners));
+        if page.verified {
+            let badge_x = name_at.left() + name_w + 10.0;
+            let badge_y = name_at.top() + 19.0;
+            ui.painter().icon(vec2(badge_x, badge_y), 20.0, Icon::VerifiedBadge, Color::hex(0xc5f0c9));
+        }
+        let stats = format!(
+            "{} monthly listeners \u{b7} {} followers",
+            format_number(page.monthly_listeners),
+            format_number(page.followers),
+        );
         let listen_at = padded_row(ui, 22.0);
-        text(ui, listen_at, &listeners, 14.0, Weight::Regular, MUTED);
+        text(ui, listen_at, &stats, 14.0, Weight::Regular, MUTED);
+
+        let following = self.is_following_artist(&page.uri);
+        let label = if following { "Following" } else { "Follow" };
+        let btn = padded_row(ui, TOUCH);
+        let w = ui.ctx.measure(label, 14.0, Weight::Semibold).x + 30.0;
+        let btn_rect = sub(btn, 0.0, 0.0, w, TOUCH);
+        if chip(ui, "artist-follow", btn_rect, label, following) {
+            self.toggle_follow_artist(&page.uri, &page.name, following, ui.ctx.time);
+        }
 
         // Top tracks.
         if !page.top_tracks.is_empty() {

@@ -200,8 +200,21 @@ impl ArtCache {
                 }
             }
         }
-        for t in rustify.search_results {
+        if let Some(top) = &rustify.search_results.top {
+            if let Some(url) = &top.art_url {
+                urls.push(url.clone());
+            }
+        }
+        for t in &rustify.search_results.tracks {
             if let Some(url) = &t.art_url {
+                urls.push(url.clone());
+            }
+        }
+        for card in rustify.search_results.albums.iter()
+            .chain(rustify.search_results.artists.iter())
+            .chain(rustify.search_results.playlists.iter())
+        {
+            if let Some(url) = &card.art_url {
                 urls.push(url.clone());
             }
         }
@@ -234,7 +247,7 @@ impl ArtCache {
 
 pub(crate) struct VisibleData<'a> {
     pub home: Option<&'a rustify_core::catalog::HomeData>,
-    pub search_results: &'a [crate::streaming::OnlineTrack],
+    pub search_results: &'a crate::streaming::OnlineSearchResults,
     pub library: Option<&'a rustify_core::catalog::LibraryV3>,
     pub browse: Option<&'a Vec<rustify_core::catalog::BrowseCard>>,
     pub recents: Option<&'a rustify_core::catalog::RecentsPage>,
