@@ -44,41 +44,100 @@ pub(super) enum Ask {
 pub(super) struct Guest {
     song: String,
     finished: u64,
-    generation: u64,
-    told: Option<Instant>,
+    told: Vec<(String, Instant)>,
+    skipped: Option<Instant>,
+    follows: String,
     chosen: Option<Instant>,
+    wants: Option<(String, Instant)>,
+    held: Option<Value>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Order {
+    Obey,
+    Wait,
+    Already,
 }
 
 impl Guest {
-    const SETTLE: Duration = Duration::from_millis(400);
-    const TOLD: Duration = Duration::from_secs(3);
+    const SETTLE: Duration = Duration::from_millis(250);
+    const TOLD: Duration = Duration::from_secs(15);
+    const SKIPPED: Duration = Duration::from_secs(3);
+    const PATIENCE: Duration = Duration::from_secs(5);
 
-    pub fn told(&mut self, now: Instant) {
-        self.told = Some(now);
-        self.chosen = None
+    pub fn told(&mut self, song: &str, now: Instant) {
+        self.chosen = None;
+        if song.is_empty() {
+            self.skipped = Some(now)
+        } else {
+            self.follows = song.into();
+            self.told.push((song.into(), now))
+        }
+    }
+
+    pub fn follows(&self, s: &PlayerState) -> bool {
+        !self.follows.is_empty() && s.now_playing.as_ref().is_some_and(|t| t.uri == self.follows)
+    }
+
+    pub fn weigh(&mut self, song: &str, command: &Value) -> Order {
+        let wanted = match (&self.chosen, &self.wants) {
+            (Some(_), _) => &self.song,
+            (None, Some((song, _))) => song,
+            (None, None) => return Order::Obey,
+        };
+        if song == wanted {
+            self.follows = song.into();
+            self.chosen = None;
+            self.wants = None;
+            self.held = None;
+            Order::Already
+        } else {
+            self.held = Some(command.clone());
+            Order::Wait
+        }
+    }
+
+    pub fn overdue(&mut self, now: Instant) -> Option<Value> {
+        self.wants.take_if(|(_, at)| now.saturating_duration_since(*at) >= Self::PATIENCE)?;
+        self.held.take()
+    }
+
+    fn from_jam(&mut self, song: &str, now: Instant) -> bool {
+        self.told.retain(|(_, at)| now.saturating_duration_since(*at) < Self::TOLD);
+        match self.told.iter().rposition(|(told, _)| told == song) {
+            Some(i) => {
+                self.told.drain(..=i);
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn observe(&mut self, s: &PlayerState, guest: bool, now: Instant) -> Option<Value> {
         let song = s.now_playing.as_ref().map_or("", |t| t.uri.as_str());
-        let restarted = std::mem::replace(&mut self.generation, s.playback_generation) != s.playback_generation;
-        let told = self.told.is_some_and(|at| now.saturating_duration_since(at) < Self::TOLD);
+        let told = self.from_jam(song, now);
         if song != self.song {
-            self.chosen = (guest && !told && self.finished == s.finished_serial).then_some(now);
+            let skipped = self.skipped.take().is_some_and(|at| now.saturating_duration_since(at) < Self::SKIPPED);
+            if skipped {
+                self.follows = song.into()
+            }
+            self.chosen = (guest && !told && !skipped && self.finished == s.finished_serial).then_some(now);
             self.song = song.into();
             self.finished = s.finished_serial
         } else if s.is_playing() {
             self.finished = s.finished_serial
         }
-        if restarted {
-            self.told = None
-        }
         if !guest {
-            self.chosen = None
+            self.chosen = None;
+            self.wants = None;
+            self.held = None
         }
         if !(s.is_playing() || s.audio_loading) || !state::item(song) {
             return None;
         }
         self.chosen.take_if(|at| now.saturating_duration_since(*at) >= Self::SETTLE)?;
+        self.wants = Some((song.into(), now));
+        self.follows = song.into();
         Some(play(s, song))
     }
 }
@@ -309,6 +368,10 @@ impl Client {
     }
 }
 
+pub(super) fn is_jam_device(id: &str) -> bool {
+    id.starts_with("social-connect-")
+}
+
 pub(super) fn is_news(uri: &str) -> bool {
     uri.starts_with("hm://social-connect/") || uri.starts_with("social-connect/")
 }
@@ -430,14 +493,18 @@ mod tests {
         }
     }
 
+    fn steps() -> impl Fn(u64) -> Instant {
+        let at = Instant::now();
+        move |ms| at + Duration::from_millis(ms)
+    }
+
     #[test]
     fn a_guest_tells_the_jam_which_song_they_chose() {
-        let at = Instant::now();
-        let ms = |n| at + Duration::from_millis(n);
+        let ms = steps();
         let mut g = Guest::default();
         assert_eq!(g.observe(&plays(ONE, 1, 0), false, ms(0)), None);
         assert_eq!(g.observe(&plays(TWO, 2, 0), true, ms(250)), None);
-        let told = g.observe(&plays(TWO, 2, 0), true, ms(750)).unwrap();
+        let told = g.observe(&plays(TWO, 2, 0), true, ms(500)).unwrap();
         assert_eq!(told["endpoint"], "play");
         assert_eq!(told["context"]["uri"], ALBUM);
         assert_eq!(told["options"]["skip_to"]["track_uri"], TWO);
@@ -451,39 +518,67 @@ mod tests {
 
     #[test]
     fn a_guest_sends_only_the_last_of_quick_skips() {
-        let at = Instant::now();
-        let ms = |n| at + Duration::from_millis(n);
+        let ms = steps();
         let mut g = Guest::default();
-        g.observe(&plays(ONE, 1, 0), true, ms(0));
-        g.told(ms(0));
+        g.told(ONE, ms(0));
         g.observe(&plays(ONE, 2, 0), true, ms(100));
         assert_eq!(g.observe(&plays(TWO, 3, 0), true, ms(300)), None);
-        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(550)), None);
-        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(800)), None);
-        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(1000)).unwrap()["options"]["skip_to"]["track_uri"], ONE);
+        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(500)), None);
+        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(700)), None);
+        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(800)).unwrap()["options"]["skip_to"]["track_uri"], ONE);
     }
 
     #[test]
     fn a_guest_sends_nothing_the_jam_or_the_end_of_a_song_changed() {
-        let at = Instant::now();
-        let ms = |n| at + Duration::from_millis(n);
+        let ms = steps();
         let mut g = Guest::default();
         g.observe(&plays(ONE, 1, 0), false, ms(0));
-        g.told(ms(100));
-        g.observe(&plays(TWO, 2, 0), true, ms(250));
-        assert_eq!(g.observe(&plays(TWO, 2, 0), true, ms(5000)), None);
+        g.told(TWO, ms(100));
+        g.observe(&plays(ONE, 2, 0), true, ms(200));
+        g.observe(&plays(TWO, 3, 0), true, ms(4500));
+        assert_eq!(g.observe(&plays(TWO, 3, 0), true, ms(6000)), None);
+        assert!(g.follows(&plays(TWO, 3, 0)) && !g.follows(&plays(ONE, 3, 0)));
 
-        g.observe(&plays(ONE, 3, 1), true, ms(6000));
-        assert_eq!(g.observe(&plays(ONE, 3, 1), true, ms(7000)), None);
+        g.observe(&plays(ONE, 3, 1), true, ms(7000));
+        assert_eq!(g.observe(&plays(ONE, 3, 1), true, ms(8000)), None);
 
         let waits = PlayerState { playing: false, audio_loading: true, ..plays(ONE, 3, 2) };
-        g.observe(&waits, true, ms(8000));
-        g.observe(&plays(TWO, 4, 2), true, ms(9000));
-        assert_eq!(g.observe(&plays(TWO, 4, 2), true, ms(10000)), None);
+        g.observe(&waits, true, ms(9000));
+        g.observe(&plays(TWO, 4, 2), true, ms(10000));
+        assert_eq!(g.observe(&plays(TWO, 4, 2), true, ms(11000)), None);
 
-        g.observe(&plays(ONE, 5, 2), false, ms(11000));
-        assert_eq!(g.observe(&plays(ONE, 5, 2), false, ms(12000)), None);
+        g.told("", ms(12000));
+        g.observe(&plays(ONE, 5, 2), true, ms(12200));
         assert_eq!(g.observe(&plays(ONE, 5, 2), true, ms(13000)), None);
+
+        g.observe(&plays(TWO, 6, 2), false, ms(14000));
+        assert_eq!(g.observe(&plays(TWO, 6, 2), true, ms(15000)), None);
+    }
+
+    #[test]
+    fn the_song_before_does_not_come_back_while_the_jam_catches_up() {
+        let ms = steps();
+        let (old, new) = (json!({"endpoint": "old"}), json!({"endpoint": "new"}));
+        let mut g = Guest::default();
+        assert_eq!(g.weigh(ONE, &old), Order::Obey);
+        g.told(ONE, ms(0));
+        g.observe(&plays(ONE, 1, 0), true, ms(100));
+        g.observe(&plays(TWO, 2, 0), true, ms(1000));
+        assert_eq!(g.weigh(ONE, &old), Order::Wait);
+        assert!(g.observe(&plays(TWO, 2, 0), true, ms(1300)).is_some());
+        assert_eq!(g.weigh(ONE, &old), Order::Wait);
+        assert_eq!(g.overdue(ms(2000)), None);
+        assert_eq!(g.weigh(TWO, &new), Order::Already);
+        assert_eq!(g.overdue(ms(9000)), None);
+        assert_eq!(g.weigh(ONE, &old), Order::Obey);
+
+        g.told(ONE, ms(10000));
+        g.observe(&plays(ONE, 3, 0), true, ms(10100));
+        g.observe(&plays(TWO, 4, 0), true, ms(11000));
+        g.observe(&plays(TWO, 4, 0), true, ms(11300));
+        assert_eq!(g.weigh(ONE, &old), Order::Wait);
+        assert_eq!(g.overdue(ms(16400)), Some(old.clone()));
+        assert_eq!(g.weigh(ONE, &old), Order::Obey);
     }
 
     #[test]

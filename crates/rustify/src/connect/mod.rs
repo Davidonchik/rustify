@@ -1242,6 +1242,7 @@ impl Link {
         let mut last_key = String::new();
         let mut tracker = event_sender::PlayTracker::new();
         let mut guest = jam::Guest::default();
+        let mut members = 0;
         loop {
             let v = tokio::select! {
                 _ = heartbeat.tick() => {
@@ -1264,8 +1265,22 @@ impl Link {
                     }
                     let snapshot = player.snapshot();
                     let is_guest = view.borrow().jam.as_ref().is_some_and(|j| !j.is_host);
+                    let now_members = view.borrow().jam.as_ref().map_or(0, |j| j.members.len());
+                    if std::mem::replace(&mut members, now_members) < now_members && !is_guest {
+                        state.send_again()
+                    }
                     if let Some(command) = guest.observe(&snapshot, is_guest, Instant::now()) {
                         let _ = jam_tx.send(jam::Ask::Tell(command));
+                    }
+                    if let Some(late) = guest.overdue(Instant::now()) {
+                        let cluster = view.borrow().cluster.clone();
+                        let done = timeout(Duration::from_secs(8), commands::apply(&late, jobs, player, cluster.as_ref())).await;
+                        diagnostic("The Jam kept its song", matches!(done, Ok(Some(()))) as u64);
+                        if let Ok(Some(())) = done {
+                            guest.told(&commands::song(&late), Instant::now());
+                            state.activate()
+                        }
+                        continue;
                     }
                     if let Some(report) = tracker.observe(&snapshot, Instant::now(), timestamp()) {
                         self.client.sender.report(report);
@@ -1383,7 +1398,27 @@ impl Link {
                                 matches!(cmd["endpoint"].as_str(), Some("transfer" | "play"));
                             let cluster = view.borrow().cluster.clone();
                             let began = Instant::now();
-                            if (start || (state.request.is_active && !state.yielding))
+                            let is_guest = view.borrow().jam.as_ref().is_some_and(|j| !j.is_host);
+                            let song = commands::song(cmd);
+                            let mut order = jam::Order::Obey;
+                            if start && is_guest {
+                                if let Some(command) = guest.observe(&player.snapshot(), true, Instant::now()) {
+                                    let _ = jam_tx.send(jam::Ask::Tell(command));
+                                }
+                                order = guest.weigh(&song, cmd);
+                                if order == jam::Order::Already {
+                                    commands::keep_step(cmd, player)
+                                }
+                            }
+                            let follows = is_guest && guest.follows(&player.snapshot());
+                            if order != jam::Order::Obey {
+                                state.acknowledge(
+                                    body["sent_by_device_id"].as_str().unwrap_or_default().into(),
+                                    body["message_id"].as_u64().unwrap_or_default() as u32,
+                                );
+                                last_key = key.into();
+                                success = true
+                            } else if (start || follows || (state.request.is_active && !state.yielding))
                                 && timeout(
                                     Duration::from_secs(8),
                                     commands::apply(cmd, jobs, player, cluster.as_ref()),
@@ -1401,7 +1436,7 @@ impl Link {
                                     body["message_id"].as_u64().unwrap_or_default() as u32,
                                 );
                                 if start || cmd["endpoint"].as_str().is_some_and(|e| e.starts_with("skip_")) {
-                                    guest.told(Instant::now());
+                                    guest.told(&song, Instant::now());
                                 }
                                 if start {
                                     state.activate();
@@ -1409,8 +1444,14 @@ impl Link {
                                 last_key = key.into();
                                 success = true;
                             }
-                            if start || !success {
-                                let event = format!("{} {}", if success { "Command" } else { "Refused" }, commands::shape(cmd));
+                            if start || !success || is_guest {
+                                let what = match (&order, success) {
+                                    (jam::Order::Wait, _) => "Held",
+                                    (jam::Order::Already, _) => "Already on",
+                                    (_, true) => "Command",
+                                    _ => "Refused",
+                                };
+                                let event = format!("{what} {}", commands::shape(cmd));
                                 diagnostic(&event, began.elapsed().as_millis() as u64);
                             }
                         }
