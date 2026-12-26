@@ -3348,7 +3348,8 @@ async fn themes_are_a_page() {
     let folder = user_data::data_dir().join("themes");
     let _ = std::fs::remove_dir_all(&folder);
     let mut w = Walk::playing((1340, 1100)).await;
-    (w.desk().extra.theme, w.desk().extra.custom, w.desk().extra.theme_background) = (None, None, false);
+    (w.desk().extra.theme, w.desk().extra.theme_background) = (None, false);
+    w.desk().extra.shapes.clear();
     css::set_backdrop(false, false);
     w.click("Themes");
     w.wait().await;
@@ -3426,11 +3427,11 @@ async fn themes_are_a_page() {
     w.save("63-themes-nord-queue");
     w.desk().v.pane = Pane::None;
     w.go(Route::Themes).await;
-    w.scroll_up().await;
     // Only those that are here.
+    w.scroll_to("Color themes", 300.).await;
     w.click("Installed");
     w.wait().await;
-    assert!(!label(&w, "Dracula") && label(&w, "Nord") && label(&w, "Spotify"));
+    assert!(!label(&w, "Dracula") && label(&w, "Nord") && label(&w, "New color theme"));
     // Its page is behind the dots.
     let tile = w.node("Nord").unwrap().rect;
     w.at(tile.center());
@@ -3448,74 +3449,26 @@ async fn themes_are_a_page() {
     w.click("Use theme");
     w.wait().await;
     w.go(Route::Themes).await;
+    w.scroll_to("Color themes", 300.).await;
     w.click("All");
     w.wait().await;
-    // The listener's own version of a theme begins with what is shown. It follows the file, and says what
-    // is wrong with it.
-    w.scroll_to("New color theme", 400.).await;
-    w.save("63-themes-suggest");
-    w.scroll_to("Customize this theme", 700.).await;
-    w.click("Customize this theme");
-    w.wait().await;
-    let mine = folder.join("my-theme.css");
-    let text = std::fs::read_to_string(&mine).expect("a file to write in");
-    assert!(text.contains("@base glass") && text.contains("@colors nord") && text.contains("--radius: 20px"), "{text}");
-    let extra = w.desk().extra.clone();
-    assert_eq!((extra.custom.as_deref(), extra.theme, css::active().accent), (Some("my-theme"), None, nord.accent));
-    // It is changed on its page.
-    assert!(w.desk().route == Route::Theme("my-theme".into()));
-    w.save("63-theme-page-new");
-    w.scroll_to("Corners of the panels", 400.).await;
-    w.save("63-theme-editor");
-    let slider = w.host.ctx.access_nodes().iter().rev().find(|n| n.label == "Corners of the panels" && n.rect.width() > 60.).map(|n| n.rect).expect("a slider");
-    w.press(vec2(slider.right() - 4., slider.center().y));
-    let radius = w.desk().look.radius;
-    assert!(radius > 38. && std::fs::read_to_string(&mine).unwrap() == text, "it is shown before it is written: {radius}");
-    w.wait().await;
-    assert!(std::fs::read_to_string(&mine).unwrap().contains(&format!("--radius: {radius:.0}px")));
-    w.scroll_to("Accent", 400.).await;
-    w.save("63-theme-editor-colors");
-    std::fs::write(&mine, &text).unwrap();
-    w.go(Route::Themes).await;
-    let sharp = text.replace("--radius: 20px", "--radius: 4px").replace("--button-radius: 24px", "--button-radius: 5px").replace("--cover-radius: 12px", "--cover-radius: 0px");
-    let sharp = sharp.replace("--gap: 12px", "--gap: 6px").replace("--library-width: 304px", "--library-width: 260px").replace("--row-height: 48px", "--row-height: 60px").replace("--cover-size: 155px", "--cover-size: 210px");
-    std::fs::write(&mine, sharp.replace("--edge-light: 1;", "--edge-light: 1;\n  --shadow: 3px;\n  --muted: #444444;")).unwrap();
-    for _ in 0..3 {
-        w.wait().await;
-    }
-    assert_eq!((w.desk().look.radius, w.desk().look.gap, w.desk().look.row, w.desk().look.card), (4., 6., 60., 210.), "the app follows the file");
-    w.scroll_to("Customize this theme", 560.).await;
-    w.save("63-themes-own-faults");
-    std::fs::write(&mine, &sharp).unwrap();
-    for _ in 0..3 {
-        w.wait().await;
-    }
-    // So does the file of the color theme it names. An empty one is still being written.
-    let nord_file = folder.join("nord.css");
-    let nord_text = std::fs::read_to_string(&nord_file).unwrap();
-    std::fs::write(&nord_file, format!("{nord_text}\n:root {{ --accent: #ff8800; }}\n")).unwrap();
-    for _ in 0..3 {
-        w.wait().await;
-    }
-    assert_eq!(css::active().accent, Some(Color::hex(0xff8800)));
-    for file in [&mine, &nord_file] {
-        std::fs::write(file, "").unwrap();
-        for _ in 0..3 {
-            w.wait().await;
-        }
-        assert!(css::active().accent == Some(Color::hex(0xff8800)) && w.desk().look.radius == 4., "{file:?}");
-        std::fs::write(file, if file == &mine { &sharp } else { &nord_text }).unwrap();
-        for _ in 0..3 {
-            w.wait().await;
-        }
-    }
-    assert_eq!(css::active().accent, nord.accent);
+    // The shape of the theme in use is changed on its page. There is no other theme because of that.
     w.scroll_up().await;
-    w.save("63-themes-own");
-    w.click("My theme");
+    w.click("Liquid Glass");
     w.wait().await;
-    assert!(!label(&w, "Suggest for everyone") && label(&w, "Open file"), "it is only for oneself");
-    w.save("63-theme-page-own");
+    w.scroll_to("Corners of the panels", 400.).await;
+    w.save("63-theme-shape");
+    let slide = |w: &mut Walk, name: &str, part: f32| {
+        let slider = w.host.ctx.access_nodes().iter().rev().find(|n| n.label == name && n.rect.width() > 60.).map(|n| n.rect).expect("a slider");
+        w.press(vec2(slider.left() + slider.width() * part, slider.center().y));
+    };
+    slide(&mut w, "Corners of the panels", 0.05);
+    slide(&mut w, "Height of a song", 0.8);
+    w.wait().await;
+    let look = w.desk().look;
+    let kept = w.desk().extra.shapes["liquid-glass"].clone();
+    assert!(look.radius < 6. && look.row > 60. && kept["--radius"] == look.radius && kept["--row-height"] == look.row && kept.len() == 2, "{kept:?}");
+    w.save("63-theme-shape-changed");
     for (name, route, pane) in [("list", list("m_rain"), Pane::Queue), ("home", Route::home(), Pane::None), ("settings", Route::Settings, Pane::None)] {
         w.go(route).await;
         w.desk().v.pane = pane;
@@ -3523,30 +3476,91 @@ async fn themes_are_a_page() {
         w.save(&format!("63-own-{name}"));
         w.desk().v.pane = Pane::None;
     }
-    // Another color theme takes the place of its colors, and the shape stays.
+    // The settings of the glass know the same corners. The last change counts.
+    w.desk().extra.glass.round = Some(100);
+    w.go(Route::Theme("liquid-glass".into())).await;
+    assert_eq!(w.desk().look.radius, 42.);
+    w.scroll_to("Corners of the panels", 400.).await;
+    slide(&mut w, "Corners of the panels", 0.05);
+    w.wait().await;
+    assert!(w.desk().look.radius < 6. && w.desk().extra.glass.round.is_none());
+    // Spotify has a shape of its own.
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+    w.wait().await;
+    assert_eq!(w.desk().look, Look::usual(Skin::Spotify));
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Glass);
+    w.go(Route::Theme("liquid-glass".into())).await;
+    w.scroll_to("Corners of the panels", 400.).await;
+    for _ in 0..2 {
+        w.click("Reset");
+        w.wait().await;
+    }
+    assert!(w.desk().look == Look::usual(Skin::Glass) && w.desk().extra.shapes["liquid-glass"].is_empty());
+    // A color theme of the listener's own begins with the colors that are shown, and is changed on its page.
     w.go(Route::Themes).await;
-    w.scroll_to("Dracula", 700.).await;
-    w.click("Dracula");
+    w.scroll_to("Open folder", 500.).await;
+    assert!(w.host.ctx.access_nodes().iter().filter(|n| n.label == "Open folder").count() == 1 && label(&w, "Open file"));
+    w.save("63-themes-below");
+    i18n::set(i18n::Language::Russian);
+    w.frames(40);
+    w.save("63-themes-below-ru");
+    w.scroll_up().await;
+    w.save("63-themes-ru");
+    i18n::set(i18n::Language::English);
+    w.frames(40);
+    w.scroll_to("New color theme", 400.).await;
+    w.click("New color theme");
     w.wait().await;
-    assert!(css::active().accent != nord.accent && w.desk().look.radius == 4. && w.desk().extra.custom.is_some());
-    w.click("Default");
+    let mine = folder.join("my-colors.css");
+    let text = std::fs::read_to_string(&mine).expect("a file to write in");
+    assert!(w.desk().route == Route::Theme("my-colors".into()) && w.desk().extra.theme.as_deref() == Some("my-colors"));
+    assert!(css::active().accent == nord.accent && label(&w, "Suggest for everyone") && label(&w, "Open file"));
+    w.save("63-theme-page-new");
+    // As long as it is as it began there is no second one.
+    w.go(Route::Themes).await;
+    w.scroll_to("New color theme", 400.).await;
+    w.click("New color theme");
     w.wait().await;
-    assert_eq!(css::active().accent, nord.accent, "the ones it came with");
-    // The author tries the other version.
-    std::fs::write(&mine, sharp.replace("@base glass", "@base spotify")).unwrap();
+    assert!(w.desk().route == Route::Theme("my-colors".into()) && !folder.join("my-colors-2.css").exists());
+    w.scroll_to("Accent", 400.).await;
+    w.save("63-theme-editor-colors");
+    // The app follows the file, and says what is wrong with it. An empty one is still being written.
+    w.scroll_up().await;
+    let orange = format!("{text}\n:root {{ --accent: #ff8800; }}\n");
+    std::fs::write(&mine, format!("{orange}\n:root {{ --shadow: 3px; --radius: 4px; --muted: #444444 }}\n")).unwrap();
     for _ in 0..3 {
         w.wait().await;
     }
-    assert!(css::spotify() && w.desk().look.radius == 4.);
-    w.go(list("m_rain")).await;
-    w.save("63-own-spotify");
-    w.go(Route::Theme("my-theme".into())).await;
-    w.scroll_up().await;
-    w.save("63-theme-page-own-spotify");
+    assert!(css::active().accent == Some(Color::hex(0xff8800)) && w.desk().look == Look::usual(Skin::Glass), "only its colors count");
+    w.save("63-theme-page-faults");
+    for content in ["", &orange] {
+        std::fs::write(&mine, content).unwrap();
+        for _ in 0..3 {
+            w.wait().await;
+        }
+        assert_eq!(css::active().accent, Some(Color::hex(0xff8800)));
+    }
+    w.save("63-theme-page-own");
+    // Its card has a way to its page.
+    w.go(Route::Themes).await;
+    w.scroll_to("My colors", 400.).await;
+    w.save("63-themes-own");
+    w.click("Dracula");
+    w.wait().await;
+    assert!(css::active().accent != Some(Color::hex(0xff8800)) && w.desk().route == Route::Themes);
+    w.click("Default");
+    w.wait().await;
+    assert!(w.desk().extra.theme.is_none() && css::active().accent == usual.accent);
+    w.click("My colors");
+    w.wait().await;
+    w.click("Change colors");
+    w.wait().await;
     w.click("Remove theme");
     w.wait().await;
-    assert!(!mine.exists() && folder.join("removed/my-theme.css").is_file(), "work of one's own is kept");
-    assert!(w.desk().route == Route::Themes && w.desk().extra.custom.is_none() && w.desk().look == Look::usual(Skin::Spotify));
+    assert!(!mine.exists() && folder.join("removed/my-colors.css").is_file(), "work of one's own is kept");
+    assert!(w.desk().route == Route::Themes && w.desk().extra.theme.is_none());
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+    w.wait().await;
     // A file from anywhere. Its name may be that of an official theme.
     let dropped = std::env::temp_dir().join(format!("rustify-drop-{}", std::process::id()));
     std::fs::create_dir_all(&dropped).unwrap();
@@ -3575,10 +3589,14 @@ async fn themes_are_a_page() {
         assert!(css::active().accent == Some(Color::hex(0x22ff44)) && w.desk().extra.theme.as_deref() == Some("ivy"));
     }
     assert!(!folder.join("ivy-2.css").exists());
-    // A theme may leave everything to its version and a color theme.
-    drop(&mut w, "/** @name Ivy\n * @base spotify\n * @colors nord */\n:root {}");
+    // What once was a theme of somebody else brings its colors, and only those.
+    drop(&mut w, "/** @name Ivy\n * @base glass\n * @colors nord */\n:root { --radius: 3px }");
     w.wait().await;
-    assert!(w.desk().extra.custom.as_deref() == Some("ivy-2") && css::active().accent == nord.accent);
+    assert!(w.desk().extra.theme.as_deref() == Some("ivy-2") && css::active().accent == nord.accent);
+    assert!(css::spotify() && w.desk().look == Look::usual(Skin::Spotify));
+    drop(&mut w, "/** @name Sharp\n * @base glass */\n:root { --radius: 3px }");
+    w.wait().await;
+    assert!(w.desk().extra.theme.as_deref() == Some("ivy-2") && !folder.join("ivy-3.css").exists(), "there is no color in it");
     let _ = std::fs::remove_dir_all(&dropped);
     // A new color theme changes nothing by itself.
     let shown = css::active();
@@ -3589,7 +3607,6 @@ async fn themes_are_a_page() {
     w.wait().await;
     assert!(w.desk().route == Route::Theme("my-colors".into()) && css::active() == shown, "{}", std::fs::read_to_string(folder.join("my-colors.css")).unwrap());
     assert!(label(&w, "Suggest for everyone"));
-    w.desk().extra.custom = None;
     w.app.0.use_theme_named(&mut w.host.ctx, "spotify-2");
     w.wait().await;
     assert_eq!(css::active().accent, Some(Color::hex(0x88aaff)));
@@ -3641,7 +3658,6 @@ async fn pictures_of_the_themes() {
         w.app.0.use_theme_named(&mut w.host.ctx, id);
         // A background is part of the theme here. Without one the cover is seen as always.
         css::set_backdrop(css::theme_has_bg(), false);
-        assert!(w.desk().extra.custom.as_deref().is_none_or(|worn| worn == id));
         let views = [(list("m_rain"), Pane::None), (Route::home(), Pane::None), (Route::item("spotify:artist:juno"), Pane::Queue), (Route::home(), Pane::Lyrics)];
         for (n, (route, pane)) in views.into_iter().enumerate() {
             w.go(route).await;

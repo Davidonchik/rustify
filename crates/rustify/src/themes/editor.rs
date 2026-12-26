@@ -1,9 +1,11 @@
-//! A theme of the listener's own is changed on its page. Its file says the same, for those who want more.
+//! What can be changed on the page of a theme: its shape, which the settings keep, or the colors of a color
+//! theme of the listener's own, which are in its file.
 use super::*;
 use library::{color_row, setting_row};
 
-/// What the sizes of [`css::SIZES`] are called, in their order. The last two are only in glass.
-const SIZES: [&str; css::SIZES.len()] = [
+/// What the sizes of [`css::SIZES`] are called, in their order. The last two of them are not here: the
+/// settings of the glass have them.
+pub(super) const SIZES: [&str; css::SIZES.len() - 2] = [
     "Corners of the panels",
     "Corners of buttons",
     "Corners of covers",
@@ -12,8 +14,6 @@ const SIZES: [&str; css::SIZES.len()] = [
     "Height of a song",
     "Size of covers",
     "Space between covers",
-    "Refraction",
-    "Edge highlights",
 ];
 type Picked = (&'static str, &'static str, fn(&CustomTheme) -> Option<Color>, Color);
 /// Name, variable, field, and what it is in a version that says nothing about it.
@@ -119,8 +119,52 @@ impl Desk {
             }
         }
     }
-    /// Name, shape and colors of a theme. One that is only colors has no shape.
-    pub(super) fn theme_editor(&mut self, ui: &mut Ui, theme: &Theme) {
+    /// Corners and sizes of the theme that is on.
+    pub(super) fn shape_editor(&mut self, ui: &mut Ui, skin: Skin) {
+        section_title(ui, tr("Shape|theme"));
+        let usual = OFFICIAL.iter().find(|o| o.1 == skin).map(|o| Theme::read(o.0, o.2).colors.sizes()).unwrap_or_default();
+        let own = shape(&self.extra).sizes();
+        let (mut change, mut done) = (None, false);
+        for (n, name) in SIZES.into_iter().enumerate() {
+            let (var, _, least, most) = css::SIZES[n];
+            // The settings of the glass have a slider for this one, which goes before.
+            let round = self.extra.glass.radius().filter(|_| n == 0 && skin == Skin::Glass);
+            let usual = usual[n].unwrap_or(least);
+            let now = round.or(own[n]).unwrap_or(usual);
+            let b = setting_row(ui, tr(name), (ui.available_width() * 0.47).clamp(190., 266.));
+            let mut value = now;
+            let r = ui.in_rect(var, sub(b, 0., 1., b.width() - 78., 32.), |ui| {
+                let slider = Slider::new(&mut value, least..=most).step(1.);
+                ui.add(slider.scale(0.59).width(ui.available_width()).tint(accent_color()).track_color(Color::white(0.18)))
+            });
+            ui.ctx.access_label(r.id, tr(name));
+            right(ui, sub(b, b.width() - 78., 0., 48., 34.), &format!("{value:.0} px"), 13., Weight::Medium, MUTED);
+            if r.changed() {
+                change = Some((n, Some(value.round())))
+            }
+            // A drag is written down when it ends.
+            done |= r.released || r.changed() && !r.held;
+            if (now - usual).abs() > 0.4 && icon(ui, (var, "reset"), sub(b, b.width() - 28., 3., 28., 28.), Icon::Undo, tr("Reset"), false) {
+                (change, done) = (Some((n, None)), true)
+            }
+        }
+        if let Some((n, value)) = change {
+            if n == 0 && skin == Skin::Glass {
+                self.extra.glass.round = None
+            }
+            let sizes = self.extra.shapes.entry(official(skin).into()).or_default();
+            match value {
+                Some(value) => sizes.insert(css::SIZES[n].0.into(), value),
+                None => sizes.remove(css::SIZES[n].0),
+            };
+            self.dress(ui.ctx);
+        }
+        if done {
+            self.save()
+        }
+    }
+    /// Name and colors of a color theme.
+    pub(super) fn color_editor(&mut self, ui: &mut Ui, theme: &Theme) {
         let mut css = None;
         para(ui, tr("What you change here is saved and shown at once. The file of the theme can do even more."));
         ui.space(4.);
@@ -135,38 +179,9 @@ impl Desk {
         }
         self.themes.naming = r.focused.then(|| (theme.id.clone(), name));
 
-        if let Some(base) = theme.base {
-            ui.space(10.);
-            section_title(ui, tr("Shape|theme"));
-            let usual = OFFICIAL.iter().find(|o| o.1 == base).map(|o| Theme::read(o.0, o.2).colors.sizes()).unwrap_or_default();
-            for (n, (var, _, least, most)) in css::SIZES.iter().enumerate() {
-                let part = n >= SIZES.len() - 2;
-                if part && base == Skin::Spotify {
-                    continue;
-                }
-                let b = setting_row(ui, tr(SIZES[n]), (ui.available_width() * 0.47).clamp(190., 266.));
-                let own = theme.colors.sizes()[n];
-                let mut value = own.or(usual[n]).unwrap_or(*least);
-                let r = ui.in_rect(*var, sub(b, 0., 1., b.width() - 78., 32.), |ui| {
-                    let slider = Slider::new(&mut value, *least..=*most).step(if part { 0.05 } else { 1. });
-                    ui.add(slider.scale(0.59).width(ui.available_width()).tint(accent_color()).track_color(Color::white(0.18)))
-                });
-                ui.ctx.access_label(r.id, tr(SIZES[n]));
-                let shown = if part { format!("{:.0}%", value * 100.) } else { format!("{value:.0} px") };
-                right(ui, sub(b, b.width() - 78., 0., 48., 34.), &shown, 13., Weight::Medium, MUTED);
-                if r.changed() {
-                    let value = if part { format!("{:.2}", value) } else { format!("{value:.0}px") };
-                    css = Some(with_var(&theme.css, var, Some(&value)))
-                }
-                let changed = own.is_some_and(|v| usual[n].is_none_or(|u| (u - v).abs() > 0.004));
-                if changed && icon(ui, (*var, "reset"), sub(b, b.width() - 28., 3., 28., 28.), Icon::Undo, tr("Reset"), false) {
-                    css = Some(with_var(&theme.css, var, None))
-                }
-            }
-        }
         ui.space(10.);
         section_title(ui, tr("Colors|theme"));
-        let shown = css::resolve_in(self.themes.colors(theme), theme.base.or(self.extra.skin).unwrap_or_default());
+        let shown = css::resolve(self.themes.colors(theme));
         for (label, var, field, usual) in COLORS {
             let own = field(&theme.colors);
             let mut value = own.map(|c| c.to_hex() & 0xffffff);
@@ -221,9 +236,6 @@ mod tests {
             let there = field(&css::parse_css_with_stats(&css).0).unwrap_or_else(|| panic!("{label}"));
             assert_eq!((there.to_hex() & 0xffffff, (there.a * 10.).round()), (0x3366cc, 4.), "{label}");
         }
-        for (n, (var, _, least, most)) in css::SIZES.iter().enumerate() {
-            let css = with_var("", var, Some(&format!("{}{}", most, if n < 8 { "px" } else { "" })));
-            assert_eq!(css::parse_css_with_stats(&css).0.sizes()[n], Some(*most), "{} from {least}", SIZES[n]);
-        }
+        assert!(css::SIZES[SIZES.len()..].iter().map(|s| s.0).eq(["--refraction", "--edge-light"]));
     }
 }
