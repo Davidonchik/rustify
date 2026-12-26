@@ -2154,8 +2154,9 @@ impl Desk {
         let pill_h = PILLS;
         let half = ((a.width() - gap) * 0.5).max(80.);
         // A long word takes some room from the short one.
-        let first = (ui.ctx.measure(tr("AutoPlay"), 13., Weight::Medium).x + 44.).clamp(half, (a.width() - gap - 84.).max(half));
-        let second = (a.width() - gap - first).max(80.);
+        let least = (ui.ctx.measure(tr("Mix"), 13., Weight::Medium).x + 40.).clamp(56., half);
+        let first = (ui.ctx.measure(tr("AutoPlay"), 13., Weight::Medium).x + 44.).clamp(half, (a.width() - gap - least).max(half));
+        let second = a.width() - gap - first;
         let pill_glass = Material { dark_range: (0.08, 0.28), shadow: 0.08, ..ui.ctx.theme.regular };
 
         let toggle_pill = |ui: &mut Ui, key: &str, r_rect: Rect, icon: Icon, label: &str, on: bool, enabled: bool| -> bool {
@@ -2180,7 +2181,7 @@ impl Desk {
             // As wide as in Music, where the sign without an end is the wider one.
             let (icon_w, drawn) = if icon == Icon::Infinity { (19., 22.5) } else { (16., 19.5) };
             let gap_i = 5.;
-            let room = (box_r.width() - icon_w - gap_i - 16.).max(20.);
+            let room = (box_r.width() - icon_w - gap_i - 14.).max(20.);
             let size = snug(ui, label, TextStyle::new(13.).weight(Weight::Medium), room).size;
             let tw = ui.ctx.measure(label, size, Weight::Medium).x.min(room);
             let start_x = box_r.center().x - (icon_w + gap_i + tw) * 0.5;

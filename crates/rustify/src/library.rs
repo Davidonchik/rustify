@@ -2259,14 +2259,21 @@ impl Desk {
         let before = self.extra.glass;
         let mut done = false;
         if let Some(b) = self.setting(ui, tr("Glass")) {
-            let w = (b.width() - 8.) / 3.;
+            // Equal ones, unless a word needs more than that.
+            let room = b.width() - 8.;
+            let words = glass::GlassStyle::PRESETS.map(|(label, _)| ui.ctx.measure(tr(label), 12.5, Weight::Semibold).x + 20.);
+            let all: f32 = words.iter().sum();
+            let equal = words.iter().all(|w| *w <= room / 3.);
+            let mut x = 0.;
             for (n, (label, preset)) in glass::GlassStyle::PRESETS.into_iter().enumerate() {
+                let w = if equal { room / 3. } else if all <= room { words[n] + (room - all) / 3. } else { words[n] * room / all };
                 // How round the corners are is a matter of its own.
                 let preset = glass::GlassStyle { round: before.round, ..preset };
-                if chip(ui, label, sub(b, n as f32 * (w + 4.), 1., w, 32.), tr(label), 12.5, before == preset) {
+                if chip(ui, label, sub(b, x, 1., w, 32.), tr(label), 12.5, before == preset) {
                     self.extra.glass = preset;
                     done = true
                 }
+                x += w + 4.
             }
         }
         // Whoever looks for the glass finds all of it.
