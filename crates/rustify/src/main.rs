@@ -117,6 +117,7 @@ struct Rustify {
 }
 /// The smallest window the layout is made for, in points.
 const MIN_SIZE: (f32, f32) = (760., 540.);
+const VOLUME_STEP: f32 = 0.01;
 /// The interface at 100 %, compared to the points its layout is counted in.
 const USUAL: f32 = 1.07;
 /// How much larger that is on a monitor with `points` along its short side. Monitors grow with
