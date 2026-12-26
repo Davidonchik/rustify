@@ -1708,6 +1708,9 @@ impl Desk {
             }
             self.light_or_dark(ui)
         }
+        if css::apple() {
+            self.glass_settings(ui, true)
+        }
         if css::apple() && (!searching || settings_hit_any(&q, &["Bring back the Spotify player", "Spotify", "player", "panel", "lyrics"])) {
             if searching {
                 settings_mark();
@@ -1715,7 +1718,7 @@ impl Desk {
             self.spotify_player(ui)
         }
         if !css::spotify() && !css::apple() {
-            self.glass_settings(ui)
+            self.glass_settings(ui, true)
         }
         // These two are on the page with the themes.
         if searching {
@@ -2145,7 +2148,8 @@ impl Desk {
         Some(setting_row(ui, label, size))
     }
     /// The glass. The window itself shows what a change does.
-    fn glass_settings(&mut self, ui: &mut Ui) {
+    /// How the glass looks: one of three ways, and with `sliders` each part of it.
+    fn glass_settings(&mut self, ui: &mut Ui, sliders: bool) {
         let before = self.extra.glass;
         let mut done = false;
         if let Some(b) = self.setting(ui, tr("Glass")) {
@@ -2162,7 +2166,11 @@ impl Desk {
         // Whoever looks for the glass finds all of it.
         let query = self.v.settings_query.trim().to_string();
         let all = !query.is_empty() && settings_hit(&query, tr("Glass"));
-        for (label, field, usual) in glass::GlassStyle::SLIDERS {
+        for (label, field, usual) in glass::GlassStyle::SLIDERS.into_iter().filter(|_| sliders) {
+            // The corners of Music are what they are there.
+            if css::apple() && label == "Rounded corners" {
+                continue;
+            }
             let row = if all { Some(setting_row(ui, tr(label), control_width(ui))) } else { self.setting(ui, tr(label)) };
             let Some(b) = row else { continue };
             let set = *field(&mut self.extra.glass);
@@ -2283,13 +2291,14 @@ impl Desk {
             ui.styled_text(s, TextStyle::new(14.).wrap(ui.available_width()), muted_color());
         }
     }
-    /// What can be chosen for Music where the themes are.
-    pub fn music_choices(&mut self, ui: &mut Ui) {
+    /// What can be chosen for Music where the themes are, and `all` of it on its own page.
+    pub fn music_choices(&mut self, ui: &mut Ui, all: bool) {
         let query = std::mem::take(&mut self.v.settings_query);
         let w = ui.available_width().min(pages::TEXT);
         ui.vertical(w, |ui| {
             ui.spacing = 8.;
             self.light_or_dark(ui);
+            self.glass_settings(ui, all);
             self.spotify_player(ui)
         });
         self.v.settings_query = query

@@ -7470,6 +7470,47 @@ async fn apple_key() {
     }
     w.desk().extra.appearance = Default::default();
 }
+/// The glass of Music is chosen in the settings, among the themes and on its own page, always between its
+/// light side and the Spotify player.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn apple_glass() {
+    let mut w = Walk::playing((1496, 939)).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
+    for (look, tag) in [(Appearance::Dark, "dark"), (Appearance::Light, "light")] {
+        w.desk().extra.appearance = look;
+        for (route, name, all) in [(Route::Settings, "settings", true), (Route::Themes, "themes", false), (Route::Theme("music".into()), "music", true)] {
+            w.desk().v.pane = Pane::None;
+            w.go(route).await;
+            w.scroll_to("Bring back the Spotify player", 700.).await;
+            w.save(&format!("am-glass-{tag}-{name}"));
+            let y = |w: &Walk, label: &str| w.host.ctx.access_nodes().iter().find(|n| n.label == label).map(|n| n.rect.top());
+            let (side, clear, player) = (y(&w, "Light"), y(&w, "Clear"), y(&w, "Bring back the Spotify player"));
+            assert!(side.is_some() && side < clear && clear < player, "{name}: {side:?} {clear:?} {player:?}");
+            for label in ["Transparency", "Blur", "Refraction", "Edge highlights"] {
+                assert_eq!(y(&w, label).is_some(), all, "{name}: {label}")
+            }
+            assert!(y(&w, "Rounded corners").is_none(), "{name}")
+        }
+        let usual = w.host.ctx.theme.glass_tint;
+        for preset in ["Clear", "Default", "Tinted"] {
+            w.go(Route::Themes).await;
+            // The colors have a "Default" too.
+            let line = w.node("Clear").expect("the glass is there").rect.center().y;
+            let at = w.host.ctx.access_nodes().iter().find(|n| n.label == preset && (n.rect.center().y - line).abs() < 1.).expect(preset).rect.center();
+            w.press(at);
+            w.wait().await;
+            w.go(list("m_road")).await;
+            w.desk().v.pane = Pane::Queue;
+            w.wait().await;
+            w.save(&format!("am-glass-{tag}-{}", preset.to_lowercase()));
+            assert_eq!(w.host.ctx.theme.glass_tint == usual, preset == "Default", "{preset}");
+            w.desk().v.pane = Pane::None
+        }
+        w.desk().extra.glass = Default::default()
+    }
+    w.desk().extra.appearance = Default::default();
+}
 /// Music among the themes: it comes with its pictures, and its light side is chosen there too.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

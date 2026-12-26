@@ -882,7 +882,7 @@ impl Desk {
         let mut act = self.theme_cards(ui);
         if css::apple() {
             ui.space(18.);
-            self.music_choices(ui)
+            self.music_choices(ui, false)
         }
         ui.space(34.);
         section_title(ui, tr("Color themes"));
@@ -1249,7 +1249,7 @@ impl Desk {
         self.theme_pictures(ui, &theme, &facts, state.own);
         ui.space(26.);
         if state.on && css::apple() {
-            self.music_choices(ui);
+            self.music_choices(ui, true);
             ui.space(26.)
         }
         if state.own {
