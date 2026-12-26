@@ -17,7 +17,7 @@ flate2 = { version = "1", features = ["zlib-rs"] }
 
 # Android has no system OpenSSL for native-tls: use rustls there, keep native-tls elsewhere.
 [target.'cfg(not(target_os = "android"))'.dependencies]
-reqwest.workspace = true
+reqwest = { workspace = true, default-features = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 reqwest = { workspace = true, default-features = false, features = ["rustls-tls"] }

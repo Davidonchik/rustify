@@ -10,7 +10,7 @@ name = "Rustify"
 path = "src/main.rs"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-reqwest = { workspace = true, features = ["blocking"] }
+reqwest = { workspace = true, default-features = true, features = ["blocking"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 reqwest = { workspace = true, default-features = false, features = ["blocking", "rustls-tls"] }
