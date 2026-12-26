@@ -714,6 +714,7 @@ impl Desk {
         self.v.selection_anchor = None;
         self.v.apple.line = None;
         self.v.apple.mark = None;
+        (self.v.list_look, self.v.list_old) = (None, None);
         if r.uri() == LIKED || apple::Place::of(&r) == Some(apple::Place::Songs) {
             // All songs again, and the page that is left keeps its own until it is gone.
             (self.v.moods.on, self.v.moods.asked) = (None, None)

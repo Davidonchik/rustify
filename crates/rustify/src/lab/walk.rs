@@ -1021,6 +1021,56 @@ async fn apple_moods() {
     w.save("am-moods-songs-light");
     assert!(w.find("Sad").is_some());
 }
+/// In Liquid Glass the moods stand apart from the order above them, and the songs change with a transition.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn glass_moods() {
+    let mut w = Walk::playing(NORMAL).await;
+    w.go(Route::item(LIKED)).await;
+    w.wait().await;
+    w.save("95-moods");
+    let (sort, sad) = (w.node("Recently added").expect("the order").rect, w.node("Sad").expect("a mood").rect);
+    assert!((10. ..18.).contains(&(sad.top() - sort.bottom())), "{sort:?} {sad:?}");
+    let first = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.label == "Song options").map(|n| n.rect.top()).fold(f32::MAX, f32::min);
+    let rows = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.label == "Song options").count();
+    let rest = first(&w);
+    assert!(rest > sad.bottom() + 16.);
+    // The songs of before leave first, and the next ones come up from below.
+    w.click("Sad");
+    assert!(w.desk().v.list_old.is_some());
+    w.strip("95-moods-turn", rect(sad.left() - 70., sad.top() - 10., 300., 260.), 10, 2);
+    w.wait().await;
+    w.save("95-moods-sad");
+    assert!(w.desk().v.list_old.is_none() && (first(&w) - rest).abs() < 0.1 && rows(&w) > 0);
+    w.click("Sad");
+    w.wait().await;
+    // Another visit begins without one.
+    w.go(Route::home()).await;
+    w.go(Route::item(LIKED)).await;
+    assert!(w.desk().v.list_old.is_none());
+    // The last ones do not lie under the button at the end.
+    for (label, name) in [("Scroll right", "right"), ("Scroll left", "left")] {
+        w.click(label);
+        w.strip(&format!("95-moods-to-{name}"), rect(sad.left() - 70., sad.top() - 10., 500., 52.), 10, 3);
+        w.wait().await;
+        w.save(&format!("95-moods-scrolled-{name}"));
+        assert!(w.find(label).is_none(), "{label}: it is at the end");
+    }
+    let combo = w.node("Recently added").expect("the order").rect.center();
+    w.press(combo);
+    w.wait().await;
+    w.save("95-moods-order");
+    w.click("Title");
+    w.wait().await;
+    w.save("95-moods-by-title");
+    assert!(w.desk().v.list_old.is_none());
+    // Without motion it is there at once.
+    w.desk().extra.reduce = true;
+    w.click("Sad");
+    w.frames(2);
+    assert!(w.desk().v.list_old.is_none());
+    w.desk().extra.reduce = false;
+}
 /// The cover of a page opens large over a dark window, leans to the pointer and goes away again.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -4692,6 +4742,35 @@ async fn a_genre_plays_and_opens() {
         w.wait().await;
         assert_eq!(w.uri(), "spotify:genre:hills", "{tag}: so does its menu");
     }
+}
+/// In Liquid Glass a cover rises a little below the pointer, and its page opens from there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn covers_rise() {
+    let mut w = Walk::playing(NORMAL).await;
+    w.go(Route::home()).await;
+    let (page, player) = (w.page(), w.desk().v.floating[0].top());
+    let card = |n: &&Node| (n.rect.height() - n.rect.width() - 46.).abs() < 1. && n.rect.left() >= page.left() && n.rect.right() <= page.right() && n.rect.bottom() < player;
+    let b = w.host.ctx.access_nodes().iter().find(card).expect("a card on the page").rect;
+    let play = |w: &Walk| w.host.ctx.access_nodes().iter().find(|n| n.label == "Play" && b.contains(n.rect.center())).expect("its button").rect.top();
+    w.at(Vec2::ZERO);
+    w.wait().await;
+    let rest = play(&w);
+    w.save("94-cover-rests");
+    w.at(b.min + vec2(30., 30.));
+    w.strip("94-cover-rises", b.expand(12.), 16, 2);
+    w.wait().await;
+    w.save("94-cover-risen");
+    assert!((rest - play(&w) - 4.).abs() < 0.1, "{rest} {}", play(&w));
+    w.press(b.min + vec2(30., 30.));
+    let from = w.desk().v.cover_morph.as_ref().expect("it opens from the card").from;
+    assert!((b.top() - from.top() - 4.).abs() < 0.1, "{b:?} {from:?}");
+    // Who wants less movement has none.
+    w.go(Route::home()).await;
+    w.desk().extra.reduce = true;
+    w.at(b.min + vec2(32., 30.));
+    w.frames(30);
+    assert!((rest - play(&w)).abs() < 0.1);
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -8722,7 +8801,7 @@ async fn apple_right_click() {
     w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
     w.go(list("m_road")).await;
     w.wait().await;
-    for (n, p) in [vec2(600., 400.), vec2(1300., 650.), vec2(600., 810.), vec2(600., 740.), vec2(80., 490.), vec2(80., 750.)].into_iter().enumerate() {
+    for (n, p) in [vec2(600., 400.), vec2(1300., 650.), vec2(600., 810.), vec2(600., 740.), vec2(80., 520.), vec2(80., 776.)].into_iter().enumerate() {
         w.right_press(p);
         // The lines go by below a hand that is not quite still.
         for d in 0..24 {

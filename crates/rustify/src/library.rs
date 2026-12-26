@@ -1120,6 +1120,11 @@ impl Desk {
                 right(ui, sub(a, time_x, 0., 50., 26.), tr("Time"), size, Weight::Medium, MUTED)
             }
         }
+        let full = ui.opacity;
+        if let Some((there, below)) = self.v.rows_in.take() {
+            ui.opacity *= there;
+            ui.space(below)
+        }
         let n = list.limit.min(len);
         // Between two songs there is their transition.
         let step = h + if mix { mixer::GAP } else { 0. };
@@ -1273,6 +1278,7 @@ impl Desk {
                 }
             }
         }
+        ui.opacity = full
     }
     pub fn files(&mut self, ui: &mut Ui, ts: &[Track]) {
         ui.spacing = 0.;
