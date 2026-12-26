@@ -102,11 +102,6 @@ public final class PlaybackService extends Service {
             }
 
             @Override
-            public void onPlayPause() {
-                nativeControl(0);
-            }
-
-            @Override
             public void onSkipToNext() {
                 nativeControl(3);
             }
