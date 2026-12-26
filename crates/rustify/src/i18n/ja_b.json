@@ -977,6 +977,10 @@
  "This Jam has ended.": "このJamは終了しました。",
  "Spotify didn’t let you into this Jam.": "SpotifyがこのJamへの参加を許可しませんでした。",
  "Spotify didn’t let you start a Jam.": "SpotifyがJamの開始を許可しませんでした。",
+ "Join this Jam?": "このJamに参加しますか？",
  "Invite friends": "友だちを招待",
- "Link copied. Send it to {name}.": "リンクをコピーしました。{name}さんに送ってください。"
+ "Link copied. Send it to {name}.": "リンクをコピーしました。{name}さんに送ってください。",
+ "Open Spotify links in Rustify": "SpotifyのリンクをRustifyで開く",
+ "Couldn’t change which app opens Spotify links.": "Spotifyのリンクを開くアプリを変更できませんでした。",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windowsの設定が開きます。そこでSPOTIFYのリンクにRustifyを選んでください。"
 }

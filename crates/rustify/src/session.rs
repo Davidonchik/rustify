@@ -420,6 +420,8 @@ impl Desk {
             #[cfg(windows)]
             startup: None,
             #[cfg(windows)]
+            takes_links: None,
+            #[cfg(windows)]
             setup_child: None,
             dj: Default::default(),
             dj_access: if cfg!(test) {

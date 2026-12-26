@@ -977,6 +977,10 @@
  "This Jam has ended.": "Tento Jam sa skončil.",
  "Spotify didn’t let you into this Jam.": "Spotify vás do tohto Jamu nepustilo.",
  "Spotify didn’t let you start a Jam.": "Spotify vám nedovolilo spustiť Jam.",
+ "Join this Jam?": "Pripojiť sa k tomuto Jamu?",
  "Invite friends": "Pozvať priateľov",
- "Link copied. Send it to {name}.": "Odkaz skopírovaný. Pošlite ho: {name}."
+ "Link copied. Send it to {name}.": "Odkaz skopírovaný. Pošlite ho: {name}.",
+ "Open Spotify links in Rustify": "Otvárať odkazy Spotify v Rustify",
+ "Couldn’t change which app opens Spotify links.": "Nepodarilo sa zmeniť aplikáciu pre odkazy Spotify.",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows na to otvorí svoje nastavenia. Vyberte tam Rustify pre odkazy SPOTIFY."
 }

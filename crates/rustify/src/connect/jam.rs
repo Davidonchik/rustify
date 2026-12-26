@@ -33,12 +33,21 @@ impl Jam {
 pub(super) enum Ask {
     Look,
     Start,
+    Peek(String),
     Join(String),
     Leave,
 }
 
 fn safe(s: &str) -> Option<&str> {
     (!s.is_empty() && s.len() <= 128 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))).then_some(s)
+}
+
+fn host_name(v: &Value) -> Option<String> {
+    let mut v = v.clone();
+    for key in ["session_id", "join_session_token"] {
+        v[key] = json!("x");
+    }
+    parse(&v)?.host().map(|h| h.name.clone()).filter(|name| !name.is_empty())
 }
 
 pub(super) fn parse(v: &Value) -> Option<Jam> {
@@ -102,6 +111,9 @@ fn invite(link: &str) -> Option<Invite> {
 }
 pub fn is_link(link: &str) -> bool {
     invite(link).is_some()
+}
+pub fn leads_to(link: &str, jam: &Jam) -> bool {
+    matches!(invite(link), Some(Invite::Token(token)) if token == jam.token)
 }
 
 fn spotify_link(url: &reqwest::Url) -> bool {
@@ -179,11 +191,23 @@ impl Client {
         }
     }
 
+    async fn token(link: &str) -> Result<String> {
+        match invite(link).ok_or("This is not a link to a Jam.")? {
+            Invite::Token(token) => Ok(token),
+            Invite::Short(url) => follow(url).await,
+        }
+    }
+
+    async fn peek_jam(&self, link: &str) -> Result<Option<String>> {
+        let token = Self::token(link).await?;
+        match self.social(reqwest::Method::GET, &format!("sessions/info/{token}")).await? {
+            (200..=299, v) => Ok(host_name(&v)),
+            _ => Ok(None),
+        }
+    }
+
     async fn join_jam(&self, link: &str) -> Result<Option<Jam>> {
-        let token = match invite(link).ok_or("This is not a link to a Jam.")? {
-            Invite::Token(token) => token,
-            Invite::Short(url) => follow(url).await?,
-        };
+        let token = Self::token(link).await?;
         let path = format!(
             "sessions/join/{token}?playback_control=listen_and_control&join_type=deeplinking&join_attempt_id={}&local_device_id={}",
             Uuid::new_v4(),
@@ -223,13 +247,19 @@ pub(super) async fn work(client: Client, view: watch::Sender<ConnectState>, mut 
             },
             _ = tokio::time::sleep(EVERY), if joined => Ask::Look,
         };
+        if let Ask::Peek(link) = &ask {
+            let host = tokio::time::timeout(Duration::from_secs(5), client.peek_jam(link)).await;
+            let host = host.ok().and_then(Result::ok).flatten();
+            view.send_modify(|s| s.jam_offer = host.map(|host| (link.clone(), host)));
+            continue;
+        }
         let before = view.borrow().jam.clone();
         let quiet = ask == Ask::Look;
         if !quiet {
             view.send_modify(|s| s.jam_busy = true)
         }
         let answer = match (&ask, &before) {
-            (Ask::Look, _) => client.jam().await,
+            (Ask::Look | Ask::Peek(_), _) => client.jam().await,
             (Ask::Start, _) => client.start_jam().await,
             (Ask::Join(link), _) => client.join_jam(link).await,
             (Ask::Leave, Some(jam)) => client.leave_jam(jam).await,
@@ -271,6 +301,9 @@ impl Receiver {
     }
     pub fn join_jam(&self, link: &str) {
         self.ask_jam(Ask::Join(link.into()))
+    }
+    pub fn peek_jam(&self, link: &str) {
+        self.ask_jam(Ask::Peek(link.into()))
     }
     pub fn leave_jam(&self) {
         self.ask_jam(Ask::Leave)

@@ -977,6 +977,10 @@
  "This Jam has ended.": "Esta Jam terminou.",
  "Spotify didn’t let you into this Jam.": "O Spotify não deixou você entrar nesta Jam.",
  "Spotify didn’t let you start a Jam.": "O Spotify não deixou você iniciar uma Jam.",
+ "Join this Jam?": "Entrar nesta Jam?",
  "Invite friends": "Convidar amigos",
- "Link copied. Send it to {name}.": "Link copiado. Envie para {name}."
+ "Link copied. Send it to {name}.": "Link copiado. Envie para {name}.",
+ "Open Spotify links in Rustify": "Abrir links do Spotify no Rustify",
+ "Couldn’t change which app opens Spotify links.": "Não foi possível mudar o app que abre links do Spotify.",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "O Windows abre as configurações para isso. Escolha o Rustify lá para links SPOTIFY."
 }

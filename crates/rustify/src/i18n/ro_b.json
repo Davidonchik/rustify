@@ -977,6 +977,10 @@
  "This Jam has ended.": "Acest Jam s-a încheiat.",
  "Spotify didn’t let you into this Jam.": "Spotify nu te-a lăsat să intri în acest Jam.",
  "Spotify didn’t let you start a Jam.": "Spotify nu te-a lăsat să începi un Jam.",
+ "Join this Jam?": "Te alături acestui Jam?",
  "Invite friends": "Invită prieteni",
- "Link copied. Send it to {name}.": "Link copiat. Trimite-l către {name}."
+ "Link copied. Send it to {name}.": "Link copiat. Trimite-l către {name}.",
+ "Open Spotify links in Rustify": "Deschide linkurile Spotify în Rustify",
+ "Couldn’t change which app opens Spotify links.": "Aplicația care deschide linkurile Spotify nu a putut fi schimbată.",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows își deschide setările pentru asta. Alege acolo Rustify pentru linkurile SPOTIFY."
 }

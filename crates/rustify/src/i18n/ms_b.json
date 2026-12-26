@@ -977,6 +977,10 @@
  "This Jam has ended.": "Jam ini telah tamat.",
  "Spotify didn’t let you into this Jam.": "Spotify tidak membenarkan anda menyertai Jam ini.",
  "Spotify didn’t let you start a Jam.": "Spotify tidak membenarkan anda memulakan Jam.",
+ "Join this Jam?": "Sertai Jam ini?",
  "Invite friends": "Jemput rakan",
- "Link copied. Send it to {name}.": "Pautan disalin. Hantarkannya kepada {name}."
+ "Link copied. Send it to {name}.": "Pautan disalin. Hantarkannya kepada {name}.",
+ "Open Spotify links in Rustify": "Buka pautan Spotify dalam Rustify",
+ "Couldn’t change which app opens Spotify links.": "Tidak dapat menukar aplikasi yang membuka pautan Spotify.",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows membuka tetapannya untuk ini. Pilih Rustify di sana untuk pautan SPOTIFY."
 }

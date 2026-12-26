@@ -15,7 +15,7 @@ fn player_file(path: &std::path::Path) -> bool {
 }
 
 #[cfg(windows)]
-pub use imp::{close_running, mark};
+pub use imp::{close_running, mark, send, LINK};
 pub use imp::Guard;
 
 pub enum Start {
@@ -62,6 +62,7 @@ mod imp {
                 CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM,
                 WAIT_TIMEOUT, WPARAM,
             },
+            System::DataExchange::COPYDATASTRUCT,
             System::Threading::{
                 AttachThreadInput, CreateMutexW, GetCurrentThreadId, OpenProcess,
                 QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
@@ -71,8 +72,8 @@ mod imp {
             UI::WindowsAndMessaging::{
                 BringWindowToTop, EnumWindows, GetForegroundWindow, GetPropW, GetWindowTextW,
                 GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
-                SetForegroundWindow, SetPropW, ShowWindow, SwitchToThisWindow, SW_RESTORE, SW_SHOW,
-                WM_CLOSE,
+                SendMessageTimeoutW, SetForegroundWindow, SetPropW, ShowWindow, SwitchToThisWindow, SMTO_ABORTIFHUNG, SW_RESTORE, SW_SHOW,
+                WM_CLOSE, WM_COPYDATA,
             },
         },
     };
@@ -168,6 +169,31 @@ mod imp {
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
         }
         pid
+    }
+
+    pub const LINK: usize = 0x5275_4c6b;
+
+    pub fn send(link: &str) -> bool {
+        let data = COPYDATASTRUCT {
+            dwData: LINK,
+            cbData: link.len() as u32,
+            lpData: link.as_ptr() as *mut _,
+        };
+        player_windows(false).into_iter().any(|hwnd| {
+            let mut taken = 0;
+            unsafe {
+                SendMessageTimeoutW(
+                    hwnd,
+                    WM_COPYDATA,
+                    WPARAM(0),
+                    LPARAM(&data as *const _ as isize),
+                    SMTO_ABORTIFHUNG,
+                    2000,
+                    Some(&mut taken),
+                );
+            }
+            taken == 1
+        })
     }
 
     pub fn focus_existing() -> bool {

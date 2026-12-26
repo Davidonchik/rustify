@@ -977,6 +977,10 @@
  "This Jam has ended.": "Bu Jam sona erdi.",
  "Spotify didn’t let you into this Jam.": "Spotify bu Jam’e katılmana izin vermedi.",
  "Spotify didn’t let you start a Jam.": "Spotify Jam başlatmana izin vermedi.",
+ "Join this Jam?": "Bu Jam’e katılmak istiyor musun?",
  "Invite friends": "Arkadaşlarını davet et",
- "Link copied. Send it to {name}.": "Bağlantı kopyalandı. Şu kişiye gönder: {name}."
+ "Link copied. Send it to {name}.": "Bağlantı kopyalandı. Şu kişiye gönder: {name}.",
+ "Open Spotify links in Rustify": "Spotify bağlantılarını Rustify’da aç",
+ "Couldn’t change which app opens Spotify links.": "Spotify bağlantılarını açan uygulama değiştirilemedi.",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows bunun için ayarlarını açar. Orada SPOTIFY bağlantıları için Rustify’ı seç."
 }

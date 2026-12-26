@@ -1816,6 +1816,8 @@ impl Desk {
         {
             if !searching { group(ui, tr("Startup and window behavior")); }
             self.startup_setting(ui);
+            self.links_setting(ui);
+            note(ui, tr("Windows opens its settings for this. Choose Rustify there for SPOTIFY links."));
         }
         #[cfg(not(windows))]
         if !searching { group(ui, tr("Window")); }
@@ -2157,6 +2159,24 @@ impl Desk {
                 );
             }
             self.startup = None;
+        }
+    }
+    #[cfg(windows)]
+    fn links_setting(&mut self, ui: &mut Ui) {
+        let on = match self.takes_links {
+            Some((at, on)) if at.elapsed() < Duration::from_secs(1) => on,
+            _ => {
+                let on = crate::links::is_default();
+                self.takes_links = Some((Instant::now(), on));
+                on
+            }
+        };
+        if self.setting_switch(ui, tr("Open Spotify links in Rustify"), on) {
+            let done = if on { std::env::current_exe().and_then(|exe| crate::links::clear_for(&exe)) } else { crate::links::enable() };
+            if done.is_err() {
+                ui.ctx.toast(Some(Icon::Warning), tr("Couldn’t change which app opens Spotify links."))
+            }
+            self.takes_links = None;
         }
     }
     pub fn setting(&self, ui: &mut Ui, label: &str) -> Option<Rect> {

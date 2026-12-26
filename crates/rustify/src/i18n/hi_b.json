@@ -977,6 +977,10 @@
  "This Jam has ended.": "यह Jam समाप्त हो गया है।",
  "Spotify didn’t let you into this Jam.": "Spotify ने आपको इस Jam में शामिल नहीं होने दिया।",
  "Spotify didn’t let you start a Jam.": "Spotify ने आपको Jam शुरू नहीं करने दिया।",
+ "Join this Jam?": "इस Jam में शामिल हों?",
  "Invite friends": "दोस्तों को बुलाएं",
- "Link copied. Send it to {name}.": "लिंक कॉपी हो गया। इसे {name} को भेजें।"
+ "Link copied. Send it to {name}.": "लिंक कॉपी हो गया। इसे {name} को भेजें।",
+ "Open Spotify links in Rustify": "Spotify लिंक Rustify में खोलें",
+ "Couldn’t change which app opens Spotify links.": "Spotify लिंक खोलने वाला ऐप बदला नहीं जा सका।",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "इसके लिए Windows अपनी सेटिंग खोलता है। वहां SPOTIFY लिंक के लिए Rustify चुनें।"
 }

@@ -977,6 +977,10 @@
  "This Jam has ended.": "Ovaj Jam je završen.",
  "Spotify didn’t let you into this Jam.": "Spotify vas nije pustio u ovaj Jam.",
  "Spotify didn’t let you start a Jam.": "Spotify vam nije dozvolio da pokrenete Jam.",
+ "Join this Jam?": "Pridružiti se ovom Jamu?",
  "Invite friends": "Pozovi prijatelje",
- "Link copied. Send it to {name}.": "Link je kopiran. Pošalji ga: {name}."
+ "Link copied. Send it to {name}.": "Link je kopiran. Pošalji ga: {name}.",
+ "Open Spotify links in Rustify": "Otvaraj Spotify linkove u Rustify-u",
+ "Couldn’t change which app opens Spotify links.": "Nije moguće promeniti aplikaciju za Spotify linkove.",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows za to otvara svoja podešavanja. Tamo izaberi Rustify za SPOTIFY linkove."
 }

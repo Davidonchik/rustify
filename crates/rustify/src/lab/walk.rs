@@ -6422,6 +6422,28 @@ async fn a_jam_has_a_code_and_its_people() {
         w.desk().v.connect = ConnectState { jam: Some(Jam { is_host: true, ..jam }), ..alone };
         w.wait().await;
         assert!(label(&w, "End Jam") && !label(&w, "Leave Jam"));
+        w.desk().v.pane = Pane::None;
+        let mut state = w.desk().v.connect.clone();
+        state.jam = None;
+        w.desk().v.connect = state.clone();
+        let link = "spotify:socialsession:abc";
+        let d = &mut w.app.0;
+        d.follow_link(&mut w.host.ctx, link.into());
+        w.wait().await;
+        assert!(label(&w, "Cancel") && matches!(w.desk().v.menu, Some(crate::menus::Menu::JoinJam(_))));
+        w.save(&format!("29-invite-{tag}"));
+        state.jam_offer = Some((link.into(), "Marea".into()));
+        w.desk().v.connect = state;
+        w.wait().await;
+        w.save(&format!("29-invite-{tag}-host"));
+        w.click("Cancel");
+        w.wait().await;
+        assert!(w.desk().v.menu.is_none() && w.desk().v.jam_join.is_none());
+        w.app.0.follow_link(&mut w.host.ctx, link.into());
+        w.wait().await;
+        w.click("Join");
+        w.wait().await;
+        assert!(w.desk().v.menu.is_none() && w.desk().v.pane == Pane::Connect);
     }
     css::set_skin(Skin::Glass);
 }

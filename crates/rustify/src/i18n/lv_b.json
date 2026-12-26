@@ -977,6 +977,10 @@
  "This Jam has ended.": "Šis Jam ir beidzies.",
  "Spotify didn’t let you into this Jam.": "Spotify neielaida jūs šajā Jam.",
  "Spotify didn’t let you start a Jam.": "Spotify neļāva jums sākt Jam.",
+ "Join this Jam?": "Vai pievienoties šim Jam?",
  "Invite friends": "Uzaicināt draugus",
- "Link copied. Send it to {name}.": "Saite nokopēta. Nosūtiet to: {name}."
+ "Link copied. Send it to {name}.": "Saite nokopēta. Nosūtiet to: {name}.",
+ "Open Spotify links in Rustify": "Atvērt Spotify saites lietotnē Rustify",
+ "Couldn’t change which app opens Spotify links.": "Neizdevās mainīt lietotni, kas atver Spotify saites.",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows šim nolūkam atver savus iestatījumus. Izvēlieties tur Rustify SPOTIFY saitēm."
 }

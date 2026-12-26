@@ -1,5 +1,5 @@
 use super::*;
-use connect::jam::{is_link, Jam};
+use connect::jam::{is_link, leads_to, Jam};
 use rust_glass::geometry::smoothstep;
 use rustify_core::catalog::{ImageSet, ImageSource};
 
@@ -88,6 +88,26 @@ fn draw_code(ui: &mut Ui, a: Rect, link: &str) {
 }
 
 impl Desk {
+    pub fn follow_link(&mut self, ctx: &mut Context, link: String) {
+        if !is_link(&link) {
+            self.v.menu = None;
+            self.v.menu_exit = None;
+            return self.open(ctx, &link);
+        }
+        if self.v.connect.jam.as_ref().is_some_and(|jam| leads_to(&link, jam)) {
+            self.v.pane = Pane::Connect;
+            return;
+        }
+        self.v.jam_peeked = false;
+        self.popup(ctx, menus::Menu::JoinJam(link))
+    }
+    pub fn accept_jam(&mut self, link: String) {
+        if self.extra.no_connect {
+            self.sync_devices(true)
+        }
+        self.v.jam_join = Some((link, Instant::now()));
+        self.v.pane = Pane::Connect
+    }
     fn remember_jam(&mut self) {
         let Some(jam) = &self.v.connect.jam else { return };
         let known = &self.extra.jam_people;
@@ -206,6 +226,22 @@ impl Desk {
                 None if since.elapsed() < Duration::from_secs(20) => self.v.jam_waits = Some((friend, since)),
                 None => {}
             }
+        }
+        let ready = self.v.connect.enabled && self.v.connect.connected;
+        if let Some(menus::Menu::JoinJam(link)) = &self.v.menu {
+            if ready && !self.v.jam_peeked {
+                self.connect.peek_jam(link);
+                self.v.jam_peeked = true
+            }
+        }
+        let Some((_, since)) = &self.v.jam_join else { return };
+        if ready {
+            if let Some((link, _)) = self.v.jam_join.take() {
+                self.connect.join_jam(&link)
+            }
+        } else if since.elapsed() > Duration::from_secs(30) {
+            self.v.jam_join = None;
+            ctx.toast(Some(Icon::Warning), tr("Couldn't reach Spotify Connect. Check your connection."))
         }
     }
     pub fn jam_card(&mut self, ui: &mut Ui, snap: &connect::ConnectState) {

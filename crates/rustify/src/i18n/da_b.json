@@ -977,6 +977,10 @@
  "This Jam has ended.": "Dette Jam er slut.",
  "Spotify didn’t let you into this Jam.": "Spotify lod dig ikke deltage i dette Jam.",
  "Spotify didn’t let you start a Jam.": "Spotify lod dig ikke starte et Jam.",
+ "Join this Jam?": "Vil du deltage i dette Jam?",
  "Invite friends": "Inviter venner",
- "Link copied. Send it to {name}.": "Linket er kopieret. Send det til {name}."
+ "Link copied. Send it to {name}.": "Linket er kopieret. Send det til {name}.",
+ "Open Spotify links in Rustify": "Åbn Spotify-links i Rustify",
+ "Couldn’t change which app opens Spotify links.": "Appen til Spotify-links kunne ikke ændres.",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows åbner sine indstillinger til dette. Vælg Rustify der til SPOTIFY-links."
 }

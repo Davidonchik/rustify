@@ -38,6 +38,7 @@ use rust_glass::winit::window::{Fullscreen, Window};
 mod canvas_codec;
 mod changes;
 mod library;
+mod links;
 mod memory;
 mod menus;
 mod motion;
@@ -209,6 +210,20 @@ impl Rustify {
             ctx.hide_window();
             tray::set_visible(false);
         }
+    }
+    fn follow_link(&mut self, ctx: &mut Context) {
+        if self.skin().is_none() {
+            return;
+        }
+        let Some(d) = self.desk.as_mut() else { return };
+        let Some(link) = links::take() else { return };
+        if self.mini.active() {
+            if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
+            d.v.mini_artwork.clear(ctx);
+            d.v.mini_lyrics.clear();
+        }
+        d.follow_link(ctx, link);
+        ctx.request_repaint();
     }
     /// Everything that is quick. The slow rest is in `closed`, once the window is gone.
     fn shutdown(&mut self) {
@@ -576,6 +591,7 @@ impl App for Rustify {
     }
     fn woken(&mut self, ctx: &mut Context) {
         self.pump_tray(ctx);
+        self.follow_link(ctx);
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {
             d.local = d.player.snapshot();
@@ -613,6 +629,7 @@ impl App for Rustify {
         }
         self.sync_tray_visibility();
         self.poll_auth();
+        self.follow_link(ctx);
         if let Some(d) = self.desk.as_mut() {
             d.pump_hotkeys(ctx);
             let limit = chosen_limit(d);
@@ -796,9 +813,11 @@ fn run_app() -> Result<(), String> {
     if let Some(result) = setup::startup() {
         return result;
     }
-    let handoff = std::env::args_os()
-        .skip(1)
-        .any(|arg| arg.to_str() == Some("--replace-instance"));
+    let link = links::from_args(std::env::args_os());
+    let handoff = link.is_none()
+        && std::env::args_os()
+            .skip(1)
+            .any(|arg| arg.to_str() == Some("--replace-instance"));
     #[cfg(windows)]
     rustify_core::time_zone::set_platform_lookup(native::time_zone);
     #[cfg(windows)]
@@ -814,8 +833,17 @@ fn run_app() -> Result<(), String> {
     let background = false;
     let instance = match instance::acquire(handoff, background) {
         instance::Start::First(guard) => guard,
-        instance::Start::Existing => return Ok(()),
+        instance::Start::Existing => {
+            #[cfg(windows)]
+            if let Some(link) = link.as_deref().and_then(links::clean) {
+                instance::send(&link);
+            }
+            return Ok(());
+        }
     };
+    if let Some(link) = &link {
+        links::put(link);
+    }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -917,6 +945,8 @@ fn main() {
 struct Desk {
     #[cfg(windows)]
     startup: Option<(Instant, autostart::Mode)>,
+    #[cfg(windows)]
+    takes_links: Option<(Instant, bool)>,
     #[cfg(windows)]
     setup_child: Option<std::process::Child>,
     dj: dj::PanelState,

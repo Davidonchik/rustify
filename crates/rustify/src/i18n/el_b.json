@@ -977,6 +977,10 @@
  "This Jam has ended.": "Αυτό το Jam έληξε.",
  "Spotify didn’t let you into this Jam.": "Το Spotify δεν σας επέτρεψε να μπείτε σε αυτό το Jam.",
  "Spotify didn’t let you start a Jam.": "Το Spotify δεν σας επέτρεψε να ξεκινήσετε Jam.",
+ "Join this Jam?": "Συμμετοχή σε αυτό το Jam;",
  "Invite friends": "Πρόσκληση φίλων",
- "Link copied. Send it to {name}.": "Ο σύνδεσμος αντιγράφηκε. Στείλτε τον: {name}."
+ "Link copied. Send it to {name}.": "Ο σύνδεσμος αντιγράφηκε. Στείλτε τον: {name}.",
+ "Open Spotify links in Rustify": "Άνοιγμα συνδέσμων Spotify στο Rustify",
+ "Couldn’t change which app opens Spotify links.": "Δεν ήταν δυνατή η αλλαγή της εφαρμογής για συνδέσμους Spotify.",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Τα Windows ανοίγουν τις ρυθμίσεις τους για αυτό. Επιλέξτε εκεί το Rustify για συνδέσμους SPOTIFY."
 }

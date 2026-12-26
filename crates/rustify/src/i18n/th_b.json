@@ -977,6 +977,10 @@
  "This Jam has ended.": "Jam นี้จบแล้ว",
  "Spotify didn’t let you into this Jam.": "Spotify ไม่ให้คุณเข้าร่วม Jam นี้",
  "Spotify didn’t let you start a Jam.": "Spotify ไม่ให้คุณเริ่ม Jam",
+ "Join this Jam?": "เข้าร่วม Jam นี้ไหม",
  "Invite friends": "ชวนเพื่อน",
- "Link copied. Send it to {name}.": "คัดลอกลิงก์แล้ว ส่งให้ {name} ได้เลย"
+ "Link copied. Send it to {name}.": "คัดลอกลิงก์แล้ว ส่งให้ {name} ได้เลย",
+ "Open Spotify links in Rustify": "เปิดลิงก์ Spotify ใน Rustify",
+ "Couldn’t change which app opens Spotify links.": "เปลี่ยนแอปที่เปิดลิงก์ Spotify ไม่ได้",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows จะเปิดการตั้งค่าสำหรับเรื่องนี้ เลือก Rustify สำหรับลิงก์ SPOTIFY ที่นั่น"
 }

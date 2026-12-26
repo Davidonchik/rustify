@@ -1284,9 +1284,11 @@ pub struct View {
     pub connect_others: Vec<connect::DeviceView>,
     pub connect_switch_at: f64,
     pub jam_link: String,
+    pub jam_peeked: bool,
     pub jam_friends: Option<Vec<JamFriend>>,
     pub jam_invited: Option<(String, Instant)>,
     pub jam_waits: Option<(JamFriend, Instant)>,
+    pub jam_join: Option<(String, Instant)>,
     /// Track export to a folder the listener can open in any player.
     pub export: Option<offline::ActiveExport>,
     pub export_queue: Vec<offline::ExportRequest>,

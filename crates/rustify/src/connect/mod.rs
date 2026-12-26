@@ -341,6 +341,7 @@ pub struct ConnectState {
     pub error: Option<String>,
     pub jam: Option<jam::Jam>,
     pub jam_busy: bool,
+    pub jam_offer: Option<(String, String)>,
 }
 
 fn remote_track(t: &ProvidedTrack) -> RemoteTrackView {

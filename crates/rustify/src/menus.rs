@@ -23,6 +23,7 @@ pub enum Menu {
     /// Whether to block a listener: the name at Spotify, and the one to show.
     Block(String, String),
     Logout,
+    JoinJam(String),
     Clear,
     Song(Box<Track>, Option<(String, String)>),
     /// The shorter one of the sheet with the song that plays and of the liked songs, in the order that
@@ -117,6 +118,7 @@ impl Menu {
             Block(u, _) => format!("block:{u}"),
             Move(u) => format!("move:{u}"),
             Logout => "logout".into(),
+            JoinJam(link) => format!("jam:{link}"),
             Clear => "clear".into(),
             Whole { item, .. } => format!("whole:{}", item.uri),
             Sorting(_) => "sorting".into(),
@@ -133,7 +135,7 @@ impl Menu {
         self.key() == other.key()
     }
     fn dialog(&self) -> bool {
-        matches!(self, Edit { .. } | Delete(..) | Block(..) | Clear | Logout | ProfileEdit { .. })
+        matches!(self, Edit { .. } | Delete(..) | Block(..) | Clear | Logout | JoinJam(_) | ProfileEdit { .. })
     }
 }
 
@@ -1371,6 +1373,9 @@ impl Desk {
         ctx.request_repaint();
         if ctx.theme.reduce_motion {
             self.v.logout = confirmed && matches!(menu, Logout);
+            if let (JoinJam(link), true) = (menu, confirmed) {
+                self.accept_jam(link)
+            }
             self.leave_menu(ctx);
         } else {
             if !menu.dialog() {
@@ -1605,8 +1610,12 @@ impl Desk {
         } else if let Some(exit) = &self.v.menu_exit {
             let progress = ((ctx.time - exit.at) / motion::secs(motion::Move::Menus, 0.15)) as f32;
             if progress >= 1. || ctx.theme.reduce_motion {
-                self.v.logout = exit.confirmed && matches!(m, Logout);
+                let confirmed = exit.confirmed;
+                self.v.logout = confirmed && matches!(m, Logout);
                 self.v.menu_exit = None;
+                if let (JoinJam(link), true) = (m, confirmed) {
+                    self.accept_jam(link)
+                }
                 self.v.submenu = None;
                 self.leave_menu(ctx);
                 ctx.request_repaint();
@@ -1631,7 +1640,18 @@ impl Desk {
         }
         let mut escape = !gone && ctx.input.take_key(Key::Escape);
         if matches!(m, Logout) {
-            match sign_out_dialog(ctx, self.v.menu_time, t, presence, closing, escape) {
+            let ask = Ask { key: "sign-out", title: tr("Sign out of Rustify?"), note: tr("Playback will stop and you’ll be signed out on this device."), yes: tr("Sign out"), tone: Tone::Danger };
+            match ask_dialog(ctx, &ask, self.v.menu_time, t, presence, closing, escape) {
+                Some(confirmed) if !closing => self.dismiss_menu(ctx, m, Vec::new(), confirmed),
+                _ => self.v.menu = Some(m),
+            }
+            return;
+        }
+        if let JoinJam(link) = &m {
+            let host = self.v.connect.jam_offer.as_ref().filter(|(of, _)| of == link).map(|(_, host)| host);
+            let title = host.map_or_else(|| tr("Join this Jam?").to_owned(), |name| tf("{name}’s Jam", &[("name", name)]));
+            let ask = Ask { key: "join-jam", title: &title, note: tr("Listen to the same music as your friends."), yes: tr("Join"), tone: Tone::Main };
+            match ask_dialog(ctx, &ask, self.v.menu_time, t, presence, closing, escape) {
                 Some(confirmed) if !closing => self.dismiss_menu(ctx, m, Vec::new(), confirmed),
                 _ => self.v.menu = Some(m),
             }
@@ -2615,8 +2635,17 @@ fn freeze_menu(ui: &mut Ui) {
     ui.opacity /= OFF;
 }
 
-fn sign_out_dialog(
+struct Ask<'a> {
+    key: &'static str,
+    title: &'a str,
+    note: &'a str,
+    yes: &'a str,
+    tone: Tone,
+}
+
+fn ask_dialog(
     ctx: &mut Context,
+    ask: &Ask,
     opened: f64,
     t: f32,
     presence: f32,
@@ -2624,12 +2653,11 @@ fn sign_out_dialog(
     escape: bool,
 ) -> Option<bool> {
     let screen = ctx.screen;
-    let note = tr("Playback will stop and you’ll be signed out on this device.");
-    let note = ctx.text.layout(note, &TextStyle::new(14.).weight(Weight::Medium).wrap(450.).align(TextAlign::Center));
+    let note = ctx.text.layout(ask.note, &TextStyle::new(14.).weight(Weight::Medium).wrap(450.).align(TextAlign::Center));
     let area = Rect::from_center_size(screen.center(), vec2(506., 182. + note.size.y));
-    let layer = ctx.layer(Id::new("sign-out-scrim"), Order::Modal);
+    let layer = ctx.layer(Id::new((ask.key, "scrim")), Order::Modal);
     ctx.interact(
-        Id::new("sign-out-block"),
+        Id::new((ask.key, "block")),
         screen,
         screen,
         layer,
@@ -2643,7 +2671,7 @@ fn sign_out_dialog(
         .fill(screen, 0., Color::black(0.42 * t));
     let offset = 1. - presence;
     let panel = area.scale_from_center(1. - 0.08 * offset, 1. - 0.12 * offset);
-    Panel::new("sign-out", panel)
+    Panel::new(ask.key, panel)
         .order(Order::Popup)
         .presence(presence)
         .corner(36.)
@@ -2656,7 +2684,7 @@ fn sign_out_dialog(
             center_snug(
                 ui,
                 sub(a, 0., 0., a.width(), 38.),
-                tr("Sign out of Rustify?"),
+                ask.title,
                 30.,
                 Weight::Bold,
                 WHITE,
@@ -2665,11 +2693,11 @@ fn sign_out_dialog(
             let w = (a.width() - 12.) * 0.5;
             let cancel = rect(a.left(), a.bottom() - 54., w, 54.);
             let confirm = cancel.translate(vec2(w + 12., 0.));
-            if ui.enabled && ui.ctx.time > opened && !ui.ctx.shows_focus(ui.make_id("sign-out")) {
+            if ui.enabled && ui.ctx.time > opened && !ui.ctx.shows_focus(ui.make_id(ask.key)) {
                 ui.ctx.set_focus(Some(ui.make_id("update-secondary")));
             }
             let cancelled = updater::update_secondary(ui, cancel, tr("Cancel"));
-            let sure = button(ui, "sign-out", confirm, tr("Sign out"), None, 17., Tone::Danger, true);
+            let sure = button(ui, ask.key, confirm, ask.yes, None, 17., ask.tone, true);
             if dismiss || cancelled {
                 Some(false)
             } else if sure {

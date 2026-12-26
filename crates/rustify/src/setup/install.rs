@@ -442,6 +442,7 @@ fn remove_installed() -> Result<()> {
     }
     // Only now, as nothing is taken back any more. Windows passes over an entry without a program.
     let _ = crate::autostart::clear_for(&exe);
+    let _ = crate::links::clear_for(&exe);
     for path in std::iter::once(&locations.menu).chain(locations.desktop.iter()) {
         let _ = shortcut(path, &exe, false);
     }

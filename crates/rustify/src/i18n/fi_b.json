@@ -977,6 +977,10 @@
  "This Jam has ended.": "Tämä Jam on päättynyt.",
  "Spotify didn’t let you into this Jam.": "Spotify ei päästänyt sinua tähän Jamiin.",
  "Spotify didn’t let you start a Jam.": "Spotify ei antanut sinun aloittaa Jamia.",
+ "Join this Jam?": "Liitytäänkö tähän Jamiin?",
  "Invite friends": "Kutsu ystäviä",
- "Link copied. Send it to {name}.": "Linkki kopioitu. Lähetä se: {name}."
+ "Link copied. Send it to {name}.": "Linkki kopioitu. Lähetä se: {name}.",
+ "Open Spotify links in Rustify": "Avaa Spotify-linkit Rustifyssa",
+ "Couldn’t change which app opens Spotify links.": "Spotify-linkit avaavaa sovellusta ei voitu vaihtaa.",
+ "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows avaa tätä varten asetuksensa. Valitse siellä Rustify SPOTIFY-linkeille."
 }
