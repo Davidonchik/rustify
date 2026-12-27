@@ -979,5 +979,7 @@
  "Spotify didn’t let you start a Jam.": "SpotifyがJamの開始を許可しませんでした。",
  "Invite friends": "友だちを招待",
  "Invitation sent to {name}.": "{name}さんに招待を送りました。",
- "Couldn’t send the invitation. The link is copied instead.": "招待を送れませんでした。代わりにリンクをコピーしました。"
+ "Couldn’t send the invitation. The link is copied instead.": "招待を送れませんでした。代わりにリンクをコピーしました。",
+ "{name} joined the Jam": "{name}さんがJamに参加しました",
+ "{name} left the Jam": "{name}さんがJamから退出しました"
 }

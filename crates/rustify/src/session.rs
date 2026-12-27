@@ -1292,7 +1292,9 @@ impl Desk {
         self.set_repeat_active(mode);
     }
     pub fn queue_track_active(&mut self, track: &Track, next: bool) {
-        if let Some(id) = self.remote_target().map(str::to_owned) {
+        if self.v.connect.jam.as_ref().is_some_and(|jam| !jam.is_host) {
+            self.connect.queue_in_jam(&track.uri, next)
+        } else if let Some(id) = self.remote_target().map(str::to_owned) {
             self.connect.queue(&id, &track.uri, next);
         } else if next {
             self.player.play_next(track.clone());
@@ -1975,7 +1977,7 @@ impl Desk {
             self.v.loading_since = Some(ctx.time);
         }
         self.sync_connect(ctx);
-        self.pump_jam();
+        self.pump_jam(ctx);
         let local = self.player.snapshot();
         self.local = local.clone();
         self.mix_tick();

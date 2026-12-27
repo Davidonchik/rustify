@@ -979,5 +979,7 @@
  "Spotify didn’t let you start a Jam.": "Spotify vám nedovolilo spustit Jam.",
  "Invite friends": "Pozvat přátele",
  "Invitation sent to {name}.": "Pozvánka odeslána: {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Pozvánku se nepodařilo odeslat. Místo toho je zkopírovaný odkaz."
+ "Couldn’t send the invitation. The link is copied instead.": "Pozvánku se nepodařilo odeslat. Místo toho je zkopírovaný odkaz.",
+ "{name} joined the Jam": "{name} se připojil(a) k Jamu",
+ "{name} left the Jam": "{name} opustil(a) Jam"
 }

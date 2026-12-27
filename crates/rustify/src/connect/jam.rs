@@ -3,6 +3,7 @@ use super::*;
 const SOCIAL: &str = "https://spclient.wg.spotify.com/social-connect/v2";
 const EVERY: Duration = Duration::from_secs(10);
 const EVERY_AS_GUEST: Duration = Duration::from_secs(3);
+const QUEUE: usize = 20;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JamMember {
@@ -23,7 +24,23 @@ pub struct Jam {
     pub members: Vec<JamMember>,
 }
 
+impl JamMember {
+    pub fn key(&self) -> &str {
+        if self.user.is_empty() { &self.id } else { &self.user }
+    }
+    fn is(&self, who: &str) -> bool {
+        let who = who.strip_prefix("spotify:user:").unwrap_or(who);
+        !who.is_empty() && (who == self.user || who == self.id)
+    }
+}
+
 impl Jam {
+    pub fn me(&self) -> Option<&JamMember> {
+        self.members.iter().find(|m| m.is_self)
+    }
+    pub fn member(&self, key: &str) -> Option<&JamMember> {
+        self.members.iter().find(|m| m.is(key))
+    }
     pub fn link(&self) -> String {
         format!("https://open.spotify.com/socialsession/{}", self.token)
     }
@@ -168,7 +185,7 @@ impl Guest {
         }
     }
 
-    pub fn observe(&mut self, s: &PlayerState, guest: bool, now: Instant) -> Option<Value> {
+    pub fn observe(&mut self, s: &PlayerState, guest: bool, queue: &[Track], now: Instant) -> Option<Value> {
         let song = s.now_playing.as_ref().map_or("", |t| t.uri.as_str());
         let told = self.from_jam(song, now);
         if song != self.song {
@@ -193,7 +210,156 @@ impl Guest {
         self.chosen.take_if(|at| now.saturating_duration_since(*at) >= Self::SETTLE)?;
         self.wants = Some((song.into(), now));
         self.follows = song.into();
+        if queue.iter().any(|t| t.uri == song) {
+            return Some(json!({"endpoint": "skip_next", "track": {"uri": song}}));
+        }
         Some(play(s, song))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Shared {
+    mine: Option<Vec<Track>>,
+    given: Option<Arc<Vec<Track>>>,
+}
+
+impl Shared {
+    pub fn forget(&mut self) {
+        self.given = None
+    }
+
+    pub fn observe(&mut self, s: &PlayerState, queue: Option<&Arc<Vec<Track>>>) -> Option<Vec<Track>> {
+        let Some(queue) = queue else {
+            self.given = None;
+            return self.mine.take();
+        };
+        if self.given.as_ref().is_some_and(|given| Arc::ptr_eq(given, queue)) {
+            return None;
+        }
+        self.given = Some(queue.clone());
+        if self.mine.is_none() {
+            let own = s.upcoming.iter().filter(|u| matches!(u.source, rustify_player::UpcomingSource::UserQueue(_)));
+            self.mine = Some(own.map(|u| u.track.clone()).collect())
+        }
+        let plays = |t: &Track| s.now_playing.as_ref().is_some_and(|now| now.uri == t.uri);
+        let from = usize::from(queue.first().is_some_and(plays));
+        Some(queue[from..].to_vec())
+    }
+}
+
+pub(super) fn refill(player: &Player, songs: Vec<Track>) {
+    player.send(PlayerCommand::ClearQueue);
+    for song in songs {
+        player.add_to_queue(song)
+    }
+}
+
+pub(super) fn sender(body: &Value, jam: &Jam, own_device: bool) -> String {
+    fn named<'a>(v: &Value, jam: &'a Jam) -> Option<&'a JamMember> {
+        match v {
+            Value::String(s) => jam.member(s),
+            Value::Array(all) => all.iter().find_map(|v| named(v, jam)),
+            Value::Object(all) => all.values().find_map(|v| named(v, jam)),
+            _ => None,
+        }
+    }
+    let mut guests = jam.members.iter().filter(|m| !m.is_self);
+    let who = if own_device {
+        jam.me()
+    } else {
+        named(body, jam).or_else(|| guests.next().filter(|_| guests.next().is_none()))
+    };
+    who.map_or(String::new(), |m| m.key().into())
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Queued {
+    uri: String,
+    by: Option<String>,
+}
+
+fn field(number: u8, bytes: &[u8]) -> Vec<u8> {
+    let mut out = vec![number << 3 | 2];
+    let mut n = bytes.len();
+    while n > 0x7f {
+        out.push(n as u8 | 0x80);
+        n >>= 7
+    }
+    out.push(n as u8);
+    out.extend_from_slice(bytes);
+    out
+}
+
+fn queue_request(jam: &Jam) -> Vec<u8> {
+    let list = field(1, format!("spotify:list:jam-list:{}", jam.id).as_bytes());
+    let mut one = field(1, &list);
+    one.extend(field(2, &field(4, &[8, 1])));
+    field(1, &one)
+}
+
+fn number(bytes: &mut &[u8]) -> Option<u64> {
+    let mut n = 0;
+    for shift in (0..64).step_by(7) {
+        let (first, rest) = bytes.split_first()?;
+        *bytes = rest;
+        n |= u64::from(first & 0x7f) << shift;
+        if first & 0x80 == 0 {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn parts(mut bytes: &[u8]) -> Option<Vec<(u64, &[u8])>> {
+    let mut out = vec![];
+    while !bytes.is_empty() {
+        let tag = number(&mut bytes)?;
+        let skip = match tag & 7 {
+            0 => {
+                number(&mut bytes)?;
+                continue;
+            }
+            1 => 8,
+            2 => number(&mut bytes)? as usize,
+            5 => 4,
+            _ => return None,
+        };
+        if tag >> 3 == 0 || skip > bytes.len() {
+            return None;
+        }
+        let (part, rest) = bytes.split_at(skip);
+        if tag & 7 == 2 {
+            out.push((tag >> 3, part))
+        }
+        bytes = rest
+    }
+    Some(out)
+}
+
+fn adder(bytes: &[u8], jam: &Jam, deep: usize) -> Option<String> {
+    if let Some(member) = std::str::from_utf8(bytes).ok().and_then(|s| jam.member(s)) {
+        return Some(member.key().into());
+    }
+    if deep == 0 {
+        return None;
+    }
+    parts(bytes)?.iter().find_map(|(_, part)| adder(part, jam, deep - 1))
+}
+
+fn read_queue(bytes: &[u8], jam: &Jam, deep: usize, out: &mut Vec<Queued>) {
+    let Some(parts) = parts(bytes) else { return };
+    let words: Vec<&str> = parts.iter().map(|(_, part)| std::str::from_utf8(part).unwrap_or_default()).collect();
+    if let Some(at) = words.iter().position(|w| state::item(w)) {
+        let is_mark = parts[at].0 == 2 && parts.iter().any(|(n, _)| *n == 1);
+        if !is_mark {
+            out.push(Queued { uri: words[at].into(), by: adder(bytes, jam, 5) })
+        }
+        return;
+    }
+    if deep > 0 {
+        for (_, part) in parts {
+            read_queue(part, jam, deep - 1, out)
+        }
     }
 }
 
@@ -388,6 +554,22 @@ impl Client {
         if matches!(answer.0, 200..=299 | 404) { Ok(None) } else { Err("Connect request failed") }
     }
 
+    async fn jam_queue(&self, jam: &Jam) -> Result<Vec<Queued>> {
+        const LISTS: &str = "https://spclient.wg.spotify.com/playlist/spotify.list.v1.ListReadService/GetLists";
+        let token = self.session.token().await.map_err(|_| "Sign in again")?;
+        let request = self.http.post(LISTS).bearer_auth(&token).header("Content-Type", "application/x-protobuf").header("Accept", "application/x-protobuf");
+        let resp = request.body(queue_request(jam)).send().await.map_err(|_| "Connect unavailable")?;
+        if !resp.status().is_success() {
+            diagnostic("Jam queue HTTP", resp.status().as_u16() as u64);
+            return Err("Connect request failed");
+        }
+        let bytes = resp.bytes().await.map_err(|_| "Incomplete response")?;
+        let mut songs = vec![];
+        read_queue(&bytes, jam, 8, &mut songs);
+        songs.truncate(QUEUE);
+        Ok(songs)
+    }
+
     async fn tell_jam(&self, jam: &Jam, command: &Value) -> Result<()> {
         let path = format!("sessions/{}/commands/from/{}", jam.id, self.id);
         let (status, answer) = self.social_with(reqwest::Method::POST, &path, &json!({"command": command})).await?;
@@ -409,7 +591,113 @@ pub(super) fn is_news(uri: &str) -> bool {
     uri.starts_with("hm://social-connect/") || uri.starts_with("social-connect/")
 }
 
-pub(super) async fn work(client: Client, view: watch::Sender<ConnectState>, mut asked: tokio::sync::mpsc::UnboundedReceiver<Ask>) {
+async fn songs(jobs: &Jobs, uris: &[String]) -> Vec<Track> {
+    let known = |uri: &String| jobs.tracks.lock().ok().and_then(|all| all.get(uri).cloned());
+    let missing: Vec<String> = uris.iter().filter(|uri| known(uri).is_none()).cloned().collect();
+    let loaded = if missing.is_empty() { vec![] } else { rustify_core::catalog::load_tracks(&jobs.api, &missing).await };
+    if let Ok(mut all) = jobs.tracks.lock() {
+        all.extend(loaded.iter().map(|t| (t.uri.clone(), t.clone())))
+    }
+    uris.iter().filter_map(|uri| loaded.iter().find(|t| t.uri == *uri).cloned().or_else(|| known(uri))).filter(Track::is_playable).collect()
+}
+
+#[derive(Default)]
+struct Watched {
+    jam: String,
+    seen: bool,
+    failed: u32,
+    rounds: u32,
+}
+
+impl Watched {
+    async fn look(&mut self, client: &Client, view: &watch::Sender<ConnectState>, jobs: &Jobs) {
+        let Some(jam) = view.borrow().jam.clone().filter(|jam| !jam.is_host) else { return };
+        if self.jam != jam.id {
+            *self = Self { jam: jam.id.clone(), ..Default::default() }
+        }
+        self.rounds += 1;
+        if self.failed > 2 && self.rounds % 10 != 0 {
+            return;
+        }
+        let queue = match client.jam_queue(&jam).await {
+            Ok(queue) => queue,
+            Err(_) => {
+                self.failed += 1;
+                return;
+            }
+        };
+        self.failed = 0;
+        if queue.is_empty() && !self.seen {
+            return;
+        }
+        if !std::mem::replace(&mut self.seen, true) {
+            diagnostic("Songs in the queue of the Jam", queue.len() as u64);
+            diagnostic("Songs with who added them", queue.iter().filter(|q| q.by.is_some()).count() as u64)
+        }
+        let uris: Vec<String> = queue.iter().map(|q| q.uri.clone()).collect();
+        let same = view.borrow().jam_queue.as_ref().is_some_and(|old| old.iter().map(|t| &t.uri).eq(&uris));
+        let tracks = if same { None } else { Some(songs(jobs, &uris).await) };
+        let added: Vec<(String, String)> = queue.into_iter().filter_map(|q| Some((q.uri, q.by?))).collect();
+        let news = added.iter().any(|(uri, by)| view.borrow().jam_added.get(uri) != Some(by));
+        if tracks.is_none() && !news {
+            return;
+        }
+        view.send_modify(|s| {
+            if s.jam.as_ref().is_some_and(|now| now.id == jam.id) {
+                s.jam_added.extend(added);
+                if let Some(tracks) = tracks {
+                    s.jam_queue = Some(Arc::new(tracks))
+                }
+            }
+        })
+    }
+}
+
+async fn tell(client: &Client, view: &watch::Sender<ConnectState>, jobs: &Jobs, jam: &Jam, command: &Value) {
+    let mut done = client.tell_jam(jam, command).await;
+    let adds = matches!(command["endpoint"].as_str(), Some("add_to_queue" | "play_as_next_in_queue"));
+    if done.is_err() && command["endpoint"] == "play_as_next_in_queue" {
+        done = client.tell_jam(jam, &json!({"endpoint": "add_to_queue", "track": command["track"]})).await
+    }
+    match done {
+        Err(e) if !jam.is_host => set_error(view, e),
+        Ok(()) if adds => {
+            let uri = command["track"]["uri"].as_str().unwrap_or_default().to_owned();
+            let track = songs(jobs, std::slice::from_ref(&uri)).await.pop();
+            view.send_modify(|s| {
+                if !s.jam.as_ref().is_some_and(|now| now.id == jam.id) {
+                    return;
+                }
+                if let Some(me) = jam.me() {
+                    s.jam_added.insert(uri, me.key().into());
+                }
+                if let Some(track) = track {
+                    let mut queue = s.jam_queue.as_ref().map_or(vec![], |q| q.to_vec());
+                    let at = if command["endpoint"] == "add_to_queue" { queue.iter().rposition(|t| s.jam_added.contains_key(&t.uri)).map_or(0, |i| i + 1) } else { 0 };
+                    queue.insert(at, track);
+                    s.jam_queue = Some(Arc::new(queue))
+                }
+            })
+        }
+        _ => {}
+    }
+}
+
+pub(super) async fn work(client: Client, view: watch::Sender<ConnectState>, jobs: Jobs, asked: tokio::sync::mpsc::UnboundedReceiver<Ask>) {
+    let queue = async {
+        let mut watched = Watched::default();
+        loop {
+            watched.look(&client, &view, &jobs).await;
+            tokio::time::sleep(EVERY_AS_GUEST).await
+        }
+    };
+    tokio::select! {
+        _ = answer(&client, &view, &jobs, asked) => {}
+        () = queue => {}
+    }
+}
+
+async fn answer(client: &Client, view: &watch::Sender<ConnectState>, jobs: &Jobs, mut asked: tokio::sync::mpsc::UnboundedReceiver<Ask>) {
     loop {
         let every = view.borrow().jam.as_ref().map(|jam| if jam.is_host { EVERY } else { EVERY_AS_GUEST });
         let ask = tokio::select! {
@@ -422,10 +710,7 @@ pub(super) async fn work(client: Client, view: watch::Sender<ConnectState>, mut 
         let before = view.borrow().jam.clone();
         if let Ask::Tell(command) = &ask {
             if let Some(jam) = &before {
-                match client.tell_jam(jam, command).await {
-                    Err(e) if !jam.is_host => set_error(&view, e),
-                    _ => {}
-                }
+                tell(client, view, jobs, jam, command).await
             }
             continue;
         }
@@ -455,17 +740,21 @@ pub(super) async fn work(client: Client, view: watch::Sender<ConnectState>, mut 
                     diagnostic("The Jam is paused", paused(&jam).map_or(2, u64::from))
                 }
                 view.send_modify(|s| {
+                    if s.jam.as_ref().map(|jam| &jam.id) != jam.as_ref().map(|jam| &jam.id) {
+                        s.jam_queue = None;
+                        s.jam_added.clear()
+                    }
                     s.jam = jam;
                     s.jam_busy = false
                 });
                 if ended {
-                    set_error(&view, "This Jam has ended.")
+                    set_error(view, "This Jam has ended.")
                 }
             }
             Err(e) if quiet => diagnostic(e, 0),
             Err(e) => {
                 view.send_modify(|s| s.jam_busy = false);
-                set_error(&view, e)
+                set_error(view, e)
             }
         }
     }
@@ -483,6 +772,10 @@ impl Receiver {
     }
     pub fn leave_jam(&self) {
         self.ask_jam(Ask::Leave)
+    }
+    pub fn queue_in_jam(&self, uri: &str, next: bool) {
+        let endpoint = if next { "play_as_next_in_queue" } else { "add_to_queue" };
+        self.ask_jam(Ask::Tell(json!({"endpoint": endpoint, "track": {"uri": uri}})))
     }
 }
 
@@ -531,18 +824,18 @@ mod tests {
     fn a_guest_tells_the_jam_which_song_they_chose() {
         let ms = steps();
         let mut g = Guest::default();
-        assert_eq!(g.observe(&plays(ONE, 1, 0), false, ms(0)), None);
-        assert_eq!(g.observe(&plays(TWO, 2, 0), true, ms(250)), None);
-        let told = g.observe(&plays(TWO, 2, 0), true, ms(500)).unwrap();
+        assert_eq!(g.observe(&plays(ONE, 1, 0), false, &[], ms(0)), None);
+        assert_eq!(g.observe(&plays(TWO, 2, 0), true, &[], ms(250)), None);
+        let told = g.observe(&plays(TWO, 2, 0), true, &[], ms(500)).unwrap();
         assert_eq!(told["endpoint"], "play");
         assert_eq!(told["context"]["uri"], ALBUM);
         assert_eq!(told["options"]["skip_to"]["track_uri"], TWO);
-        assert_eq!(g.observe(&plays(TWO, 2, 0), true, ms(1000)), None);
+        assert_eq!(g.observe(&plays(TWO, 2, 0), true, &[], ms(1000)), None);
 
         let mut own = plays(ONE, 3, 0);
         own.context_uri = "spotify:collection:tracks".into();
-        g.observe(&own, true, ms(2000));
-        assert_eq!(g.observe(&own, true, ms(2500)).unwrap()["context"]["uri"], ONE);
+        g.observe(&own, true, &[], ms(2000));
+        assert_eq!(g.observe(&own, true, &[], ms(2500)).unwrap()["context"]["uri"], ONE);
     }
 
     #[test]
@@ -550,38 +843,38 @@ mod tests {
         let ms = steps();
         let mut g = Guest::default();
         g.told(ONE, ms(0));
-        g.observe(&plays(ONE, 2, 0), true, ms(100));
-        assert_eq!(g.observe(&plays(TWO, 3, 0), true, ms(300)), None);
-        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(500)), None);
-        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(700)), None);
-        assert_eq!(g.observe(&plays(ONE, 4, 0), true, ms(800)).unwrap()["options"]["skip_to"]["track_uri"], ONE);
+        g.observe(&plays(ONE, 2, 0), true, &[], ms(100));
+        assert_eq!(g.observe(&plays(TWO, 3, 0), true, &[], ms(300)), None);
+        assert_eq!(g.observe(&plays(ONE, 4, 0), true, &[], ms(500)), None);
+        assert_eq!(g.observe(&plays(ONE, 4, 0), true, &[], ms(700)), None);
+        assert_eq!(g.observe(&plays(ONE, 4, 0), true, &[], ms(800)).unwrap()["options"]["skip_to"]["track_uri"], ONE);
     }
 
     #[test]
     fn a_guest_sends_nothing_the_jam_or_the_end_of_a_song_changed() {
         let ms = steps();
         let mut g = Guest::default();
-        g.observe(&plays(ONE, 1, 0), false, ms(0));
+        g.observe(&plays(ONE, 1, 0), false, &[], ms(0));
         g.told(TWO, ms(100));
-        g.observe(&plays(ONE, 2, 0), true, ms(200));
-        g.observe(&plays(TWO, 3, 0), true, ms(4500));
-        assert_eq!(g.observe(&plays(TWO, 3, 0), true, ms(6000)), None);
+        g.observe(&plays(ONE, 2, 0), true, &[], ms(200));
+        g.observe(&plays(TWO, 3, 0), true, &[], ms(4500));
+        assert_eq!(g.observe(&plays(TWO, 3, 0), true, &[], ms(6000)), None);
         assert!(g.follows(&plays(TWO, 3, 0)) && !g.follows(&plays(ONE, 3, 0)));
 
-        g.observe(&plays(ONE, 3, 1), true, ms(7000));
-        assert_eq!(g.observe(&plays(ONE, 3, 1), true, ms(8000)), None);
+        g.observe(&plays(ONE, 3, 1), true, &[], ms(7000));
+        assert_eq!(g.observe(&plays(ONE, 3, 1), true, &[], ms(8000)), None);
 
         let waits = PlayerState { playing: false, audio_loading: true, ..plays(ONE, 3, 2) };
-        g.observe(&waits, true, ms(9000));
-        g.observe(&plays(TWO, 4, 2), true, ms(10000));
-        assert_eq!(g.observe(&plays(TWO, 4, 2), true, ms(11000)), None);
+        g.observe(&waits, true, &[], ms(9000));
+        g.observe(&plays(TWO, 4, 2), true, &[], ms(10000));
+        assert_eq!(g.observe(&plays(TWO, 4, 2), true, &[], ms(11000)), None);
 
         g.told("", ms(12000));
-        g.observe(&plays(ONE, 5, 2), true, ms(12200));
-        assert_eq!(g.observe(&plays(ONE, 5, 2), true, ms(13000)), None);
+        g.observe(&plays(ONE, 5, 2), true, &[], ms(12200));
+        assert_eq!(g.observe(&plays(ONE, 5, 2), true, &[], ms(13000)), None);
 
-        g.observe(&plays(TWO, 6, 2), false, ms(14000));
-        assert_eq!(g.observe(&plays(TWO, 6, 2), true, ms(15000)), None);
+        g.observe(&plays(TWO, 6, 2), false, &[], ms(14000));
+        assert_eq!(g.observe(&plays(TWO, 6, 2), true, &[], ms(15000)), None);
     }
 
     #[test]
@@ -591,10 +884,10 @@ mod tests {
         let mut g = Guest::default();
         assert_eq!(g.weigh(ONE, &old), Order::Obey);
         g.told(ONE, ms(0));
-        g.observe(&plays(ONE, 1, 0), true, ms(100));
-        g.observe(&plays(TWO, 2, 0), true, ms(1000));
+        g.observe(&plays(ONE, 1, 0), true, &[], ms(100));
+        g.observe(&plays(TWO, 2, 0), true, &[], ms(1000));
         assert_eq!(g.weigh(ONE, &old), Order::Wait);
-        assert!(g.observe(&plays(TWO, 2, 0), true, ms(1300)).is_some());
+        assert!(g.observe(&plays(TWO, 2, 0), true, &[], ms(1300)).is_some());
         assert_eq!(g.weigh(ONE, &old), Order::Wait);
         assert_eq!(g.overdue(ms(2000)), None);
         assert_eq!(g.weigh(TWO, &new), Order::Already);
@@ -602,9 +895,9 @@ mod tests {
         assert_eq!(g.weigh(ONE, &old), Order::Obey);
 
         g.told(ONE, ms(10000));
-        g.observe(&plays(ONE, 3, 0), true, ms(10100));
-        g.observe(&plays(TWO, 4, 0), true, ms(11000));
-        g.observe(&plays(TWO, 4, 0), true, ms(11300));
+        g.observe(&plays(ONE, 3, 0), true, &[], ms(10100));
+        g.observe(&plays(TWO, 4, 0), true, &[], ms(11000));
+        g.observe(&plays(TWO, 4, 0), true, &[], ms(11300));
         assert_eq!(g.weigh(ONE, &old), Order::Wait);
         assert_eq!(g.overdue(ms(16400)), Some(old.clone()));
         assert_eq!(g.weigh(ONE, &old), Order::Obey);
@@ -642,11 +935,76 @@ mod tests {
         assert_eq!(g.turned(Some(true)), Some(true));
 
         g.told(ONE, ms(0));
-        g.observe(&plays(ONE, 1, 0), true, ms(100));
+        g.observe(&plays(ONE, 1, 0), true, &[], ms(100));
         assert!(g.has(ONE, &plays(ONE, 1, 0)) && !g.has(TWO, &plays(ONE, 1, 0)));
         assert!(!g.has(ONE, &PlayerState { playing: false, ..plays(ONE, 1, 0) }));
-        g.observe(&plays(TWO, 2, 0), true, ms(1000));
+        g.observe(&plays(TWO, 2, 0), true, &[], ms(1000));
         assert!(!g.has(ONE, &plays(TWO, 2, 0)));
+    }
+
+    fn people(n: usize) -> Jam {
+        let person = |i: usize| JamMember { id: format!("id{i}"), user: format!("user{i}"), is_host: i == 0, is_self: i == 0, ..Default::default() };
+        Jam { id: "00ff".into(), token: "t".into(), is_host: true, members: (0..n).map(person).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn the_queue_of_a_jam_is_read_with_who_added_a_song() {
+        let jam = people(3);
+        let mark = |k: &str, v: &str| field(2, &[field(1, k.as_bytes()), field(2, v.as_bytes())].concat());
+        let song = |uri: &str, marks: Vec<u8>| field(3, &[field(1, uri.as_bytes()), marks].concat());
+        let list = [
+            field(1, b"spotify:list:jam-list:00ff"),
+            mark("started_with", TWO),
+            song(ONE, mark("some_key", "spotify:user:user2")),
+            song(TWO, mark("track", ONE)),
+            song("spotify:ad:1", vec![]),
+        ]
+        .concat();
+        let mut songs = vec![];
+        read_queue(&field(1, &field(2, &list)), &jam, 8, &mut songs);
+        assert_eq!(songs, [Queued { uri: ONE.into(), by: Some("user2".into()) }, Queued { uri: TWO.into(), by: None }]);
+
+        for broken in [&list[..list.len() - 3], &[0xff; 12][..], b"plain words", &[]] {
+            songs.clear();
+            read_queue(broken, &jam, 8, &mut songs);
+            assert!(songs.is_empty());
+        }
+        let long = vec![7; 300];
+        assert_eq!(parts(&field(2, &long)), Some(vec![(2, &long[..])]));
+        assert_eq!(queue_request(&jam), [&[0x0a, 0x24, 0x0a, 0x1c, 0x0a, 0x1a][..], b"spotify:list:jam-list:00ff", &[0x12, 0x04, 0x22, 0x02, 0x08, 0x01][..]].concat());
+    }
+
+    #[test]
+    fn a_song_is_marked_with_its_sender_only_when_that_is_sure() {
+        let plain = json!({"command": {"endpoint": "add_to_queue"}, "sent_by_device_id": "x"});
+        let named = json!({"command": {"logging_params": {"ids": ["a", "user2"]}}});
+        assert_eq!(sender(&plain, &people(2), false), "user1");
+        assert_eq!(sender(&plain, &people(3), false), "");
+        assert_eq!(sender(&named, &people(3), false), "user2");
+        assert_eq!(sender(&plain, &people(3), true), "user0");
+    }
+
+    #[test]
+    fn a_guest_has_the_queue_of_the_jam_and_then_their_own_again() {
+        let track = |uri: &str| Track { uri: uri.into(), ..Default::default() };
+        let uris = |songs: Option<Vec<Track>>| songs.map(|all| all.into_iter().map(|t| t.uri).collect::<Vec<_>>());
+        let mut s = plays(ONE, 1, 0);
+        s.upcoming = Arc::new(vec![rustify_player::UpcomingItem { source: rustify_player::UpcomingSource::UserQueue(0), track: track("mine") }]);
+        let mut shared = Shared::default();
+        assert_eq!(uris(shared.observe(&s, None)), None);
+        let queue = Arc::new(vec![track(ONE), track(TWO)]);
+        assert_eq!(uris(shared.observe(&s, Some(&queue))), Some(vec![TWO.into()]));
+        assert_eq!(uris(shared.observe(&s, Some(&queue))), None);
+        shared.forget();
+        assert_eq!(uris(shared.observe(&s, Some(&queue))), Some(vec![TWO.into()]));
+        assert_eq!(uris(shared.observe(&s, None)), Some(vec!["mine".into()]));
+        assert_eq!(uris(shared.observe(&s, None)), None);
+
+        let ms = steps();
+        let mut g = Guest::default();
+        g.observe(&plays(ONE, 1, 0), false, &queue, ms(0));
+        g.observe(&plays(TWO, 2, 0), true, &queue, ms(250));
+        assert_eq!(g.observe(&plays(TWO, 2, 0), true, &queue, ms(500)), Some(json!({"endpoint": "skip_next", "track": {"uri": TWO}})));
     }
 
     #[test]

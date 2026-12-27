@@ -979,5 +979,7 @@
  "Spotify didn’t let you start a Jam.": "Spotify에서 Jam 시작을 허용하지 않았습니다.",
  "Invite friends": "친구 초대",
  "Invitation sent to {name}.": "{name}님에게 초대를 보냈습니다.",
- "Couldn’t send the invitation. The link is copied instead.": "초대를 보내지 못했습니다. 대신 링크를 복사했습니다."
+ "Couldn’t send the invitation. The link is copied instead.": "초대를 보내지 못했습니다. 대신 링크를 복사했습니다.",
+ "{name} joined the Jam": "{name}님이 Jam에 참여했습니다",
+ "{name} left the Jam": "{name}님이 Jam에서 나갔습니다"
 }

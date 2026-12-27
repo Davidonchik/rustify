@@ -341,6 +341,8 @@ pub struct ConnectState {
     pub error: Option<String>,
     pub jam: Option<jam::Jam>,
     pub jam_busy: bool,
+    pub jam_queue: Option<Arc<Vec<Track>>>,
+    pub jam_added: HashMap<String, String>,
 }
 
 fn remote_track(t: &ProvidedTrack) -> RemoteTrackView {
@@ -969,6 +971,8 @@ impl Receiver {
                         s.cluster = None;
                         s.jam = None;
                         s.jam_busy = false;
+                        s.jam_queue = None;
+                        s.jam_added.clear();
                     });
                     if flag.changed().await.is_err() {
                         break;
@@ -1043,6 +1047,9 @@ impl Receiver {
                         delay = 1;
                         continue;
                     }
+                }
+                if let Some(songs) = publisher.shared.observe(&player.snapshot(), None) {
+                    jam::refill(&player, songs)
                 }
             }
         });
@@ -1229,7 +1236,7 @@ impl Link {
         });
         let (jam_tx, jam_rx) = tokio::sync::mpsc::unbounded_channel();
         let _ = jam_tx.send(jam::Ask::Look);
-        tokio::spawn(jam::work(self.client.clone(), view.clone(), jam_rx));
+        tokio::spawn(jam::work(self.client.clone(), view.clone(), jobs.clone(), jam_rx));
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
@@ -1265,6 +1272,11 @@ impl Link {
                     }
                     let snapshot = player.snapshot();
                     let is_guest = view.borrow().jam.as_ref().is_some_and(|j| !j.is_host);
+                    let me = view.borrow().jam.as_ref().filter(|j| j.is_host).and_then(|j| j.me()).map(|m| m.key().to_owned());
+                    if me.is_none() {
+                        state.added.clear()
+                    }
+                    state.queued_by = me;
                     let now_members = view.borrow().jam.as_ref().map_or(0, |j| j.members.len());
                     if std::mem::replace(&mut members, now_members) < now_members && !is_guest {
                         state.send_again()
@@ -1277,7 +1289,11 @@ impl Link {
                         diagnostic(if paused { "Paused with the Jam" } else { "Resumed with the Jam" }, 0);
                         player.send(PlayerCommand::SetPaused(paused))
                     }
-                    if let Some(command) = guest.observe(&snapshot, is_guest, Instant::now()) {
+                    let queue = view.borrow().jam_queue.clone().filter(|_| is_guest);
+                    if let Some(songs) = state.shared.observe(&snapshot, queue.as_ref()) {
+                        jam::refill(player, songs)
+                    }
+                    if let Some(command) = guest.observe(&snapshot, is_guest, queue.as_ref().map_or(&[], |q| &q[..]), Instant::now()) {
                         let _ = jam_tx.send(jam::Ask::Tell(command));
                     }
                     if let Some(late) = guest.overdue(Instant::now()) {
@@ -1286,6 +1302,7 @@ impl Link {
                         diagnostic("The Jam kept its song", matches!(done, Ok(Some(()))) as u64);
                         if let Ok(Some(())) = done {
                             guest.told(&commands::song(&late), Instant::now());
+                            state.shared.forget();
                             state.activate()
                         }
                         continue;
@@ -1410,7 +1427,7 @@ impl Link {
                             let song = commands::song(cmd);
                             let mut order = jam::Order::Obey;
                             if start && is_guest {
-                                if let Some(command) = guest.observe(&player.snapshot(), true, Instant::now()) {
+                                if let Some(command) = guest.observe(&player.snapshot(), true, view.borrow().jam_queue.as_ref().map_or(&[], |q| &q[..]), Instant::now()) {
                                     let _ = jam_tx.send(jam::Ask::Tell(command));
                                 }
                                 order = guest.weigh(&song, cmd);
@@ -1453,7 +1470,21 @@ impl Link {
                                     guest.told(&song, Instant::now());
                                 }
                                 if start {
+                                    state.shared.forget();
                                     state.activate();
+                                }
+                                let jam = view.borrow().jam.clone().filter(|_| !is_guest);
+                                let uri = if start { song.as_str() } else { cmd["track"]["uri"].as_str().unwrap_or_default() };
+                                let chosen = start || matches!(cmd["endpoint"].as_str(), Some("add_to_queue" | "play_as_next_in_queue"));
+                                if let Some(jam) = jam.filter(|_| chosen && !uri.is_empty()) {
+                                    let from = body["sent_by_device_id"].as_str().unwrap_or_default();
+                                    let own = !jam::is_jam_device(from) && cluster.as_ref().is_some_and(|c| c.device(from).is_some());
+                                    let by = jam::sender(&body, &jam, own);
+                                    diagnostic("A song from the Jam, with its sender", !by.is_empty() as u64);
+                                    state.added.insert(uri.into(), by.clone());
+                                    view.send_modify(|s| {
+                                        s.jam_added.insert(uri.into(), by);
+                                    })
                                 }
                                 last_key = key.into();
                                 success = true;

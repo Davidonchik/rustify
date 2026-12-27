@@ -979,5 +979,7 @@
  "Spotify didn’t let you start a Jam.": "Spotify Jam başlatmana izin vermedi.",
  "Invite friends": "Arkadaşlarını davet et",
  "Invitation sent to {name}.": "Davet gönderildi: {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Davet gönderilemedi. Bunun yerine bağlantı kopyalandı."
+ "Couldn’t send the invitation. The link is copied instead.": "Davet gönderilemedi. Bunun yerine bağlantı kopyalandı.",
+ "{name} joined the Jam": "{name} Jam’e katıldı",
+ "{name} left the Jam": "{name} Jam’den ayrıldı"
 }

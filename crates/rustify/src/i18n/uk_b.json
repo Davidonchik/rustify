@@ -979,5 +979,7 @@
  "Spotify didn’t let you start a Jam.": "Spotify не дозволив вам почати Jam.",
  "Invite friends": "Запросити друзів",
  "Invitation sent to {name}.": "Запрошення надіслано: {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Не вдалося надіслати запрошення. Натомість посилання скопійовано."
+ "Couldn’t send the invitation. The link is copied instead.": "Не вдалося надіслати запрошення. Натомість посилання скопійовано.",
+ "{name} joined the Jam": "{name} тепер у Jam",
+ "{name} left the Jam": "{name} більше не в Jam"
 }

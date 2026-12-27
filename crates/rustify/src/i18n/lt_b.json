@@ -979,5 +979,7 @@
  "Spotify didn’t let you start a Jam.": "„Spotify“ neleido jums pradėti Jam.",
  "Invite friends": "Pakviesti draugų",
  "Invitation sent to {name}.": "Kvietimas išsiųstas: {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Nepavyko išsiųsti kvietimo. Vietoj to nukopijuota nuoroda."
+ "Couldn’t send the invitation. The link is copied instead.": "Nepavyko išsiųsti kvietimo. Vietoj to nukopijuota nuoroda.",
+ "{name} joined the Jam": "{name} prisijungė prie Jam",
+ "{name} left the Jam": "{name} paliko Jam"
 }

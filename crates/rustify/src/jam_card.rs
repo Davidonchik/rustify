@@ -1,5 +1,5 @@
 use super::*;
-use connect::jam::{is_link, Jam};
+use connect::jam::{is_link, Jam, JamMember};
 use rust_glass::geometry::smoothstep;
 use rust_glass::paint::{Picture, Shred};
 use rustify_core::catalog::{ImageSet, ImageSource};
@@ -35,6 +35,48 @@ pub struct Sand {
     shreds: Vec<Shred>,
     since: Option<f64>,
 }
+#[derive(Default)]
+pub struct Row {
+    place: usize,
+    sand: Sand,
+}
+#[derive(Default)]
+pub struct People {
+    jam: String,
+    here: Vec<JamMember>,
+    rows: HashMap<String, Row>,
+}
+
+impl People {
+    fn changes(&mut self, jam: Option<&Jam>) -> (Vec<String>, Vec<String>) {
+        let Some(jam) = jam else {
+            *self = Self::default();
+            return Default::default();
+        };
+        if self.jam != jam.id {
+            *self = Self { jam: jam.id.clone(), here: jam.members.clone(), ..Default::default() };
+            return Default::default();
+        }
+        if self.here == jam.members {
+            return Default::default();
+        }
+        let before = std::mem::replace(&mut self.here, jam.members.clone());
+        let missing = |from: &[JamMember], all: &[JamMember]| {
+            from.iter().filter(|m| !m.is_self && !m.name.is_empty() && !all.iter().any(|o| o.id == m.id)).map(|m| m.name.clone()).collect()
+        };
+        (missing(&jam.members, &before), missing(&before, &jam.members))
+    }
+}
+
+fn gap(t: f32) -> f32 {
+    PERSON * (1. - smoothstep(0.7, 1.3, t))
+}
+pub fn adder_badge(desk: &mut Desk, ui: &mut Ui, cover: Rect, person: &JamMember) {
+    let z = (cover.width() * 0.44).clamp(14., 30.);
+    let face = Rect::from_center_size(cover.max - Vec2::splat(z * 0.35), Vec2::splat(z));
+    on_color(ui, |ui| ui.painter().fill(face.expand(1.5), Corner::Capsule, Color::black(0.7)));
+    desk.cover(ui, face, &picture(&person.image), true, Icon::User)
+}
 
 fn code(link: &str) -> Option<(Vec<(i32, i32, i32)>, i32)> {
     let qr = qrcodegen::QrCode::encode_text(link, qrcodegen::QrCodeEcc::Medium).ok()?;
@@ -63,7 +105,7 @@ fn from_zero(ctx: &mut Context, id: Id, tuning: Tuning) -> f32 {
 fn picture(url: &Option<String>) -> ImageSet {
     ImageSet { sources: url.iter().map(|url| ImageSource { url: url.clone(), width: None, height: None }).collect() }
 }
-fn pick_friends(recent: &[JamFriend], known: &[JamFriend], here: &[connect::jam::JamMember]) -> Vec<JamFriend> {
+fn pick_friends(recent: &[JamFriend], known: &[JamFriend], here: &[JamMember]) -> Vec<JamFriend> {
     let mut picked: Vec<JamFriend> = vec![];
     for f in recent.iter().chain(known) {
         let same = |user: &str, name: &str| user == f.user || name == f.name;
@@ -149,7 +191,7 @@ fn is_glass() -> bool {
 }
 
 impl Sand {
-    fn keep(&mut self, ui: &mut Ui, from: usize, a: Rect) {
+    fn keep(&mut self, ui: &mut Ui, from: usize, a: Rect, plate: bool) {
         self.since = None;
         self.shreds.clear();
         self.picture.clear();
@@ -157,7 +199,7 @@ impl Sand {
         self.frame = ui.ctx.frame;
         let clip = std::mem::replace(&mut ui.clip, self.area);
         let mut paint = ui.painter();
-        if is_glass() {
+        if plate && is_glass() {
             let painted = paint.painted();
             paint.fill(a, CARD_CORNER, text_color().fade(0.07));
             paint.move_since(painted, &mut self.picture)
@@ -167,7 +209,7 @@ impl Sand {
     }
     fn blow(&mut self, ui: &mut Ui) -> Option<f32> {
         let now = ui.ctx.time;
-        if self.frame + 1 == ui.ctx.frame && !ui.ctx.theme.reduce_motion {
+        if self.frame + 1 == ui.ctx.frame && !ui.ctx.theme.reduce_motion && self.area.width() > 0. && self.area.height() > 0. {
             let side = GRAIN.max((self.area.width() * self.area.height() / GRAINS).sqrt());
             self.shreds = self.picture.cut(self.area, side);
             self.since = Some(now)
@@ -334,8 +376,32 @@ impl Desk {
             }
         }
     }
-    pub fn pump_jam(&mut self) {
+    pub fn shares_queue(&self) -> bool {
+        self.v.connect.jam_queue.is_some() && self.v.connect.jam.as_ref().is_some_and(|jam| !jam.is_host)
+    }
+    pub fn in_company(&self) -> bool {
+        self.v.connect.jam.as_ref().is_some_and(|jam| jam.members.len() > 1)
+    }
+    pub fn jam_adder(&self, uri: &str) -> Option<JamMember> {
+        let jam = self.v.connect.jam.as_ref().filter(|jam| jam.members.len() > 1)?;
+        match self.v.connect.jam_added.get(uri) {
+            Some(who) => jam.member(who),
+            None => jam.me().filter(|_| jam.is_host),
+        }
+        .cloned()
+    }
+    fn tell_who_came(&mut self, ctx: &mut Context) {
+        let (came, left) = self.v.jam_people.changes(self.v.connect.jam.as_ref());
+        for name in came {
+            ctx.toast(Some(Icon::User), tf("{name} joined the Jam", &[("name", &name)]))
+        }
+        for name in left {
+            ctx.toast(Some(Icon::User), tf("{name} left the Jam", &[("name", &name)]))
+        }
+    }
+    pub fn pump_jam(&mut self, ctx: &mut Context) {
         self.remember_jam();
+        self.tell_who_came(ctx);
         if let Some((friend, since)) = self.v.jam_waits.take() {
             match self.v.connect.jam.clone() {
                 Some(jam) => self.hand_out(friend, &jam),
@@ -360,7 +426,7 @@ impl Desk {
             Some(jam) => {
                 let from = ui.painter().painted();
                 let a = self.jam_joined(ui, snap, jam, &friends, shown);
-                self.v.jam_sand.keep(ui, from, a)
+                self.v.jam_sand.keep(ui, from, a, true)
             }
             None => {
                 let blown = self.v.jam_sand.blow(ui);
@@ -432,7 +498,19 @@ impl Desk {
     fn jam_joined(&mut self, ui: &mut Ui, snap: &connect::ConnectState, jam: &Jam, friends: &[JamFriend], shown: f32) -> Rect {
         let style = TextStyle::new(13.).wrap(ui.available_width() - 2. * SIDE);
         let words = ui.layout_text(tr("Friends can scan the code or open the link."), &style);
-        let people = jam.members.len() as f32 * PERSON;
+        let mut rows = std::mem::take(&mut self.v.jam_people.rows);
+        let mut gone: Vec<(usize, f32)> = vec![];
+        rows.retain(|id, row| {
+            if jam.members.iter().any(|m| m.id == *id) {
+                return true;
+            }
+            let t = row.sand.blow(ui);
+            gone.extend(t.map(|t| (row.place, gap(t))));
+            t.is_some()
+        });
+        gone.sort_by_key(|(place, _)| *place);
+        let people = jam.members.len() as f32 * PERSON + gone.iter().map(|(_, h)| h).sum::<f32>();
+        let playing = self.audio.now_playing.clone();
         let invite = Self::friends_height(friends.len(), ui.available_width() - 2. * SIDE);
         let a = Self::jam_plate(ui, 38. + words.size.y + GAP + CODE + GAP + BUTTON + 8. + people + invite + 8. + BUTTON + SIDE, shown, false);
         let title = match jam.host().filter(|h| !h.name.is_empty()) {
@@ -449,9 +527,14 @@ impl Desk {
             ui.ctx.toast(Some(Icon::Copy), tr("Link copied"))
         }
         y += BUTTON + 8.;
-        for person in &jam.members {
+        let mut gone = gone.into_iter().peekable();
+        for (n, person) in jam.members.iter().enumerate() {
+            while let Some((_, h)) = gone.next_if(|(place, _)| *place <= n) {
+                y += h
+            }
             let b = sub(a, SIDE, y, w, PERSON);
             y += PERSON;
+            let from = ui.painter().painted();
             let id = ui.make_id(("jam-person", &jam.id, &person.id));
             let born = from_zero(ui.ctx, id, Tuning::BOUNCY).max(0.);
             let usual = ui.opacity;
@@ -461,12 +544,23 @@ impl Desk {
             let name = if person.name.is_empty() { tr("You") } else { &person.name };
             let host = if person.is_host { tr("Host|Jam") } else { "" };
             let end = if host.is_empty() { 0. } else { ui.ctx.measure(host, 12.5, Weight::Medium).x.min(w * 0.4) + 8. };
-            text(ui, sub(b, 42., 0., w - 42. - end, PERSON), name, 14., Weight::Semibold, if person.is_self { accent_color() } else { text_color() });
+            let song = playing.as_ref().filter(|t| self.v.connect.jam_added.get(&t.uri).is_some_and(|who| who == person.key()));
+            let tall = if song.is_some() { 24. } else { PERSON };
+            text(ui, sub(b, 42., if song.is_some() { 3. } else { 0. }, w - 42. - end, tall), name, 14., Weight::Semibold, if person.is_self { accent_color() } else { text_color() });
+            if let Some(song) = song {
+                ui.painter().icon(vec2(b.left() + 48., b.top() + 32.), 12., Icon::Music, muted_color());
+                text(ui, sub(b, 58., 23., w - 58. - end, 18.), item_title(&song.uri, &song.title), 12.5, Weight::Medium, muted_color())
+            }
             if !host.is_empty() {
                 right(ui, sub(b, w - end, 0., end, PERSON), host, 12.5, Weight::Medium, muted_color())
             }
-            ui.opacity = usual
+            ui.opacity = usual;
+            let row = rows.entry(person.id.clone()).or_default();
+            row.place = n;
+            row.sand.keep(ui, from, sub(a, SIDE, y - PERSON, w, PERSON), false)
         }
+        y += gone.map(|(_, h)| h).sum::<f32>();
+        self.v.jam_people.rows = rows;
         if invite > 0. {
             self.friends_row(ui, sub(a, SIDE, y + 4., w, invite), friends, snap.jam_busy);
             y += invite
@@ -489,9 +583,24 @@ mod tests {
     #[test]
     fn people_of_the_last_jams_come_first_and_only_once() {
         let friend = |id: &str| JamFriend { user: id.into(), name: id.to_uppercase(), image: None };
-        let here = [connect::jam::JamMember { user: "b".into(), name: "B".into(), ..Default::default() }];
+        let here = [JamMember { user: "b".into(), name: "B".into(), ..Default::default() }];
         let picked = pick_friends(&[friend("c"), friend("b")], &[friend("a"), friend("c"), JamFriend { name: "No user".into(), ..Default::default() }], &here);
         assert_eq!(picked, [friend("c"), friend("a")]);
+    }
+
+    #[test]
+    fn people_who_come_and_leave_are_told_once() {
+        let person = |id: &str| JamMember { id: id.into(), name: id.to_uppercase(), is_self: id == "me", ..Default::default() };
+        let jam = |id: &str, all: &[&str]| Jam { id: id.into(), members: all.iter().map(|p| person(p)).collect(), ..Default::default() };
+        let names = |all: &[&str]| all.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut people = People::default();
+        assert_eq!(people.changes(Some(&jam("1", &["me", "a"]))), Default::default());
+        assert_eq!(people.changes(Some(&jam("1", &["me", "a", "b"]))), (names(&["B"]), vec![]));
+        assert_eq!(people.changes(Some(&jam("1", &["me", "a", "b"]))), Default::default());
+        assert_eq!(people.changes(Some(&jam("1", &["me", "b"]))), (vec![], names(&["A"])));
+        assert_eq!(people.changes(Some(&jam("2", &["me", "c"]))), Default::default());
+        assert_eq!(people.changes(None), Default::default());
+        assert_eq!(people.changes(Some(&jam("2", &["me"]))), Default::default());
     }
 
     #[test]

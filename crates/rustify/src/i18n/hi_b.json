@@ -979,5 +979,7 @@
  "Spotify didn’t let you start a Jam.": "Spotify ने आपको Jam शुरू नहीं करने दिया।",
  "Invite friends": "दोस्तों को बुलाएं",
  "Invitation sent to {name}.": "{name} को न्योता भेज दिया गया।",
- "Couldn’t send the invitation. The link is copied instead.": "न्योता नहीं भेजा जा सका। इसके बजाय लिंक कॉपी कर दिया गया है।"
+ "Couldn’t send the invitation. The link is copied instead.": "न्योता नहीं भेजा जा सका। इसके बजाय लिंक कॉपी कर दिया गया है।",
+ "{name} joined the Jam": "{name} Jam में शामिल हुए",
+ "{name} left the Jam": "{name} ने Jam छोड़ दिया"
 }

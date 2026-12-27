@@ -979,5 +979,7 @@
  "Spotify didn’t let you start a Jam.": "Spotify không cho bạn bắt đầu Jam.",
  "Invite friends": "Mời bạn bè",
  "Invitation sent to {name}.": "Đã gửi lời mời đến {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Không thể gửi lời mời. Thay vào đó, liên kết đã được sao chép."
+ "Couldn’t send the invitation. The link is copied instead.": "Không thể gửi lời mời. Thay vào đó, liên kết đã được sao chép.",
+ "{name} joined the Jam": "{name} đã tham gia Jam",
+ "{name} left the Jam": "{name} đã rời Jam"
 }

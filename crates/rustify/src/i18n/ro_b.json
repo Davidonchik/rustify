@@ -979,5 +979,7 @@
  "Spotify didn’t let you start a Jam.": "Spotify nu te-a lăsat să începi un Jam.",
  "Invite friends": "Invită prieteni",
  "Invitation sent to {name}.": "Invitație trimisă către {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Invitația nu a putut fi trimisă. În schimb, a fost copiat linkul."
+ "Couldn’t send the invitation. The link is copied instead.": "Invitația nu a putut fi trimisă. În schimb, a fost copiat linkul.",
+ "{name} joined the Jam": "{name} s-a alăturat Jamului",
+ "{name} left the Jam": "{name} a părăsit Jamul"
 }
