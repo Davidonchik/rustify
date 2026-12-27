@@ -635,6 +635,7 @@ async fn a_mixed_list_is_put_in_order() {
     let Page::List(l) = &*page else { panic!("a list") };
     let mut l = l.clone();
     l.tracks[5].playable = false;
+    l.tracks[5].duration_ms = 0;
     w.desk().pages.insert(route.clone(), Arc::new(Page::List(l.clone())));
     let l = &l;
     let uri = &l.uri;
