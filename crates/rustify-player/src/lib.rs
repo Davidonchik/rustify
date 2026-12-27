@@ -88,7 +88,7 @@ async fn resolve_track_uri(sp: &SpClient, uri: &str) -> String {
 }
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -340,12 +340,15 @@ pub fn is_speech(t: &Track) -> bool {
     t.uri.starts_with("spotify:episode:")
 }
 
+type Changed = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
+
 /// A handle to the background player service.
 #[derive(Clone)]
 pub struct Player {
     eq: Arc<EqShared>,
     tx: Sender<PlayerCommand>,
     shared: Arc<Mutex<Arc<PlayerState>>>,
+    changed: Changed,
 }
 
 impl Player {
@@ -362,6 +365,8 @@ impl Player {
         let shared2 = shared.clone();
         let eq = Arc::new(EqShared::new());
         let output_eq = eq.clone();
+        let changed = Changed::default();
+        let changed2 = changed.clone();
         std::thread::spawn(move || {
             // The formats an account may play say nothing about the next one.
             rustify_core::spclient::reset_format_access();
@@ -374,10 +379,17 @@ impl Player {
             };
             let sp = loader.sp.clone();
             loader.spawn(async move { sp.warm_up().await });
-            let engine = Engine::new(shared2, rx, loader, cache, output_eq);
+            let mut engine = Engine::new(shared2, rx, loader, cache, output_eq);
+            engine.changed = changed2;
             engine.run();
         });
-        Self { tx, shared, eq }
+        Self { tx, shared, eq, changed }
+    }
+
+    /// Calls `f` from the player's thread when something changed that media controls show, and not
+    /// while a song just goes on. Only the first `f` is kept.
+    pub fn on_change(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.changed.set(Box::new(f));
     }
 
     /// Cheap snapshot of the full player state.
@@ -1287,6 +1299,7 @@ enum ComingStage {
 struct Engine {
     output: Option<String>,
     shared: Arc<Mutex<Arc<PlayerState>>>,
+    changed: Changed,
     rx: Receiver<PlayerCommand>,
     loader: Loader,
     /// The download behind the current track, if it did not come from the cache.
@@ -1327,6 +1340,17 @@ struct Engine {
     preview_holds_main: bool,
 }
 
+/// Whether media controls of the system would show something else.
+fn controls_differ(a: &PlayerState, b: &PlayerState) -> bool {
+    a.playback_generation != b.playback_generation
+        || a.now_playing.as_ref().map(|t| &t.uri) != b.now_playing.as_ref().map(|t| &t.uri)
+        || (a.playing, a.paused, a.audio_loading) != (b.playing, b.paused, b.audio_loading)
+        || (a.shuffle, a.repeat, a.duration_ms) != (b.shuffle, b.repeat, b.duration_ms)
+        || a.volume != b.volume
+        // A seek. Playback moves on by far less between two states.
+        || a.position_ms.abs_diff(b.position_ms) > 1500
+}
+
 impl Engine {
     fn new(
         shared: Arc<Mutex<Arc<PlayerState>>>,
@@ -1342,6 +1366,7 @@ impl Engine {
         Self {
             output: None,
             shared,
+            changed: Changed::default(),
             rx,
             loader,
             active: None,
@@ -1661,7 +1686,11 @@ impl Engine {
     fn publish(&self) {
         let song_pace = self.state.now_playing.as_ref().map_or(1., |t| self.paces.pace(t));
         let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-        *g = Arc::new(PlayerState { song_pace, ..self.state.clone() });
+        let old = std::mem::replace(&mut *g, Arc::new(PlayerState { song_pace, ..self.state.clone() }));
+        drop(g);
+        if let Some(f) = self.changed.get().filter(|_| controls_differ(&old, &self.state)) {
+            f()
+        }
     }
 
     fn sync_queue_state(&mut self) {
@@ -3957,6 +3986,32 @@ mod blends {
         let loader = Loader::new(ApiClient::new("test"), cache.clone()).unwrap();
         let engine = Engine::new(Default::default(), rx, loader, cache, Arc::new(EqShared::new()));
         (engine, tx)
+    }
+
+    #[test]
+    fn media_controls_hear_of_changes_but_not_of_a_song_going_on() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (mut engine, _tx) = engine();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let _ = engine.changed.set(Box::new(move || {
+            seen.fetch_add(1, Ordering::Relaxed);
+        }));
+        let mut told = |change: &dyn Fn(&mut PlayerState)| {
+            change(&mut engine.state);
+            engine.publish();
+            calls.swap(0, Ordering::Relaxed)
+        };
+        assert_eq!(told(&|s| (s.now_playing, s.playing) = (Some(track("a")), true)), 1);
+        for _ in 0..500 {
+            assert_eq!(told(&|s| s.position_ms += 20), 0);
+        }
+        assert_eq!(told(&|s| s.paused = true), 1);
+        assert_eq!(told(&|_| ()), 0);
+        assert_eq!(told(&|s| s.paused = false), 1);
+        assert_eq!(told(&|s| s.position_ms += 30_000), 1);
+        assert_eq!(told(&|s| s.now_playing = Some(track("b"))), 1);
+        assert_eq!(told(&|s| s.volume = 0.25), 1);
     }
 
     /// A track that is loading and will never arrive.

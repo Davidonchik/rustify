@@ -392,6 +392,7 @@ impl Desk {
             }
         };
         let player = Player::spawn_with(s.clone(), cache);
+        player.on_change(crate::tray::wake);
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.normalize(extra.normalized());
@@ -1660,6 +1661,30 @@ impl Desk {
         };
         tray::status(&tip, a.is_playing());
     }
+    /// A covered window gets no frames, and the next song still needs its transition.
+    pub fn woken(&mut self) {
+        self.local = self.player.snapshot();
+        self.mix_tick();
+        // Media controls can pause and skip in the meantime, and Discord and the tray show it too.
+        if self.v.connect_remote.is_empty() {
+            self.end_start();
+            let now = self.with_start(self.local.clone());
+            if let Some(media) = &mut self.media {
+                self.v.media_error = media.sync(&now).is_err()
+            }
+            // The next frame still compares with what it showed last.
+            let shown = std::mem::replace(&mut self.audio, now);
+            self.sync_discord();
+            self.sync_tray();
+            self.audio = shown
+        }
+    }
+    /// Forgets what was asked for once the player tells of it.
+    fn end_start(&mut self) {
+        if self.v.starts.as_ref().is_some_and(|s| s.is_over(&self.local, s.at.elapsed())) {
+            self.v.starts = None
+        }
+    }
     /// `state`, or what it will be as soon as the player begins with what was asked for.
     fn with_start(&self, state: Arc<PlayerState>) -> Arc<PlayerState> {
         self.v.starts.as_ref().map_or(state.clone(), |s| Arc::new(s.over(&state)))
@@ -1980,9 +2005,7 @@ impl Desk {
         let local = self.player.snapshot();
         self.local = local.clone();
         self.mix_tick();
-        if self.v.starts.as_ref().is_some_and(|s| s.is_over(&local, s.at.elapsed())) {
-            self.v.starts = None
-        }
+        self.end_start();
         // What starts now plays here.
         let remote_id = self.active_remote_id(local.as_ref()).filter(|_| self.v.starts.is_none());
         if remote_id.is_some() && self.v.connect_remote.is_empty() && local.ab_repeat != rustify_player::AbRepeat::Off {
