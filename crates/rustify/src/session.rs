@@ -466,6 +466,15 @@ impl Desk {
             ),
             media: None,
             hotkeys: None,
+            widget_ipc: if cfg!(test) {
+                None
+            } else {
+                widget_ipc::WidgetBridge::start()
+            },
+            widget_folders: Vec::new(),
+            widget_folder_seq: 0,
+            widget_focus: false,
+            widget_cover_fetch: None,
             pace: Default::default(),
             jobs,
             rx,
@@ -545,6 +554,7 @@ impl Desk {
         if user_data::OWN_NAME.is_none() {
             d.updater.check(false)
         }
+        d.sync_widget_ipc();
         d
     }
     pub fn history_items(&self) -> Vec<RecentItem> {
@@ -674,6 +684,7 @@ impl Desk {
         // Signing out stops playback but keeps the listening position for the
         // same account, just like closing and reopening the app.
         self.save();
+        self.shutdown_widget_ipc();
         self.connect.close();
         self.player.stop();
         // It would go on with the old login and the old proxy, and nobody would save its result.
@@ -2066,6 +2077,7 @@ impl Desk {
         let display = self.with_start(display);
         self.track_transition(ctx, &display);
         self.audio = display;
+        self.pump_widget_ipc(Some(ctx));
         self.touch_library();
         self.remember_played();
         self.remember_heard();
@@ -2277,7 +2289,13 @@ impl Desk {
                         }
                     }
                 }
-                Event::Art(u, img, cached) => self.art.insert_with(ctx, u, img, cached),
+                Event::Art(u, img, cached) => {
+                    let ok = img.is_ok();
+                    self.art.insert_with(ctx, u.clone(), img, cached);
+                    if ok {
+                        self.retry_widget_cover_for_url(&u);
+                    }
+                }
                 Event::Canvas(u, token, result) => {
                     if self.movie.uri == u
                         && self.movie.token == token
@@ -2373,6 +2391,7 @@ impl Desk {
                     }
                 }
                 Event::LibraryFolder(folder, request, result) => {
+                    self.complete_widget_folder(&folder, request, &result);
                     if let Some(menus::Submenu::Pick(pick)) = self.v.submenu.as_mut() {
                         if pick.request == request
                             && pick.folder.as_ref().is_some_and(|f| f.uri == folder)
@@ -2546,6 +2565,7 @@ impl Desk {
             ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
         }
         self.sync_tray();
+        self.sync_widget_ipc();
         if ctx.time > 0.5 {
             self.v.snapshot_ready = true
         }
@@ -2560,6 +2580,7 @@ impl Desk {
             || self.pending.is_some()
             || !self.art.idle()
             || self.v.pending_play.is_some()
+            || !self.widget_folders.is_empty()
             || self.v.history_loading
             || self.audio.audio_loading;
         let delay = if !ctx.input.keys.is_empty() || ctx.input.released {
@@ -2649,6 +2670,568 @@ impl Desk {
             }
         }
         self.v.whole_screen = w.fullscreen().is_some()
+    }
+    pub fn shutdown_widget_ipc(&mut self) {
+        if let Some(bridge) = self.widget_ipc.as_mut() {
+            bridge.publish_snapshot(widget_ipc::WidgetSnapshot::empty(now_ms()));
+        }
+        self.widget_ipc = None;
+        self.widget_folders.clear();
+        self.widget_cover_fetch = None;
+    }
+    pub fn take_widget_focus(&mut self) -> bool {
+        std::mem::take(&mut self.widget_focus)
+    }
+    pub fn send_widget_action_result(
+        &self,
+        client_id: u64,
+        request_id: Option<String>,
+        action: widget_ipc::ClientActionKind,
+        ok: bool,
+        message: &str,
+    ) {
+        if let Some(bridge) = &self.widget_ipc {
+            bridge.send_to(
+                client_id,
+                widget_ipc::ServerMessage::ActionResult {
+                    request_id,
+                    action,
+                    ok,
+                    message: message.to_owned(),
+                },
+            );
+        }
+    }
+    fn build_widget_snapshot(&self, now: u64) -> widget_ipc::WidgetSnapshot {
+        let a = &self.audio;
+        let status = match a.now_playing.as_ref() {
+            None => widget_ipc::PlaybackStatus::Stopped,
+            Some(_) if a.audio_loading => widget_ipc::PlaybackStatus::Buffering,
+            Some(_) if a.is_playing() => widget_ipc::PlaybackStatus::Playing,
+            Some(_) => widget_ipc::PlaybackStatus::Paused,
+        };
+        let track = a.now_playing.as_ref().map(|t| {
+            let accent_rgb = t
+                .color
+                .or_else(|| self.art.color(&t.art))
+                .map(|c| c & 0x00FF_FFFF)
+                .filter(|&c| c != 0)
+                .unwrap_or(widget_ipc::DEFAULT_ACCENT_RGB);
+            widget_ipc::WidgetTrack {
+                uri: t.uri.clone(),
+                title: if t.title.is_empty() {
+                    tr("Untitled").to_owned()
+                } else {
+                    item_title(&t.uri, &t.title).to_owned()
+                },
+                artist: i18n::label(&t.artist_names).to_owned(),
+                album: t.album.as_ref().map(|al| al.name.clone()).unwrap_or_default(),
+                accent_rgb,
+                duration_ms: if a.duration_ms > 0 {
+                    a.duration_ms
+                } else {
+                    t.duration_ms
+                },
+                has_cover: !t.art.sources.is_empty(),
+            }
+        });
+        let playlists = self
+            .library()
+            .iter()
+            .filter_map(|item| widget_ipc::library_item_to_widget(item, &self.jobs.user, None))
+            .collect();
+        widget_ipc::WidgetSnapshot {
+            protocol_version: widget_ipc::PROTOCOL_VERSION,
+            connected_account: true,
+            status,
+            track,
+            position_ms: if a.now_playing.is_some() { a.position_ms } else { 0 },
+            updated_at_ms: now,
+            volume: a.volume.clamp(0.0, 1.0),
+            is_liked: a.now_playing.as_ref().is_some_and(|t| self.saved(&t.uri)),
+            playlists_loaded: self.pages.contains_key(&Route::library()),
+            playlists,
+        }
+    }
+    pub fn sync_widget_ipc(&mut self) {
+        if self.widget_ipc.is_none() {
+            return;
+        }
+        let snapshot = self.build_widget_snapshot(now_ms());
+        let cover_missing = if let Some(bridge) = self.widget_ipc.as_mut() {
+            bridge.publish_snapshot(snapshot);
+            if let Some(t) = self
+                .audio
+                .now_playing
+                .as_ref()
+                .filter(|t| !t.uri.is_empty() && !t.art.sources.is_empty())
+            {
+                bridge.request_cover(&t.uri, &t.art, false)
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if cover_missing {
+            if let Some(t) = self.audio.now_playing.as_ref() {
+                if self.widget_cover_fetch.as_deref() != Some(t.uri.as_str()) {
+                    self.widget_cover_fetch = Some(t.uri.clone());
+                    if let Some(url) = t.art.pick(300) {
+                        self.jobs.image(url, false, false);
+                    }
+                }
+            }
+        } else if self.audio.now_playing.is_none() {
+            self.widget_cover_fetch = None;
+        }
+    }
+    fn retry_widget_cover_for_url(&mut self, url: &str) {
+        let Some(bridge) = self.widget_ipc.as_mut() else {
+            return;
+        };
+        let Some(t) = self.audio.now_playing.as_ref() else {
+            return;
+        };
+        if bridge.has_cover_for(&t.uri) {
+            return;
+        }
+        let matches_track = t.art.sources.iter().any(|s| s.url == url)
+            || t.art.best_url().as_deref() == Some(url);
+        if matches_track {
+            bridge.request_cover(&t.uri, &t.art, true);
+        }
+    }
+    fn complete_widget_folder(
+        &mut self,
+        folder: &str,
+        request: u64,
+        result: &Result<Vec<LibraryItem>, &'static str>,
+    ) {
+        let mut matched = Vec::new();
+        let mut i = 0;
+        while i < self.widget_folders.len() {
+            if self.widget_folders[i].0 == request && self.widget_folders[i].2 == folder {
+                matched.push(self.widget_folders.swap_remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        if matched.is_empty() {
+            return;
+        }
+        let Some(bridge) = &self.widget_ipc else {
+            return;
+        };
+        for (_, client_id, _, client_folder_uri, request_id) in matched {
+            let msg = match result {
+                Ok(items) => widget_ipc::ServerMessage::FolderPlaylists {
+                    folder_uri: client_folder_uri.clone(),
+                    request_id,
+                    items: items
+                        .iter()
+                        .filter_map(|item| {
+                            widget_ipc::library_item_to_widget(
+                                item,
+                                &self.jobs.user,
+                                Some(&client_folder_uri),
+                            )
+                        })
+                        .collect(),
+                    error: None,
+                },
+                Err(err) => widget_ipc::ServerMessage::FolderPlaylists {
+                    folder_uri: client_folder_uri,
+                    request_id,
+                    items: Vec::new(),
+                    error: Some((*err).to_owned()),
+                },
+            };
+            bridge.send_to(client_id, msg);
+        }
+    }
+    fn resolve_track_for_widget(&self, track_uri: &str) -> Option<Track> {
+        let uri = track_uri.trim();
+        if uri.is_empty()
+            || local_files::is_local_uri(uri)
+            || (!uri.starts_with("spotify:track:") && !uri.starts_with("spotify:episode:"))
+        {
+            return None;
+        }
+        if let Some(t) = self
+            .audio
+            .now_playing
+            .as_ref()
+            .filter(|t| t.uri == uri)
+        {
+            return Some(t.clone());
+        }
+        if let Some(t) = self.v.remote_tracks.get(uri) {
+            return Some(t.clone());
+        }
+        if let Ok(cache) = self.jobs.tracks.lock() {
+            if let Some(t) = cache.get(uri) {
+                return Some(t.clone());
+            }
+        }
+        Some(Track {
+            uri: uri.to_owned(),
+            playable: true,
+            ..Default::default()
+        })
+    }
+    pub fn pump_widget_ipc(&mut self, ctx: Option<&mut Context>) {
+        let mut pending = Vec::new();
+        if let Some(bridge) = &self.widget_ipc {
+            while let Some(item) = bridge.try_recv() {
+                pending.push(item);
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let has_ctx = ctx.is_some();
+        for (client_id, msg) in pending {
+            use widget_ipc::{ClientActionKind, ClientMessage};
+            match msg {
+                ClientMessage::TogglePlay => self.toggle(),
+                ClientMessage::Play => {
+                    if !self.audio.is_playing() {
+                        if let Some(id) = self.remote_target().map(str::to_owned) {
+                            self.connect.set_paused(&id, false);
+                        } else if self.audio.now_playing.is_some() {
+                            self.player.send(PlayerCommand::SetPaused(false));
+                        } else {
+                            self.toggle();
+                        }
+                    }
+                }
+                ClientMessage::Pause => {
+                    if self.audio.is_playing() {
+                        self.pause_active();
+                    }
+                }
+                ClientMessage::Next => self.skip(1),
+                ClientMessage::Previous => self.skip(-1),
+                ClientMessage::Seek { position_ms } => {
+                    let ms = if self.audio.duration_ms > 0 {
+                        position_ms.min(self.audio.duration_ms)
+                    } else {
+                        position_ms
+                    };
+                    self.seek_active(ms);
+                }
+                ClientMessage::SetVolume { volume } => {
+                    if volume.is_finite() {
+                        self.set_volume_active(volume.clamp(0.0, 1.0));
+                    }
+                }
+                ClientMessage::SetLike {
+                    track_uri,
+                    liked,
+                    request_id,
+                } => {
+                    let Some(track) = self.resolve_track_for_widget(&track_uri) else {
+                        self.send_widget_action_result(
+                            client_id,
+                            request_id,
+                            ClientActionKind::SetLike,
+                            false,
+                            tr("This link isn’t available in the catalog"),
+                        );
+                        continue;
+                    };
+                    if self.saved(&track.uri) == liked {
+                        self.send_widget_action_result(
+                            client_id,
+                            request_id,
+                            ClientActionKind::SetLike,
+                            true,
+                            if liked {
+                                tr("Added to Liked Songs")
+                            } else {
+                                tr("Removed from Liked Songs")
+                            },
+                        );
+                        continue;
+                    }
+                    let change = if track.uri.starts_with("spotify:episode:") {
+                        changes::Change::Save(
+                            LibraryItem {
+                                uri: track.uri.clone(),
+                                name: track.title.clone(),
+                                art: track.art.clone(),
+                                ..Default::default()
+                            },
+                            liked,
+                        )
+                    } else {
+                        self.ensure(&Route::item(LIKED));
+                        changes::Change::Like(track, liked)
+                    };
+                    let hook = changes::WidgetUndoHook {
+                        client_id,
+                        request_id: request_id.clone(),
+                        action: ClientActionKind::SetLike,
+                        chain_add: false,
+                    };
+                    if let Err(err) = self.widget_change(change, hook) {
+                        self.send_widget_action_result(
+                            client_id,
+                            request_id,
+                            ClientActionKind::SetLike,
+                            false,
+                            err,
+                        );
+                    }
+                }
+                ClientMessage::RequestPlaylists {
+                    folder_uri: None, ..
+                } => {
+                    if !self.pages.contains_key(&Route::library())
+                        && !self.loading.contains_key(&Route::library())
+                    {
+                        self.reload(Route::library());
+                    }
+                }
+                ClientMessage::RequestPlaylists {
+                    folder_uri: Some(client_uri),
+                    request_id,
+                } => {
+                    let trimmed = client_uri.trim();
+                    if trimmed.is_empty() {
+                        if let Some(bridge) = &self.widget_ipc {
+                            bridge.send_to(
+                                client_id,
+                                widget_ipc::ServerMessage::FolderPlaylists {
+                                    folder_uri: client_uri,
+                                    request_id,
+                                    items: Vec::new(),
+                                    error: Some(tr("Couldn't load this folder.").to_owned()),
+                                },
+                            );
+                        }
+                        continue;
+                    }
+                    let real_uri = widget_ipc::restore_user_uri(trimmed, &self.jobs.user);
+                    self.widget_folder_seq = self.widget_folder_seq.wrapping_add(1).max(1);
+                    let req = 0x0001_0000_0000_0000 | self.widget_folder_seq;
+                    self.widget_folders.push((
+                        req,
+                        client_id,
+                        real_uri.clone(),
+                        trimmed.to_owned(),
+                        request_id,
+                    ));
+                    self.jobs.library_folder(real_uri, req);
+                }
+                ClientMessage::AddToPlaylist {
+                    playlist_uri,
+                    track_uri,
+                    request_id,
+                } => {
+                    let Some(track) = self.resolve_track_for_widget(&track_uri) else {
+                        self.send_widget_action_result(
+                            client_id,
+                            request_id,
+                            ClientActionKind::AddToPlaylist,
+                            false,
+                            tr("This link isn’t available in the catalog"),
+                        );
+                        continue;
+                    };
+                    let is_liked_target = playlist_uri == LIKED
+                        || playlist_uri == LIKED_SONGS_URI
+                        || playlist_uri.ends_with(":collection");
+                    if is_liked_target {
+                        if self.saved(&track.uri) {
+                            self.send_widget_action_result(
+                                client_id,
+                                request_id,
+                                ClientActionKind::AddToPlaylist,
+                                true,
+                                tr("Already in Liked Songs"),
+                            );
+                            continue;
+                        }
+                        let change = if track.uri.starts_with("spotify:episode:") {
+                            changes::Change::Save(
+                                LibraryItem {
+                                    uri: track.uri.clone(),
+                                    name: track.title.clone(),
+                                    art: track.art.clone(),
+                                    ..Default::default()
+                                },
+                                true,
+                            )
+                        } else {
+                            self.ensure(&Route::item(LIKED));
+                            changes::Change::Like(track, true)
+                        };
+                        let hook = changes::WidgetUndoHook {
+                            client_id,
+                            request_id: request_id.clone(),
+                            action: ClientActionKind::AddToPlaylist,
+                            chain_add: false,
+                        };
+                        if let Err(err) = self.widget_change(change, hook) {
+                            self.send_widget_action_result(
+                                client_id,
+                                request_id,
+                                ClientActionKind::AddToPlaylist,
+                                false,
+                                err,
+                            );
+                        }
+                    } else if playlist_uri.starts_with("spotify:playlist:") {
+                        let hook = changes::WidgetUndoHook {
+                            client_id,
+                            request_id: request_id.clone(),
+                            action: ClientActionKind::AddToPlaylist,
+                            chain_add: false,
+                        };
+                        if let Err(err) =
+                            self.widget_change(changes::Change::Add(playlist_uri, Arc::from([track])), hook)
+                        {
+                            self.send_widget_action_result(
+                                client_id,
+                                request_id,
+                                ClientActionKind::AddToPlaylist,
+                                false,
+                                err,
+                            );
+                        }
+                    } else {
+                        self.send_widget_action_result(
+                            client_id,
+                            request_id,
+                            ClientActionKind::AddToPlaylist,
+                            false,
+                            tr("This link isn’t available in the catalog"),
+                        );
+                    }
+                }
+                ClientMessage::CreatePlaylistWithTrack {
+                    name,
+                    track_uri,
+                    request_id,
+                } => {
+                    let trimmed = name.trim();
+                    let Some(track) = self.resolve_track_for_widget(&track_uri) else {
+                        self.send_widget_action_result(
+                            client_id,
+                            request_id,
+                            ClientActionKind::CreatePlaylistWithTrack,
+                            false,
+                            tr("This link isn’t available in the catalog"),
+                        );
+                        continue;
+                    };
+                    if trimmed.is_empty() {
+                        self.send_widget_action_result(
+                            client_id,
+                            request_id,
+                            ClientActionKind::CreatePlaylistWithTrack,
+                            false,
+                            tr("Couldn’t save changes. Refreshing from Spotify."),
+                        );
+                        continue;
+                    }
+                    if self.pending.is_some() {
+                        self.send_widget_action_result(
+                            client_id,
+                            request_id,
+                            ClientActionKind::CreatePlaylistWithTrack,
+                            false,
+                            tr("Wait for the current edit to finish"),
+                        );
+                        continue;
+                    }
+                    self.v.create_add_track = Some(Arc::from([track]));
+                    let hook = changes::WidgetUndoHook {
+                        client_id,
+                        request_id: request_id.clone(),
+                        action: ClientActionKind::CreatePlaylistWithTrack,
+                        chain_add: true,
+                    };
+                    if let Err(err) = self.widget_change(
+                        changes::Change::Create(trimmed.to_owned(), false),
+                        hook,
+                    ) {
+                        self.v.create_add_track = None;
+                        self.send_widget_action_result(
+                            client_id,
+                            request_id,
+                            ClientActionKind::CreatePlaylistWithTrack,
+                            false,
+                            err,
+                        );
+                    }
+                }
+                ClientMessage::FocusRustify => {
+                    self.widget_focus = true;
+                    if !has_ctx {
+                        crate::tray::wake();
+                    }
+                }
+                ClientMessage::Hello { .. }
+                | ClientMessage::GetSnapshot
+                | ClientMessage::Ping { .. } => {}
+            }
+        }
+    }
+    /// Processes widget IPC commands and background worker replies even while
+    /// Rustify is minimized or hidden in the system tray.
+    pub fn tick_widget_background(&mut self, mut ctx: Option<&mut Context>) {
+        self.pump_widget_ipc(ctx.as_deref_mut());
+        let mut deferred = VecDeque::new();
+        while let Some(event) = self.waiting.pop_front().or_else(|| self.rx.try_recv().ok()) {
+            match event {
+                Event::Art(url, img, cached) => {
+                    let ok = img.is_ok();
+                    if self.art.away {
+                        self.art.forget(&url);
+                    } else {
+                        deferred.push_back(Event::Art(url.clone(), img, cached));
+                    }
+                    if ok {
+                        self.retry_widget_cover_for_url(&url);
+                    }
+                }
+                Event::Changed(result) => {
+                    self.finish_change_opt(ctx.as_deref_mut(), result);
+                }
+                Event::LibraryFolder(folder, request, result) => {
+                    self.complete_widget_folder(&folder, request, &result);
+                    if self.v.submenu.is_some() {
+                        deferred.push_back(Event::LibraryFolder(folder, request, result));
+                    }
+                }
+                Event::Page(r, id, result)
+                    if r == Route::library() || r.uri() == LIKED =>
+                {
+                    if self.loading.get(&r) == Some(&id) {
+                        self.loading.remove(&r);
+                        if let Ok(p) = result {
+                            if r.uri() == LIKED {
+                                if let Page::List(l) = p.as_ref() {
+                                    self.likes =
+                                        l.tracks.iter().map(|t| t.uri.clone()).collect();
+                                }
+                            }
+                            let is_lib = r == Route::library();
+                            self.pages.insert(r, p);
+                            if is_lib {
+                                self.mark_played();
+                            }
+                        }
+                    }
+                }
+                other => deferred.push_back(other),
+            }
+        }
+        self.waiting = deferred;
+        self.sync_widget_ipc();
     }
 }
 

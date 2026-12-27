@@ -19,6 +19,13 @@ pub enum Change {
 use Change::*;
 /// Spotify takes no more songs for a playlist in one request.
 const ADD_AT_ONCE: usize = 100;
+#[derive(Clone)]
+pub struct WidgetUndoHook {
+    pub client_id: u64,
+    pub request_id: Option<String>,
+    pub action: widget_ipc::ClientActionKind,
+    pub chain_add: bool,
+}
 pub struct Undo {
     pages: Pages,
     keys: Vec<Route>,
@@ -26,6 +33,7 @@ pub struct Undo {
     message: &'static str,
     membership: Option<(String, bool)>,
     liked: Option<(String, bool)>,
+    widget: Option<WidgetUndoHook>,
 }
 impl Change {
     fn message(&self) -> &'static str {
@@ -230,9 +238,23 @@ impl Change {
 }
 impl Desk {
     pub fn change(&mut self, ctx: &mut Context, c: Change) {
+        let _ = self.change_inner(Some(ctx), c, None);
+    }
+    pub fn widget_change(&mut self, c: Change, hook: WidgetUndoHook) -> Result<(), &'static str> {
+        self.change_inner(None, c, Some(hook))
+    }
+    fn change_inner(
+        &mut self,
+        ctx: Option<&mut Context>,
+        c: Change,
+        widget: Option<WidgetUndoHook>,
+    ) -> Result<(), &'static str> {
         if self.pending.is_some() {
-            ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"));
-            return;
+            let msg = tr("Wait for the current edit to finish");
+            if let Some(ctx) = ctx {
+                ctx.toast(Some(Icon::Clock), msg);
+            }
+            return Err(msg);
         }
         let mut keys = c.keys();
         if !matches!(c, Like(..) | Follow(..) | Add(..) | Remove(..) | Move(..)) {
@@ -286,6 +308,7 @@ impl Desk {
             message: c.message(),
             membership,
             liked,
+            widget,
         });
         let j = self.jobs.clone();
         tokio::spawn(async move {
@@ -294,15 +317,27 @@ impl Desk {
                 _ => Err(tr("Couldn’t save changes. Refreshing from Spotify.")),
             };
             j.send(Event::Changed(result));
+            crate::tray::wake();
         });
+        Ok(())
     }
     pub fn finish_change(&mut self, ctx: &mut Context, res: Result<Option<String>, &'static str>) {
+        self.finish_change_opt(Some(ctx), res)
+    }
+    pub fn finish_change_opt(
+        &mut self,
+        ctx: Option<&mut Context>,
+        res: Result<Option<String>, &'static str>,
+    ) {
         let Some(undo) = self.pending.take() else {
             return;
         };
+        let from_widget = undo.widget.is_some();
         let mut add_after: Option<(String, Arc<[Track]>)> = None;
+        let mut err_msg: Option<&'static str> = None;
         match res {
             Err(msg) => {
+                err_msg = Some(msg);
                 self.v.create_add_track = None;
                 if let Some((u, value)) = undo.membership {
                     self.v.membership.insert(u, value);
@@ -319,10 +354,18 @@ impl Desk {
                 {
                     self.likes = l.tracks.iter().map(|t| t.uri.clone()).collect()
                 }
-                ctx.toast(Some(Icon::Warning), msg)
+                if let Some(c) = ctx {
+                    if !from_widget {
+                        c.toast(Some(Icon::Warning), msg);
+                    }
+                }
             }
             Ok(new) => {
-                ctx.toast(Some(Icon::Check), undo.message);
+                if let Some(c) = ctx {
+                    if !from_widget {
+                        c.toast(Some(Icon::Check), undo.message);
+                    }
+                }
                 if let Some(u) = undo.delete {
                     self.pages.remove(&Route::item(&u));
                     self.pages.remove(&Route::Library(u.clone()));
@@ -333,7 +376,7 @@ impl Desk {
                 if let Some(u) = new {
                     if let Some(tracks) = self.v.create_add_track.take() {
                         add_after = Some((u, tracks));
-                    } else {
+                    } else if !from_widget {
                         self.go(Route::item(&u))
                     }
                 }
@@ -344,8 +387,50 @@ impl Desk {
                 self.reload(k)
             }
         }
-        if let Some((u, tracks)) = add_after {
-            self.change(ctx, Change::Add(u, tracks));
+        if let Some(hook) = undo.widget {
+            if let Some(msg) = err_msg {
+                self.send_widget_action_result(hook.client_id, hook.request_id, hook.action, false, msg);
+            } else if hook.chain_add {
+                if let Some((u, tracks)) = add_after {
+                    let next_hook = WidgetUndoHook {
+                        chain_add: false,
+                        ..hook
+                    };
+                    if let Err(msg) = self.widget_change(Change::Add(u, tracks), next_hook.clone()) {
+                        self.send_widget_action_result(
+                            next_hook.client_id,
+                            next_hook.request_id,
+                            next_hook.action,
+                            false,
+                            msg,
+                        );
+                    }
+                } else {
+                    self.send_widget_action_result(
+                        hook.client_id,
+                        hook.request_id,
+                        hook.action,
+                        true,
+                        undo.message,
+                    );
+                }
+            } else {
+                let message = if hook.action == widget_ipc::ClientActionKind::CreatePlaylistWithTrack
+                {
+                    tr("Playlist created")
+                } else {
+                    undo.message
+                };
+                self.send_widget_action_result(
+                    hook.client_id,
+                    hook.request_id,
+                    hook.action,
+                    true,
+                    message,
+                );
+            }
+        } else if let Some((u, tracks)) = add_after {
+            let _ = self.change_inner(None, Change::Add(u, tracks), None);
         }
     }
     pub fn like(&mut self, ctx: &mut Context, t: &Track) {
