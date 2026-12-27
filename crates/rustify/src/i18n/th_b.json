@@ -983,5 +983,7 @@
  "Couldn’t change which app opens Spotify links.": "เปลี่ยนแอปที่เปิดลิงก์ Spotify ไม่ได้",
  "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows จะเปิดการตั้งค่าสำหรับเรื่องนี้ เลือก Rustify สำหรับลิงก์ SPOTIFY ที่นั่น",
  "Invitation sent to {name}.": "ส่งคำชวนถึง {name} แล้ว",
- "Couldn’t send the invitation. The link is copied instead.": "ส่งคำชวนไม่ได้ จึงคัดลอกลิงก์ให้แทน"
+ "Couldn’t send the invitation. The link is copied instead.": "ส่งคำชวนไม่ได้ จึงคัดลอกลิงก์ให้แทน",
+ "{name} joined the Jam": "{name} เข้าร่วม Jam แล้ว",
+ "{name} left the Jam": "{name} ออกจาก Jam แล้ว"
 }

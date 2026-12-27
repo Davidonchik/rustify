@@ -983,5 +983,7 @@
  "Couldn’t change which app opens Spotify links.": "Δεν ήταν δυνατή η αλλαγή της εφαρμογής για συνδέσμους Spotify.",
  "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Τα Windows ανοίγουν τις ρυθμίσεις τους για αυτό. Επιλέξτε εκεί το Rustify για συνδέσμους SPOTIFY.",
  "Invitation sent to {name}.": "Η πρόσκληση στάλθηκε: {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Δεν ήταν δυνατή η αποστολή της πρόσκλησης. Αντ’ αυτού αντιγράφηκε ο σύνδεσμος."
+ "Couldn’t send the invitation. The link is copied instead.": "Δεν ήταν δυνατή η αποστολή της πρόσκλησης. Αντ’ αυτού αντιγράφηκε ο σύνδεσμος.",
+ "{name} joined the Jam": "{name}: συμμετοχή στο Jam",
+ "{name} left the Jam": "{name}: αποχώρηση από το Jam"
 }

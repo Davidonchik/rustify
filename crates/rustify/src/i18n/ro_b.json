@@ -983,5 +983,7 @@
  "Couldn’t change which app opens Spotify links.": "Aplicația care deschide linkurile Spotify nu a putut fi schimbată.",
  "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows își deschide setările pentru asta. Alege acolo Rustify pentru linkurile SPOTIFY.",
  "Invitation sent to {name}.": "Invitație trimisă către {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Invitația nu a putut fi trimisă. În schimb, a fost copiat linkul."
+ "Couldn’t send the invitation. The link is copied instead.": "Invitația nu a putut fi trimisă. În schimb, a fost copiat linkul.",
+ "{name} joined the Jam": "{name} s-a alăturat Jamului",
+ "{name} left the Jam": "{name} a părăsit Jamul"
 }

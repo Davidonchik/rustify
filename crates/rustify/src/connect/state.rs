@@ -163,6 +163,9 @@ pub(super) struct Publisher {
     switching: Option<Instant>,
     /// Send the song as a new playback.
     restart: bool,
+    pub shared: jam::Shared,
+    pub added: HashMap<String, String>,
+    pub queued_by: Option<String>,
 }
 
 impl Publisher {
@@ -179,6 +182,9 @@ impl Publisher {
             private: Arc::new(AtomicBool::new(true)),
             switching: None,
             restart: false,
+            shared: Default::default(),
+            added: HashMap::new(),
+            queued_by: None,
         }
     }
 
@@ -417,7 +423,14 @@ impl Publisher {
                             UpcomingSource::Context(i) => ("context", i),
                             UpcomingSource::Autoplay(i) => ("autoplay", i),
                         };
-                        provided(&n.track, provider, index)
+                        let mut track = provided(&n.track, provider, index);
+                        if let Some(me) = self.queued_by.as_ref().filter(|_| provider == "queue") {
+                            let by = self.added.get(&n.track.uri).unwrap_or(me);
+                            if !by.is_empty() {
+                                track.metadata.insert("queued_by".into(), by.clone());
+                            }
+                        }
+                        track
                     })
                     .collect();
             }

@@ -983,5 +983,7 @@
  "Couldn’t change which app opens Spotify links.": "无法更改打开 Spotify 链接的应用。",
  "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows 会为此打开设置。请在其中为 SPOTIFY 链接选择 Rustify。",
  "Invitation sent to {name}.": "邀请已发送给 {name}。",
- "Couldn’t send the invitation. The link is copied instead.": "无法发送邀请，已改为复制链接。"
+ "Couldn’t send the invitation. The link is copied instead.": "无法发送邀请，已改为复制链接。",
+ "{name} joined the Jam": "{name} 加入了 Jam",
+ "{name} left the Jam": "{name} 离开了 Jam"
 }

@@ -988,5 +988,7 @@
  "Couldn’t change which app opens Spotify links.": "Tidak dapat mengubah aplikasi yang membuka tautan Spotify.",
  "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows membuka setelannya untuk ini. Pilih Rustify di sana untuk tautan SPOTIFY.",
  "Invitation sent to {name}.": "Undangan dikirim ke {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Undangan tidak dapat dikirim. Sebagai gantinya, tautan disalin."
+ "Couldn’t send the invitation. The link is copied instead.": "Undangan tidak dapat dikirim. Sebagai gantinya, tautan disalin.",
+ "{name} joined the Jam": "{name} bergabung ke Jam",
+ "{name} left the Jam": "{name} keluar dari Jam"
 }

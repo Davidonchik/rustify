@@ -1292,6 +1292,7 @@ pub struct View {
     pub jam_join: Option<(String, Instant)>,
     pub jam_sending: Option<String>,
     pub jam_sand: jam_card::Sand,
+    pub jam_people: jam_card::People,
     /// Track export to a folder the listener can open in any player.
     pub export: Option<offline::ActiveExport>,
     pub export_queue: Vec<offline::ExportRequest>,

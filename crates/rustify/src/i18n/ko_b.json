@@ -983,5 +983,7 @@
  "Couldn’t change which app opens Spotify links.": "Spotify 링크를 여는 앱을 변경하지 못했습니다.",
  "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows 설정이 열립니다. 거기에서 SPOTIFY 링크에 Rustify를 선택하세요.",
  "Invitation sent to {name}.": "{name}님에게 초대를 보냈습니다.",
- "Couldn’t send the invitation. The link is copied instead.": "초대를 보내지 못했습니다. 대신 링크를 복사했습니다."
+ "Couldn’t send the invitation. The link is copied instead.": "초대를 보내지 못했습니다. 대신 링크를 복사했습니다.",
+ "{name} joined the Jam": "{name}님이 Jam에 참여했습니다",
+ "{name} left the Jam": "{name}님이 Jam에서 나갔습니다"
 }

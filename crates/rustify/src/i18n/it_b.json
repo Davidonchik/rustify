@@ -983,5 +983,7 @@
  "Couldn’t change which app opens Spotify links.": "Impossibile cambiare l’app che apre i link di Spotify.",
  "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Windows apre le sue impostazioni per questo. Scegli lì Rustify per i link SPOTIFY.",
  "Invitation sent to {name}.": "Invito inviato a {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Impossibile inviare l’invito. È stato copiato il link."
+ "Couldn’t send the invitation. The link is copied instead.": "Impossibile inviare l’invito. È stato copiato il link.",
+ "{name} joined the Jam": "{name} partecipa al Jam",
+ "{name} left the Jam": "{name} ha lasciato il Jam"
 }

@@ -983,5 +983,7 @@
  "Couldn’t change which app opens Spotify links.": "Hindi mapalitan ang app na nagbubukas ng mga link ng Spotify.",
  "Windows opens its settings for this. Choose Rustify there for SPOTIFY links.": "Bubuksan ng Windows ang settings nito para dito. Piliin doon ang Rustify para sa mga link na SPOTIFY.",
  "Invitation sent to {name}.": "Naipadala ang imbitasyon kay {name}.",
- "Couldn’t send the invitation. The link is copied instead.": "Hindi naipadala ang imbitasyon. Kinopya na lang ang link."
+ "Couldn’t send the invitation. The link is copied instead.": "Hindi naipadala ang imbitasyon. Kinopya na lang ang link.",
+ "{name} joined the Jam": "Sumali si {name} sa Jam",
+ "{name} left the Jam": "Umalis si {name} sa Jam"
 }
