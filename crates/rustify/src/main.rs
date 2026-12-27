@@ -61,6 +61,7 @@ mod smoke;
 mod spotify;
 mod themes;
 mod toolbar;
+mod song_tempo;
 mod transpose;
 mod tray;
 mod ui_kit;
@@ -502,7 +503,19 @@ impl App for Rustify {
         }
     }
     fn see_through(&self) -> bool {
-        cfg!(target_os = "macos") && self.skin() == Some(Skin::Apple)
+        // Keep the window itself opaque; macOS Apple Music uses a split transparent
+        // sidebar layer via `see_through_left` so the main Metal layer stays opaque.
+        false
+    }
+    fn see_through_left(&self) -> (f32, bool) {
+        if !cfg!(target_os = "macos") || self.mini.active() {
+            return (0.0, true);
+        }
+        match self.desk.as_ref() {
+            Some(d) if css::apple() => (apple::SIDE, !d.v.apple.bright),
+            None if self.stored_skin == Some(Skin::Apple) => (apple::SIDE, true),
+            _ => (0.0, true),
+        }
     }
     fn minimized_interval(&self) -> Option<Duration> {
         Some(Duration::from_millis(if self.desk.as_ref().is_some_and(Desk::remote_ab_active) { 125 } else { 400 }))
@@ -623,15 +636,12 @@ impl App for Rustify {
         self.css.poll();
         css::apply_to_context(ctx, ACCENT);
         ctx.clear_color = ctx.clear_color.alpha(1.);
+        ctx.set(Id::new("apple-sheet-right"), 0.0f32);
         if let Some(w) = self.window.as_deref() {
             icons::follow(w);
             self.mini.observe(w);
             if !self.mini.active() {
                 chrome::match_skin(w)
-            }
-            if let Some(d) = self.desk.as_ref() {
-                let side = if css::apple() && !self.mini.active() { apple::SIDE * ctx.pixels_per_point / w.scale_factor() as f32 } else { 0. };
-                chrome::see_through(w, side, !d.v.apple.bright)
             }
         }
         let mut drew_mini = false;

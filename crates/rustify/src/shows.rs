@@ -206,7 +206,7 @@ impl Desk {
             }
             failed => {
                 let why = failed.as_ref().and_then(|r| r.as_ref().err()).copied().unwrap_or(tr("Couldn't load the transcript."));
-                if state(ui, Icon::Lyrics, why, "", Some((tr("Try again"), Icon::Repeat))) {
+                if state(ui, Icon::Lyrics, why, "", Some((tr("Try again"), Icon::Refresh))) {
                     self.v.words = Words::default()
                 }
                 return;

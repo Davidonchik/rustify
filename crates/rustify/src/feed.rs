@@ -407,7 +407,7 @@ impl Desk {
                 } else {
                     let a = Rect::from_center_size(full.center(), vec2(full.width() - 80., 226.));
                     let again = ui.in_rect("none", a, |ui| match f.error {
-                        Some(why) => state(ui, Icon::Wifi, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Repeat))),
+                        Some(why) => state(ui, Icon::WifiOff, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Refresh))),
                         None => state(ui, Icon::Music, tr("Nothing here"), "", None),
                     });
                     if again {

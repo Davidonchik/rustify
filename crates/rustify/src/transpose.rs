@@ -4,9 +4,33 @@ use rust_glass::widgets::popup::{popup_at, popup_shown, PopupFrom};
 use rustify_core::mix::Tempo;
 use rustify_player::{Transpose, MAX_TRANSPOSE};
 
+/// The menu of the key or the one of the tempo.
+#[derive(Clone, Copy, Default)]
+pub struct SongMenu {
+    /// What it grows out of, and whether that is the button for more controls.
+    from: Option<PopupFrom>,
+    more: bool,
+    /// Where it begins from the left. It keeps to it.
+    left: Option<f32>,
+}
+impl SongMenu {
+    pub const WIDTH: f32 = 292.;
+    pub fn from_more(more: Rect) -> Self {
+        Self { from: Some(more.into()), more: true, left: None }
+    }
+    /// It goes with what it belongs to on the bar, whose place depends on the name of the song.
+    pub fn follow(&mut self, rect: Rect, corner: Corner) {
+        if !self.more {
+            self.from = Some(PopupFrom::Fill { rect, corner })
+        }
+    }
+    pub fn on_bar(&mut self) {
+        self.more = false
+    }
+}
+
 const NOTES: [&str; 12] = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 const MINOR_NOTES: [&str; 12] = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B"];
-const WIDTH: f32 = 292.;
 
 /// A key, by its root in semitones above C.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,22 +124,24 @@ fn piano(ui: &mut Ui, a: Rect, own: i8, now: MusicKey) -> Option<i8> {
     picked
 }
 
-/// `−  +2  +`. The number in the middle goes back to the key of the song.
-pub fn stepper(ui: &mut Ui, a: Rect, value: i8) -> Option<i8> {
+/// `−  +2  +`. Returns −1 or 1 for the button that was pressed.
+pub fn steps(ui: &mut Ui, a: Rect, shown: &str, changed: bool, names: [&str; 2], can: [bool; 2]) -> Option<i8> {
     let side = a.height();
     let mut picked = None;
-    for (key, at, i, label, by) in
-        [("lower", 0., Icon::Minus, tr("A semitone lower"), -1), ("higher", a.width() - side, Icon::Plus, tr("A semitone higher"), 1)]
-    {
+    for (n, at, i, by) in [(0, 0., Icon::Minus, -1), (1, a.width() - side, Icon::Plus, 1)] {
         let enabled = ui.enabled;
-        ui.enabled &= (value + by).abs() <= MAX_TRANSPOSE;
-        if icon(ui, key, sub(a, at, 0., side, side), i, label, false) {
-            picked = Some(value + by)
+        ui.enabled &= can[n];
+        if icon(ui, ("step", n), sub(a, at, 0., side, side), i, names[n], false) {
+            picked = Some(by)
         }
         ui.enabled = enabled
     }
-    center(ui, a.shrink2(vec2(side, 0.)), &signed(value), 15., Weight::Semibold, if value == 0 { MUTED } else { WHITE });
+    center(ui, a.shrink2(vec2(side, 0.)), shown, 15., Weight::Semibold, if changed { WHITE } else { MUTED });
     picked
+}
+pub fn stepper(ui: &mut Ui, a: Rect, value: i8) -> Option<i8> {
+    let names = [tr("A semitone lower"), tr("A semitone higher")];
+    steps(ui, a, &signed(value), value != 0, names, [value > -MAX_TRANSPOSE, value < MAX_TRANSPOSE]).map(|by| value + by)
 }
 
 impl Desk {
@@ -136,36 +162,43 @@ impl Desk {
         self.player.set_transpose(self.extra.transpose.clone());
         self.save()
     }
-    /// The key of what plays, next to what opened it: the key on the bar or the menu of the player.
-    pub fn key_menu(&mut self, ctx: &mut Context) {
-        let id = Self::key_menu_id();
-        let Some(from) = self.v.key_from else { return };
+    /// Whether one of the two menus of the song is open.
+    pub fn song_menu_open(ctx: &Context) -> bool {
+        ctx.popup_open(Self::key_menu_id()) || ctx.popup_open(Self::tempo_menu_id())
+    }
+    /// The song such a menu is for, what it grows out of and where it goes while it is shown: above
+    /// the tempo and the key, which show what a press does. It stays there while they get wider and move.
+    pub fn song_menu_at(&mut self, ctx: &mut Context, id: Id, tall: f32, menu: fn(&mut View) -> &mut SongMenu) -> Option<(Track, PopupFrom, Vec2)> {
+        let from = menu(&mut self.v).from?;
         if !popup_shown(ctx, id) {
-            self.v.key_at = None;
-            return;
+            menu(&mut self.v).left = None;
+            return None;
         }
         // It goes with the song, still showing it. Only what can be moved has something to choose.
         let Some(song) = self.movable().cloned() else {
             ctx.set_popup(id, false);
-            return;
+            return None;
         };
+        let a = match from {
+            PopupFrom::Fill { rect, .. } => rect,
+            _ => Rect::default(),
+        };
+        // The key is below the tempo, and both menus are at the same height.
+        let above = if id == Self::key_menu_id() || menu(&mut self.v).more { 26. } else { 9. };
+        let left = *menu(&mut self.v).left.get_or_insert(a.left() - 24.);
+        Some((song, from, vec2(left, a.top() - above - tall)))
+    }
+    /// The key of what plays, next to what opened it: the key on the bar or the menu of the player.
+    pub fn key_menu(&mut self, ctx: &mut Context) {
+        let id = Self::key_menu_id();
+        let known = self.movable().and_then(|t| self.tempo(&t.uri)).is_some_and(|t| MusicKey::camelot(&t.key).is_some());
+        let Some((song, from, at)) = self.song_menu_at(ctx, id, if known { 250. } else { 152. }, |v| &mut v.key_menu) else { return };
         let own = self.tempo(&song.uri).and_then(|t| MusicKey::camelot(&t.key));
         let shift = self.extra.transpose.of(&song.uri);
         let every = self.extra.transpose.all != 0 && !self.extra.transpose.songs.contains_key(&song.uri);
         let mut picked = None;
         let mut all = every;
-        // Above the tempo and the key, which show what a press does. It stays there while they get
-        // wider and move.
-        let a = match from {
-            PopupFrom::Fill { rect, .. } => rect,
-            _ => Rect::default(),
-        };
-        if self.v.key_at.is_none() {
-            self.v.key_at = Some(a.left() - 24.)
-        }
-        let tall = if own.is_some() { 250. } else { 152. };
-        let at = self.v.key_at.map(|x| vec2(x, a.top() - 26. - tall));
-        popup_at(ctx, id, from, at, WIDTH, |ui| {
+        popup_at(ctx, id, from, Some(at), SongMenu::WIDTH, |ui| {
             let line = |ui: &mut Ui, h: f32| row(ui, h).shrink2(vec2(8., 0.));
             let a = line(ui, 48.);
             let now = own.map(|key| key.moved(shift));

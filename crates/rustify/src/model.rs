@@ -1,6 +1,7 @@
 use super::*;
 pub use crate::i18n::Language;
 pub use rustify_core::spclient::AudioQuality;
+pub use rustify_core::VolumeLevel;
 
 pub const LIKED: &str = COLLECTION_TRACKS_URI;
 pub const LOCAL: &str = "rustify:files";
@@ -905,6 +906,11 @@ pub struct Extras {
     pub mixes: HashMap<String, mixer::Mix>,
     /// Semitones songs are moved by. Change it with [`Desk::change_transpose`].
     pub transpose: rustify_player::Transpose,
+    /// How fast songs are played. Change it with [`Desk::change_paces`].
+    pub paces: rustify_player::Paces,
+    /// Songs are played as loud as they were made.
+    pub no_normalize: bool,
+    pub volume_level: VolumeLevel,
     /// Whether the new Mix effects and looping controls were opted into.
     #[serde(default)]
     pub mix_effects: bool,
@@ -973,12 +979,16 @@ impl Extras {
         let over = self.hidden_recent.len().saturating_sub(500);
         self.hidden_recent.drain(..over);
     }
+    /// How loud all songs are played.
+    pub fn normalized(&self) -> Option<VolumeLevel> {
+        (!self.no_normalize).then_some(self.volume_level)
+    }
     pub fn toggle_mute(&mut self, current: f32) -> f32 {
         if current > 0.0 {
             self.last_volume = Some(current);
             0.0
         } else {
-            self.last_volume.unwrap_or(0.3)
+            self.last_volume.unwrap_or(0.8)
         }
     }
 
@@ -1057,8 +1067,6 @@ pub struct View {
     pub library_open: bool,
     /// The window is too narrow for the library to open at all, as in a small tile.
     pub library_stuck: bool,
-    /// The column has Liked Songs above the list, so that leaves them out.
-    pub liked_apart: bool,
     /// Where the edge of the library was drawn, whether a dragged item hovers over it, and how far it is dragged.
     pub library_edge: Rect,
     pub library_drop_over: bool,
@@ -1122,11 +1130,8 @@ pub struct View {
     /// The button the player menu grows from, and whether volume is in reach without it.
     pub more: Rect,
     pub more_has_volume: bool,
-    /// What the menu of the key grows out of, and whether that is the button for more controls.
-    pub key_from: Option<rust_glass::widgets::popup::PopupFrom>,
-    pub key_from_more: bool,
-    /// Where that menu begins from the left. It keeps to it.
-    pub key_at: Option<f32>,
+    pub key_menu: transpose::SongMenu,
+    pub tempo_menu: transpose::SongMenu,
     pub local_filter: String,
     /// What the page of files shows: 0 is what lies on this computer, and 1 the downloads.
     pub files_tab: u8,
@@ -1510,11 +1515,10 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
     match route {
         Route::Home(_) => Some(0),
         Route::Search(_) | Route::Genre(_) => Some(1),
-        Route::Item(u, _) if u == LIKED => Some(2),
-        Route::Recents(_) => Some(3),
-        Route::Files => Some(4),
-        Route::Themes | Route::Theme(_) => Some(5),
-        Route::Library(_) => Some(6),
+        Route::Recents(_) => Some(2),
+        Route::Files => Some(3),
+        Route::Themes | Route::Theme(_) => Some(4),
+        Route::Library(_) => Some(5),
         _ => None,
     }
 }
@@ -1605,7 +1609,7 @@ mod tests {
     #[test]
     fn mute_preserves_quiet_volume_across_restart() {
         let mut prefs: Extras = serde_json::from_str("{}").unwrap();
-        assert_eq!(prefs.toggle_mute(0.0), 0.3);
+        assert_eq!(prefs.toggle_mute(0.0), 0.8);
         assert_eq!(prefs.toggle_mute(0.02), 0.0);
         let mut restored: Extras =
             serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();

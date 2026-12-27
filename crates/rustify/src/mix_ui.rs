@@ -332,14 +332,12 @@ impl Desk {
     fn playing_transition(&self, e: &Editor) -> Option<f32> {
         let local = &self.local;
         let (from, blend) = local.mixing_from.as_ref()?;
-        if e.list != local.context_uri
-            || e.songs[0].uri != *from
-            || e.songs[1].uri != local.now_playing.as_ref()?.uri
-        {
+        let now = &local.now_playing.as_ref()?.uri;
+        if e.list != local.context_uri || e.songs[0].uri != *from || e.songs[1].uri != *now {
             return None;
         }
         let elapsed = local.position_ms.saturating_sub(blend.enter_ms) as f32;
-        Some((elapsed / (blend.length_ms as f32 * blend.speed)).clamp(0., 1.))
+        Some((elapsed / blend.entered_ms([from, now].map(|uri| self.extra.paces.of(uri)))).clamp(0., 1.))
     }
 
     fn drive_preview(&mut self, ctx: &mut Context, e: &mut Editor) {

@@ -1152,8 +1152,9 @@ pub fn bars(ui: &mut Ui, mid: Vec2, size: f32, playing: bool) {
 pub fn bars_in(ui: &mut Ui, mid: Vec2, size: f32, playing: bool, color: Color) {
     let moving = playing && !ui.ctx.theme.reduce_motion;
     if moving {
-        // The time of the song is drawn as often in any case.
-        let ms = if ui.ctx.quality == Quality::Low { 125 } else { 66 };
+        // However small they are, each step has the system put the whole window on the screen again. While
+        // another window is in use they make do with the frames that the time of the song needs anyway.
+        let ms = if ui.ctx.quality == Quality::Low || !ui.ctx.input.focused { 125 } else { 66 };
         ui.ctx.request_repaint_after(Duration::from_millis(ms));
     }
     let time = (ui.ctx.time % 3600.) as f32;
@@ -1165,12 +1166,29 @@ pub fn bars_in(ui: &mut Ui, mid: Vec2, size: f32, playing: bool, color: Color) {
     }
 }
 
+/// Trims a page-wide rectangle on the right so centered content (empty/offline states,
+/// retry prompts, spinners) stays centered in the visible space to the left of the Apple
+/// Music right sheet on pages that extend behind it.
+pub fn visible_row(ui: &mut Ui, mut a: Rect) -> Rect {
+    if css::apple() {
+        let edge: f32 = ui.ctx.get(Id::new("apple-sheet-right"));
+        let right = edge - apple::PAD;
+        if edge > 0. && a.left() < right && a.right() > right {
+            a.max.x = right.max(a.left() + 80.);
+        }
+    }
+    a
+}
+
 /// A centered message with its action right below it.
 pub fn state(ui: &mut Ui, i: Icon, title: &str, detail: &str, action: Option<(&str, Icon)>) -> bool {
-    let l = ui.layout_text(detail, &TextStyle::new(14.).wrap((ui.available_width() - 16.).max(80.)).align(TextAlign::Center));
+    let probe = visible_row(ui, rect(ui.next_pos().x, ui.next_pos().y, ui.available_width(), 1.));
+    let max_w = probe.width();
+    let l = ui.layout_text(detail, &TextStyle::new(14.).wrap((max_w - 16.).max(80.)).align(TextAlign::Center));
     // More lines than one move the button down.
     let more = if detail.is_empty() { 0. } else { (l.size.y - ui.layout_text("A", &TextStyle::new(14.)).size.y).max(0.) };
-    let a = row(ui, more + if action.is_some() { 226. } else { 164. });
+    let r = row(ui, more + if action.is_some() { 226. } else { 164. });
+    let a = visible_row(ui, r);
     ui.painter().icon(vec2(a.center().x, a.top() + 56.), 34., i, muted_color());
     center_snug(ui, sub(a, 0., 86., a.width(), 28.), title, 18., Weight::Semibold, text_color());
     ui.painter().text(vec2((a.center().x - l.size.x * 0.5).round(), (a.top() + 126. - (l.size.y - more) * 0.5).round()), &l, muted_color());
@@ -2120,31 +2138,14 @@ impl Desk {
         self.cover_ex(ui, a, art, round, fallback, true, alpha_mul, shade, None)
     }
 
-    /// A picture over all of `a`, on the background and without the frame that covers have.
-    /// `focus` is the part of its height that stays when it is too tall, from 0 at the top. Returns
-    /// whether it is there already. `mirror` swaps its left and its right.
-    #[allow(clippy::too_many_arguments)]
-    pub fn photo_behind(&mut self, ctx: &mut Context, a: Rect, clip: Rect, art: &ImageSet, focus: f32, alpha: f32, mirror: bool) -> bool {
-        let Some((id, born, aspect, _)) = self.art.picture(ctx, &self.jobs, art, a.width().max(a.height()), self.extra.artwork) else {
-            return false;
-        };
+    /// Loads a header/backdrop picture fitting `side` points and returns `(image, fade_in, aspect)`.
+    pub fn photo_ready(&mut self, ctx: &mut Context, art: &ImageSet, side: f32) -> Option<(ImageId, f32, f32)> {
+        let (id, born, aspect, _) = self.art.picture(ctx, &self.jobs, art, side, self.extra.artwork)?;
         let seen = if ctx.theme.reduce_motion || born == f64::NEG_INFINITY { 1. } else { ((ctx.time - born) * 3.).clamp(0., 1.) as f32 };
         if seen < 1. {
             ctx.request_repaint()
         }
-        let (aspect, target) = (aspect.max(0.01), (a.width() / a.height().max(1.)).max(0.01));
-        let uv = if aspect > target {
-            let w = target / aspect;
-            rect((1. - w) * 0.5, 0., w, 1.)
-        } else {
-            let h = aspect / target;
-            rect(0., (1. - h) * focus, 1., h)
-        };
-        let uv = if mirror { Rect { min: vec2(uv.max.x, uv.min.y), max: vec2(uv.min.x, uv.max.y) } } else { uv };
-        let mut p = ctx.background();
-        p.clip = p.clip.intersect(clip);
-        p.image(a, 0., id, uv, Color::white(alpha * seen));
-        true
+        Some((id, seen, aspect))
     }
     /// The colors of a cover on `layer`, in `s`, drifting slowly while it plays.
     pub fn haze_on(&mut self, ctx: &mut Context, layer: usize, s: Rect, art: &ImageSet, alpha: f32, moving: bool) {
@@ -2227,13 +2228,19 @@ impl Desk {
     /// A picture that is not a cover and fills `a`. What `below` draws is seen until it is there.
     /// With `large` it is as sharp as its file, which takes a lot more memory.
     pub fn photo(&mut self, ui: &mut Ui, a: Rect, corner: f32, url: &str, large: bool, below: impl FnOnce(&mut Ui)) {
-        if !ui.clip.intersects(&a) || a.width() < 1. {
-            return;
-        }
         let art = ImageSet { sources: vec![ImageSource { url: url.into(), width: None, height: None }] };
         let most = COVER_PX as f32 / 1.3 / ui.ctx.pixels_per_point;
         let side = if large { a.width() } else { a.width().min(most) };
-        let loaded = self.art.picture(ui.ctx, &self.jobs, &art, side, ArtworkQuality::Default);
+        self.photo_of(ui, a, corner, &art, side, ArtworkQuality::Default, below)
+    }
+    /// [`Self::photo`] of the file in `art` that fits a longer side of `side` points. It has neither the
+    /// shadow nor the frame of a cover, so it can be a part of a card with the same corners.
+    #[allow(clippy::too_many_arguments)]
+    pub fn photo_of(&mut self, ui: &mut Ui, a: Rect, corner: f32, art: &ImageSet, side: f32, quality: ArtworkQuality, below: impl FnOnce(&mut Ui)) {
+        if !ui.clip.intersects(&a) || a.width() < 1. {
+            return;
+        }
+        let loaded = self.art.picture(ui.ctx, &self.jobs, art, side, quality);
         let t = match loaded {
             Some(_) if ui.ctx.theme.reduce_motion => 1.,
             Some((_, born, ..)) => ((ui.ctx.time - born) * COVER_FADE).clamp(0., 1.) as f32,
@@ -2724,4 +2731,20 @@ fn a_title_breaks_between_words_and_only_where_they_fit() {
         assert_eq!(fold(ui, title, 15., |low| if low < 25. { long } else { long - 10. }), None);
     });
     ctx.end_frame();
+}
+#[test]
+fn the_bars_ask_for_fewer_frames_while_nobody_watches() {
+    use rust_glass::input::Event;
+    let mut ctx = Context::new();
+    let mut next = |time: f64, focused: bool, playing: bool| {
+        ctx.begin_frame(vec2(100., 100.), 1., time, &[Event::Focus(focused)]);
+        region(&mut ctx, "page", rect(0., 0., 100., 100.), |ui| bars(ui, vec2(50., 50.), 15., playing));
+        let at = ctx.repaint_deadline();
+        ctx.end_frame();
+        at.map(|at| ((at - time) * 1000.).round())
+    };
+    assert_eq!(next(1., true, true), Some(66.));
+    assert_eq!(next(2., false, true), Some(125.), "no more often than the app draws while it plays");
+    assert_eq!(next(3., true, true), Some(66.), "back again");
+    assert_eq!(next(4., true, false), None, "paused");
 }

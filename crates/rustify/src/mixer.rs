@@ -489,7 +489,7 @@ impl Desk {
         let clicked = if css::spotify() {
             mix_button(ui, sub(a, 0., 0., w, 32.), on)
         } else {
-            pill(ui, "mix", sub(a, a.width() - w, (a.height() - 36.) * 0.5, w, 36.), tr("Mix"), Some(Icon::Sliders), on)
+            pill(ui, "mix", sub(a, a.width() - w, (a.height() - 36.) * 0.5, w, 36.), tr("Mix"), Some(Icon::Crossfade), on)
         };
         if clicked {
             self.request_mix_action(MixAction::Toggle(uri.into()), ui.ctx)
@@ -502,7 +502,7 @@ impl Desk {
         if !css::spotify() {
             let a = self.v.head_actions;
             let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
-            if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Sliders), on) {
+            if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Crossfade), on) {
                 self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx)
             }
             return;
@@ -512,7 +512,7 @@ impl Desk {
         }
         let a = row(ui, 32.);
         let mut x = 0.;
-        for (n, (i, label, shown)) in [(Icon::Plus, tr("Add"), own), (Icon::Sliders, tr("Mix"), !above), (Icon::Pencil, tr("Name & details"), own)].into_iter().enumerate() {
+        for (n, (i, label, shown)) in [(Icon::Plus, tr("Add"), own), (Icon::Crossfade, tr("Mix"), !above), (Icon::Pencil, tr("Name & details"), own)].into_iter().enumerate() {
             if !shown {
                 continue;
             }

@@ -21,9 +21,9 @@ pub fn icon_of(kind: DeviceKind) -> Icon {
         K::Computer | K::Chromebook | K::Observer => Icon::Desktop,
         K::Phone | K::Tablet | K::Smartwatch => Icon::Smartphone,
         K::Tv | K::CastVideo | K::CastAudio | K::Stb => Icon::Cast,
-        K::Speaker | K::Avr | K::AudioDongle | K::HomeThing => Icon::Volume,
-        K::GameConsole => Icon::Grid,
-        K::Automobile | K::CarThing => Icon::PointerArrow,
+        K::Speaker | K::Avr | K::AudioDongle | K::HomeThing => Icon::Speaker,
+        K::GameConsole => Icon::Gamepad,
+        K::Automobile | K::CarThing => Icon::Car,
         _ => Icon::Devices,
     }
 }
@@ -85,7 +85,7 @@ impl Desk {
         card(ui, "this-computer", a, ROUND, 0.);
         badge(ui, vec2(a.left() + 38., a.center().y), 46., Icon::Desktop, WHITE, 1.);
         text_snug(ui, sub(a, 76., 0., a.width() - 128., ACTIVE), tr("This computer"), 16.5, Weight::Bold, WHITE);
-        if icon(ui, "refresh-outputs", sub(a, a.width() - 50., 22., 38., 38.), Icon::Repeat, tr("Refresh outputs"), false) {
+        if icon(ui, "refresh-outputs", sub(a, a.width() - 50., 22., 38., 38.), Icon::Refresh, tr("Refresh outputs"), false) {
             self.v.outputs = None;
             self.jobs.outputs()
         }
@@ -272,7 +272,7 @@ impl Desk {
             // What went wrong may take two lines.
             let l = ui.layout_text(tr(&snap.status), &TextStyle::new(13.).weight(Weight::Medium).wrap(a.width() - 56.));
             ui.painter().text(vec2(a.left() + 4., a.center().y - l.size.y * 0.5), &l, muted_color());
-            if icon(ui, "connect-retry", sub(a, a.width() - 44., 2., 38., 38.), Icon::Repeat, tr("Try again"), false) {
+            if icon(ui, "connect-retry", sub(a, a.width() - 44., 2., 38., 38.), Icon::Refresh, tr("Try again"), false) {
                 self.connect.refresh()
             }
         }

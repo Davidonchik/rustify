@@ -7,6 +7,7 @@ struct VOut {
     @builtin(position) pos: vec4f,
     @location(0) uv: vec2f,
     @location(1) @interpolate(flat) corner: f32,
+    @location(2) @interpolate(flat) x_off: f32,
 };
 
 @vertex
@@ -15,7 +16,8 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
     var o: VOut;
     o.pos = vec4f(c * 2.0 - 1.0, 0.0, 1.0);
     o.uv = vec2f(c.x, 1.0 - c.y);
-    o.corner = f32(ii);
+    o.corner = f32(ii & 0xFFFFu);
+    o.x_off = f32(ii >> 16u);
     return o;
 }
 
@@ -40,13 +42,16 @@ fn copy(in: VOut) -> @location(0) vec4f {
 // are rounded by `corner` pixels, in premultiplied alpha.
 @fragment
 fn present(in: VOut) -> @location(0) vec4f {
-    let p = in.pos.xy;
+    let p = in.pos.xy + vec2f(in.x_off, 0.0);
     let c = textureLoad(src, vec2i(p), 0);
     let n = fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715)))) - 0.5;
     let color = vec4f(c.rgb + n / 255.0, c.a);
+    if (in.corner <= 0.0) {
+        return color;
+    }
     // Distance to the nearest edges of the window, which may be smaller than
     // the padded scene texture.
-    let edge = min(p, (1.0 - in.uv) / fwidth(in.uv));
+    let edge = min(in.pos.xy, (1.0 - in.uv) / fwidth(in.uv));
     let q = in.corner - edge;
     if (min(q.x, q.y) <= 0.0) {
         return color;

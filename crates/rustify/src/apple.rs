@@ -493,9 +493,8 @@ fn dated_record(p: &ArtistPage, c: &Card, when: Option<&str>) -> Card {
     let when = when.map(str::to_owned).or_else(|| facts.and_then(|f| f.year).or_else(|| year(&c.subtitle)).map(|y| y.to_string()));
     Card { subtitle: when.map_or(kind.to_owned(), |w| format!("{w} · {kind}")), ..c.clone() }
 }
-/// The picture gets softer the lower one looks, down to its end: where each step begins and how long it
-/// takes to come, in parts of its width, and its part of the blur.
-const PHOTO_STEPS: [(f32, f32, f32); 4] = [(0.385, 0.04, 0.12), (0.425, 0.06, 0.28), (0.48, 0.07, 0.5), (0.545, 0.08, 0.8)];
+/// Where the lower part of an artist picture begins to soften into the page, in parts of its width.
+const PHOTO_BLUR_START: f32 = 0.385;
 /// How tall the picture is, in parts of its width.
 const PHOTO_TALL: f32 = 0.655;
 /// How much of the way of the page it goes.
@@ -824,7 +823,7 @@ impl Desk {
         self.v.apple.bright = bright;
         css::set_light(bright);
         ctx.theme.accent = accent_color();
-        // The sidebar stays open for what is behind the window. This is about what comes from there.
+        // Nothing is painted behind the sidebar, so this is its ground.
         ctx.clear_color = Color::gray(if bright { 0.93 } else { 0.18 }).alpha(0.);
         // This version has no library that folds.
         (self.v.library_typing, self.v.rail, self.v.library_edge) = (false, false, Rect::default());
@@ -897,6 +896,7 @@ impl Desk {
         let sheet = rect(s.right() - wide * pane, 0., wide, if narrow { bar.top() - self.look.gap } else { s.height() });
         self.v.apple.free = room.right();
         self.v.apple.sheet = free.right();
+        ctx.set(Id::new("apple-sheet-right"), if out > 0.001 { free.right() } else { 0. });
         let docked = Rect { min: vec2(s.right() - wide * mix, 0.), max: vec2(s.right() + wide * (1. - mix), sheet.bottom()) };
         let editor = docked.lerp(&main, mix_full);
         self.v.floating = [if expand < 0.5 { bar } else { Rect::default() }, if pane > 0.5 { sheet } else { Rect::default() }, Rect::default(), Rect::default(), if editing { editor } else { Rect::default() }];
@@ -916,7 +916,7 @@ impl Desk {
         }
         // A click on nothing takes the mark off the song that was picked. One that only closes a menu
         // does not.
-        let closes = self.v.menu.is_some() || self.v.search_history_open || self.v.suggest_open || [Self::sort_id(), Self::more_id(), Self::key_menu_id()].iter().any(|id| ctx.popup_open(*id));
+        let closes = self.v.menu.is_some() || self.v.search_history_open || self.v.suggest_open || Self::song_menu_open(ctx) || [Self::sort_id(), Self::more_id()].iter().any(|id| ctx.popup_open(*id));
         if ctx.input.pressed && !ctx.any_active() && !closes && !covered && ctx.input.pointer.is_some_and(|p| main.contains(p) && !self.v.floating.iter().any(|r| r.contains(p))) {
             self.v.apple.line = None
         }
@@ -961,6 +961,7 @@ impl Desk {
         self.library_menu(ctx);
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
+        self.tempo_menu(ctx);
         self.leave_mix(ctx)
     }
 
@@ -1048,28 +1049,58 @@ impl Desk {
         let mut channel = |n: u8, v: f32| ctx.animate(Id::new(("apple-tint", n)), v, Tuning::SMOOTH);
         let tint = Color::rgb(channel(0, to.r), channel(1, to.g), channel(2, to.b));
         let was = ctx.set_negative(false);
-        // Of the page only two fifths reach the sidebar, as in Music.
-        ctx.background().fill(Rect { min: vec2(SIDE, s.top() - 64.), max: s.max + vec2(64., 64.) }, 0., tint);
-        ctx.background().fill(Rect { min: s.min - vec2(64., 64.), max: vec2(SIDE, s.bottom() + 64.) }, 0., tint.fade(0.4));
         self.v.apple.pictured = 0.;
         // That of the page that is left goes with it.
         let held = self.v.prev_page.clone().filter(|_| self.v.apple.held > 0.001);
+        let active_artist = match page {
+            Some(Page::Artist(a)) => {
+                if self.v.apple.photo.as_ref().is_none_or(|p| p.0 != a.uri) {
+                    self.v.apple.photo = Some((a.uri.clone(), ctx.time))
+                }
+                let since = self.v.apple.photo.as_ref().map_or(0., |p| p.1);
+                let seen = if ctx.theme.reduce_motion { 1. } else { ((ctx.time - since) / 0.35).clamp(0., 1.) as f32 };
+                if seen < 1. {
+                    ctx.request_repaint()
+                }
+                let alpha = shown * seen * seen * (3. - 2. * seen);
+                Some((a, alpha))
+            }
+            _ => {
+                self.v.apple.photo = None;
+                None
+            }
+        };
+        // Skip painting the solid page tint behind an opaque artist header that already covers
+        // those pixels in full (eliminates a full-screen overdraw pass on every scroll frame).
+        let mut main_top = s.top() - 64.;
+        if held.is_none() {
+            if let Some((a, alpha)) = active_artist {
+                if alpha >= 0.999 && !a.header_art.sources.is_empty() {
+                    let y = self.v.page_scroll;
+                    let gone = ((y - PHOTO_GOES.0) / (PHOTO_GOES.1 - PHOTO_GOES.0)).clamp(0., 1.);
+                    let w = main.width();
+                    let b = rect(main.left(), -PHOTO_SLOWER * y.max(0.), w, w * PHOTO_TALL);
+                    if gone < 1.
+                        && b.top() <= s.top()
+                        && b.left() <= SIDE
+                        && b.right() + w >= s.right()
+                        && self.photo_ready(ctx, &a.header_art, w.max(b.height())).is_some_and(|(_, s_img, _)| s_img >= 0.999)
+                    {
+                        main_top = (b.bottom() - 2.).max(s.top() - 64.);
+                    }
+                }
+            }
+        }
+        // Of the page only two fifths reach the sidebar, as in Music.
+        if main_top < s.bottom() + 64. {
+            ctx.background().fill(Rect { min: vec2(SIDE, main_top), max: s.max + vec2(64., 64.) }, 0., tint);
+        }
+        ctx.background().fill(Rect { min: s.min - vec2(64., 64.), max: vec2(SIDE, s.bottom() + 64.) }, 0., tint.fade(0.4));
         if let Some(Page::Artist(a)) = held.as_deref() {
             self.photo_apple(ctx, main, a, tint, self.v.apple.held_scroll, shown * self.v.apple.held)
         }
-        if let Some(Page::Artist(a)) = page {
-            if self.v.apple.photo.as_ref().is_none_or(|p| p.0 != a.uri) {
-                self.v.apple.photo = Some((a.uri.clone(), ctx.time))
-            }
-            // It comes in together with what is written on it.
-            let since = self.v.apple.photo.as_ref().map_or(0., |p| p.1);
-            let seen = if ctx.theme.reduce_motion { 1. } else { ((ctx.time - since) / 0.35).clamp(0., 1.) as f32 };
-            if seen < 1. {
-                ctx.request_repaint()
-            }
-            self.photo_apple(ctx, main, a, tint, self.v.page_scroll, shown * seen * seen * (3. - 2. * seen))
-        } else {
-            self.v.apple.photo = None
+        if let Some((a, alpha)) = active_artist {
+            self.photo_apple(ctx, main, a, tint, self.v.page_scroll, alpha)
         }
         ctx.set_negative(was);
         tint
@@ -1085,47 +1116,73 @@ impl Desk {
         }
         let w = page.width();
         let b = rect(page.left(), -PHOTO_SLOWER * y.max(0.), w, w * PHOTO_TALL);
+        let Some((id, seen, aspect)) = self.photo_ready(ctx, art, w.max(b.height())) else {
+            return;
+        };
+        let (aspect, target) = (aspect.max(0.01), (b.width() / b.height().max(1.)).max(0.01));
+        let uv = if aspect > target {
+            let k = target / aspect;
+            rect((1. - k) * 0.5, 0., k, 1.)
+        } else {
+            let k = aspect / target;
+            rect(0., (1. - k) * 0.25, 1., k)
+        };
+        let mirror_uv = Rect { min: vec2(uv.max.x, uv.min.y), max: vec2(uv.min.x, uv.max.y) };
         let side = shown * (1. - gone);
         let far = ctx.screen.expand(64.);
         let edge = page.right();
-        let parts = [
-            (Rect { min: vec2(SIDE, far.top()), max: vec2(edge, far.bottom()) }, 0., shown),
-            (Rect { min: vec2(edge, far.top()), max: far.max }, w, shown),
-            (Rect { min: far.min, max: vec2(SIDE, far.bottom()) }, -w, side),
-        ];
-        for (clip, x, shown) in parts {
+        // The energy saver goes without, but not behind the names of the sidebar.
+        let blur = if ctx.quality == Quality::Low { 0. } else { PHOTO_BLUR };
+        let (blur_start, tint_start) = (PHOTO_BLUR_START / PHOTO_TALL, 0.4 / PHOTO_TALL);
+        for (clip, x, u) in [
+            (Rect { min: vec2(SIDE, far.top()), max: vec2(edge, far.bottom()) }, 0., uv),
+            (Rect { min: vec2(edge, far.top()), max: far.max }, w, mirror_uv),
+        ] {
             if clip.width() < 1. {
                 continue;
             }
-            let b = b.translate(vec2(x, 0.));
-            if !self.photo_behind(ctx, b, clip, art, 0.25, shown, x != 0.) {
-                return;
-            }
             let mut p = ctx.background();
             p.clip = p.clip.intersect(clip);
-            p.gradient(sub(b, 0., 0., w, 90.), 0., Color::black(0.28 * shown), Color::black(0.), vec2(0., 1.));
+            p.soft_image(
+                b.translate(vec2(x, 0.)),
+                id,
+                u,
+                tint.alpha(shown * seen),
+                blur * gone,
+                blur,
+                blur_start,
+                tint_start,
+                gone,
+                90.,
+                0.28,
+            );
         }
-        // The energy saver goes without.
-        let blur = if ctx.quality == Quality::Low { 0. } else { PHOTO_BLUR };
-        let mut p = ctx.background();
-        p.clip = p.clip.intersect(Rect { min: vec2(SIDE, far.top()), max: far.max });
-        if blur > 0. {
-            for (at, soft, strength) in PHOTO_STEPS {
-                let part = Rect { min: vec2(SIDE, b.top() + w * at), max: vec2(far.right(), b.bottom()) };
-                if part.bottom() > 0. {
-                    let mask = p.add_mask(part, 0., false, Feather { top: w * soft, ..Feather::default() });
-                    p.with_mask(mask, |p| p.blur(Rect { min: vec2(SIDE, part.top().max(far.top())), ..part }, 0., blur * strength))
-                }
-            }
-            p.blur(Rect { min: vec2(SIDE, far.top()), max: vec2(far.right(), b.bottom()) }, 0., blur * gone)
-        }
-        for (clip, shown) in [(Rect { min: vec2(SIDE, far.top()), max: far.max }, shown), (Rect { min: far.min, max: vec2(SIDE, far.bottom()) }, side)] {
+        // Behind the sidebar, draw the mirrored photo already blurred so the sidebar needs no live blur pass.
+        let side_clip = Rect { min: far.min, max: vec2(SIDE, far.bottom()) };
+        if side_clip.width() >= 1. && side > 0.001 && b.bottom() > far.top() {
             let mut p = ctx.background();
-            p.clip = p.clip.intersect(clip);
-            let (from, tint) = (w * 0.4, tint.fade(shown));
-            let all = rect(far.left(), b.top(), far.width(), b.height() + 1.);
-            p.gradient(sub(all, 0., from, all.width(), all.height() - from), 0., tint.alpha(0.), tint, vec2(0., 1.));
-            p.fill(all, 0., tint.fade(gone))
+            p.clip = p.clip.intersect(side_clip);
+            let mask = p.add_mask(
+                Rect { min: vec2(far.left(), far.top()), max: vec2(SIDE, b.bottom()) },
+                0.,
+                false,
+                Feather { bottom: w * (PHOTO_TALL - 0.4), ..Feather::default() },
+            );
+            p.with_mask(mask, |p| {
+                p.soft_image(
+                    b.translate(vec2(-w, 0.)),
+                    id,
+                    mirror_uv,
+                    tint.alpha(side * seen),
+                    VEIL_BLUR,
+                    0.,
+                    1.,
+                    tint_start,
+                    gone,
+                    90.,
+                    0.28,
+                )
+            });
         }
         self.v.apple.pictured = self.v.apple.pictured.max(side);
     }
@@ -1319,10 +1376,6 @@ impl Desk {
             ui.clip = a;
             ui.spacing = 0.;
             if photo > 0.001 {
-                // As long as anything is left of the picture it is blurred, or its lines would be seen.
-                ui.opacity = shown * (photo * 20.).min(1.);
-                // Unlike `blur` this fades.
-                ui.painter().glass(&Glass::new(a, 0., Material::blur(VEIL_BLUR)));
                 ui.opacity = shown * photo;
                 ui.painter().fill(a, 0., tint.fade(0.42));
                 ui.painter().fill(a, 0., Color::white(0.055));

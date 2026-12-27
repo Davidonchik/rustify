@@ -100,6 +100,11 @@ pub trait App {
     /// Lets the desktop show where [`Context::clear_color`] is not opaque and nothing is painted.
     /// Read when the window is created.
     fn see_through(&self) -> bool { false }
+    /// Width in UI points from the left edge that reveals the desktop behind the
+    /// window through a native sidebar backdrop on macOS, and whether that backdrop
+    /// uses a dark appearance. The rest of the window stays opaque for direct
+    /// Metal compositing. Returning `0.0` keeps the whole window opaque.
+    fn see_through_left(&self) -> (f32, bool) { (0.0, true) }
     /// Minimum time between scheduled frames. None allows display refresh rate.
     fn frame_limit(&self) -> Option<Duration> { None }
     /// How much larger than usual the interface is drawn. It stops where the window
@@ -281,6 +286,10 @@ struct Live {
     access: accesskit_winit::Adapter,
     /// Caret rectangle given to the input method, `None` while no field has focus.
     ime: Option<Rect>,
+    /// macOS split-layer surfaces: transparent sidebar over `NSVisualEffectView`
+    /// plus an opaque main `CAMetalLayer`.
+    #[cfg(target_os = "macos")]
+    split: Option<macos_split::SplitViews>,
 }
 
 /// What draws in a window, all of it made with the same device.
@@ -291,6 +300,8 @@ struct Graphics {
     renderer: Option<Renderer>,
     raster: Option<crate::raster::Raster>,
     corner: f32,
+    #[cfg(target_os = "macos")]
+    split: Option<macos_split::SplitViews>,
 }
 
 /// What outlives a destroyed window, so that images and glyphs are still there in the next one.
@@ -550,8 +561,8 @@ impl<A: App> Host<A> {
         self.ctx.set_waker(Waker(Arc::new(move || {
             let _ = proxy.send_event(HostEvent::Wake);
         })));
-        let Graphics { gpu, surface, config, renderer, raster, corner } = self.graphics(&window)?;
-        Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None })
+        let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.graphics(&window)?;
+        Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split })
     }
 
     fn graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
@@ -618,22 +629,56 @@ impl<A: App> Host<A> {
         let cpu = cfg!(windows) && self.ctx.paint.software;
         config.present_mode =
             if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-        config.desired_maximum_frame_latency = 1;
+        // With a third buffer the CPU prepares the next frame while the GPU finishes the current one, so
+        // high-refresh displays (120/180 Hz) do not halve to 60/90 fps on minor overlap. It shows every
+        // frame one refresh later, so only the Mac, where two buffers are too few, has it.
+        config.desired_maximum_frame_latency = if cfg!(target_os = "macos") { 2 } else { 1 };
         let corner = round_corners(window, &caps, &mut config, self.app.corner_radius(), self.app.see_through());
-        if !cpu { surface.configure(&gpu.device, &config); }
-        let renderer = (!cpu).then(|| Renderer::new(&gpu, format, self.app.see_through()));
+        #[cfg(target_os = "macos")]
+        let (split, scene_alpha) = {
+            let (side_ui, dark) = self.app.see_through_left();
+            if !cpu && !self.app.see_through() && side_ui > 0.0 {
+                let sf = window.scale_factor();
+                let ppp = pixels_per_point(size, sf, self.app.zoom(), self.options.min_size);
+                let side_px = (side_ui * ppp).round().max(0.0) as u32;
+                match macos_split::SplitViews::create(window, &gpu.instance, &gpu, format, config.present_mode, side_px, dark) {
+                    Ok(s) => {
+                        // Keep the base winit surface minimal so it holds no 4K drawables.
+                        (config.width, config.height) = (1, 1);
+                        surface.configure(&gpu.device, &config);
+                        (Some(s), true)
+                    }
+                    Err(e) => {
+                        log::warn!("split sidebar surface unavailable: {e}");
+                        surface.configure(&gpu.device, &config);
+                        (None, false)
+                    }
+                }
+            } else {
+                if !cpu { surface.configure(&gpu.device, &config); }
+                (None, self.app.see_through())
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let scene_alpha = {
+            if !cpu { surface.configure(&gpu.device, &config); }
+            self.app.see_through()
+        };
+        let renderer = (!cpu).then(|| Renderer::new(&gpu, format, scene_alpha));
         let raster = cpu.then(crate::raster::Raster::default);
         log::info!("rendering on {}", gpu.describe());
         self.ctx.graphics = format!("{}, {:?}, {:?}, driver {} {}", info.name, info.device_type, info.backend, info.driver, info.driver_info).trim_end().trim_end_matches(", driver").into();
-        Ok(Graphics { gpu, surface, config, renderer, raster, corner })
+        Ok(Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split })
     }
 
     /// Replaces a graphics device that is gone, for example after a driver update, and all that was
     /// made with it. A driver that restarts takes a moment, so this tries for some seconds.
     fn restore(&mut self) -> bool {
         let Some(live) = self.live.take() else { return false };
-        let Live { window, access, gpu, surface, renderer, cursor, ime, .. } = live;
+        let Live { window, access, gpu, surface, renderer, cursor, ime, #[cfg(target_os = "macos")] split, .. } = live;
         // The window takes a new surface only when the old one is gone.
+        #[cfg(target_os = "macos")]
+        drop(split);
         drop((renderer, surface));
         // Overlays such as RivaTuner go on using the queue they saw first, and crash without it.
         std::mem::forget(gpu);
@@ -648,8 +693,8 @@ impl<A: App> Host<A> {
             made = self.graphics(&window);
         }
         match made {
-            Ok(Graphics { gpu, surface, config, renderer, raster, corner }) => {
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster, corner, cursor, access, ime });
+            Ok(Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split }) => {
+                self.live = Some(Live { window, gpu, surface, config, renderer, raster, corner, cursor, access, ime, #[cfg(target_os = "macos")] split });
                 self.ctx.forget_drawing();
                 self.app.sleep(&mut self.ctx);
                 self.app.awake(&mut self.ctx);
@@ -692,6 +737,10 @@ impl<A: App> Host<A> {
                     // As small as a surface gets. The first frame gives it its size again.
                     (l.config.width, l.config.height) = (1, 1);
                     l.surface.configure(&l.gpu.device, &l.config);
+                    #[cfg(target_os = "macos")]
+                    if let Some(split) = &mut l.split {
+                        split.sleep(&l.gpu.device);
+                    }
                 }
                 l.raster = l.raster.take().map(|_| Default::default());
                 &l.gpu
@@ -716,7 +765,8 @@ impl<A: App> Host<A> {
             return self.restore();
         }
         if live.raster.is_none() {
-            live.renderer = Some(Renderer::new(&live.gpu, live.config.format, self.app.see_through()))
+            let alpha = self.app.see_through() || (cfg!(target_os = "macos") && self.app.see_through_left().0 > 0.0);
+            live.renderer = Some(Renderer::new(&live.gpu, live.config.format, alpha))
         }
         self.app.awake(&mut self.ctx);
         self.exposed = true;
@@ -764,7 +814,7 @@ impl<A: App> Host<A> {
                 p.config.width = 0;
                 self.app.host_window(window.clone());
                 let Parked { gpu, config, renderer, .. } = p;
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None });
+                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split: None });
             }
             Err(e) => {
                 log::error!("the window stays hidden: {e}");
@@ -780,7 +830,11 @@ impl<A: App> Host<A> {
             return;
         }
         let Some(live) = &mut self.live else { return };
-        if (width, height) != (live.config.width, live.config.height) {
+        #[cfg(target_os = "macos")]
+        let using_split_base = live.split.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let using_split_base = false;
+        if !using_split_base && (width, height) != (live.config.width, live.config.height) {
             live.config.width = width;
             live.config.height = height;
             if live.raster.is_none() { live.surface.configure(&live.gpu.device, &live.config); }
@@ -851,12 +905,140 @@ impl<A: App> Host<A> {
             send_images(renderer, &mut self.ctx);
         } else if let Some(raster)=&mut live.raster {raster.upload(&mut self.ctx); }
 
+        // On macOS, lazily activate or update split-layer sidebar vibrancy while keeping
+        // the main content surface opaque for direct Metal compositing.
+        #[cfg(target_os = "macos")]
+        let split_side_px: Option<u32> = if live.renderer.is_some() && !self.app.see_through() {
+            let (side_ui, dark) = self.app.see_through_left();
+            let side_px = if side_ui > 0.0 {
+                ((side_ui * ppp).round() as u32).min(width.saturating_sub(1))
+            } else {
+                0
+            };
+            if side_px > 0 && live.split.is_none() {
+                match macos_split::SplitViews::create(
+                    &live.window,
+                    &live.gpu.instance,
+                    &live.gpu,
+                    live.config.format,
+                    live.config.present_mode,
+                    side_px,
+                    dark,
+                ) {
+                    Ok(s) => {
+                        (live.config.width, live.config.height) = (1, 1);
+                        live.surface.configure(&live.gpu.device, &live.config);
+                        live.split = Some(s);
+                        self.exposed = true;
+                    }
+                    Err(e) => log::warn!("split sidebar surface unavailable: {e}"),
+                }
+            }
+            if let Some(split) = &mut live.split {
+                if let Some(renderer) = &mut live.renderer {
+                    let want_alpha = side_px > 0;
+                    if renderer.has_scene_alpha() != want_alpha {
+                        renderer.set_scene_alpha(want_alpha);
+                        self.exposed = true;
+                    }
+                }
+                if split.sync(&live.window, &live.gpu.device, width, height, side_px, dark) {
+                    self.exposed = true;
+                }
+                Some(side_px)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         let mut enc = Instant::now();
         let same = live.renderer.as_mut().is_some_and(|r| !r.changed(&self.ctx.paint.data, width, height)) && !self.exposed;
         if same {
             self.info.gpu = live.renderer.as_ref().map(|r| r.frame_stats).unwrap_or_default();
             self.paced = Paced::Same;
         } else if let Some(renderer) = &mut live.renderer {
+            #[cfg(target_os = "macos")]
+            let handled_split = if let (Some(split), Some(side_px)) = (&mut live.split, split_side_px) {
+                use wgpu::CurrentSurfaceTexture as C;
+                let looked = enc.elapsed();
+                let (side_dirty, main_dirty) = renderer.dirty_split(side_px);
+                let need_side = side_px > 0 && (side_dirty || !split.side_drawn || self.exposed);
+                let need_main = width > side_px && (main_dirty || !split.main_drawn || self.exposed);
+                let acquire = |surf: &wgpu::Surface<'static>, cfg: &mut wgpu::SurfaceConfiguration, dev: &wgpu::Device| -> Result<Option<wgpu::SurfaceTexture>, bool> {
+                    match surf.get_current_texture() {
+                        C::Success(t) => Ok(Some(t)),
+                        C::Suboptimal(t) => {
+                            cfg.width = 0;
+                            Ok(Some(t))
+                        }
+                        C::Outdated | C::Lost => {
+                            surf.configure(dev, cfg);
+                            Err(true)
+                        }
+                        C::Occluded => Err(false),
+                        _ => Err(true),
+                    }
+                };
+                let main_frame = if need_main {
+                    match acquire(&split.main_surface, &mut split.main_config, &live.gpu.device) {
+                        Ok(f) => f,
+                        Err(false) => {
+                            self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
+                            return;
+                        }
+                        Err(true) => {
+                            renderer.forget();
+                            self.exposed = true;
+                            self.redraw = !live.window.is_minimized().unwrap_or(false);
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+                let side_frame = if need_side {
+                    match acquire(&split.side_surface, &mut split.side_config, &live.gpu.device) {
+                        Ok(f) => f,
+                        Err(false) => {
+                            self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
+                            return;
+                        }
+                        Err(true) => {
+                            renderer.forget();
+                            self.exposed = true;
+                            self.redraw = !live.window.is_minimized().unwrap_or(false);
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+                enc = Instant::now() - looked;
+                let main_view = main_frame.as_ref().map(|f| f.texture.create_view(&Default::default()));
+                let side_view = side_frame.as_ref().map(|f| f.texture.create_view(&Default::default()));
+                renderer.corner = 0.0;
+                renderer.render_split(&self.ctx.paint.data, main_view.as_ref(), side_view.as_ref(), side_px, width, height);
+                self.info.gpu = renderer.frame_stats;
+                live.window.pre_present_notify();
+                if let Some(f) = main_frame {
+                    live.gpu.queue.present(f);
+                    split.main_drawn = true;
+                }
+                if let Some(f) = side_frame {
+                    live.gpu.queue.present(f);
+                    split.side_drawn = true;
+                }
+                self.paced = Paced::Display;
+                self.exposed = false;
+                true
+            } else {
+                false
+            };
+            #[cfg(not(target_os = "macos"))]
+            let handled_split = false;
+            if !handled_split {
             use wgpu::CurrentSurfaceTexture as C;
             let looked = enc.elapsed();
             let frame = match live.surface.get_current_texture() {
@@ -899,6 +1081,7 @@ impl<A: App> Host<A> {
             live.gpu.queue.present(frame);
             self.paced = Paced::Display;
             self.exposed = false;
+            }
         } else {
             #[cfg(windows)]
             if let Some(raster) = &mut live.raster {
@@ -1278,14 +1461,18 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let d = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => vec2(x, y) * 56.0,
+                let ev = match delta {
+                    // Also touchpads on Windows and X11, in parts of a line. They send fewer events than a
+                    // fast display has frames, so they glide like the wheel.
+                    MouseScrollDelta::LineDelta(x, y) => Event::Scroll(vec2(x, y) * 56.0),
                     MouseScrollDelta::PixelDelta(p) => {
                         let p = p.to_logical::<f32>(ppp);
-                        vec2(p.x, p.y)
+                        let d = vec2(p.x, p.y);
+                        // Only macOS sends one for every frame, with the inertia in it.
+                        if cfg!(target_os = "macos") { Event::ScrollPrecise(d) } else { Event::Scroll(d) }
                     }
                 };
-                self.events.push(Event::Scroll(d));
+                self.events.push(ev);
             }
             WindowEvent::ModifiersChanged(m) => {
                 let s = m.state();
@@ -1502,5 +1689,370 @@ fn open_url(u: &str) {
         .map(|mut child| drop(std::thread::spawn(move || child.wait())));
     if let Err(e) = r {
         log::warn!("could not open {u}: {e}");
+    }
+}
+
+/// Native macOS split-layer presentation: an `NSVisualEffectView` (Sidebar, BehindWindow)
+/// plus a narrow transparent `CAMetalLayer` on the left, paired with a fully opaque
+/// `CAMetalLayer` covering the rest of the window. Both subviews override `hitTest:` to
+/// return `nil` so all mouse, scroll, drag, and titlebar events pass straight through to
+/// winit's `NSView`.
+#[cfg(target_os = "macos")]
+mod macos_split {
+    use std::ffi::{c_char, c_void};
+    use std::sync::Once;
+    use winit::raw_window_handle::{
+        AppKitDisplayHandle, AppKitWindowHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
+    };
+    use winit::window::Window;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn objc_allocateClassPair(superclass: *mut c_void, name: *const c_char, extra: usize) -> *mut c_void;
+        fn objc_registerClassPair(cls: *mut c_void);
+        fn class_addMethod(cls: *mut c_void, sel: *mut c_void, imp: *const c_void, types: *const c_char) -> bool;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+
+    unsafe fn sel(name: &[u8]) -> *mut c_void {
+        unsafe { sel_registerName(name.as_ptr().cast()) }
+    }
+    unsafe fn cls(name: &[u8]) -> *mut c_void {
+        unsafe { objc_getClass(name.as_ptr().cast()) }
+    }
+
+    unsafe extern "C" fn pass_through_hit_test(
+        _this: *mut c_void,
+        _cmd: *mut c_void,
+        _point: CGPoint,
+    ) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+
+    fn register_classes() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| unsafe {
+            let hit_sel = sel(b"hitTest:\0");
+            let types = b"@24@0:8{CGPoint=dd}16\0".as_ptr().cast();
+            for (super_name, sub_name) in [
+                (b"NSView\0".as_slice(), b"RustGlassMetalView\0".as_slice()),
+                (b"NSVisualEffectView\0".as_slice(), b"RustGlassBackdropView\0".as_slice()),
+            ] {
+                if cls(sub_name).is_null() {
+                    let sup = cls(super_name);
+                    let pair = objc_allocateClassPair(sup, sub_name.as_ptr().cast(), 0);
+                    if !pair.is_null() {
+                        class_addMethod(pair, hit_sel, pass_through_hit_test as *const c_void, types);
+                        objc_registerClassPair(pair);
+                    }
+                }
+            }
+        });
+    }
+
+    unsafe fn msg0_ptr(obj: *mut c_void, s: *mut c_void) -> *mut c_void {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s) }
+    }
+    unsafe fn msg0_void(obj: *mut c_void, s: *mut c_void) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s) }
+    }
+    unsafe fn msg1_void_bool(obj: *mut c_void, s: *mut c_void, v: bool) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, v as i8) }
+    }
+    unsafe fn msg1_void_isize(obj: *mut c_void, s: *mut c_void, v: isize) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, isize) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, v) }
+    }
+    unsafe fn msg1_void_usize(obj: *mut c_void, s: *mut c_void, v: usize) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, v) }
+    }
+    unsafe fn msg1_void_ptr(obj: *mut c_void, s: *mut c_void, v: *mut c_void) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, v) }
+    }
+    unsafe fn msg1_ptr_rect(obj: *mut c_void, s: *mut c_void, r: CGRect) -> *mut c_void {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, CGRect) -> *mut c_void =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, r) }
+    }
+    unsafe fn msg1_void_rect(obj: *mut c_void, s: *mut c_void, r: CGRect) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, CGRect) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, r) }
+    }
+    unsafe fn msg1_ptr_ptr(obj: *mut c_void, s: *mut c_void, a: *mut c_void) -> *mut c_void {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, a) }
+    }
+    unsafe fn set_vfx_appearance(vfx: *mut c_void, dark: bool) {
+        let name: &[u8] = if dark { b"NSAppearanceNameDarkAqua\0" } else { b"NSAppearanceNameAqua\0" };
+        let f_str: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        let ns_str = unsafe { f_str(cls(b"NSString\0"), sel(b"stringWithUTF8String:\0"), name.as_ptr().cast()) };
+        let app_obj = unsafe { msg1_ptr_ptr(cls(b"NSAppearance\0"), sel(b"appearanceNamed:\0"), ns_str) };
+        unsafe { msg1_void_ptr(vfx, sel(b"setAppearance:\0"), app_obj) };
+    }
+
+    struct NativeViews {
+        vfx: *mut c_void,
+        side: *mut c_void,
+        main: *mut c_void,
+    }
+
+    impl Drop for NativeViews {
+        fn drop(&mut self) {
+            unsafe {
+                let remove = sel(b"removeFromSuperview\0");
+                let release = sel(b"release\0");
+                for v in [self.main, self.side, self.vfx] {
+                    if !v.is_null() {
+                        msg0_void(v, remove);
+                        msg0_void(v, release);
+                    }
+                }
+            }
+        }
+    }
+
+    pub struct SplitViews {
+        // Declared before `views` so Rust drops both wgpu surfaces before the
+        // underlying NSViews are removed and released.
+        pub side_surface: wgpu::Surface<'static>,
+        pub side_config: wgpu::SurfaceConfiguration,
+        pub main_surface: wgpu::Surface<'static>,
+        pub main_config: wgpu::SurfaceConfiguration,
+        views: NativeViews,
+        last_w: u32,
+        last_h: u32,
+        last_side_px: u32,
+        last_dark: bool,
+        pub side_drawn: bool,
+        pub main_drawn: bool,
+    }
+
+    impl SplitViews {
+        pub fn create(
+            window: &Window,
+            instance: &wgpu::Instance,
+            gpu: &crate::gpu::Gpu,
+            format: wgpu::TextureFormat,
+            present_mode: wgpu::PresentMode,
+            side_px: u32,
+            dark: bool,
+        ) -> Result<Self, String> {
+            register_classes();
+            let handle = window.window_handle().map_err(|e| e.to_string())?;
+            let RawWindowHandle::AppKit(raw) = handle.as_raw() else {
+                return Err("not an AppKit window".into());
+            };
+            let page = raw.ns_view.as_ptr();
+            let size = window.inner_size();
+            let sf = window.scale_factor().max(1.0);
+            let w_px = size.width.max(1);
+            let h_px = size.height.max(1);
+            let side_px = side_px.min(w_px.saturating_sub(1));
+            let main_px = w_px.saturating_sub(side_px).max(1);
+            let side_pt = side_px as f64 / sf;
+            let main_pt = main_px as f64 / sf;
+            let h_pt = h_px as f64 / sf;
+
+            let side_rect = CGRect {
+                origin: CGPoint { x: 0.0, y: 0.0 },
+                size: CGSize { width: side_pt.max(1.0), height: h_pt.max(1.0) },
+            };
+            let main_rect = CGRect {
+                origin: CGPoint { x: side_pt, y: 0.0 },
+                size: CGSize { width: main_pt.max(1.0), height: h_pt.max(1.0) },
+            };
+
+            unsafe {
+                let vfx_cls = {
+                    let c = cls(b"RustGlassBackdropView\0");
+                    if c.is_null() { cls(b"NSVisualEffectView\0") } else { c }
+                };
+                let metal_cls = {
+                    let c = cls(b"RustGlassMetalView\0");
+                    if c.is_null() { cls(b"NSView\0") } else { c }
+                };
+
+                let vfx = msg1_ptr_rect(msg0_ptr(vfx_cls, sel(b"alloc\0")), sel(b"initWithFrame:\0"), side_rect);
+                msg1_void_isize(vfx, sel(b"setMaterial:\0"), 7); // NSVisualEffectMaterialSidebar
+                msg1_void_isize(vfx, sel(b"setBlendingMode:\0"), 0); // BehindWindow
+                msg1_void_isize(vfx, sel(b"setState:\0"), 0); // FollowsWindowActiveState
+                msg1_void_usize(vfx, sel(b"setAutoresizingMask:\0"), 16); // ViewHeightSizable
+                set_vfx_appearance(vfx, dark);
+                msg1_void_bool(vfx, sel(b"setHidden:\0"), side_px == 0);
+
+                let side_view = msg1_ptr_rect(msg0_ptr(metal_cls, sel(b"alloc\0")), sel(b"initWithFrame:\0"), side_rect);
+                msg1_void_bool(side_view, sel(b"setWantsLayer:\0"), true);
+                msg1_void_usize(side_view, sel(b"setAutoresizingMask:\0"), 16);
+                msg1_void_bool(side_view, sel(b"setHidden:\0"), side_px == 0);
+
+                let main_view = msg1_ptr_rect(msg0_ptr(metal_cls, sel(b"alloc\0")), sel(b"initWithFrame:\0"), main_rect);
+                msg1_void_bool(main_view, sel(b"setWantsLayer:\0"), true);
+                msg1_void_usize(main_view, sel(b"setAutoresizingMask:\0"), 16 | 2);
+
+                let views = NativeViews { vfx, side: side_view, main: main_view };
+                msg1_void_ptr(page, sel(b"addSubview:\0"), views.vfx);
+                msg1_void_ptr(page, sel(b"addSubview:\0"), views.side);
+                msg1_void_ptr(page, sel(b"addSubview:\0"), views.main);
+
+                let make_surface = |v: *mut c_void| -> Result<wgpu::Surface<'static>, String> {
+                    let ptr = std::ptr::NonNull::new(v).ok_or("null NSView")?;
+                    let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+                        raw_display_handle: Some(RawDisplayHandle::AppKit(AppKitDisplayHandle::new())),
+                        raw_window_handle: RawWindowHandle::AppKit(AppKitWindowHandle::new(ptr)),
+                    };
+                    instance.create_surface_unsafe(target).map_err(|e| e.to_string())
+                };
+                let side_surface = make_surface(views.side)?;
+                let main_surface = make_surface(views.main)?;
+
+                let mut side_config = side_surface
+                    .get_default_config(&gpu.adapter, side_px.max(1), if side_px > 0 { h_px } else { 1 })
+                    .ok_or("side surface unsupported")?;
+                side_config.format = format;
+                side_config.present_mode = present_mode;
+                side_config.desired_maximum_frame_latency = 2;
+                side_config.alpha_mode = wgpu::CompositeAlphaMode::PostMultiplied;
+                side_surface.configure(&gpu.device, &side_config);
+
+                let mut main_config = main_surface
+                    .get_default_config(&gpu.adapter, main_px, h_px)
+                    .ok_or("main surface unsupported")?;
+                main_config.format = format;
+                main_config.present_mode = present_mode;
+                main_config.desired_maximum_frame_latency = 2;
+                main_config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
+                main_surface.configure(&gpu.device, &main_config);
+
+                Ok(Self {
+                    side_surface,
+                    side_config,
+                    main_surface,
+                    main_config,
+                    views,
+                    last_w: w_px,
+                    last_h: h_px,
+                    last_side_px: side_px,
+                    last_dark: dark,
+                    side_drawn: false,
+                    main_drawn: false,
+                })
+            }
+        }
+
+        pub fn sync(
+            &mut self,
+            window: &Window,
+            device: &wgpu::Device,
+            w_px: u32,
+            h_px: u32,
+            side_px: u32,
+            dark: bool,
+        ) -> bool {
+            let mut changed = false;
+            if dark != self.last_dark {
+                self.last_dark = dark;
+                unsafe { set_vfx_appearance(self.views.vfx, dark); }
+            }
+            let side_px = side_px.min(w_px.saturating_sub(1));
+            let main_px = w_px.saturating_sub(side_px).max(1);
+            let need_reconfig = (w_px, h_px, side_px) != (self.last_w, self.last_h, self.last_side_px)
+                || self.main_config.width != main_px
+                || self.main_config.height != h_px
+                || (side_px > 0 && (self.side_config.width != side_px || self.side_config.height != h_px));
+            if need_reconfig {
+                self.last_w = w_px;
+                self.last_h = h_px;
+                self.last_side_px = side_px;
+                let sf = window.scale_factor().max(1.0);
+                let side_pt = side_px as f64 / sf;
+                let main_pt = main_px as f64 / sf;
+                let h_pt = h_px as f64 / sf;
+                unsafe {
+                    let tx = cls(b"CATransaction\0");
+                    if !tx.is_null() {
+                        msg0_void(tx, sel(b"begin\0"));
+                        msg1_void_bool(tx, sel(b"setDisableActions:\0"), true);
+                    }
+                    let hide_side = side_px == 0;
+                    msg1_void_bool(self.views.vfx, sel(b"setHidden:\0"), hide_side);
+                    msg1_void_bool(self.views.side, sel(b"setHidden:\0"), hide_side);
+                    if !hide_side {
+                        let sr = CGRect {
+                            origin: CGPoint { x: 0.0, y: 0.0 },
+                            size: CGSize { width: side_pt, height: h_pt },
+                        };
+                        msg1_void_rect(self.views.vfx, sel(b"setFrame:\0"), sr);
+                        msg1_void_rect(self.views.side, sel(b"setFrame:\0"), sr);
+                    }
+                    let mr = CGRect {
+                        origin: CGPoint { x: side_pt, y: 0.0 },
+                        size: CGSize { width: main_pt, height: h_pt },
+                    };
+                    msg1_void_rect(self.views.main, sel(b"setFrame:\0"), mr);
+                    if !tx.is_null() {
+                        msg0_void(tx, sel(b"commit\0"));
+                    }
+                }
+                if side_px > 0 {
+                    self.side_config.width = side_px;
+                    self.side_config.height = h_px;
+                } else {
+                    self.side_config.width = 1;
+                    self.side_config.height = 1;
+                }
+                self.side_surface.configure(device, &self.side_config);
+                self.main_config.width = main_px;
+                self.main_config.height = h_px;
+                self.main_surface.configure(device, &self.main_config);
+                self.side_drawn = false;
+                self.main_drawn = false;
+                changed = true;
+            }
+            changed
+        }
+
+        pub fn sleep(&mut self, device: &wgpu::Device) {
+            (self.side_config.width, self.side_config.height) = (1, 1);
+            self.side_surface.configure(device, &self.side_config);
+            (self.main_config.width, self.main_config.height) = (1, 1);
+            self.main_surface.configure(device, &self.main_config);
+            self.side_drawn = false;
+            self.main_drawn = false;
+        }
     }
 }

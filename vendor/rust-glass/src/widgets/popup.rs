@@ -15,6 +15,8 @@ struct PopupState {
     t: Spring,
     live: bool,
     anchor: Vec2,
+    /// Where it goes when it is open.
+    place: Vec2,
     /// Frame in which it opened, so the opening click does not close it.
     born: u64,
     /// The last frame that drew it, and whether it was open there.
@@ -206,15 +208,20 @@ impl Bubble {
                 t: Spring::new(0.0),
                 live: true,
                 anchor: anchor.min,
+                place: full.min,
                 born: ctx.frame,
                 ..PopupState::default()
             };
         }
         s.seen = (ctx.frame, open);
         let flat = ctx.theme.flat.is_some();
-        // Stay glued to an anchor that scrolls or moves with its window.
-        let carried = anchor.min - s.anchor;
-        s.anchor = anchor.min;
+        // Stay glued to an anchor that scrolls or moves with its window. An open popup goes along
+        // only as far as its place does, so one that keeps to its place stands still.
+        let (mut carried, went) = (anchor.min - s.anchor, full.min - s.place);
+        (s.anchor, s.place) = (anchor.min, full.min);
+        if open {
+            carried = vec2(along(carried.x, went.x), along(carried.y, went.y))
+        }
         s.shape.center.x.value += carried.x;
         s.shape.center.y.value += carried.y;
         let before = s.shape.rect();
@@ -335,6 +342,11 @@ impl Bubble {
         forming_blur(&mut ctx.painter(layer, Rect::EVERYTHING), shape.shrink(1.0), inside, blur, s.cover);
         Some(shape)
     }
+}
+
+/// The part of the way `a` that `b` goes as well.
+fn along(a: f32, b: f32) -> f32 {
+    if a * b <= 0.0 { 0.0 } else { a.abs().min(b.abs()).copysign(a) }
 }
 
 /// How far the edge that has the longest way from `a` to `b` has to go.

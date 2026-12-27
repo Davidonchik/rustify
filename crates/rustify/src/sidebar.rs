@@ -25,6 +25,8 @@ const COVER: f32 = 43.2;
 const GAP: f32 = 14.4;
 const TEXT: f32 = 14.4;
 const SMALL: f32 = 12.6;
+/// The corners of a card, and of what fills it up to its edge.
+const CARD: f32 = 7.2;
 const PLAYED: usize = 50;
 /// The card with lyrics, as tall as in Spotify, and how much taller it gets.
 const LYRICS_TALL: f32 = 159.;
@@ -574,7 +576,7 @@ impl Desk {
         }
         let ground = lyrics_ground(self.cover_color(Some((&song.art, song.color))));
         on_color(ui, |ui| {
-            ui.painter().fill(a, 7.2, ground);
+            ui.painter().fill(a, CARD, ground);
             text(ui, sub(a, PAD, 13.6, a.width() - PAD - 84., 22.), tr("Lyrics"), TEXT, Weight::Bold, Color::WHITE);
             let lines = Rect { min: a.min + vec2(PAD - 6., 42.), max: a.max - vec2(PAD - 6., PAD) };
             self.verse_card(ui, lines, song, self.audio.position_ms, open);
@@ -614,7 +616,7 @@ impl Desk {
     }
     /// The title of a card and the link on its right. Returns whether that was pressed.
     fn card_head(&mut self, ui: &mut Ui, a: Rect, title: &str, link: Option<&str>) -> bool {
-        ui.painter().fill(a, 7.2, raised());
+        ui.painter().fill(a, CARD, raised());
         let line = sub(a, PAD, 17.4, a.width() - 2. * PAD, 22.);
         let size = link.map_or(0., |l| ui.ctx.measure(l, SMALL, Weight::Bold).x + 1.);
         text(ui, sub(line, 0., 0., line.width() - size - 8., 22.), title, TEXT, Weight::Bold, WHITE);
@@ -632,15 +634,18 @@ impl Desk {
         let listeners = clamp(ui, &listeners, TEXT, Weight::Regular, w - 2. * PAD - button - 10., 3);
         let more = (listeners.size.y - 20.).max(0.);
         let a = row(ui, photo + 81. + more + bio.as_ref().map_or(0., |l| l.size.y + 20.));
-        ui.painter().fill(a, 7.2, raised());
+        ui.painter().fill(a, CARD, raised());
         let pic = sub(a, 0., 0., w, photo);
         // Only its upper corners are round. The lower ones lie outside of the clip.
         let clip = ui.clip;
         ui.clip = clip.intersect(pic);
-        self.cover(ui, sub(a, 0., 0., w, photo + 8.), &p.art, false, Icon::User);
+        let (whole, quality) = (sub(a, 0., 0., w, photo + CARD), self.extra.artwork);
+        self.photo_of(ui, whole, CARD, &p.art, w.max(whole.height()), quality, |ui| {
+            ui.painter().icon(pic.center(), photo * 0.44, Icon::User, muted_color())
+        });
         ui.clip = clip;
         on_color(ui, |ui| {
-            ui.painter().gradient(sub(a, 0., 0., w, 72.), 7.2, Color::black(0.55), Color::black(0.), vec2(0., 1.));
+            ui.painter().gradient(sub(a, 0., 0., w, 72.), CARD, Color::black(0.55), Color::black(0.), vec2(0., 1.));
             text(ui, sub(a, PAD, 12., w - 2. * PAD, 22.), tr("About the artist"), TEXT, Weight::Bold, WHITE)
         });
         let menu = Menu::artist(ArtistRef { name: p.name.clone(), uri: p.uri.clone() });

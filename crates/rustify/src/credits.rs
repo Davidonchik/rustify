@@ -170,7 +170,7 @@ impl Desk {
                             "credits-retry",
                             Rect::from_center_size(r.center(), vec2(112., 36.)),
                             tr("Retry"),
-                            Some(Icon::Repeat),
+                            Some(Icon::Refresh),
                             false,
                         ) {
                             retry = true;
@@ -304,7 +304,7 @@ impl Desk {
             None if m.error => {
                 say(ui, tr("Credits unavailable"));
                 let b = row(ui, 40.);
-                retry = pill(ui, "credits-retry", Rect::from_center_size(b.center(), vec2(112., 36.)), tr("Retry"), Some(Icon::Repeat), false)
+                retry = pill(ui, "credits-retry", Rect::from_center_size(b.center(), vec2(112., 36.)), tr("Retry"), Some(Icon::Refresh), false)
             }
             None => {
                 let b = row(ui, 90.);

@@ -201,7 +201,7 @@ impl Walk {
         let [_, back, _, me, _] = self.app.0.v.floating;
         Rect { min: back.min, max: me.max }
     }
-    /// Names in the library column, in reading order. Liked Songs are among the places above it.
+    /// Names in the library column, in reading order.
     fn shelf(&mut self) -> Vec<String> {
         let names: HashSet<String> = self.desk().library().iter().map(|i| i.name.clone()).collect();
         let (edge, player) = (self.desk().v.library_edge, self.desk().v.floating[0]);
@@ -1175,8 +1175,8 @@ async fn apple_plays_below() {
         }
     }
 }
-/// The window of the app lets the desktop show below the sidebar, so it is drawn in other formats than
-/// those of the other checks here. On the usual color behind it both look the same.
+/// A window that lets the desktop show below the sidebar is drawn in other formats than those of the
+/// other checks here. On the usual color behind it both look the same.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn apple_see_through() {
@@ -3076,6 +3076,11 @@ async fn apple_artist_photo() {
         w.wait().await;
         w.save(&format!("am-86-photo-{n}"));
     }
+    // The energy saver has simpler glass. The names in the sidebar stay on soft ground.
+    w.desk().extra.eco = true;
+    w.events(&[E::Scroll(vec2(0., 240.))]);
+    w.wait().await;
+    w.save("am-86-photo-eco");
 }
 /// The covers of the categories stand with the same margin on all sides.
 #[tokio::test(flavor = "multi_thread")]
@@ -3872,6 +3877,28 @@ async fn smart_shuffle() {
         w.desk().audio = Arc::new(audio);
         w.host.step(&mut Still(&mut w.app), 1. / 60., &[]);
         w.save(&format!("smart-shuffle-{}", name.replace(' ', "-").to_lowercase()));
+    }
+}
+/// All songs play equally loud unless the listener wants them as they were made.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn equally_loud() {
+    for (skin, name) in Skin::ALL {
+        let mut w = Walk::playing((1340, 844)).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(Route::Settings).await;
+        w.scroll_to("Normalize volume", 300.).await;
+        w.save(&format!("equally-loud-{}", name.replace(' ', "-").to_lowercase()));
+        assert_eq!(w.desk().extra.normalized(), Some(VolumeLevel::Normal));
+        for (label, now) in [("Quiet", Some(VolumeLevel::Quiet)), ("Loud", Some(VolumeLevel::Loud)), ("Normalize volume", None)] {
+            w.click(label);
+            w.wait().await;
+            assert_eq!(w.desk().extra.normalized(), now, "{name}");
+        }
+        assert!(w.find("Volume level").is_none() && w.find("Quiet").is_none());
+        w.click("Normalize volume");
+        w.wait().await;
+        assert_eq!(w.desk().extra.normalized(), Some(VolumeLevel::Loud), "it comes back as it was");
     }
 }
 /// The devices of Connect in the sheet, with this one playing. The button next to the volume opens them.
@@ -5497,7 +5524,7 @@ async fn the_library_sorts_and_searches() {
     w.desk().extra.library_width = 520.;
     w.wait().await;
     w.save("69-wide-compact-grid");
-    let top = w.host.ctx.access_nodes().iter().find(|n| n.label == pins[1] && n.rect.left() < 320.).expect("the first cover").id;
+    let top = w.host.ctx.access_nodes().iter().find(|n| n.label == pins[0] && n.rect.left() < 320.).expect("the first cover").id;
     w.host.ctx.set_focus(Some(top));
     for (key, at) in [(Key::Right, 1), (Key::Down, 7), (Key::Left, 6), (Key::Up, 0)] {
         w.tap(key);
@@ -5516,12 +5543,12 @@ async fn the_library_sorts_and_searches() {
     w.text("vera");
     w.wait().await;
     assert_eq!(w.uri(), "spotify:playlist:m_rain", "it does not search Spotify");
-    assert_eq!(w.shelf(), ["Liked Songs", "Long Way Down to Water", "Vera Lund"], "names and creators match");
+    assert_eq!(w.shelf(), ["Long Way Down to Water", "Vera Lund"], "names and creators match");
     w.save("69-library-search");
     let p = w.host.ctx.access_nodes().iter().find(|n| n.label == "Vera Lund" && n.rect.right() < 320.).expect("a match").rect.center();
     w.press(p);
     w.wait().await;
-    assert_eq!((w.uri().as_str(), w.shelf().len()), ("spotify:artist:vera", 3));
+    assert_eq!((w.uri().as_str(), w.shelf().len()), ("spotify:artist:vera", 2));
     // Folded there is no field, so nothing may stay filtered by it.
     w.click("Library width");
     w.wait().await;
@@ -6937,13 +6964,27 @@ async fn glass_layout() {
     }
 
     let mut w = Walk::playing(NORMAL).await;
-    for (n, name) in ["Home", "Library", "Liked Songs", "Recents", "Local files"].into_iter().enumerate() {
+    for (n, name) in ["Home", "Library", "Recents", "Local files", "Themes"].into_iter().enumerate() {
         let p = w.top(name);
         w.press(p);
         w.wait().await;
-        assert_eq!(model::sidebar_index(&w.desk().route), Some([0, 6, 2, 3, 4][n]), "{name}");
+        assert_eq!(model::sidebar_index(&w.desk().route), Some([0, 5, 2, 3, 4][n]), "{name}");
         w.save(&format!("86-place-{n}"));
     }
+    // Liked Songs is the first of the lists, and nowhere else in the column, open or folded.
+    for (compact, tag) in [(false, "open"), (true, "folded")] {
+        w.desk().extra.compact = compact;
+        w.go(Route::home()).await;
+        let edge = w.desk().v.library_edge.right();
+        let all: Vec<_> = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Liked Songs" && n.rect.right() <= edge).map(|n| n.rect).collect();
+        assert!(all.len() == 1 && all[0].top() > w.top("Library").y, "{tag}: {all:?}");
+        w.press(all[0].center());
+        w.wait().await;
+        assert_eq!(w.desk().route, Route::item(LIKED), "{tag}");
+        w.save(&format!("86-place-liked-{tag}"));
+    }
+    w.desk().extra.compact = false;
+    w.wait().await;
     let p = w.top("Search");
     let p = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Search" && n.rect.left() < 300.).map(|n| n.rect.center()).next().unwrap_or(p);
     w.press(p);
@@ -8343,7 +8384,7 @@ async fn a_song_goes_into_another_key() {
         let song = w.desk().audio.now_playing.clone().expect("a song");
         let tempo = w.desk().tempo(&song.uri).cloned().expect("the bar asked for the tempo");
         let own = MusicKey::camelot(&tempo.key).expect("a key");
-        let on_bar = |key: MusicKey| format!("{:.0} BPM, {} {}", tempo.bpm, tr("Key"), key.place());
+        let on_bar = |key: MusicKey| format!("{} {}", tr("Key"), key.place());
         let shift = |w: &mut Walk| w.desk().extra.transpose.of(&song.uri);
         w.click(&on_bar(own));
         for f in 0..6 {
@@ -8422,6 +8463,192 @@ async fn a_song_goes_into_another_key() {
         w.save(&format!("key-{tag}-5"));
     }
 }
+/// No two entries of a menu look the same, apart from those that take something away.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn every_entry_of_a_menu_has_a_symbol_of_its_own() {
+    use menus::Menu;
+    let mut w = Walk::playing((1340, 1000)).await;
+    w.go(list("m_road")).await;
+    let page = w.app.0.pages[&list("m_road")].clone();
+    let song = page.playback().expect("songs").2[1].clone();
+    let Page::List(songs) = &*page else { panic!("no playlist") };
+    let id = songs.uids[1].clone();
+    let item = |w: &mut Walk, kind: LibraryKind| w.desk().library().iter().find(|i| i.kind == kind).cloned().expect("one in the library");
+    let (record, artist) = (item(&mut w, LibraryKind::Album), item(&mut w, LibraryKind::Artist));
+    let menus = [
+        ("create", Menu::Create),
+        ("song", Menu::Song(Box::new(song.clone()), None)),
+        ("song-in-list", Menu::Song(Box::new(song.clone()), Some(("spotify:playlist:m_road".into(), id)))),
+        ("song-short", Menu::Short(Box::new(song), None)),
+        ("artist", Menu::Artist { uri: artist.uri.clone(), name: artist.name.clone() }),
+        ("controls", Menu::Controls),
+        ("person", Menu::Profile { username: "loop".into(), own: false }),
+        ("list", Menu::Details("spotify:playlist:m_road".into(), "Road".into(), true)),
+        ("lib-playlist", Menu::Library(item(&mut w, LibraryKind::Playlist))),
+        ("lib-folder", Menu::Library(item(&mut w, LibraryKind::Folder))),
+        ("lib-artist", Menu::Library(artist)),
+        ("record", Menu::Record(Box::new(record))),
+    ];
+    for (name, menu) in menus {
+        let all = w.app.0.symbols(&menu, &w.host.ctx);
+        assert!(!all.is_empty(), "{name} is empty");
+        assert_eq!(all.iter().any(|(i, _)| *i == Icon::ToBottom), name == "song-in-list", "{name}");
+        for (n, (icon, label)) in all.iter().enumerate() {
+            let twin = all[..n].iter().find(|(i, _)| i == icon && *icon != Icon::Trash);
+            assert!(twin.is_none(), "{name}: {label:?} looks like {:?}", twin.unwrap().1);
+        }
+        for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify), ("am", Skin::Apple)] {
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.at(vec2(500., 120.));
+            w.app.0.popup(&mut w.host.ctx, menu.clone());
+            w.wait().await;
+            w.save(&format!("symbols-{tag}-{name}"));
+            w.desk().v.menu = None;
+            w.wait().await;
+        }
+    }
+}
+/// The BPM on the player open a menu that plays the song, or all songs, at another tempo.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_song_plays_at_another_tempo() {
+    use crate::{song_tempo::percent, transpose::MusicKey};
+    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify)] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.wait().await;
+        let song = w.desk().audio.now_playing.clone().expect("a song");
+        let tempo = w.desk().tempo(&song.uri).cloned().expect("the bar asked for the tempo");
+        let own = tempo.bpm.round();
+        let on_bar = |bpm: f32| format!("{bpm:.0} BPM");
+        let key = format!("{} {}", tr("Key"), tempo.key);
+        let bpm = |w: &mut Walk| (tempo.bpm * w.desk().extra.paces.of(&song.uri)).round();
+        // Each of the two tells what it is for.
+        for (n, (name, hint)) in [(on_bar(own), tr("Change the tempo")), (key.clone(), tr("Change the key"))].into_iter().enumerate() {
+            let a = w.node(&name).unwrap_or_else(|| panic!("{name}")).rect;
+            w.at(a.center());
+            w.frames(70);
+            w.save(&format!("bpm-{tag}-hint-{n}"));
+            assert!(!hint.is_empty());
+        }
+        w.click(&on_bar(own));
+        for f in 0..6 {
+            w.save(&format!("bpm-{tag}-open-{f}"));
+            w.frames(4);
+        }
+        w.wait().await;
+        w.save(&format!("bpm-{tag}-0"));
+        assert!(w.host.ctx.popup_open(Desk::tempo_menu_id()) && !w.host.ctx.popup_open(Desk::key_menu_id()));
+        assert!(w.node(&MusicKey::camelot(&tempo.key).expect("a key").name()).is_none(), "no piano here");
+        for _ in 0..5 {
+            w.click(tr("A little faster"));
+        }
+        w.wait().await;
+        assert_eq!(bpm(&mut w), own + 5.);
+        assert!(w.node(&on_bar(own + 5.)).is_some(), "the player shows the new tempo");
+        assert_eq!(w.desk().audio.speed(), w.desk().extra.paces.of(&song.uri));
+        w.save(&format!("bpm-{tag}-1"));
+        // The slider: its middle is the tempo of the song.
+        let slider = w.host.ctx.access_nodes().iter().filter(|n| n.label == tr("Tempo")).map(|n| n.rect).next_back().expect("a slider");
+        w.press(vec2(slider.left() + slider.width() * 0.75, slider.center().y));
+        w.wait().await;
+        w.save(&format!("bpm-{tag}-2"));
+        assert!((bpm(&mut w) - tempo.bpm * 1.25).abs() < 3., "{} of {own}", bpm(&mut w));
+        assert_eq!(w.desk().extra.paces.all, 1.);
+        // Neither the menu nor the player moves while it is dragged, or the slider would leave the pointer.
+        let still = |w: &Walk| {
+            let bpm = w.host.ctx.access_nodes().iter().find(|n| n.label.ends_with(" BPM")).expect("the tempo").rect;
+            let rect = |label: &str| w.node(label).unwrap_or_else(|| panic!("{label}")).rect;
+            (rect(tr("Auto")), rect(&key), bpm.right())
+        };
+        let (places, at) = (still(&w), |k: f32| vec2(slider.left() + slider.width() * k, slider.center().y));
+        w.at(at(0.75));
+        w.events(&[E::PointerDown]);
+        let mut before = f32::MAX;
+        for n in 0..=60 {
+            w.at(at(0.75 - n as f32 * 0.01));
+            w.frames(2);
+            assert_eq!(still(&w), places, "{tag}: step {n}");
+            let now = bpm(&mut w);
+            assert!(now <= before, "{tag}: from {before} to {now}");
+            before = now
+        }
+        // The knob ends a little before the track does.
+        assert!((0.58..0.66).contains(&(before / own)), "{before} of {own}");
+        w.save(&format!("bpm-{tag}-2-dragged"));
+        w.at(at(0.75));
+        w.events(&[E::PointerUp]);
+        w.wait().await;
+        w.click(tr("For all songs"));
+        w.wait().await;
+        let pace = w.desk().extra.paces.all;
+        assert!(pace > 1.2 && w.desk().extra.paces.songs.is_empty());
+        w.click(tr("Auto"));
+        w.wait().await;
+        assert_eq!((w.desk().extra.paces.all, bpm(&mut w)), (1., own));
+        w.click(tr("A little slower"));
+        w.wait().await;
+        assert_eq!((w.desk().extra.paces.all, bpm(&mut w), w.desk().extra.paces.songs.len()), (1., own - 1., 1));
+        // The key has a menu of its own, and one closes the other.
+        w.tap(Key::Escape);
+        for f in 0..6 {
+            w.save(&format!("bpm-{tag}-close-{f}"));
+            w.frames(4);
+        }
+        w.wait().await;
+        assert!(w.node(tr("For all songs")).is_none());
+        w.click(&key);
+        w.wait().await;
+        w.save(&format!("bpm-{tag}-3-key"));
+        assert!(w.host.ctx.popup_open(Desk::key_menu_id()) && !w.host.ctx.popup_open(Desk::tempo_menu_id()));
+        // Its steps move nothing either.
+        let place = |w: &Walk| (w.node(tr("Auto")).expect("the menu").rect, w.node(&on_bar(own - 1.)).expect("the tempo").rect);
+        let places = place(&w);
+        for n in 0..12 {
+            w.click(tr("A semitone higher"));
+            for _ in 0..4 {
+                w.frames(1);
+                assert_eq!(place(&w), places, "{tag}: semitone {n}");
+            }
+        }
+        w.save(&format!("bpm-{tag}-3-key-moved"));
+        w.click(tr("Auto"));
+        w.wait().await;
+        w.click(&on_bar(own - 1.));
+        w.wait().await;
+        w.save(&format!("bpm-{tag}-4-both"));
+        assert!(!w.host.ctx.popup_open(Desk::key_menu_id()), "both are open");
+        if w.host.ctx.popup_open(Desk::tempo_menu_id()) {
+            w.tap(Key::Escape);
+            w.wait().await;
+        }
+
+        // The other way in, for songs whose tempo nobody knows. It goes by percent.
+        w.wait().await;
+        w.desk().mixer.tempos.clear();
+        w.click(tr("More controls"));
+        w.wait().await;
+        w.save(&format!("bpm-{tag}-5-more"));
+        w.click(tr("Tempo"));
+        w.wait().await;
+        w.desk().mixer.tempos.clear();
+        w.click(tr("Auto"));
+        for _ in 0..3 {
+            w.click(tr("A little slower"));
+        }
+        w.wait().await;
+        w.save(&format!("bpm-{tag}-6-unknown"));
+        assert_eq!(percent(w.desk().extra.paces.of(&song.uri)), "−3%");
+        w.tap(Key::Escape);
+        w.go(Route::Settings).await;
+        w.scroll_to(tr("Tempo of all songs"), 400.).await;
+        w.save(&format!("bpm-{tag}-7-settings"));
+        w.click(&format!("{} (1)", tr("Reset")));
+        w.wait().await;
+        assert!(w.desk().extra.paces.songs.is_empty());
+    }
+}
 /// Music has no key on its player. The menu there leads to it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -8457,6 +8684,20 @@ async fn apple_key() {
         assert_eq!(w.desk().extra.transpose.of(&song.uri), 0, "{tag}");
         w.tap(Key::Escape);
         w.wait().await;
+        // The tempo is the line below it.
+        w.click(tr("More controls"));
+        w.wait().await;
+        w.click(tr("Tempo"));
+        w.wait().await;
+        w.click(tr("A little slower"));
+        w.click(tr("A little slower"));
+        w.wait().await;
+        w.save(&format!("am-key-{tag}-4-tempo"));
+        assert!(w.desk().extra.paces.of(&song.uri) < 1., "{tag}");
+        w.click(tr("Auto"));
+        w.tap(Key::Escape);
+        w.wait().await;
+        assert!(w.desk().extra.paces == Default::default(), "{tag}");
     }
     w.desk().extra.appearance = Default::default();
 }
@@ -9041,7 +9282,7 @@ async fn what_a_scroll_costs() {
             w.wait().await;
             w.at(vec2(1000., 500.));
             w.wait().await;
-            let mut all: [Vec<f32>; 6] = Default::default();
+            let mut all: [Vec<f32>; 7] = Default::default();
             let mut kept = 0;
             for n in 0..if soft { 32 } else { 240 } {
                 // A turn of the wheel every few frames, down and up again.
@@ -9053,7 +9294,7 @@ async fn what_a_scroll_costs() {
                 let (last, gpu) = (w.host.info.last, w.host.info.gpu);
                 kept = gpu.kept.max(kept);
                 if n >= 8 {
-                    let row = [last.ui_ms, last.encode_ms, last.gpu_ms.unwrap_or(0.), gpu.redrawn_px as f32 / 1e6, gpu.passes as f32, whole];
+                    let row = [last.ui_ms, last.encode_ms, last.gpu_ms.unwrap_or(0.), gpu.redrawn_px as f32 / 1e6, gpu.captured_px as f32 / 1e6, gpu.passes as f32, whole];
                     all.iter_mut().zip(row).for_each(|(a, v)| a.push(v))
                 }
             }
@@ -9061,10 +9302,10 @@ async fn what_a_scroll_costs() {
                 v.sort_by(f32::total_cmp);
                 v[((v.len() - 1) as f32 * k) as usize]
             };
-            let [ui, encode, gpu, px, passes, whole] = &mut all;
+            let [ui, encode, gpu, px, captured, passes, whole] = &mut all;
             println!(
-                "SCROLL {name}, {page}, {kept} shapes kept: ui {:.2} ({:.2}), encode {:.2} ({:.2}), gpu {:.2} ({:.2}) ms, {:.2} million pixels, {} passes, {:.2} ms in all",
-                at(ui, 0.5), at(ui, 0.95), at(encode, 0.5), at(encode, 0.95), at(gpu, 0.5), at(gpu, 0.95), at(px, 0.5), at(passes, 0.5), at(whole, 0.5)
+                "SCROLL {name}, {page}, {kept} shapes kept: ui {:.2} ({:.2}), encode {:.2} ({:.2}), gpu {:.2} ({:.2}) ms, {:.2} million pixels, {:.2} behind glass, {} passes, {:.2} ms in all",
+                at(ui, 0.5), at(ui, 0.95), at(encode, 0.5), at(encode, 0.95), at(gpu, 0.5), at(gpu, 0.95), at(px, 0.5), at(captured, 0.5), at(passes, 0.5), at(whole, 0.5)
             );
             assert!(kept > 0 || skin == Skin::Apple, "{name}, {page}: the picture behind the page is painted again and again");
             // The same moment, once as it is and once with nothing kept from the frames before.

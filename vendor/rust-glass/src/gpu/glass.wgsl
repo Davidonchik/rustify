@@ -261,7 +261,10 @@ fn vs_half(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
 
 @fragment
 fn fs_half(in: VOut) -> @location(0) vec4f {
-    return shade(glasses[in.i], in.p);
+    let c = shade(glasses[in.i], in.p);
+    // The target has fewer steps than the scene. Noise below one step hides them, as in `present`.
+    let n = fract(52.9829189 * fract(dot(in.pos.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
+    return vec4f(c.rgb + n / 255.0, c.a);
 }
 
 @fragment
