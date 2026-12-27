@@ -884,6 +884,7 @@ pub struct Extras {
         deserialize_with = "crate::equalizer::deserialize_effect_index"
     )]
     pub eq_effect: u8,
+    pub eq_effect_amount: Option<u8>,
     pub eq_saved: Vec<(String, equalizer::Curve)>,
     pub eq_devices: HashMap<String, equalizer::Profile>,
     pub eq_name: Option<String>,

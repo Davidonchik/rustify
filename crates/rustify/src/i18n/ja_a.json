@@ -1,4 +1,9 @@
 {
+ "Limiter reduction": "リミッターの減衰量",
+ "Warmth": "温かみ",
+ "Gentle saturation for a fuller sound": "穏やかなサチュレーションで豊かな音に",
+ "Effect amount": "エフェクトの強さ",
+ "Audio signal path": "オーディオ信号経路",
  "## What’s new": "## 新機能",
  ", selected": ", 選択中",
  "0 dB": "0 dB",

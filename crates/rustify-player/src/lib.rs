@@ -166,6 +166,8 @@ pub struct PlayerState {
     pub stream_format: Option<u32>,
     /// Sample rate in Hz of the stream that is playing, or 0 when unknown.
     pub sample_rate: u32,
+    /// Audio rate submitted to the local backend, or 0 without an output.
+    pub output_sample_rate: u32,
     /// What the last track was played through. Empty before the first one.
     pub audio_backend: &'static str,
     pub dj_level: f32,
@@ -210,6 +212,7 @@ impl Default for PlayerState {
             format_label: String::new(),
             stream_format: None,
             sample_rate: 0,
+            output_sample_rate: 0,
             audio_backend: "",
             dj_level: 0.,
             upcoming: Arc::new(Vec::new()),
@@ -1661,7 +1664,8 @@ impl Engine {
     fn publish(&self) {
         let song_pace = self.state.now_playing.as_ref().map_or(1., |t| self.paces.pace(t));
         let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-        *g = Arc::new(PlayerState { song_pace, ..self.state.clone() });
+        let output_sample_rate = self.player.as_ref().map_or(0, AudioOutput::output_sample_rate);
+        *g = Arc::new(PlayerState { song_pace, output_sample_rate, ..self.state.clone() });
     }
 
     fn sync_queue_state(&mut self) {
