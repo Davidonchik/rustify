@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [features]
 # Dev only, never in a release: offline fixtures, scripted walks and the runtime tuner.
-lab = ["rustify-player/lab"]
+lab = ["rustify-core/lab", "rustify-player/lab", "rust-glass/marks"]
 
 [dependencies]
 rust-glass = { path = "../../vendor/rust-glass" }
@@ -32,19 +32,23 @@ base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_WinRT", "Win32_Storage_FileSystem", "Media", "Foundation", "Globalization", "Storage_Streams", "Win32_Security", "Win32_System_Threading", "Win32_System_ProcessStatus"] }
+windows = { version = "0.62.2", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_WinRT", "Win32_Storage_FileSystem", "Media", "Foundation", "Globalization", "Storage_Streams", "Win32_Security", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Memory"] }
 windows-registry = "0.101"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
+x11rb = { version = "0.13", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
 libc = "0.2"
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSGeometry", "NSObject", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSGeometry", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
 objc2-media-player = { version = "0.3", features = ["MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "block2", "objc2-app-kit", "objc2-core-foundation"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSImage", "NSResponder", "NSView", "NSMenu", "NSMenuItem", "NSToolbar", "NSWindow", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSEvent", "NSImage", "NSResponder", "NSView", "NSMenu", "NSMenuItem", "NSToolbar", "NSWindow", "NSAppearance", "NSGraphics", "NSVisualEffectView", "objc2-core-foundation"] }
 
 [build-dependencies]
 protobuf-codegen = "3.7"

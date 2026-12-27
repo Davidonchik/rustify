@@ -25,6 +25,14 @@ pub enum Corner {
     },
     /// Circular corners of this radius, without the continuous curve.
     Circular(f32),
+    /// Corner radii along each axis and the exponent of the corner curve, as
+    /// [`Corner::resolve`] returns them. [`Corner::blend`] makes these.
+    Exact {
+        /// Extent of the corner curve along each axis, in points.
+        radius: Vec2,
+        /// Exponent of the corner curve. 2 is a circle.
+        power: f32,
+    },
 }
 
 impl From<f32> for Corner {
@@ -60,7 +68,17 @@ impl Corner {
                 (Vec2::splat(lerp(r.min(half.x), want, k).max(0.01)), lerp(2.0, 2.83, k))
             }
             Corner::Circular(r) => (Vec2::splat(r.min(half.x)), 2.0),
+            Corner::Exact { radius, power } => (radius.min(size * 0.5).max(Vec2::splat(0.0)), power),
         }
+    }
+
+    /// Returns the corners part of the way, `t`, from `self` to `other` on a
+    /// rectangle of `size`, so one shape can turn into another without a
+    /// jump. At `t` 0 it draws exactly like `self`.
+    pub fn blend(self, other: Corner, t: f32, size: Vec2) -> Corner {
+        let (ra, pa) = self.resolve(size);
+        let (rb, pb) = other.resolve(size);
+        Corner::Exact { radius: ra.lerp(rb, t), power: lerp(pa, pb, t) }
     }
 }
 
@@ -137,6 +155,10 @@ pub struct Material {
     /// transparency change this material, from 0 to 1. Use 0 for glass that
     /// must stay clear, such as a lens above its own label.
     pub glass_tint_response: f32,
+    /// How much the glass evens out what is behind it when it hardly blurs, from 0 to 1. Blur is
+    /// what keeps text on the glass apart from text below it, so without blur something else has
+    /// to. See [`Material::over_text`].
+    pub veil: f32,
     /// How liquid the glass feels in motion, from 0 (rigid) to 1. Liquid
     /// glass stretches more as it speeds up and slows down, and wobbles
     /// longer before it settles. 0.5 is the default of every preset.
@@ -174,6 +196,7 @@ impl Material {
         tint: None,
         tint_follow: 1.0,
         glass_tint_response: 1.0,
+        veil: 0.0,
         liquidity: 0.5,
     };
 
@@ -322,6 +345,13 @@ impl Material {
         self
     }
 
+    /// Returns the material for something that opens above text, such as a menu. It looks the
+    /// same as long as it blurs, and stays readable where the listener has turned the blur off.
+    pub fn over_text(mut self) -> Self {
+        self.veil = 1.0;
+        self
+    }
+
     /// Returns a material that looks the same on an element `k` times as
     /// large.
     pub fn scaled(mut self, k: f32) -> Material {
@@ -377,6 +407,7 @@ impl Material {
             },
             tint_follow: l(self.tint_follow, o.tint_follow),
             glass_tint_response: l(self.glass_tint_response, o.glass_tint_response),
+            veil: l(self.veil, o.veil),
             liquidity: l(self.liquidity, o.liquidity),
         }
     }
@@ -421,6 +452,10 @@ pub struct Glass {
     /// How formed the element is, from 0 (absent) to 1. It scales the optics,
     /// not just the opacity, so glass appears by thickening.
     pub presence: f32,
+    /// How much of the element covers what is behind it, from 0 to 1. Glass
+    /// that goes by its opacity keeps its look, and what is behind it comes
+    /// through sharp.
+    pub opacity: f32,
     /// 0 uses the light range of the material, 1 the dark range.
     pub darkness: f32,
     /// Extra shadow over busy content.
@@ -449,6 +484,7 @@ impl Glass {
             material,
             fuse: 12.0,
             presence: 1.0,
+            opacity: 1.0,
             darkness: 0.0,
             shadow_boost: 0.0,
             brightness: 0.0,
@@ -460,6 +496,11 @@ impl Glass {
     /// Sets [`Glass::presence`].
     pub fn presence(mut self, presence: f32) -> Self {
         self.presence = presence.clamp(0.0, 1.0);
+        self
+    }
+    /// Sets [`Glass::opacity`].
+    pub fn opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity.clamp(0.0, 1.0);
         self
     }
     /// Sets [`Glass::glow`]: light at `position` with `strength` from 0 to 1.

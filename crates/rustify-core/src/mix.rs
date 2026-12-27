@@ -24,7 +24,7 @@ pub struct Tempo {
 }
 
 /// The value of every entity in a batched response, by URI.
-fn entries(raw: &[u8]) -> Result<Vec<(String, &[u8])>, SpotifyError> {
+pub(crate) fn entries(raw: &[u8]) -> Result<Vec<(String, &[u8])>, SpotifyError> {
     let mut out = Vec::new();
     for array in parse_fields(raw)?.into_iter().filter(|f| f.num == 2 && f.wire == 2) {
         for data in parse_fields(array.bytes)?.into_iter().filter(|f| f.num == 3 && f.wire == 2) {

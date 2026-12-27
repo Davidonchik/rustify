@@ -2,7 +2,7 @@
 //! this computer, by playlist and pair of songs; tempo, key and beats come from Spotify.
 use super::*;
 use rustify_core::mix::{plan, Beatmatch, FxStyle, Grid, LoopStyle, Preset, Song, Tempo, Transition};
-use rustify_player::{Blend, Curve, EqBlend};
+use rustify_player::{Blend, Curve, EqBlend, UpcomingSource};
 
 /// Height a transition takes under its song.
 pub const GAP: f32 = 36.;
@@ -238,6 +238,9 @@ pub fn transition_name(t: Option<&Transition>) -> &'static str {
         },
     }
 }
+pub fn key_chip_width(ui: &mut Ui, key: &str) -> f32 {
+    ui.ctx.measure(key, 11., Weight::Bold).x + 10.
+}
 /// The key of a song on the Camelot wheel, in the color of its place there.
 pub fn key_chip(ui: &mut Ui, a: Rect, t: &Tempo) {
     if t.key.is_empty() {
@@ -245,7 +248,7 @@ pub fn key_chip(ui: &mut Ui, a: Rect, t: &Tempo) {
     }
     let place = t.key.trim_end_matches(['A', 'B']).parse::<f32>().unwrap_or(0.);
     let color = t.color.map_or_else(|| Color::from_hsv(place / 12., 0.45, 1.), Color::hex);
-    let b = sub(a, 0., (a.height() - 17.) * 0.5, ui.ctx.measure(&t.key, 11., Weight::Bold).x + 10., 17.);
+    let b = sub(a, 0., (a.height() - 17.) * 0.5, key_chip_width(ui, &t.key), 17.);
     ui.painter().fill(b, 4., color);
     let l = ui.layout_text(&t.key, &TextStyle::new(11.).weight(Weight::Bold));
     ui.painter().text(b.center() - l.size * 0.5, &l, Color::BLACK)
@@ -300,7 +303,9 @@ impl Desk {
         if on {
             // Mixed playlists play in their own order, as Spotify does when Mix is turned on.
             self.player.set_shuffle(false);
-            self.extra.playlist_sort.insert(list.into(), PlaylistSortSetting::new(PlaylistSort::Custom));
+            if !list.starts_with("spotify:album:") {
+                self.extra.playlist_sort.insert(list.into(), PlaylistSortSetting::new(PlaylistSort::Custom));
+            }
         } else if self.local.context_uri == list {
             if let (Some((from, _)), Some(to)) = (&self.local.mixing_from, &self.local.now_playing) {
                 self.player.send(PlayerCommand::EditMix {
@@ -419,12 +424,7 @@ impl Desk {
         let audio = self.local.clone();
         // The timer waits for the end of a song, which a mixed one never reaches.
         let whole = matches!(self.v.sleep, Some(SleepTimer::EndOfTrack { .. }));
-        // Only the gaps visible in this playlist have transitions. A queued song,
-        // autoplay or repeat wrapping to the first song gets its full duration.
-        let next = audio.upcoming.iter().find(|i| i.track.is_playable())
-            .filter(|i| matches!(i.source, rustify_player::UpcomingSource::Context(n) if n == audio.context_index + 1))
-            .map(|i| &i.track);
-        let next = audio.now_playing.as_ref().zip(next).filter(|_| !whole).filter(|(a, b)| self.mixes(&audio.context_uri) && mixable(a) && mixable(b));
+        let next = next_in_mix(&audio).filter(|_| !whole).filter(|(a, b)| self.mixes(&audio.context_uri) && mixable(a) && mixable(b));
         let context = &audio.context_uri;
         let blend = next.and_then(|(a, b)| {
             if self.tempo(&a.uri).is_none() || self.tempo(&b.uri).is_none() {
@@ -457,20 +457,62 @@ impl Desk {
 
     // ----- in the playlist -----
 
-    /// Turns Mix on and off, next to what else changes the whole list.
-    pub fn mix_tools(&mut self, ui: &mut Ui, l: &PlaylistPage, own: bool) {
+    /// Mix behind the buttons at the top of the Spotify version, and whether there was room for it.
+    /// The order of the list takes what is left of that line, so this comes first.
+    pub fn mix_beside(&mut self, ui: &mut Ui, uri: &str) -> bool {
+        let a = self.v.head_actions;
+        let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
+        if !css::spotify() || a.width() < w {
+            return false;
+        }
+        if mix_button(ui, sub(a, 0., (a.height() - 32.) * 0.5, w, 32.), self.mixes(uri)) {
+            self.request_mix_action(MixAction::Toggle(uri.into()), ui.ctx)
+        }
+        self.v.head_actions.min.x += w + 12.;
+        true
+    }
+    /// Albums have no playlist sort row to hold Mix when the header is narrow.
+    pub fn mix_album(&mut self, ui: &mut Ui, uri: &str) {
+        if self.mix_beside(ui, uri) {
+            return;
+        }
+        let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
+        let free = self.v.head_actions;
+        let a = if !css::spotify() && free.width() >= w {
+            free
+        } else {
+            let a = row(ui, 36.);
+            ui.space(8.);
+            a
+        };
+        let on = self.mixes(uri);
+        let clicked = if css::spotify() {
+            mix_button(ui, sub(a, 0., 0., w, 32.), on)
+        } else {
+            pill(ui, "mix", sub(a, a.width() - w, (a.height() - 36.) * 0.5, w, 36.), tr("Mix"), Some(Icon::Crossfade), on)
+        };
+        if clicked {
+            self.request_mix_action(MixAction::Toggle(uri.into()), ui.ctx)
+        }
+    }
+    /// Turns Mix on and off, next to what else changes the whole list. In the Spotify version it may be
+    /// `above` already, see [`Self::mix_beside`].
+    pub fn mix_tools(&mut self, ui: &mut Ui, l: &PlaylistPage, own: bool, above: bool) {
         let on = self.mixes(&l.uri);
         if !css::spotify() {
             let a = self.v.head_actions;
             let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
-            if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Sliders), on) {
+            if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Crossfade), on) {
                 self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx)
             }
             return;
         }
+        if above && !own {
+            return;
+        }
         let a = row(ui, 32.);
         let mut x = 0.;
-        for (n, (i, label, shown)) in [(Icon::Plus, tr("Add"), own), (Icon::Sliders, tr("Mix"), true), (Icon::Pencil, tr("Name & details"), own)].into_iter().enumerate() {
+        for (n, (i, label, shown)) in [(Icon::Plus, tr("Add"), own), (Icon::Crossfade, tr("Mix"), !above), (Icon::Pencil, tr("Name & details"), own)].into_iter().enumerate() {
             if !shown {
                 continue;
             }
@@ -567,9 +609,40 @@ impl Desk {
         self.player.send(PlayerCommand::PreviewMix { songs, blend });
     }
 }
+/// The song that plays, and the one a mixed playlist takes it into. A queued song or repeat wrapping
+/// to the first song gets its full duration. What autoplay brings after the last song goes on as the
+/// playlist did, unless shuffle has taken that out of its order.
+fn next_in_mix(audio: &PlayerState) -> Option<(&Track, &Track)> {
+    let next = audio.upcoming.iter().find(|i| i.track.is_playable())?;
+    let follows = match next.source {
+        UpcomingSource::Context(n) => n == audio.context_index + 1,
+        UpcomingSource::Autoplay(_) => !audio.shuffle,
+        UpcomingSource::UserQueue(_) => false,
+    };
+    audio.now_playing.as_ref().zip(follows.then_some(&next.track))
+}
 pub(crate) fn mixable(track: &Track) -> bool {
     track.is_playable() && track.narration.is_none() && track.duration_ms >= 1250
         && (track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:local:"))
+}
+#[test]
+fn a_mix_goes_on_into_autoplay() {
+    use rustify_player::UpcomingItem;
+    use UpcomingSource::*;
+    let track = |id: &str| Track { uri: format!("spotify:track:{id}"), playable: true, ..Default::default() };
+    let next = |source: UpcomingSource, shuffle: bool| {
+        let audio = PlayerState {
+            now_playing: Some(track("a")),
+            context_index: 3,
+            shuffle,
+            upcoming: Arc::new(vec![UpcomingItem { source, track: track("b") }]),
+            ..Default::default()
+        };
+        next_in_mix(&audio).map(|(a, b)| (a.uri.clone(), b.uri.clone())) == Some((track("a").uri, track("b").uri))
+    };
+    assert!(next(Context(4), false) && next(Autoplay(0), false) && next(Autoplay(7), false));
+    assert!(!next(Context(0), false), "repeat begins the list again");
+    assert!(!next(UserQueue(0), false) && !next(Autoplay(0), true));
 }
 #[test]
 fn a_transition_is_named_by_what_it_does() {

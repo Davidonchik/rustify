@@ -433,7 +433,7 @@ if [ -d "$NEW" ]; then
         else
             rm -rf "$APP"
         fi
-        if [ -e "$OLD" ]; then
+        if [ -z "$OPENED" ] && [ -e "$OLD" ]; then
             rm -rf "$APP"
             mv "$OLD" "$APP"
         fi
@@ -640,6 +640,46 @@ fn write_user_desktop(exe: &Path) {
     let old = dir.join("rustify.desktop");
     if fs::read_to_string(&old).is_ok_and(|text| is_old_user_desktop(&text)) {
         let _ = fs::remove_file(old);
+    }
+}
+
+/// Whether the desktop has to be told about the program: no package did, or the file that one of ours
+/// starts is gone.
+#[cfg(any(target_os = "linux", test))]
+fn needs_entry(own: Option<&str>, packaged: bool) -> bool {
+    match own {
+        Some(text) => text.lines().find_map(|l| l.strip_prefix("TryExec=")).is_some_and(|p| p.starts_with('/') && !Path::new(p).exists()),
+        None => !packaged,
+    }
+}
+
+/// An AppImage or a plain program has no desktop entry. Wayland then shows a picture of its own instead
+/// of our icon, so this one goes into `base`, the data folder of the user, with the icon.
+#[cfg(target_os = "linux")]
+pub(super) fn place_entry(base: &Path) {
+    let Some(exe) = own_appimage().or_else(|| std::env::current_exe().ok()) else { return };
+    // Not for one that is just being built, and not for paths that change with every version.
+    let passing = cfg!(debug_assertions) || exe.starts_with("/nix") || exe.starts_with("/tmp") || exe.parent().is_some_and(|dir| dir.ends_with("target/release"));
+    let Some(path) = exe.to_str().filter(|p| !passing && !p.contains(['\\', '\n'])) else { return };
+    let name = format!("applications/{}.desktop", crate::APP_ID);
+    let file = base.join(&name);
+    let own = fs::read_to_string(&file).ok();
+    if own.is_none() && file.exists() {
+        return;
+    }
+    let dirs = std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let packaged = std::env::split_paths(&dirs).any(|dir| dir.join(&name).exists());
+    if !needs_entry(own.as_deref(), packaged) {
+        return;
+    }
+    // With `TryExec` it leaves the menu together with the file.
+    let start = format!("Exec={}\n", exec_quoted(path));
+    let entry = user_desktop(own.as_deref(), &exec_quoted(path)).replacen(&start, &format!("{start}TryExec={path}\n"), 1);
+    if fs::create_dir_all(base.join("applications")).and_then(|_| fs::write(&file, entry)).is_ok() {
+        let icon = base.join(format!("icons/hicolor/512x512/apps/{}.png", crate::APP_ID));
+        if let Some(dir) = icon.parent().filter(|_| !icon.exists()) {
+            let _ = fs::create_dir_all(dir).and_then(|_| fs::write(&icon, include_bytes!("../../../assets/rustify_logo_512.png")));
+        }
     }
 }
 
@@ -1251,6 +1291,11 @@ pub(super) fn update_primary(
     response.clicked()
 }
 
+/// Places below a welcome screen for [`update_secondary`] with this label, and for [`update_primary`].
+pub(super) fn two_buttons(ui: &mut Ui, a: Rect, label: &str) -> (Rect, Rect) {
+    let w = (ui.ctx.measure(label, 17., Weight::Semibold).x + 30.).ceil().clamp(130., 196.);
+    (sub(a, 0., 306., w, 58.), sub(a, w + 12., 306., a.width() - w - 12., 58.))
+}
 pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
     let id = ui.make_id("update-secondary");
     let response = ui.interact(id, slot, Sense::Click);
@@ -1636,6 +1681,20 @@ mod tests {
     }
 
     #[test]
+    fn a_downloaded_program_gets_a_desktop_entry_once() {
+        assert!(needs_entry(None, false) && !needs_entry(None, true));
+        let here = std::env::temp_dir().join(format!("rustify-entry-{}", unique_suffix()));
+        fs::write(&here, "").unwrap();
+        let entry = |path: &str| format!("[Desktop Entry]\nExec=x\nTryExec={path}\n");
+        assert!(needs_entry(Some(&entry("/gone/Rustify.AppImage")), true), "the file has moved");
+        assert!(!needs_entry(Some(&entry("Rustify")), false) && !needs_entry(Some("[Desktop Entry]\nExec=x\n"), false), "one of the listener");
+        if cfg!(unix) {
+            assert!(!needs_entry(Some(&entry(here.to_str().unwrap())), false))
+        }
+        fs::remove_file(here).unwrap();
+    }
+
+    #[test]
     fn an_update_that_cannot_be_copied_leaves_nothing() {
         let dir = std::env::temp_dir().join(format!("rustify-stage-{}", unique_suffix()));
         fs::create_dir_all(&dir).unwrap();
@@ -1657,7 +1716,7 @@ mod tests {
     /// Runs the macOS helper with a stand-in for `open` and returns what is
     /// installed afterwards and how often it was opened.
     #[cfg(unix)]
-    fn run_mac_helper(new: bool, old: bool, block_move: bool, block_open: bool) -> (Option<String>, bool, usize) {
+    fn run_mac_helper(new: bool, old: bool, block_move: bool, block_open: bool, block_clean: bool) -> (Option<String>, bool, usize) {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("rustify it's-{}", unique_suffix()));
         let app = dir.join("Applications").join("Rustify.app");
@@ -1690,6 +1749,10 @@ mod tests {
                     .into(),
             );
         }
+        if block_clean {
+            // Only a part of the old app can be deleted.
+            tool("rm", "#!/bin/sh\ncase \"$2\" in *.previous) /bin/rm -f \"$2/version\"; exit 1;; esac\nexec /bin/rm \"$@\"\n".into());
+        }
         let script = helper.join("update.sh");
         // No process has this number.
         fs::write(&script, mac_update_script(u32::MAX >> 1, &staged, &app, &helper)).unwrap();
@@ -1712,12 +1775,14 @@ mod tests {
     #[test]
     fn mac_update_never_loses_the_installed_app() {
         let done = |v: &str| (Some(v.to_string()), true, 1);
-        assert_eq!(run_mac_helper(true, true, false, false), done("new"));
-        assert_eq!(run_mac_helper(true, false, false, false), done("new"));
+        assert_eq!(run_mac_helper(true, true, false, false, false), done("new"));
+        assert_eq!(run_mac_helper(true, false, false, false, false), done("new"));
+        // What is left of the old one does not take the place of the new one that runs.
+        assert_eq!(run_mac_helper(true, true, false, false, true), (Some("new".into()), false, 1));
         // The staged app is gone, or cannot be moved: the old one stays.
-        assert_eq!(run_mac_helper(false, true, false, false), done("old"));
-        assert_eq!(run_mac_helper(true, true, true, false), done("old"));
+        assert_eq!(run_mac_helper(false, true, false, false, false), done("old"));
+        assert_eq!(run_mac_helper(true, true, true, false, false), done("old"));
         // The new one does not start: the old one is opened after it.
-        assert_eq!(run_mac_helper(true, true, false, true), (Some("old".into()), true, 2));
+        assert_eq!(run_mac_helper(true, true, false, true, false), (Some("old".into()), true, 2));
     }
 }

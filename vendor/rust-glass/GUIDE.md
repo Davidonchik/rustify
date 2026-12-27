@@ -79,6 +79,7 @@ Implement `App` for your state and pass it to `run`.
 - `update(&mut self, ctx, info)` runs for every frame. It reads input, changes your state and describes the whole screen. When the size of something had to be guessed, it runs again for the same frame without input.
 - `file_dropped(&mut self, ctx, path)` runs when a file is dropped on the window.
 - `close_requested(&mut self, ctx)` runs when the user closes the window. Return `false` to keep running, for example after `ctx.hide_window()` for an app that lives in the tray. `ctx.show_window()` brings it back.
+- `sleep(&mut self, ctx)` runs when such a window has been hidden for a few seconds. All images are gone by then, so forget their ids. `awake(&mut self, ctx)` runs before the window is back: upload again what `setup` did. Both need `minimized_interval`.
 - `window_created(&mut self, window)` runs once with the `winit` window, for platform calls rust-glass does not make itself. The crate re-exports `winit`.
 
 The API is immediate mode: widgets take a reference to your data, draw it, and return a `Response`. There are no widget objects to keep around and no callbacks.
@@ -549,6 +550,7 @@ Parameters that change the look the most:
 - `rim`, `dark_edge`, `inner_glow`: light on the edge.
 - `shadow`, `shadow_radius`, `shadow_tint`: the shadow, and how much color it carries.
 - `glass_tint_response`: how much the `glass_tint` setting applies. Set it to 0 for a lens that sits above its own label, or the label turns milky.
+- `veil`: how much the glass evens out its backdrop when it hardly blurs. `Material::over_text` sets it for glass that opens above text, as popups do, so a theme without blur keeps them readable.
 - `liquidity`: how liquid the glass feels in motion, from 0 (rigid) to 1. Thumbs read it from `theme.lens`, the tab bar from `theme.blob`. Liquid glass stretches more as it speeds up and slows down, and wobbles longer before it settles.
 
 A press lights the glass where it touches, the way iOS does. Buttons get it through `PressEffect::apply`; for your own glass, set `glass.glow = Some((position, strength))` or call `.glow(position, strength)`.

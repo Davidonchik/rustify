@@ -16,6 +16,7 @@ pub struct Headless {
     gpu: Gpu,
     renderer: Renderer,
     target: wgpu::Texture,
+    see_through: bool,
     view: wgpu::TextureView,
     size: (u32, u32),
     ppp: f32,
@@ -33,10 +34,26 @@ impl Headless {
     ///
     /// Returns an error when no graphics adapter is available.
     pub fn new(width: u32, height: u32, pixels_per_point: f32) -> Result<Self, String> {
-        let ppp = pixels_per_point;
-        let gpu = Gpu::new(Gpu::instance(), None, true)?;
+        Self::with(width, height, pixels_per_point, false)
+    }
+
+    /// The same for an app that is [`see_through`](App::see_through). The
+    /// renderer keeps other formats then, and [`Self::pixels`] are clear where
+    /// the desktop would show, with their color multiplied by the opacity.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no graphics adapter is available.
+    pub fn new_see_through(width: u32, height: u32, pixels_per_point: f32) -> Result<Self, String> {
+        Self::with(width, height, pixels_per_point, true)
+    }
+
+    fn with(width: u32, height: u32, ppp: f32, see_through: bool) -> Result<Self, String> {
+        // The processor draws, which shows how much work a frame is on every computer alike.
+        let software = std::env::var_os("RUST_GLASS_SOFTWARE").is_some_and(|v| v != "0");
+        let gpu = if software { Gpu::new_software(Gpu::instance(), None, true) } else { Gpu::new(Gpu::instance(), None, true) }?;
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let renderer = Renderer::new(&gpu, format);
+        let renderer = Renderer::new(&gpu, format, see_through);
         let mut ctx = Context::new();
         ctx.quality = crate::Quality::Full;
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -55,6 +72,7 @@ impl Headless {
             renderer,
             view: target.create_view(&Default::default()),
             target,
+            see_through,
             size: (width, height),
             ppp,
             time: 0.0,
@@ -100,6 +118,15 @@ impl Headless {
         };
         self.info.last = last;
         self.info.peak = self.peaks.add(self.time, last);
+    }
+
+    /// What happens to a window that is closed for a while and then opened again: everything on the
+    /// graphics card goes, and the app loads its images again.
+    pub fn sleep(&mut self, app: &mut dyn App) {
+        self.ctx.forget_drawing();
+        app.sleep(&mut self.ctx);
+        self.renderer = Renderer::new(&self.gpu, self.target.format(), self.see_through);
+        app.awake(&mut self.ctx);
     }
 
     /// Runs frames of 1/60 second until nothing animates any more, for at most
@@ -171,5 +198,137 @@ impl Headless {
             }
         }
         out
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prelude::*;
+
+    /// Glass over stripes, clear or blurred.
+    struct Pane(f32);
+    impl App for Pane {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            for i in 0..20 {
+                ctx.background().fill(Rect::from_min_size(vec2(i as f32 * 20., 0.), vec2(9., 200.)), 0., Color::WHITE);
+            }
+            let mut g = Glass::new(Rect::from_min_size(vec2(60., 40.), vec2(260., 120.)), 20., Material { blur: self.0, ..ctx.theme.regular });
+            ctx.prepare_glass(Id::new("pane"), &mut g, false);
+            ctx.background().glass(&g)
+        }
+    }
+    fn drawn(host: &mut Headless, blur: f32) -> Vec<u8> {
+        for _ in 0..120 {
+            host.step(&mut Pane(blur), 0.016, &[]);
+        }
+        host.pixels()
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn glass_that_turns_clear_reads_the_sharp_backdrop() {
+        for see_through in [false, true] {
+            let new = || Headless::with(400, 200, 1., see_through).unwrap();
+            let (clear, blurred) = (drawn(&mut new(), 0.5), drawn(&mut new(), 24.));
+            assert_ne!(clear, blurred);
+            let mut host = new();
+            for (blur, wanted) in [(24., &blurred), (0.5, &clear), (24., &blurred), (0.5, &clear)] {
+                let off = drawn(&mut host, blur).iter().zip(wanted).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(off <= Some(1), "blur {blur}, see through {see_through}: {off:?} off");
+            }
+        }
+    }
+
+    /// A page that scrolls below glass, over layers as large as the window that seldom change.
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn what_lies_still_below_a_page_looks_the_same_when_it_is_kept() {
+        struct Layers(crate::ImageId, u32);
+        impl App for Layers {
+            fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+                self.1 += 1;
+                let (all, n) = (ctx.screen, self.1);
+                let top = if n < 60 { Color::hex(0x4a1fa8) } else { Color::hex(0x1f6ea8) };
+                let mut p = ctx.background();
+                p.image(all, 0., self.0, Rect::from_min_size(Vec2::ZERO, vec2(1., 1.)), Color::WHITE);
+                p.gradient(all, 0., top.fade(0.4), Color::black(0.6), vec2(0.3, 1.));
+                p.gradient(all, 0., Color::black(0.3), Color::black(0.), vec2(0., 1.));
+                for i in 0..12 {
+                    let y = i as f32 * 40. - (n % 90) as f32 * 1.7;
+                    p.shadow(Rect::from_min_size(vec2(20., y), vec2(300., 30.)), 8., 6., Color::black(0.4));
+                    p.fill(Rect::from_min_size(vec2(20., y), vec2(300., 30.)), 8., Color::white(0.1 + 0.05 * i as f32));
+                }
+                let mut g = Glass::new(Rect::from_min_size(vec2(60., 40.), vec2(200., 110.)), 20., ctx.theme.regular);
+                ctx.prepare_glass(Id::new("pane"), &mut g, false);
+                ctx.background().glass(&g)
+            }
+        }
+        for see_through in [false, true] {
+            let run = |full: bool| {
+                let mut host = Headless::with(400, 200, 1., see_through).unwrap();
+                host.set_full_redraw(full);
+                let pixels = (0..16u32).flat_map(|i| [(i * 16) as u8, (255 - i * 9) as u8, 120, 255]).collect();
+                let mut page = Layers(host.ctx.add_image(4, 4, pixels), 0);
+                let mut out = Vec::new();
+                for n in 0..100 {
+                    // The light of the glass follows the pointer.
+                    host.step(&mut page, 0.016, &[Event::PointerMoved(vec2(n as f32 * 4., 30.))]);
+                    out.push((host.pixels(), host.info.gpu.kept));
+                }
+                out
+            };
+            let (kept, whole) = (run(false), run(true));
+            assert!(kept[40].1 == 3 && kept[90].1 == 3 && whole.iter().all(|f| f.1 == 0), "{} {}", kept[40].1, kept[90].1);
+            for (n, (a, b)) in kept.iter().zip(&whole).enumerate() {
+                assert!(a.0 == b.0, "frame {n}, see through {see_through}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn a_window_looks_the_same_after_it_was_closed() {
+        #[derive(Default)]
+        struct Page(Option<crate::ImageId>, u8);
+        impl Page {
+            fn load(&mut self, ctx: &mut Context) {
+                self.0 = Some(ctx.add_image(2, 2, [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]].concat()));
+            }
+        }
+        impl App for Page {
+            fn sleep(&mut self, _: &mut Context) {
+                self.0 = None;
+                self.1 += 1
+            }
+            fn awake(&mut self, ctx: &mut Context) {
+                self.load(ctx)
+            }
+            fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+                let mut p = ctx.background();
+                p.image(Rect::from_min_size(vec2(4., 4.), vec2(60., 60.)), 8., self.0.unwrap(), Rect::from_min_size(Vec2::ZERO, vec2(1., 1.)), Color::WHITE);
+                p.icon(vec2(100., 30.), 24., Icon::Play, Color::WHITE);
+                let l = ctx.text.layout("After a while", &TextStyle::new(16.));
+                ctx.background().text(vec2(80., 60.), &l, Color::WHITE);
+            }
+        }
+        let (mut host, mut page) = (Headless::new(240, 90, 1.).unwrap(), Page::default());
+        host.ctx.clear_color = Color::black(1.);
+        // Numbers of images go on where they were.
+        for _ in 0..3 {
+            let id = host.ctx.add_image(1, 1, vec![0; 4]);
+            host.ctx.remove_image(id)
+        }
+        page.load(&mut host.ctx);
+        host.step(&mut page, 0.016, &[]);
+        let before = host.pixels();
+        assert!(before.iter().filter(|v| **v > 200).count() > 9000);
+        for n in 1..4 {
+            // One that arrives meanwhile has nowhere to go.
+            host.ctx.add_image(1, 1, vec![9; 4]);
+            host.sleep(&mut page);
+            assert_eq!(page.1, n);
+            host.step(&mut page, 0.016, &[]);
+            assert!(host.pixels() == before, "round {n}");
+        }
     }
 }

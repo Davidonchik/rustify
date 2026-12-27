@@ -20,6 +20,9 @@ import urllib.request
 from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent.parent / "themes"
+# The first version that has a theme, when that came after the gallery. Older ones say so on its card, and
+# would take it for a color theme without that.
+SINCE = {"apple-music": "0.2.2"}
 
 
 def says(css, key):
@@ -72,6 +75,8 @@ def main():
     for path in FOLDER.glob("*.css"):
         css = path.read_text("utf-8").replace("\r\n", "\n")
         created, changed = days(path)
+        if path.stem in SINCE:
+            css = css.replace("@base ", f"@needs {SINCE[path.stem]}\n * @base ", 1)
         entry = {"id": path.stem, "css": css, "avatar": avatar(says(css, "author")), "created": created, "changed": changed}
         if says(css, "base"):
             entry["pictures"] = pictures(path.stem, source, out)

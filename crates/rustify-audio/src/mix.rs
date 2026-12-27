@@ -184,6 +184,27 @@ impl Blend {
         })
     }
 
+    /// Whether the incoming song keeps to the beat of the outgoing one.
+    pub fn is_synced(&self) -> bool {
+        self.bars > 0 || self.speed != 1.
+    }
+
+    /// How much of the incoming song goes by while both sound, in milliseconds. `paces` are those of both.
+    pub fn entered_ms(&self, paces: [f32; 2]) -> f32 {
+        self.length_ms as f32 * if self.is_synced() { self.speed } else { paces[1] / paces[0] }
+    }
+
+    /// The same for an outgoing song at another tempo: what goes by its beats takes as long as they do.
+    pub(crate) fn paced(mut self, pace: f32) -> Self {
+        if pace != 1. {
+            let stretch = |ms: u64| (ms as f64 / pace as f64).round() as u64;
+            self.length_ms = stretch(self.length_ms);
+            self.loop_ms = stretch(self.loop_ms.into()) as u32;
+            self.echo_ms = stretch(self.echo_ms.into()) as u32
+        }
+        self
+    }
+
     /// Makes it fit two songs of these lengths. `None` when there is not enough left to blend.
     pub(crate) fn fit(mut self, song_ms: u64, next_ms: u64) -> Option<Self> {
         self.length_ms = self.length_ms.min(song_ms.saturating_sub(self.leave_ms)).min(next_ms);
@@ -424,6 +445,8 @@ pub(crate) struct Blender {
     /// The frame of each song to mix next.
     pub(crate) from: Vec<f32>,
     pub(crate) to: Vec<f32>,
+    /// What to multiply each of them by.
+    pub(crate) levels: [f32; 2],
     no_lows: Biquad,
     highs: Biquad,
     sweep: Option<Biquad>,
@@ -445,6 +468,7 @@ impl Blender {
             rate,
             from: vec![0.; channels],
             to: vec![0.; channels],
+            levels: [1.; 2],
             no_lows: Biquad::highpass(rate, LOWS_HZ, FLAT_Q),
             highs: Biquad::highpass(rate, HIGHS_HZ, FLAT_Q),
             sweep: None,
@@ -507,7 +531,7 @@ impl Blender {
         let mids = ramp(progress, 0.33, 0.43) as f64;
         let (out_filter, in_filter) = (self.sweep, self.sweep_in);
         for (c, out) in out.iter_mut().enumerate() {
-            let (mut from, mut to) = (self.from[c] as f64, self.to[c] as f64);
+            let (mut from, mut to) = ((self.from[c] * self.levels[0]) as f64, (self.to[c] * self.levels[1]) as f64);
             let [swept, from_lows, to_lows, to_highs, swept_in] = &mut self.states[c];
             if let Some(f) = out_filter {
                 from += (swept.run(f, from) - from) * sweep;
@@ -574,30 +598,79 @@ impl Blender {
 }
 
 /// Where in a song the output is, counted in frames of the output at normal speed.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Tempo {
     pub(crate) from: u64,
     speed: f64,
     hold: u64,
     glide: u64,
+    /// Where the speed glides to.
+    rest: f64,
+    /// The part of `speed` that also moves the pitch.
+    bend: f64,
+    /// It keeps its speed, and the pitch of the voice.
+    pub(crate) speech: bool,
 }
 
 impl Tempo {
     pub(crate) fn normal(from: u64) -> Self {
-        Self { from, speed: 1., hold: 0, glide: 1 }
+        Self::steady(from, 1.)
     }
-    /// Plays at `speed` for `hold` frames and then glides back to normal.
-    pub(crate) fn matched(from: u64, speed: f32, hold: u64, rate: u32) -> Self {
-        Self { from, speed: speed as f64, hold, glide: GLIDE_SECS * rate.max(1) as u64 }
+    /// A song at `pace` up to its end, in its own key.
+    pub(crate) fn steady(from: u64, pace: f32) -> Self {
+        Self { from, speed: pace as f64, hold: 0, glide: 1, rest: pace as f64, bend: 1., speech: false }
+    }
+    /// Speech at `speed` up to its end.
+    pub(crate) fn speech(from: u64, speed: f32) -> Self {
+        Self { speech: speed != 1., ..Self::steady(from, speed) }
+    }
+    /// Keeps to the beat of another song for `hold` frames, `bend` times as fast as that one is
+    /// played, and then glides to the pace of its own. Only the `bend` moves the pitch.
+    pub(crate) fn matched(from: u64, bend: f32, [other, own]: [f32; 2], hold: u64, rate: u32) -> Self {
+        let bend = bend as f64;
+        Self { from, speed: bend * other as f64, hold, glide: GLIDE_SECS * rate.max(1) as u64, rest: own as f64, bend, speech: false }
+    }
+    /// How the incoming song of `blend` is played while both sound, and after that. `paces` are those of both.
+    pub(crate) fn entering(from: u64, blend: &Blend, paces: [f32; 2], hold: u64, rate: u32) -> Self {
+        if blend.is_synced() { Self::matched(from, blend.speed, paces, hold, rate) } else { Self::steady(from, paces[1]) }
+    }
+    /// Goes on from `played` at another pace. A song that keeps to the beat of another one does so to the end.
+    pub(crate) fn turned(&self, played: u64, pace: f32) -> Self {
+        let from = self.position(played) as u64;
+        if played < self.hold {
+            Self { from, hold: self.hold - played, rest: pace as f64, ..*self }
+        } else {
+            Self::steady(from, pace)
+        }
+    }
+    /// How much of the way to `rest` is left.
+    fn left(&self, played: u64) -> f64 {
+        1. - played.saturating_sub(self.hold).min(self.glide) as f64 / self.glide as f64
     }
     pub(crate) fn speed(&self, played: u64) -> f64 {
-        let glided = played.saturating_sub(self.hold).min(self.glide) as f64 / self.glide as f64;
-        1. + (self.speed - 1.) * (1. - glided)
+        self.rest + (self.speed - self.rest) * self.left(played)
+    }
+    /// The part of the speed that also moves the pitch, and the rest of it.
+    pub(crate) fn bend(&self, played: u64) -> f64 {
+        1. + (self.bend - 1.) * self.left(played)
+    }
+    pub(crate) fn pace(&self, played: u64) -> f64 {
+        self.speed(played) / self.bend(played)
+    }
+    pub(crate) fn rest(&self) -> f32 {
+        self.rest as f32
+    }
+    /// Whether the pitch has nothing to do for it. Speech gets its speed after that.
+    pub(crate) fn is_plain(&self) -> bool {
+        self.speech || self.rest == 1. && self.speed == self.bend
+    }
+    pub(crate) fn is_steady(&self) -> bool {
+        self.speed == self.rest
     }
     pub(crate) fn position(&self, played: u64) -> f64 {
         let glided = played.saturating_sub(self.hold).min(self.glide) as f64;
         let ahead = played.min(self.hold) as f64 + glided - glided * glided / (2 * self.glide) as f64;
-        (self.from + played) as f64 + (self.speed - 1.) * ahead
+        self.from as f64 + played as f64 * self.rest + (self.speed - self.rest) * ahead
     }
     /// How many frames after `played` the song gets to `goal`, or `most` if it takes longer.
     pub(crate) fn frames_until(&self, played: u64, goal: f64, most: usize) -> usize {
@@ -785,7 +858,7 @@ mod tests {
 
     #[test]
     fn the_position_is_the_sum_of_the_speeds() {
-        let tempo = Tempo::matched(1000, 1.05, 3000, 100);
+        let tempo = Tempo::matched(1000, 1.05, [1.; 2], 3000, 100);
         let mut position = 1000.;
         for played in 0..5000 {
             assert!((tempo.position(played) - position).abs() < 0.05, "{played}");

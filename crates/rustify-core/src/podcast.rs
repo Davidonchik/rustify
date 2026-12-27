@@ -5,7 +5,7 @@
 //! Video-only episodes remain Widevine/MP4 territory.
 
 use crate::catalog::{
-    deep_color, image_set_from_sources, AlbumRef, ArtistRef, ImageSet, Track,
+    deep_color, image_set_from_sources, strip_html, AlbumRef, ArtistRef, ImageSet, Track,
 };
 use crate::error::SpotifyError;
 use crate::pathfinder::Pathfinder;
@@ -23,6 +23,11 @@ pub struct Show {
     pub playable: bool,
     pub is_audiobook: bool,
     pub is_podcast: bool,
+    /// Out of five, and by how many listeners. `None` while there are too few of them.
+    pub rating: Option<(f32, u64)>,
+    /// Name and address.
+    pub topics: Vec<(String, String)>,
+    pub trailer: Option<Box<Episode>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -41,6 +46,11 @@ pub struct Episode {
     pub playable: bool,
     pub media_types: Vec<String>,
     pub is_video: bool,
+    /// Where Spotify has what is said in it.
+    pub transcript: Option<String>,
+    /// How far the listener came, and whether that was the end.
+    pub played_ms: u64,
+    pub finished: bool,
 }
 
 impl Episode {
@@ -94,6 +104,22 @@ pub struct ShowPage {
     pub next_offset: Option<u64>,
 }
 
+/// What is said in an episode.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Transcript {
+    /// Whether the author wrote it. Otherwise a machine did.
+    pub by_author: bool,
+    pub parts: Vec<Said>,
+}
+
+/// One paragraph of a transcript, or the name of who speaks from there on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Said {
+    pub start_ms: u64,
+    pub text: String,
+    pub is_speaker: bool,
+}
+
 struct EpisodeChunk {
     episodes: Vec<Episode>,
     total_episodes: u64,
@@ -119,6 +145,58 @@ fn oldest_first(mut episodes: Vec<Episode>) -> Vec<Episode> {
     episodes
 }
 
+/// Text with its paragraphs. Without the tags alone the sentences of two paragraphs would stick together.
+fn paragraphs(html: &str) -> String {
+    let mut s = html.replace("</p>", "\n\n").replace("</ul>", "\n").replace("</ol>", "\n").replace("</li>", "\n").replace("<li>", "• ");
+    for br in ["<br>", "<br/>", "<br />"] {
+        s = s.replace(br, "\n")
+    }
+    let mut out = String::new();
+    let mut empty = 0;
+    for line in strip_html(&s).lines().map(str::trim) {
+        if line.is_empty() {
+            empty += 1;
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(if empty > 0 { "\n\n" } else { "\n" })
+        }
+        out.push_str(line);
+        empty = 0
+    }
+    out
+}
+
+/// What `v` says about itself, with its paragraphs where they are known.
+fn description_of(v: &Value) -> String {
+    let said = |key: &str| v.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+    said("htmlDescription").or_else(|| said("description")).map(paragraphs).unwrap_or_default()
+}
+
+const TRANSCRIPTS: &str = "https://spclient.wg.spotify.com/transcript-read-along/v2/episode/";
+
+fn parse_transcript(v: &Value) -> Transcript {
+    let mut parts = Vec::new();
+    for s in v.get("section").and_then(Value::as_array).into_iter().flatten() {
+        let start_ms = s.get("startMs").and_then(Value::as_u64).unwrap_or(0);
+        let speaker = s.pointer("/title/title").and_then(Value::as_str);
+        let Some(text) = speaker.or_else(|| s.pointer("/text/sentence/text").and_then(Value::as_str)).map(str::trim).filter(|t| !t.is_empty()) else {
+            continue;
+        };
+        parts.push(Said { start_ms, text: text.into(), is_speaker: speaker.is_some() })
+    }
+    Transcript { by_author: v.get("creatorProvided").and_then(Value::as_bool).unwrap_or(false), parts }
+}
+
+/// Loads what is said in an episode from the address that came with it.
+pub async fn load_transcript(api: &crate::client::ApiClient, url: &str) -> Result<Transcript, SpotifyError> {
+    // The request carries the session, which nobody else may get.
+    if !url.starts_with(TRANSCRIPTS) {
+        return Err(SpotifyError::Status { status: 0, body: "unknown address of a transcript".into() });
+    }
+    Ok(parse_transcript(&api.get_json(&format!("{url}?format=json&maxSentenceLength=500&excludeCC=true")).await?))
+}
+
 fn parse_show(v: &Value) -> Option<Show> {
     let obj = v.get("podcastUnionV2")?;
     let typename = obj.get("__typename").and_then(|x| x.as_str()).unwrap_or("");
@@ -134,11 +212,23 @@ fn parse_show(v: &Value) -> Option<Show> {
             .and_then(|x| x.as_str())
             .unwrap_or("")
             .to_string(),
-        description: obj
-            .get("description")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string(),
+        description: description_of(obj),
+        rating: obj.pointer("/rating/averageRating").filter(|r| r.get("showAverage").and_then(Value::as_bool) == Some(true)).and_then(|r| {
+            Some((r.get("average")?.as_f64()? as f32, r.get("totalRatings").and_then(Value::as_u64).unwrap_or(0)))
+        }),
+        topics: obj
+            .pointer("/topics/items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|t| Some((t.get("title")?.as_str()?.to_owned(), t.get("uri")?.as_str()?.to_owned())))
+            .collect(),
+        trailer: obj.pointer("/trailerV2/data").and_then(parse_episode_data).map(|mut e| {
+            // It comes without the podcast it belongs to.
+            let text = |key: &str| obj.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+            (e.show_uri, e.show_name) = (text("uri"), text("name"));
+            Box::new(e)
+        }),
         art: image_set_from_sources(cover),
         color: deep_color(cover),
         media_type: obj
@@ -229,11 +319,15 @@ fn parse_episode_data(data: &Value) -> Option<Episode> {
         show_uri,
         show_name,
         publisher,
-        description: data
-            .get("description")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string(),
+        description: description_of(data),
+        transcript: data
+            .pointer("/transcripts/items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t.get("readAlongUrlV2").and_then(Value::as_str))
+            .find(|u| u.starts_with(TRANSCRIPTS))
+            .map(str::to_owned),
         duration_ms,
         release_date,
         art,
@@ -242,6 +336,8 @@ fn parse_episode_data(data: &Value) -> Option<Episode> {
         playable,
         media_types,
         is_video,
+        played_ms: data.pointer("/playedState/playPositionMilliseconds").and_then(Value::as_u64).unwrap_or(0),
+        finished: data.pointer("/playedState/state").and_then(Value::as_str) == Some("COMPLETED"),
     })
 }
 
@@ -263,6 +359,34 @@ pub async fn load_episode(pf: &Pathfinder, uri: &str) -> Result<Episode, Spotify
         status: 200,
         body: "episode response has unexpected type".into(),
     })
+}
+
+/// What Spotify answers for a podcast and its newest episode, word for word, with the start of the
+/// transcript. For a look at what a page could show.
+#[cfg(feature = "lab")]
+pub async fn report(pf: &Pathfinder, sp: &crate::spclient::SpClient, uri: &str) -> Value {
+    let flags = |more: Value| {
+        let mut v = json!({ "uri": uri, "includeEpisodeContentRatingsV2": false });
+        v.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
+        v
+    };
+    let said = |r: Result<Value, SpotifyError>| r.unwrap_or_else(|e| json!(e.to_string()));
+    let show = said(pf.web("queryShowMetadataV2", flags(json!({ "includeContentCapabilityTrait": false }))).await);
+    let list = said(pf.web("queryPodcastEpisodes", flags(json!({ "offset": 0, "limit": 2 }))).await);
+    let first = list.pointer("/data/podcastUnionV2/episodesV2/items/0/entity/data/uri").and_then(Value::as_str).unwrap_or("");
+    let episode = said(pf.web("getEpisodeOrChapter", json!({ "uri": first, "includeEpisodeContentRatingsV2": false })).await);
+    let mut transcripts = Vec::new();
+    for t in episode.pointer("/data/episodeUnionV2/transcripts/items").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(url) = t.get("readAlongUrlV2").and_then(Value::as_str).filter(|u| u.starts_with("https://spclient.wg.spotify.com/transcript-read-along/v2/")) {
+            let url = format!("{url}{}format=json&maxSentenceLength=500&excludeCC=true", if url.contains('?') { '&' } else { '?' });
+            let text = match sp.api().get_json(&url).await {
+                Ok(v) => v.to_string().chars().take(4000).collect(),
+                Err(e) => e.to_string(),
+            };
+            transcripts.push(json!(text))
+        }
+    }
+    json!({ "show": show, "list": list, "episode": episode, "transcripts": transcripts })
 }
 
 async fn load_show_metadata(pf: &Pathfinder, uri: &str) -> Result<Show, SpotifyError> {
@@ -414,6 +538,56 @@ pub async fn load_show_episodes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_description_keeps_its_paragraphs() {
+        let v = json!({"description": "One.Two", "htmlDescription": "<p>One &amp; more.</p><p>Two<br/>lines</p><ul><li>a</li><li>b</li></ul><p></p>"});
+        assert_eq!(description_of(&v), "One & more.\n\nTwo\nlines\n\n• a\n• b");
+        assert_eq!(description_of(&json!({"description": "Only this", "htmlDescription": ""})), "Only this");
+    }
+
+    #[test]
+    fn a_show_has_its_rating_topics_and_trailer() {
+        let show = |average: bool| {
+            parse_show(&json!({"podcastUnionV2": {
+                "__typename": "Podcast", "uri": "spotify:show:a", "name": "A",
+                "rating": {"averageRating": {"average": 4.87, "showAverage": average, "totalRatings": 30}},
+                "topics": {"items": [{"title": "Careers", "uri": "spotify:genre:c"}]},
+                "trailerV2": {"data": {"__typename": "Episode", "uri": "spotify:episode:t", "name": "T", "duration": {"totalMilliseconds": 53405}}}
+            }}))
+            .unwrap()
+        };
+        let s = show(true);
+        assert_eq!((s.rating, s.topics.len()), (Some((4.87, 30)), 1));
+        assert_eq!(s.trailer.map(|t| (t.name.clone(), t.show_name.clone(), t.duration_ms)), Some(("T".into(), "A".into(), 53405)));
+        assert_eq!(show(false).rating, None);
+    }
+
+    #[test]
+    fn a_transcript_says_who_speaks() {
+        let t = parse_transcript(&json!({"section": [
+            {"startMs": 310, "title": {"title": "Speaker 1"}},
+            {"startMs": 310, "text": {"sentence": {"startMs": 310, "text": "Hello."}}},
+            {"startMs": 900, "musicTrack": {"uri": "spotify:track:x"}}
+        ]}));
+        let said = |text: &str, is_speaker| Said { start_ms: 310, text: text.into(), is_speaker };
+        assert_eq!(t, Transcript { by_author: false, parts: vec![said("Speaker 1", true), said("Hello.", false)] });
+        let e = |url: &str| parse_episode_data(&json!({"__typename": "Episode", "uri": "spotify:episode:a", "transcripts": {"items": [{"readAlongUrlV2": url}]}})).unwrap().transcript;
+        assert!(e("https://spclient.wg.spotify.com/transcript-read-along/v2/episode/a").is_some());
+        assert_eq!(e("https://example.com/transcript-read-along/v2/episode/a"), None, "the session goes nowhere else");
+    }
+
+    #[test]
+    fn an_episode_knows_how_far_it_was_played() {
+        let e = |state: Value| {
+            let e = parse_episode_data(&json!({"__typename": "Episode", "uri": "spotify:episode:a", "playedState": state})).unwrap();
+            (e.played_ms, e.finished)
+        };
+        assert_eq!(e(json!({"playPositionMilliseconds": 0, "state": "NOT_STARTED"})), (0, false));
+        assert_eq!(e(json!({"playPositionMilliseconds": 61_000, "state": "IN_PROGRESS"})), (61_000, false));
+        assert_eq!(e(json!({"playPositionMilliseconds": 0, "state": "COMPLETED"})), (0, true));
+        assert_eq!(e(Value::Null), (0, false));
+    }
 
     fn ep(uri: &str, date: &str) -> Episode {
         Episode {

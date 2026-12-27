@@ -11,12 +11,14 @@ pub enum Change {
     Edit(String, String, String),
     Public(String, bool),
     Delete(String),
-    Add(String, Track),
+    Add(String, Arc<[Track]>),
     Remove(String, String),
     Move(String, String, Position),
     Place(String, Root),
 }
 use Change::*;
+/// Spotify takes no more songs for a playlist in one request.
+const ADD_AT_ONCE: usize = 100;
 pub struct Undo {
     pages: Pages,
     keys: Vec<Route>,
@@ -96,7 +98,12 @@ impl Change {
             Public(u, on) => actions::set_playlist_public(a, user, &u, on).await?,
             Delete(u) if u.contains(":folder:") => actions::delete_folder(a, user, &u).await?,
             Delete(u) => actions::delete_playlist(a, user, &u).await?,
-            Add(u, t) => actions::add_to_playlist(a, &u, &[t.uri], Position::Bottom, None).await?,
+            Add(u, ts) => {
+                let uris: Vec<String> = ts.iter().map(|t| t.uri.clone()).collect();
+                for part in uris.chunks(ADD_AT_ONCE) {
+                    actions::add_to_playlist(a, &u, part, Position::Bottom, None).await?
+                }
+            }
             Remove(u, id) => actions::remove_from_playlist(a, &u, &[id]).await?,
             Move(u, id, pos) => actions::move_playlist_items(a, &u, &[id], pos).await?,
             Place(u, pos) => actions::move_in_rootlist(a, user, &[u], pos).await?,
@@ -184,9 +191,11 @@ impl Change {
                         l.title = n.clone();
                         l.description = d.clone()
                     }
-                    Add(_, t) => {
-                        l.tracks.push(t.clone());
-                        l.uids.push(String::new())
+                    Add(_, ts) => {
+                        for t in ts.iter() {
+                            l.tracks.push(t.clone());
+                            l.uids.push(String::new())
+                        }
                     }
                     Remove(_, id) | Move(_, id, _)
                         if !id.is_empty() && l.uids.len() == l.tracks.len() =>
@@ -291,7 +300,7 @@ impl Desk {
         let Some(undo) = self.pending.take() else {
             return;
         };
-        let mut add_after: Option<(String, Track)> = None;
+        let mut add_after: Option<(String, Arc<[Track]>)> = None;
         match res {
             Err(msg) => {
                 self.v.create_add_track = None;
@@ -322,8 +331,8 @@ impl Desk {
                     }
                 }
                 if let Some(u) = new {
-                    if let Some(track) = self.v.create_add_track.take() {
-                        add_after = Some((u, track));
+                    if let Some(tracks) = self.v.create_add_track.take() {
+                        add_after = Some((u, tracks));
                     } else {
                         self.go(Route::item(&u))
                     }
@@ -335,8 +344,8 @@ impl Desk {
                 self.reload(k)
             }
         }
-        if let Some((u, track)) = add_after {
-            self.change(ctx, Change::Add(u, track));
+        if let Some((u, tracks)) = add_after {
+            self.change(ctx, Change::Add(u, tracks));
         }
     }
     pub fn like(&mut self, ctx: &mut Context, t: &Track) {

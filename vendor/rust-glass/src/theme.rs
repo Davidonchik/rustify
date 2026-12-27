@@ -18,6 +18,9 @@ pub struct Theme {
     pub focus_ring: bool,
     /// Show scroll bars while an area scrolls. Without them the wheel, touch and keys still scroll.
     pub scroll_bars: bool,
+    /// Keep the scroll bars away while the pointer only moves over an area, as macOS does. They
+    /// come when it scrolls and where the pointer is on one.
+    pub quiet_scroll_bars: bool,
     /// How tinted glass is, from 0 (clearest) to 1 (fully tinted). This is
     /// the system wide transparency setting of iOS 27. The material presets
     /// are tuned for [`Theme::DEFAULT_GLASS_TINT`].
@@ -70,6 +73,7 @@ impl Default for Theme {
             accent: Color::BLUE,
             focus_ring: false,
             scroll_bars: true,
+            quiet_scroll_bars: false,
             glass_tint: Theme::DEFAULT_GLASS_TINT,
             adaptive: true,
             reduce_transparency: false,

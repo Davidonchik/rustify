@@ -68,7 +68,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Setup</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
       <br><br>
       <a href="#windows-installation">How to install</a>
     </td>
@@ -77,7 +77,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/macos.svg" width="60" alt=""><br>
       <strong>macOS</strong><br>
       <sub>Apple silicon &amp; Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
       <br><br>
       <a href="MACOS.md#running-on-a-mac">First launch</a>
     </td>
@@ -86,20 +86,20 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify_0.1.8_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify_0.2.1_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.1.8">Rustify 0.1.8</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-windows-x86_64.exe">Windows portable</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-macos-universal.zip">macOS ZIP</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-linux-x86_64.tar.gz">Linux tar.gz</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/SHA256SUMS.txt">SHA-256 checksums</a>
+  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.1">Rustify 0.2.1</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-windows-x86_64.exe">Windows portable</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-macos-universal.zip">macOS ZIP</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-linux-x86_64.tar.gz">Linux tar.gz</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
 <details>
@@ -110,28 +110,28 @@ Choose one block. The packages add Rustify to your application menu. AppImage ru
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify_0.1.8_amd64.deb &&
-sudo apt install ./rustify_0.1.8_amd64.deb
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify_0.2.1_amd64.deb &&
+sudo apt install ./rustify_0.2.1_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.1.8-1.x86_64.rpm
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.2.1-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.1.8-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.2.1-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · No root access required
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
@@ -180,16 +180,21 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 
 - OAuth device-flow login;
 - Home with filters, search, library, playlists, albums, artists, and podcasts;
-- queue, shuffle, repeat, autoplay, and smooth track transitions;
+- Podcasts at half to three times their speed, which go on where you stopped;
+- queue, shuffle, Smart Shuffle with similar songs, repeat, autoplay, and smooth track transitions;
 - Incremental playback of Ogg Vorbis, FLAC, and local files with a small audio buffer and a disk cache;
+- all songs equally loud, like in Spotify, with the levels Loud, Normal and Quiet;
 - Basic/Pro equalizer (6/12 bands), presets, auto preamp, limiter, spectrum, and effects: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
-- Two versions of the interface, Spotify and Liquid Glass, chosen on the first start and on the **Themes** page;
-- [Themes](#themes): a gallery of themes and color themes made by people, and live editing of your own;
-- Mix: songs of a playlist blend into each other on the beat, with tempo, key and an editor for every transition;
+- Three versions of the interface, Spotify, Liquid Glass and Apple Music, chosen on the first start and on the **Themes** page;
+- 39 languages, and the first start picks the one your system is in;
+- [Themes](#themes): three themes, a gallery of color themes made by people, and CSS for changes of your own;
+- Mix: songs of a playlist or an album blend into each other on the beat, with tempo, key and an editor for every transition;
+- Songs in another key or at another tempo, each without changing the other: press the BPM or the key on the player;
 - Lyrics from Spotify and LRCLIB, highlighted by word, by line, or as a fill;
 - Furigana above kanji, and Japanese, Korean and Chinese lyrics in Latin letters, worked out offline;
 - Canvas and Discord Rich Presence with a built-in application;
 - system media keys and headphone controls: SMTC on Windows, MPRIS2 on Linux, Now Playing on macOS;
+- shortcuts of your choice, in Rustify and in other windows: turn on **Settings → Keyboard → Shortcuts in other windows**;
 - Spotify DJ for eligible Premium accounts: open DJ beside the volume slider, then type a request, pick a suggestion, or let DJ choose. The button that sends a request also stops it while DJ is still thinking. DJ's spoken introductions bypass the music equalizer. Use **Skip speech** to skip one introduction or **Auto-skip voice** to skip all of them;
 - [Spotify Connect (beta)](#spotify-connect-beta) for two-way playback control and device switching;
 - GitHub Releases auto-updates in an iOS-style sheet: **Update Now / Not Now**, download progress/pause, and SHA-256 verification;
@@ -200,14 +205,14 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 
 **Themes** in the side panel, or the palette in the bar of the Spotify version, shows the gallery:
 
-- **Themes** change how the app looks: corners, gaps, sizes, glass and, if the author wants, colors. Spotify and Liquid Glass are the first two. A press on a card opens its page with pictures, the author and the dates, and **Use theme** on the picture puts it on.
+- **Themes** are whole looks: where things are, how they are drawn and how they move. They are written in Rust and part of the app. Spotify and Liquid Glass are ours, and Apple Music by [Glongq](https://github.com/Glongq) looks and works like the app on a Mac, light or dark. A press on a card opens its page with pictures, and **Use theme** on the picture puts it on. Every theme has settings of its own on the **Appearance** tab, such as its glass, corners and sizes, next to the zoom level and the performance.
 - **Color themes** only change colors and go with every theme. One press puts them on, and **Default** goes back to the colors of the theme. In Liquid Glass the background comes from the music, or from the color theme if you like that better.
 
-Either is one small CSS file. **New theme** and **New color theme** open a copy of what you have now in your editor, and the app follows every save. **Copy guide for an AI** copies everything an assistant needs to know to make one with you and to propose it, in the version that fits your Rustify. To put yours into the gallery, press **Suggest for everyone** on its page. See [themes/README.md](themes/README.md).
+**New color theme** starts one of your own with the colors you have now. You change them on its page, and **Suggest for everyone** there puts it on GitHub. A new theme is a pull request with Rust code and comes to everybody with the next version. **Copy guide for an AI** copies what an assistant needs to know for either. See [themes/README.md](themes/README.md).
 
-For a color or two of your own there is **Custom CSS** at the end of the page.
+**Custom CSS** at the end of the page is for changes of your own that lie over every theme.
 
-Rustify loads the gallery and its pictures from this repository when you open the page. Themes only hold numbers and colors and cannot run code or load anything.
+Rustify loads the gallery and its pictures from this repository when you open the page. Its files only hold numbers and colors and cannot run code or load anything.
 
 ## Discord Rich Presence
 
@@ -228,7 +233,8 @@ Sign in to the same Spotify account on both devices and enable **Settings → Pl
 
 - To control Rustify from your phone, select **Rustify** in Spotify’s device picker.
 - To control another device from Rustify, start playback on that device and use Rustify’s player bar.
-- To move playback, open **Connect** in the player bar and choose a device.
+- To move playback, open **Devices** in the player bar and choose a device.
+- To play something else in Rustify than in the Spotify app, turn off **Sync with Connect** at the bottom of the same panel. It is the same switch as in the settings.
 
 Remote volume control depends on the device. If the slider is disabled, adjust the volume on the device playing the music.
 
@@ -281,7 +287,7 @@ Updates and discussion: [Telegram — @rustify_official](https://t.me/rustify_of
 
 ## Data and privacy
 
-Spotify Connect is enabled by default. It registers this installation with Spotify and shares playback state, including the current Spotify track, position, volume, and upcoming tracks. Local files are excluded. You can turn it off in **Settings → Playback**.
+Spotify Connect is enabled by default. It registers this installation with Spotify and shares playback state, including the current Spotify track, position, volume, and upcoming tracks. Local files are excluded. You can turn it off in **Settings → Playback** or under the devices.
 
 When Connect is enabled, Rustify also reports completed plays to Spotify (recently played / play history, stream summaries, and listening-activity presence) so Recents, Last.fm and stats match the official client. It sends two playback events plus resume-point and presence updates per play, not the full desktop telemetry stream.
 

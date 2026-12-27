@@ -44,6 +44,9 @@ pub struct Modifiers {
     pub alt: bool,
     /// The key for shortcuts: Command on macOS, Control elsewhere.
     pub command: bool,
+    /// The key of the system: Windows or Super. Never on macOS, where it is
+    /// Command.
+    pub system: bool,
 }
 
 /// Something that happened since the last frame. Positions are in points.
@@ -67,10 +70,15 @@ pub enum Event {
     Forward,
     /// The wheel or touchpad scrolled by this many points.
     Scroll(Vec2),
+    /// The same from a trackpad whose movement the system has smoothed already.
+    ScrollPrecise(Vec2),
     /// A key was pressed.
     Key(Key),
     /// The same key again, because it is held.
     Repeat(Key),
+    /// The digit or symbol that a US keyboard has where the key of the next
+    /// [`Event::Key`] is.
+    Place(char),
     /// Text was typed.
     Text(String),
     /// The modifier keys changed.
@@ -133,11 +141,17 @@ pub struct Input {
     pub press_origin: Vec2,
     /// Wheel movement this frame. Shift turns vertical movement sideways.
     pub scroll: Vec2,
+    /// `true` when [`Self::scroll`] came from continuous pixel-accurate input
+    /// such as a trackpad, which should track 1:1 without a wheel spring.
+    pub scroll_precise: bool,
     /// Keys pressed this frame. Widgets remove the ones they handle with
     /// [`Input::take_key`].
     pub keys: Vec<(Key, Modifiers)>,
     /// Keys of this frame come from one that is held.
     pub repeat: bool,
+    /// The digit or symbol that a US keyboard has where the first key of this
+    /// frame is, whatever the layout and the modifiers make of it.
+    pub place: Option<char>,
     /// Text typed or pasted this frame.
     pub text: String,
     /// Modifier keys held now.
@@ -147,10 +161,42 @@ pub struct Input {
     /// Text an input method is composing. Persists across frames.
     pub preedit: Option<Preedit>,
     last_press: f64,
+    /// The way that the fingers on a touchpad go.
+    swipe: Swipe,
     /// Keys and text of this frame in the order they came.
     typed: Vec<Typed>,
     /// Events for the next frames, see [`Input::waits`].
     waiting: VecDeque<Event>,
+}
+
+/// Holds a swipe to the axis that it mostly goes along, so a page does not
+/// move while a row on it is scrolled sideways, and the other way around.
+#[derive(Clone, Copy, Debug, Default)]
+struct Swipe {
+    /// How far it went along each axis lately.
+    way: Vec2,
+    sideways: bool,
+    last: f64,
+}
+
+impl Swipe {
+    fn hold(&mut self, d: Vec2, time: f64) -> Vec2 {
+        if d == Vec2::ZERO {
+            return d;
+        }
+        // The fingers were lifted in between.
+        let pause = (time - self.last).max(0.0) as f32;
+        let fresh = pause > 0.12;
+        self.way = if fresh { Vec2::ZERO } else { self.way * (-8.0 * pause).exp() };
+        self.last = time;
+        // One fast step says no more than a few slow ones.
+        let (x, y) = (d.x.abs(), d.y.abs());
+        let part = (40.0 / x.max(y)).min(1.0);
+        self.way += vec2(x, y) * part;
+        let (x, y) = (self.way.x, self.way.y);
+        self.sideways = if fresh { x > y } else if self.sideways { y <= 1.5 * x } else { x > 1.5 * y };
+        if self.sideways { vec2(d.x, 0.0) } else { vec2(0.0, d.y) }
+    }
 }
 
 impl Input {
@@ -170,8 +216,10 @@ impl Input {
         self.forward = false;
         self.double_clicked = false;
         self.scroll = Vec2::ZERO;
+        self.scroll_precise = false;
         self.keys.clear();
         self.repeat = false;
+        self.place = None;
         self.text.clear();
         self.typed.clear();
         let mut events: VecDeque<Event> = self.waiting.drain(..).chain(events.iter().cloned()).collect();
@@ -210,6 +258,12 @@ impl Input {
                 Event::Back => self.back = true,
                 Event::Forward => self.forward = true,
                 Event::Scroll(d) => self.scroll += d,
+                Event::ScrollPrecise(d) => {
+                    self.scroll += d;
+                    self.scroll_precise = true;
+                }
+                Event::Place(c) if self.keys.is_empty() => self.place = Some(c),
+                Event::Place(_) => {}
                 Event::Key(k) => self.push_key(k, self.modifiers),
                 Event::Repeat(k) => {
                     self.repeat = true;
@@ -231,6 +285,7 @@ impl Input {
             }
         }
         self.waiting = events;
+        self.scroll = self.swipe.hold(self.scroll, time);
         // Shift turns a mouse wheel sideways.
         if self.modifiers.shift && self.scroll.x == 0.0 {
             self.scroll = vec2(self.scroll.y, 0.0);
@@ -420,5 +475,30 @@ mod tests {
             assert_eq!(i.double_clicked, want);
             i.begin(&[Event::PointerUp], t + 0.05);
         }
+    }
+}
+
+#[cfg(test)]
+mod swipes {
+    use super::*;
+
+    #[test]
+    fn a_swipe_stays_on_its_axis_until_it_turns() {
+        let mut s = Swipe::default();
+        let mut at = 1.0;
+        let mut step = |x: f32, y: f32| {
+            at += 1.0 / 60.0;
+            s.hold(vec2(x, y), at)
+        };
+        assert_eq!(step(2.0, -9.0), vec2(0.0, -9.0));
+        // Some steps of it go only a little to the side.
+        assert_eq!(step(1.0, 0.0), Vec2::ZERO);
+        assert_eq!(step(-5.0, -8.0), vec2(0.0, -8.0));
+        // Now the fingers go sideways without a pause.
+        let turned = (0..12).find(|_| step(-14.0, -1.0) != vec2(0.0, -1.0)).expect("it never turns");
+        assert!(turned > 0 && turned < 6, "{turned}");
+        assert_eq!(step(-14.0, 3.0), vec2(-14.0, 0.0));
+        // After a pause the first step decides.
+        assert_eq!(s.hold(vec2(-1.0, 200.0), at + 0.5), vec2(0.0, 200.0));
     }
 }

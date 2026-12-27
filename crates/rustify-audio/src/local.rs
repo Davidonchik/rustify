@@ -67,7 +67,8 @@ fn mp4_tables_fit(
     depth: u8,
 ) -> std::io::Result<bool> {
     let mut at = atoms.start;
-    while at + 8 <= atoms.end {
+    // Symphonia also reads a header of which only the beginning is inside.
+    while at < atoms.end && at + 8 <= len {
         source.seek(SeekFrom::Start(at))?;
         let mut size = source.read_be_u32()? as u64;
         let kind = source.read_quad_bytes()?;
@@ -101,6 +102,62 @@ fn mp4_tables_fit(
         {
             return Ok(false);
         }
+        // The tags are in "udta", or in a "meta" of their own.
+        let tags = match (&kind, depth) {
+            (b"udta", 1) => !mp4_tags_fit(source, data..end, len, 0)?,
+            (b"meta", 0) => !mp4_tags_fit(source, at..end, len, 0)?,
+            _ => false,
+        };
+        if tags {
+            return Ok(false);
+        }
+        at = end;
+    }
+    Ok(true)
+}
+
+/// The same for the atoms around a tag: "meta", "ilst", one for each tag, and at last its text or
+/// picture, for which Symphonia reserves what it claims. Other atoms are skipped, whatever they say.
+fn mp4_tags_fit(
+    source: &mut MediaSourceStream,
+    atoms: std::ops::Range<u64>,
+    len: u64,
+    level: u8,
+) -> std::io::Result<bool> {
+    let mut at = atoms.start;
+    while at < atoms.end && at + 8 <= len {
+        source.seek(SeekFrom::Start(at))?;
+        let mut size = source.read_be_u32()? as u64;
+        let kind = source.read_quad_bytes()?;
+        let mut data = at + 8;
+        if size == 1 {
+            size = source.read_be_u64()?;
+            data += 8;
+        }
+        if &kind == b"meta" && level == 0 {
+            // Its version. Without one Symphonia counts below zero.
+            data += 4;
+        }
+        let end = at.saturating_add(size);
+        let read = match level {
+            0 => &kind == b"meta",
+            1 => &kind == b"ilst",
+            2 => false,
+            _ => matches!(&kind, b"data" | b"mean" | b"name"),
+        };
+        if size == 0 && level == 1 {
+            // A list without tags.
+            break;
+        }
+        if read && (end < data || end > atoms.end.min(len)) {
+            return Ok(false);
+        }
+        if end < data {
+            break;
+        }
+        if (read && level < 2 || level == 2) && !mp4_tags_fit(source, data..end, len, level + 1)? {
+            return Ok(false);
+        }
         at = end;
     }
     Ok(true)
@@ -124,6 +181,15 @@ impl AsRef<[u8]> for AudioBytes {
     }
 }
 
+/// The furthest a song can be moved into another key, in semitones.
+pub const MAX_SHIFT: f32 = 12.;
+/// How much slower or faster than it was recorded a song can be played.
+pub const SONG_PACE: std::ops::RangeInclusive<f32> = 0.5..=1.5;
+
+pub(crate) fn song_pace(pace: f32) -> f32 {
+    if pace.is_finite() { pace.clamp(*SONG_PACE.start(), *SONG_PACE.end()) } else { 1. }
+}
+
 /// Keeps only the current decoded packet. The first is decoded synchronously
 /// so the output starts with a known rate, channel count and valid audio.
 pub struct StreamDecoder {
@@ -140,9 +206,33 @@ pub struct StreamDecoder {
     pub(crate) duration_ms: u64,
     /// The download being played, and whether the open reader can seek in it.
     growing: Option<(Arc<GrowingAudio>, bool)>,
+    /// How many semitones higher it is played.
+    pub(crate) shift: f32,
+    /// How many times as fast it is played.
+    pub(crate) pace: f32,
+    /// What its samples are multiplied by.
+    pub(crate) gain: f32,
 }
 
 impl StreamDecoder {
+    /// Plays in another key, as fast as before.
+    pub fn transposed(mut self, semitones: f32) -> Self {
+        self.shift = if semitones.is_finite() { semitones.clamp(-MAX_SHIFT, MAX_SHIFT) } else { 0. };
+        self
+    }
+
+    /// Plays at another tempo, in the same key.
+    pub fn paced(mut self, pace: f32) -> Self {
+        self.pace = song_pace(pace);
+        self
+    }
+
+    /// Plays louder or quieter than it was made, whatever the volume is.
+    pub fn levelled(mut self, gain: f32) -> Self {
+        self.gain = if gain.is_finite() { gain.clamp(0., 8.) } else { 1. };
+        self
+    }
+
     pub fn file(path: &Path) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
         Self::open(Box::new(file), &extension_of(path))
@@ -206,6 +296,12 @@ impl StreamDecoder {
         Self::open(Box::new(Cursor::new(AudioBytes(data, range))), ext)
     }
 
+    /// A whole file in memory. `ext` is a hint, as for [`decode_file_bytes`].
+    pub fn bytes(data: Arc<Vec<u8>>, ext: &str) -> Result<Self, String> {
+        let all = 0..data.len();
+        Self::open(Box::new(Cursor::new(AudioBytes(data, all))), ext)
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.rate
     }
@@ -252,6 +348,9 @@ impl StreamDecoder {
             channels: 0,
             duration_ms: 0,
             growing: None,
+            shift: 0.,
+            pace: 1.,
+            gain: 1.,
         };
         if !stream.advance()? {
             return Err("decoded zero audio samples".into());
@@ -917,6 +1016,42 @@ mod tests {
     }
 
     #[test]
+    fn mp4_tags_must_fit_in_the_file() {
+        let huge = |kind: &[u8; 4], data: &[u8]| {
+            [&1u32.to_be_bytes()[..], kind, &(1u64 << 40).to_be_bytes(), data].concat()
+        };
+        let text = [&[0, 0, 0, 1, 0, 0, 0, 0][..], b"Title"].concat();
+        let tags = |list: Vec<u8>| atom(b"meta", &[&[0; 4][..], &list].concat());
+        let good = tags(atom(b"ilst", &atom(b"\xa9nam", &atom(b"data", &text))));
+        // Nobody reads the inside of these.
+        let odd = [atom(b"free", b"odd"), atom(b"ilst", &atom(b"what", b"\xff\xff\xff\xffever, it is"))].concat();
+        let name = huge(b"\xa9nam", &huge(b"data", &text));
+        let all_huge = huge(b"meta", &[&[0; 4][..], &huge(b"ilst", &name)].concat());
+        let empty = [atom(b"free", b""), atom(b"meta", b""), vec![0; 4], huge(b"ilst", &name)].concat();
+        // The size of the second atom begins in the first one, and would be a "data" there.
+        let across = tags(atom(b"ilst", &[atom(b"\xa9nam", &[0, 0, 0, 1]), b"data\0\0\x01\0\0\0\0\0".to_vec()].concat()));
+        for (meta, fine) in [
+            (good, true),
+            (tags(odd), true),
+            (tags([&[0; 4][..], b"ilst"].concat()), true),
+            (tags(atom(b"ilst", &atom(b"\xa9nam", &huge(b"data", &text)))), false),
+            (tags(atom(b"ilst", &name)), false),
+            (all_huge, false),
+            (empty, false),
+            (across, false),
+        ] {
+            let ftyp = atom(b"ftyp", b"M4A \0\0\0\0");
+            for file in [[ftyp.clone(), meta.clone()].concat(), [ftyp, atom(b"moov", &atom(b"udta", &meta))].concat()] {
+                let len = file.len() as u64;
+                let mut source = MediaSourceStream::new(Box::new(Cursor::new(file.clone())), Default::default());
+                assert_eq!(mp4_tables_fit(&mut source, 0..len, len, 0).unwrap(), fine, "{}", file.escape_ascii());
+                // This ends the process when it is let through.
+                assert!(decode_file_bytes(file, "m4a").is_err());
+            }
+        }
+    }
+
+    #[test]
     fn damaged_file_is_an_error() {
         let mut bytes = wav();
         bytes[24..28].fill(0); // sample rate
@@ -1014,5 +1149,15 @@ mod tests {
                 assert!((count as u64 / 2).abs_diff(220500 - frame) < 2500);
             }
         }
+    }
+    /// `RUSTIFY_REAL` is an MP3 file, such as a preview of Spotify.
+    #[test]
+    #[ignore = "needs a file of Spotify"]
+    fn real_previews_can_be_played() {
+        let bytes = std::fs::read(std::env::var("RUSTIFY_REAL").unwrap()).unwrap();
+        let audio = decode_file_bytes(bytes, "mp3").unwrap();
+        let loud = audio.samples.iter().fold(0f32, |a, s| a.max(s.abs()));
+        println!("{} ms, loudest {loud}", audio.frames() as u64 * 1000 / audio.sample_rate as u64);
+        assert!(loud > 0.01);
     }
 }

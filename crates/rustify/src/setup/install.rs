@@ -122,6 +122,56 @@ fn link_target(path: &Path) -> Result<PathBuf> {
     }
 }
 
+/// Shortcuts to this copy, and its line among the installed apps, get the icon in `file`, or the one of the
+/// program. One that somebody has given another icon by hand keeps it. Ours are in `own`.
+pub fn show_icon(exe: &Path, own: &Path, file: Option<&Path>) -> Result<()> {
+    let _apt = apartment()?;
+    let pinned = folder(&FOLDERID_RoamingAppData).map(|p| p.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"));
+    for dir in [folder(&FOLDERID_Programs), folder(&FOLDERID_Desktop), pinned].into_iter().flatten() {
+        for link in fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()) {
+            if link.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+                let _ = dress(&link, exe, own, file);
+            }
+        }
+    }
+    if installed(exe) {
+        let icon = format!("\"{}\",0", file.unwrap_or(exe).display());
+        let key = CURRENT_USER.options().read().write().open(KEY)?;
+        if key.get_string("DisplayIcon").ok().as_deref() != Some(&icon) {
+            key.set_string("DisplayIcon", icon)?;
+        }
+    }
+    Ok(())
+}
+
+/// [`show_icon`] for one shortcut. Returns whether it was changed.
+fn dress(path: &Path, exe: &Path, own: &Path, file: Option<&Path>) -> Result<bool> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let stored: IPersistFile = link.cast()?;
+        let name = HSTRING::from(path.as_os_str());
+        stored.Load(&name, STGM_READWRITE)?;
+        let text = |buf: &[u16]| -> Result<PathBuf> { Ok(String::from_utf16(&buf[..buf.iter().position(|&n| n == 0).unwrap_or(buf.len())])?.into()) };
+        let mut buf = [0; 32768];
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0)?;
+        if !same_target(&text(&buf)?, exe) {
+            return Ok(false);
+        }
+        let mut index = 0;
+        buf[0] = 0;
+        link.GetIconLocation(&mut buf, &mut index)?;
+        let now = text(&buf)?;
+        let usual = now.as_os_str().is_empty() || same_target(&now, exe);
+        if index != 0 || !usual && now.parent() != Some(own) || file.map_or(usual, |f| f == now) {
+            return Ok(false);
+        }
+        link.SetIconLocation(&HSTRING::from(file.unwrap_or(exe).as_os_str()), 0)?;
+        stored.Save(&name, true)?;
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(name.as_ptr().cast()), None);
+        Ok(true)
+    }
+}
+
 /// Takes the shortcut of a copy that is gone out of the way, and returns it for a failed setup.
 fn take_dead_link(path: &Path) -> Result<Option<Vec<u8>>> {
     if !path.try_exists()? {
@@ -164,15 +214,20 @@ fn shortcut(path: &Path, exe: &Path, create: bool) -> Result<bool> {
     }
 }
 
-/// Deletes programs that an uninstall could not, because something held them for too long.
-fn clear_retired(dir: &Path) {
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        let id = name.to_str().and_then(|n| n.strip_suffix(".uninstall"));
-        if id.is_some_and(|id| uuid::Uuid::try_parse(id).is_ok()) {
-            let _ = fs::remove_file(entry.path());
+/// A program that an uninstall could not delete, because something held it for too long.
+fn is_retired(file: &fs::DirEntry) -> bool {
+    let name = file.file_name();
+    let id = name.to_str().and_then(|n| n.strip_suffix(".uninstall"));
+    id.is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
+}
+/// Whether there is nothing in a folder that belongs to somebody else.
+fn is_free(dir: &Path) -> io::Result<bool> {
+    for file in fs::read_dir(dir)? {
+        if !is_retired(&file?) {
+            return Ok(false);
         }
     }
+    Ok(true)
 }
 
 struct Locations {
@@ -220,9 +275,11 @@ impl Locations {
             }
         }
         let fresh = !dir.try_exists()?;
-        clear_retired(dir);
-        if !fresh && previous.is_none() && fs::read_dir(dir)?.next().is_some() {
+        if !fresh && previous.is_none() && !is_free(dir)? {
             return Err(tr("Choose an empty folder or create a new one.").into());
+        }
+        for file in fs::read_dir(dir).into_iter().flatten().flatten().filter(is_retired) {
+            let _ = fs::remove_file(file.path());
         }
         super::drives::check_space(dir, source.metadata()?.len())?;
         fs::create_dir_all(dir)?;
@@ -413,11 +470,12 @@ mod tests {
         let desktop = tmp.join("Desktop.lnk");
         let result = (|| -> Result<()> {
             fs::write(&exe, "unrelated")?;
-            assert!(locations.install(&setup, &dir).is_err());
-            assert_eq!(fs::read(&exe)?, b"unrelated");
-            fs::remove_file(&exe)?;
             let retired = dir.join(format!("{}.uninstall", uuid::Uuid::new_v4()));
             fs::write(&retired, "left by an uninstall")?;
+            assert!(locations.install(&setup, &dir).is_err());
+            assert_eq!(fs::read(&exe)?, b"unrelated");
+            assert!(retired.exists(), "nothing is deleted in a folder that is not taken");
+            fs::remove_file(&exe)?;
             locations.install(&setup, &dir)?;
             assert!(!retired.exists());
             assert_eq!(fs::read(&exe)?, payload);
@@ -466,6 +524,24 @@ mod tests {
             assert_eq!(fs::read(tmp.join("Unplugged").join("Rustify.exe"))?, payload, "the old copy is left alone");
             let _apt = apartment()?;
             assert!(same_target(&link_target(&locations.menu)?, &exe));
+            // Another icon, and back. One from elsewhere stays, and so does the shortcut of another copy.
+            let own = tmp.join("icons");
+            let [dark, silver] = ["dark.ico", "silver.ico"].map(|name| own.join(name));
+            let dress = |link: &Path, file| dress(link, &exe, &own, file);
+            for (file, changes) in [(None, false), (Some(dark.as_path()), true), (Some(&dark), false), (Some(&silver), true), (None, true), (None, false)] {
+                assert_eq!(dress(&locations.menu, file)?, changes, "{file:?}");
+            }
+            let other = tmp.join("Other.lnk");
+            shortcut(&other, &setup, true)?;
+            assert!(!dress(&other, Some(&dark))?);
+            unsafe {
+                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+                link.SetPath(&HSTRING::from(exe.as_os_str()))?;
+                link.SetIconLocation(&HSTRING::from(tmp.join("my own.ico").as_os_str()), 0)?;
+                link.cast::<IPersistFile>()?.Save(&HSTRING::from(other.as_os_str()), true)?;
+            }
+            assert!(!dress(&other, Some(&dark))? && !dress(&other, None)?);
+            assert!(same_target(&link_target(&locations.menu)?, &exe), "it still starts the program");
             shortcut(&desktop, &exe, false)?;
             shortcut(&locations.menu, &exe, false)?;
             assert!(!desktop.exists() && !locations.menu.exists());

@@ -27,7 +27,7 @@ fn known(fact: Option<impl ToString>) -> String {
 }
 
 /// Everything a bug report needs, as a Markdown list. Reads the system, so call it on a click only.
-pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &Extras, audio: &PlayerState) -> String {
+pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &Extras, pace: &crate::pace::Pace, audio: &PlayerState) -> String {
     let s = system();
     let gib = |bytes: Option<u64>| known(bytes.map(|b| format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64)));
     let ms = |t: f32| format!("{t:.1} ms");
@@ -60,6 +60,8 @@ pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &E
     })));
     line("App zoom", format!("{:.0}%, {:.2} pixels per point in effect", zoom(extra.zoom) * 100., ctx.pixels_per_point));
     line("Last frame", format!("UI {}, encode {}, GPU {}", ms(frame.last.ui_ms), ms(frame.last.encode_ms), known(frame.last.gpu_ms.map(ms))));
+    let tuned = if extra.no_tune { "off".into() } else { pace.summary() };
+    line("Frame rate", format!("{:?}{}, automatic performance: {tuned}", extra.fps_limit, if extra.eco { ", energy saver" } else { "" }));
     let backend = if audio.audio_backend.is_empty() { "nothing played yet" } else { audio.audio_backend };
     let device = if extra.output.is_some() { "chosen" } else { "default" };
     line("Audio", format!("{backend}, {device} device, quality {}", extra.audio_quality.label()));
@@ -73,7 +75,7 @@ impl Desk {
     /// Copies the text when Settings asked for it, with the facts of this moment.
     pub fn copy_debug_info(&mut self, ctx: &mut Context, window: Option<&Window>, frame: &FrameInfo) {
         if std::mem::take(&mut self.v.copy_debug_info) {
-            let text = text(ctx, window, frame, &self.extra, &self.local);
+            let text = text(ctx, window, frame, &self.extra, &self.pace, &self.local);
             ctx.copy_text(text);
             ctx.toast(Some(Icon::Copy), crate::i18n::tr("Debug info copied"))
         }
@@ -160,7 +162,7 @@ mod tests {
     fn debug_info_names_nobody() {
         let extra = Extras { output: Some("pulseaudio:Zebediah's AirPods".into()), ..Default::default() };
         let audio = PlayerState { error: Some("local file /home/zebediah/Music/Secret.flac: not found".into()), error_serial: 1, ..Default::default() };
-        let text = text(&Context::new(), None, &FrameInfo::default(), &extra, &audio);
+        let text = text(&Context::new(), None, &FrameInfo::default(), &extra, &Default::default(), &audio);
         println!("{text}");
         for private in ["zebediah", "airpods", "/home", "secret"] {
             assert!(!text.to_lowercase().contains(private), "{private} in\n{text}");

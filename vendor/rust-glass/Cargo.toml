@@ -11,6 +11,10 @@ readme = "README.md"
 keywords = ["gui", "ui", "glass", "wgpu", "immediate-mode"]
 categories = ["gui", "graphics"]
 
+[features]
+# Keeps a list of what was painted, for tests: see `Context::marks`.
+marks = []
+
 [dependencies]
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
 winit = "0.30.13"
@@ -21,6 +25,7 @@ zeno = "0.3.3"
 bytemuck = { version = "1.25", features = ["derive"] }
 pollster = "1"
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+unicode-script = "0.5"
 unicode-segmentation = "1"
 log = "0.4"
 

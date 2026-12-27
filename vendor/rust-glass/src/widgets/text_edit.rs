@@ -23,6 +23,8 @@ pub struct TextEdit<'a> {
     rows: usize,
     width: Option<f32>,
     clear_button: bool,
+    corner: Option<f32>,
+    bare: bool,
     plain: bool,
 }
 
@@ -148,7 +150,7 @@ fn word_at(s: &str, i: usize) -> (usize, usize) {
 impl<'a> TextEdit<'a> {
     /// Creates a one line field that edits `text`.
     pub fn new(text: &'a mut String) -> Self {
-        Self { text, hint: "", icon: None, password: false, rows: 1, width: None, clear_button: false, plain: false }
+        Self { text, hint: "", icon: None, password: false, rows: 1, width: None, clear_button: false, corner: None, bare: false, plain: false }
     }
     /// Shows `hint` while the field is empty.
     pub fn hint(mut self, hint: &'a str) -> Self {
@@ -176,6 +178,17 @@ impl<'a> TextEdit<'a> {
         self.width = Some(width);
         self
     }
+    /// Sets the radius of the corners, for a field in a corner of something else. The default is as
+    /// round as it gets.
+    pub fn corner(mut self, radius: f32) -> Self {
+        self.corner = Some(radius);
+        self
+    }
+    /// Leaves out the light veil that a field has on glass, so it looks like the buttons on the same glass.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
     /// Draws no surface of its own, for a field that is part of a larger one.
     pub fn plain(mut self) -> Self {
         self.plain = true;
@@ -187,6 +200,14 @@ impl<'a> TextEdit<'a> {
         self.clear_button = true;
         self
     }
+}
+
+/// Selects everything in the field `id` with the next frame, so that typing takes its place.
+pub fn select_all(ctx: &mut crate::Context, id: crate::Id) {
+    let mut e: Edit = ctx.get(id);
+    // Both are brought back to the text before they are used.
+    (e.anchor, e.cursor) = (0, usize::MAX);
+    ctx.set(id, e)
 }
 
 impl Widget for TextEdit<'_> {
@@ -210,7 +231,7 @@ impl Widget for TextEdit<'_> {
         if r.hovered {
             ui.ctx.cursor = Cursor::Text;
         }
-        let corner = if multi { Corner::Radius(16.0) } else { ui.ctx.theme.control_corner };
+        let corner = self.corner.map_or(if multi { Corner::Radius(16.0) } else { ui.ctx.theme.control_corner }, Corner::Radius);
         let mut left = 14.0;
         if self.icon.is_some() {
             left += 22.0;
@@ -455,8 +476,10 @@ impl Widget for TextEdit<'_> {
         let mut s = ui.surface;
         if self.plain {
         } else if ui.surface.is_glass() {
-            let c = s.fill_color();
-            ui.painter().fill(r.rect, corner, c.fade(1.0 + 0.4 * hov));
+            if !self.bare {
+                let c = s.fill_color();
+                ui.painter().fill(r.rect, corner, c.fade(1.0 + 0.4 * hov));
+            }
         } else {
             let mut m = ui.ctx.theme.regular;
             m.blur = m.blur.max(4.0);
@@ -480,7 +503,13 @@ impl Widget for TextEdit<'_> {
             let c = origin + vec2(cx, cy);
             ui.ctx.ime_area = Some(Rect { min: c, max: c + vec2(1.0, ch) });
         }
-        let hint = ui.layout_text(self.hint, &st);
+        let mut hint = ui.layout_text(self.hint, &st);
+        if !multi && hint.size.x > inner.width() {
+            // A little smaller where a translation is too long.
+            let mut small = st;
+            small.size = (st.size * inner.width() / hint.size.x * 0.995).max(st.size * 0.84);
+            hint = ui.layout_text(self.hint, &small);
+        }
         let old_clip = ui.clip;
         ui.clip =
             ui.clip.intersect(Rect { min: inner.min - vec2(2.0, 2.0), max: inner.max + vec2(2.0, 2.0) });
@@ -685,7 +714,7 @@ mod tests {
         assert_eq!(run(&[Event::PointerUp]), (0, 7));
     }
 
-    const COMMAND: Modifiers = Modifiers { shift: false, ctrl: true, alt: false, command: true };
+    const COMMAND: Modifiers = Modifiers { shift: false, ctrl: true, alt: false, command: true, system: false };
 
     /// A focused field with `events`, one per frame, behind it.
     fn typed(events: &[Event]) -> (Context, String) {

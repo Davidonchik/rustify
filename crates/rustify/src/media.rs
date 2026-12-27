@@ -453,7 +453,7 @@ mod linux {
             }
             if seek_signal.is_none() && !track_changed {
                 let actual = a.position_ms as i64 - self.last_pos_ms as i64;
-                let expected = if a.is_playing() { elapsed_ms } else { 0 };
+                let expected = if a.is_playing() { (elapsed_ms as f32 * a.speed()) as i64 } else { 0 };
                 if (actual - expected).abs() > 1500 {
                     seek_signal = Some(a.position_ms.saturating_mul(1000) as i64);
                 }
@@ -707,6 +707,7 @@ mod macos {
         duration_ms: u64,
         status: u8,
         pos_ms: u64,
+        speed: u32,
         at: Option<Instant>,
     }
 
@@ -719,6 +720,8 @@ mod macos {
         duration_ms: u64,
         status: u8,
         position_ms: u64,
+        /// In hundredths.
+        speed: u32,
     }
 
     fn playback_status(a: &PlayerState) -> u8 {
@@ -742,13 +745,13 @@ mod macos {
             || prev.artist != next.artist
             || prev.album != next.album
             || prev.duration_ms != next.duration_ms;
-        if metadata_changed || prev.status != next.status || artwork_changed {
+        if metadata_changed || prev.status != next.status || prev.speed != next.speed || artwork_changed {
             return true;
         }
         let elapsed_ms = prev
             .at
             .map_or(0, |t| now.saturating_duration_since(t).as_millis() as i64);
-        let expected_delta = if prev.status == 1 { elapsed_ms } else { 0 };
+        let expected_delta = if prev.status == 1 { elapsed_ms * prev.speed as i64 / 100 } else { 0 };
         let actual_delta = next.position_ms as i64 - prev.pos_ms as i64;
         (actual_delta - expected_delta).abs() > SEEK_DRIFT_MS
     }
@@ -1020,6 +1023,7 @@ mod macos {
                 duration_ms: a.duration_ms.max(song.duration_ms),
                 status,
                 position_ms: a.position_ms,
+                speed: (a.speed() * 100.).round() as u32,
             };
             let now = Instant::now();
             if should_push_update(&self.published, &next, now, artwork_changed) {
@@ -1030,7 +1034,7 @@ mod macos {
                 let elapsed = NSNumber::numberWithDouble(
                     next.position_ms.min(next.duration_ms) as f64 / 1000.0,
                 );
-                let rate = NSNumber::numberWithDouble(if playing { 1.0 } else { 0.0 });
+                let rate = NSNumber::numberWithDouble(if playing { next.speed as f64 / 100. } else { 0.0 });
                 let mut keys: Vec<&NSString> = unsafe {
                     vec![
                         &*MPMediaItemPropertyTitle,
@@ -1073,6 +1077,7 @@ mod macos {
                     duration_ms: next.duration_ms,
                     status,
                     pos_ms: next.position_ms,
+                    speed: next.speed,
                     at: Some(now),
                 };
             }
@@ -1093,6 +1098,7 @@ mod macos {
                 duration_ms: 180_000,
                 status: 1,
                 pos_ms: 10_000,
+                speed: 100,
                 at: Some(at),
             }
         }
@@ -1106,6 +1112,7 @@ mod macos {
                 duration_ms: 180_000,
                 status,
                 position_ms,
+                speed: 100,
             }
         }
 

@@ -2,7 +2,7 @@
 //! glyph atlas, then upload one finished frame instead of running DX12 shaders.
 use crate::{
     context::Context,
-    paint::{Cmd, MaskInst, ShapeInst},
+    paint::{Cmd, LEANING, MaskInst, SOFT_IMAGE, ShapeInst},
     text::SPRITE_ATLAS_SIZE,
 };
 use std::collections::HashMap;
@@ -22,6 +22,11 @@ pub(crate) struct Raster {
     frame: Vec<u8>,
 }
 impl Raster {
+    /// Gives back what is as large as the window until the next frame.
+    pub fn rest(&mut self) {
+        self.frame = Vec::new();
+        self.background = None
+    }
     pub fn upload(&mut self, ctx: &mut Context) {
         for u in ctx.uploads.drain(..) {
             self.images.insert(
@@ -74,7 +79,7 @@ impl Raster {
                 let texture = match s.kind {
                     1 => Some(&self.glyph),
                     2 => Some(&self.sprite),
-                    3 => self.images.get(&image.0),
+                    3 | LEANING | SOFT_IMAGE => self.images.get(&image.0),
                     _ => None,
                 };
                 if first {
@@ -143,7 +148,13 @@ fn mask_alpha(mut id: u32, masks: &[MaskInst], x: f32, y: f32) -> f32 {
     let mut alpha = 1.;
     while id != 0 && alpha > 0. {
         let m = &masks[id as usize - 1];
-        let a = edge(distance(m.rect, m.radius, x, y));
+        let d = distance(m.rect, m.radius, x, y);
+        let a = if m.soft > 0. {
+            let t = (-d / m.soft).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        } else {
+            edge(d)
+        };
         alpha *= if m.invert > 0.5 { 1. - a } else { a };
         for (f, d) in
             m.feather
@@ -170,6 +181,8 @@ fn paint(
     let [l, t, r, b] = s.rect;
     let [cl, ct, cr, cb] = s.clip;
     let pad = 1. + 2.5 * s.soft + if s.kind == 5 { s.stroke } else { 0. };
+    let pad = if s.turn != 0. { pad * 1.5 + 0.5 * (r - l).max(b - t) } else { pad };
+    let (sin, cos) = s.turn.sin_cos();
     // A clip cuts at the middle of a pixel, as in common.wgsl.
     let from = |edge: f32, clip: f32| (edge - pad).floor().max((clip - 0.5).ceil()) as usize;
     let to = |edge: f32, clip: f32| (edge + pad).ceil().min((clip + 0.5).floor()) as usize;
@@ -189,12 +202,22 @@ fn paint(
         let row = &mut dst[(j * w + x0) * 4..(j * w + x1) * 4];
         for (i, p) in row.chunks_exact_mut(4).enumerate() {
             let x = (x0 + i) as f32 + 0.5;
+            // The masks are not turned with it.
+            let at = (x, y);
+            let (x, y, v) = if s.turn != 0. {
+                let (dx, dy) = (x - (l + r) * 0.5, y - (t + b) * 0.5);
+                let y = (t + b) * 0.5 - dx * sin + dy * cos;
+                ((l + r) * 0.5 + dx * cos + dy * sin, y, (y - t) * ih)
+            } else {
+                (x, y, v)
+            };
             let u = (x - l) * iw;
             let mut a = 1.0;
             let mut c = base;
             let mut mix = 0.;
             match s.kind {
-                1..=3 => {
+                // One that leans lies flat here, without its light.
+                1..=3 | LEANING | SOFT_IMAGE => {
                     let Some(tex) = texture else { continue };
                     if u < 0. || v < 0. || u >= 1. || v >= 1. || tex.w == 0 || tex.h == 0 {
                         continue;
@@ -209,6 +232,29 @@ fn paint(
                             let f = (0.5 + (s.radius[0] - x) / (2. * s.radius[1])).clamp(0., 1.);
                             mix = f * f * (3. - 2. * f);
                         }
+                    } else if s.kind == SOFT_IMAGE {
+                        let src = &tex.data[k * 4..k * 4 + 4];
+                        let mut rgb = [src[0] as f32 / 255., src[1] as f32 / 255., src[2] as f32 / 255.];
+                        let py = y - t;
+                        if s.radius[0] > 0. && py < s.radius[0] {
+                            let sa = s.radius[1] * (1. - (py / s.radius[0]).clamp(0., 1.));
+                            for ch in &mut rgb {
+                                *ch *= 1. - sa;
+                            }
+                        }
+                        if s.power < 1. {
+                            let gt = ((v - s.power) / (1. - s.power).max(0.001)).clamp(0., 1.);
+                            for ch in 0..3 {
+                                rgb[ch] += (s.color[ch] - rgb[ch]) * gt;
+                            }
+                        }
+                        if s.color2[3] > 0. {
+                            for ch in 0..3 {
+                                rgb[ch] += (s.color[ch] - rgb[ch]) * s.color2[3];
+                            }
+                        }
+                        c = [(rgb[2] * 255. + 0.5) as u8, (rgb[1] * 255. + 0.5) as u8, (rgb[0] * 255. + 0.5) as u8, 255];
+                        a *= src[3] as f32 / 255.;
                     } else {
                         let src = &tex.data[k * 4..k * 4 + 4];
                         c = [src[2], src[1], src[0], 255];
@@ -274,7 +320,7 @@ fn paint(
                 a *= s.color[3];
             }
             if s.mask != 0 {
-                a *= mask_alpha(s.mask, masks, x, y);
+                a *= mask_alpha(s.mask, masks, at.0, at.1);
             }
             if a >= 0.999 {
                 p.copy_from_slice(&c)
@@ -338,6 +384,29 @@ mod tests {
         assert_eq!(lit([4.8, 5.2, 15.2, 14.8]), [5, 14, 5, 14]);
         assert_eq!(lit([4.5, 5.5, 14.5, 15.4]), [4, 14, 5, 14]);
         assert_eq!(lit([0., 0., 20., 20.]), [0, 19, 0, 19]);
+    }
+
+    #[test]
+    fn a_picture_that_leans_lies_flat() {
+        let red = Texture { w: 1, h: 1, data: vec![255, 0, 0, 255] };
+        let mut s: ShapeInst = bytemuck::Zeroable::zeroed();
+        (s.rect, s.clip, s.uv) = ([0., 0., 4., 4.], [0., 0., 4., 4.], [0., 0., 1., 1.]);
+        (s.color, s.color2, s.kind) = ([1.; 4], [0.1, 0.1, 1000., 0.3], LEANING);
+        let mut pixels = vec![0; 4 * 4 * 4];
+        paint(&mut pixels, 4, 4, &s, &[], Some(&red));
+        // Blue comes first here.
+        assert!(pixels.chunks(4).all(|p| p == [0, 0, 255, 255]), "{pixels:?}");
+    }
+
+    #[test]
+    fn a_soft_image_fades_into_its_tint() {
+        let red = Texture { w: 1, h: 1, data: vec![255, 0, 0, 255] };
+        let mut s: ShapeInst = bytemuck::Zeroable::zeroed();
+        (s.rect, s.clip, s.uv) = ([0., 0., 4., 4.], [0., 0., 4., 4.], [0., 0., 1., 1.]);
+        (s.color, s.color2, s.power, s.kind) = ([0., 0., 1., 1.], [0., 0., 1., 0.5], 1., SOFT_IMAGE);
+        let rows = painted(4, 4, s, Some(&red));
+        // Halfway between red (0,0,255) and blue tint (255,0,0) in BGRA.
+        assert_eq!(rows[1][1], [128, 0, 128, 255]);
     }
 }
 

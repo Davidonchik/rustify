@@ -83,14 +83,16 @@ impl Promo {
 pub(super) fn select(
     ui: &mut Ui,
     id: Id,
-    anchor: Rect,
+    a: Rect,
+    radius: f32,
     options: &[&str],
     selected: usize,
 ) -> Option<usize> {
     let mut picked = None;
-    let width = (anchor.width().clamp(170., 380.)).min(ui.ctx.screen.width() - 20.);
+    let width = (a.width().clamp(170., 380.)).min(ui.ctx.screen.width() - 20.);
     let height = (options.len() as f32 * 38. - 2.).min(ui.ctx.screen.height() - 60.);
-    popup(ui.ctx, id, anchor, width, |ui| {
+    let from = PopupFrom::Fill { rect: a, corner: Corner::Radius(corner(radius)) };
+    popup(ui.ctx, id, from, width, |ui| {
         ScrollArea::new()
             .id("mix-choices")
             .height(height)
@@ -138,7 +140,8 @@ fn control<T: Copy + PartialEq>(
         0.
     };
     let op = if enabled { 1. } else { 0.5 };
-    ui.painter().fill(a, corner(8.), field_color(hover).fade(op));
+    let lifted = 1. - popup_cover(ui.ctx, id);
+    ui.painter().fill(a, corner(8.), field_color(hover).fade(op * lifted));
     ui.painter().fill(
         rect(a.left() + 16., a.center().y - 7., 3., 14.),
         1.5,
@@ -150,7 +153,7 @@ fn control<T: Copy + PartialEq>(
         .x
         .min(a.width() * 0.42)
         + 2.;
-    text(
+    text_snug(
         ui,
         sub(a, 26., 0., label_w, a.height()),
         tr(name),
@@ -162,14 +165,19 @@ fn control<T: Copy + PartialEq>(
     let active = kind.is_some() && kind == highlight;
     let customise = active && !customised;
     let (shown, tint) = if customised {
-        ("Custom", WHITE)
+        (tr("Custom"), WHITE)
     } else if customise {
         // Pressing the line does it too, so the word has the color of that line.
-        ("Customise", Color::hex(color))
+        (tr("Customise"), Color::hex(color))
     } else {
         (labels[selected], MUTED.lerp(WHITE, hover))
     };
-    let l = clamp(ui, shown, 14., Weight::Regular, space, 1);
+    let mut style = snug(ui, shown, TextStyle::new(14.), space);
+    let lines = 1 + (ui.layout_text(shown, &style).size.x > space + 0.5) as usize;
+    if lines == 2 {
+        style = TextStyle::new(11.5).align(TextAlign::Right)
+    }
+    let l = clamp_style(ui, shown, style, space, lines);
     let c = tint.fade(op);
     ui.painter().text(
         vec2(a.right() - 32. - l.size.x, a.center().y - l.size.y * 0.5),
@@ -185,7 +193,7 @@ fn control<T: Copy + PartialEq>(
         );
     }
     if enabled {
-        if let Some(i) = select(ui, id, a, labels, selected) {
+        if let Some(i) = select(ui, id, a, 8., labels, selected) {
             *value = values[i];
             return true;
         }
@@ -213,7 +221,7 @@ fn beatmatching(ui: &mut Ui, a: Rect, on: bool, possible: bool, enabled: bool) -
     };
     ui.painter()
         .fill(a, corner(8.), field_color(h));
-    text(
+    text_snug(
         ui,
         sub(a, 16., 0., a.width() - 80., a.height()),
         name,

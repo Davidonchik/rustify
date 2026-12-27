@@ -149,14 +149,6 @@ impl CustomTheme {
         }
         Self { blur: None, ..self }
     }
-    /// The rest of [`Self::colors_only`], and how milky the glass is.
-    pub fn shape_only(self) -> Self {
-        let mut out = Self { blur: self.blur, glass_tint: self.glass_tint, glass_opacity: self.glass_opacity, ..Self::default() };
-        for ((_, field, ..), value) in SIZES.into_iter().zip(self.sizes()) {
-            *field(&mut out) = value
-        }
-        out
-    }
     pub fn has_custom_bg(&self) -> bool {
         self.bg_top.is_some() || self.bg_bottom.is_some()
     }
@@ -195,6 +187,40 @@ impl CustomTheme {
             surface_bg: Some(CARD),
             surface_border: clear,
             ..Default::default()
+        }
+    }
+    /// Colors of the Music app of macOS. Pages tint themselves, so greys are white with little
+    /// opacity here and work on any of them.
+    fn apple() -> Self {
+        let clear = Some(Color::TRANSPARENT);
+        let (white, black) = (Some(Color::WHITE), Some(Color::BLACK));
+        Self {
+            bg_top: Some(crate::apple::PAGE),
+            bg_bottom: Some(crate::apple::PAGE),
+            bg_glow: clear,
+            accent: Some(if LIGHT.get() { crate::apple::BLUE_LIGHT } else { crate::apple::BLUE }),
+            text: Some(Color::white(0.96)),
+            muted: Some(Color::white(0.56)),
+            faint: Some(Color::white(0.36)),
+            ink: black,
+            button_bg: Some(Color::white(0.12)),
+            button_hover_bg: Some(Color::white(0.2)),
+            button_border: clear,
+            button_active_bg: white,
+            button_active_color: black,
+            play_bg: white,
+            play_color: black,
+            icon_hover_bg: Some(Color::white(0.12)),
+            surface_bg: Some(Color::white(0.07)),
+            surface_border: clear,
+            ..Default::default()
+        }
+    }
+    fn of(skin: Skin) -> Self {
+        match skin {
+            Skin::Glass => Self::default(),
+            Skin::Spotify => Self::spotify(),
+            Skin::Apple => Self::apple(),
         }
     }
     /// On the way to another theme. What neither of them names stays as the usual glass has it.
@@ -247,6 +273,8 @@ thread_local! {
     static FADE: Cell<Option<(CustomTheme, f32)>> = const { Cell::new(None) };
     static COLORS: RefCell<ThemeColors> = RefCell::new(ThemeColors::default());
     static SKIN: Cell<Skin> = const { Cell::new(Skin::Glass) };
+    /// Whether the window is light, which only the Apple Music version can be.
+    static LIGHT: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn active() -> CustomTheme {
@@ -260,12 +288,7 @@ pub fn resolve(own: CustomTheme) -> CustomTheme {
 
 pub fn resolve_in(own: CustomTheme, skin: Skin) -> CustomTheme {
     let flat = skin == Skin::Spotify;
-    let base = if flat {
-        CustomTheme::spotify()
-    } else {
-        CustomTheme::default()
-    };
-    let mut theme = own.over(base);
+    let mut theme = own.over(CustomTheme::of(skin));
     if let Some(color) = own.surface_bg.filter(|_| flat) {
         // The color is that of the panels. Cards on them stay as much apart from it as usual.
         let below = theme.bg_top.unwrap_or(Color::BLACK);
@@ -283,12 +306,21 @@ pub fn resolve_in(own: CustomTheme, skin: Skin) -> CustomTheme {
     theme
 }
 
+/// The background of a glass theme that brings none along: its upper and its lower color.
+pub const USUAL_BG: [Color; 2] = [Color::hex(0x4a3a82), Color::hex(0x161430)];
+
 /// `own` colors over the chosen theme, whose background only shows when it is wanted: otherwise the
 /// cover of the song lies over it. A background of the listener's own stays in any case.
 fn over_theme(own: CustomTheme) -> CustomTheme {
     let theme = THEME.get();
-    if BACKDROP.get() || spotify() || own.has_custom_bg() {
-        return own.over(theme);
+    let all = own.over(theme);
+    if spotify() || apple() || own.has_custom_bg() || BACKDROP.get() && theme.has_custom_bg() {
+        return all;
+    }
+    if BACKDROP.get() {
+        let glow = all.accent.unwrap_or(crate::ui_kit::ACCENT).fade(0.3);
+        let [top, bottom] = USUAL_BG.map(Some);
+        return all.over(CustomTheme { bg_top: top, bg_bottom: bottom, bg_glow: Some(glow), ..Default::default() });
     }
     let cover = theme.has_custom_bg().then_some(1.);
     own.over(CustomTheme { bg_glow: None, wallpaper_opacity: cover, bg_overlay_opacity: None, ..theme })
@@ -310,6 +342,11 @@ pub fn set_theme(theme: CustomTheme, fade: bool) {
         FADE.set(fade.then(|| (active(), 0.)));
         refresh_active()
     }
+}
+
+/// Whether the theme has a background of its own.
+pub fn theme_has_bg() -> bool {
+    THEME.get().has_custom_bg()
 }
 
 /// Chooses between the background of the theme and the cover of the song.
@@ -350,8 +387,19 @@ pub fn spotify() -> bool {
     SKIN.get() == Skin::Spotify
 }
 
+/// Whether the Apple Music version of the interface is drawn.
+pub fn apple() -> bool {
+    SKIN.get() == Skin::Apple
+}
+
 pub fn set_skin(skin: Skin) {
     if SKIN.replace(skin) != skin {
+        refresh_active()
+    }
+}
+
+pub fn set_light(on: bool) {
+    if LIGHT.replace(on) != on {
         refresh_active()
     }
 }
@@ -686,7 +734,7 @@ type Rule = (Vec<String>, Vec<(String, String)>);
 fn rules_of(cleaned: &str) -> (HashMap<String, String>, Vec<Rule>) {
     let (mut vars, mut rules) = (HashMap::new(), Vec::new());
     for (selectors_raw, body_raw) in split_blocks(cleaned) {
-        parse_css_block(selectors_raw, body_raw, &mut vars, &mut rules);
+        parse_css_block(selectors_raw, body_raw, &mut vars, &mut rules, 0);
     }
     (vars, rules)
 }
@@ -702,9 +750,10 @@ pub fn unknown(input: &str) -> Vec<String> {
         .collect();
     let mut nothing = CustomTheme::default();
     let mut out = Vec::new();
+    let mut room = MOST_RESOLVED;
     for (selectors, decls) in &rules {
         for (prop, raw) in decls {
-            let val = resolve_vars(raw, &vars, 0);
+            let val = resolve_vars(raw, &vars, 0, &mut room);
             if prop.starts_with("--") {
                 // A name of the author's own is fine when something takes its value.
                 if !apply_var(&mut nothing, prop, &val) && !used.contains(prop) {
@@ -722,15 +771,25 @@ pub fn unknown(input: &str) -> Vec<String> {
     out
 }
 
+/// Where the declarations of a style without comments are, each without its semicolon.
+pub fn declarations(css: &str) -> Vec<std::ops::Range<usize>> {
+    let place = |s: &str| {
+        let from = s.as_ptr() as usize - css.as_ptr() as usize;
+        from..from + s.len()
+    };
+    split_blocks(css).into_iter().flat_map(|(_, body)| split_declarations(body)).filter(|d| !d.is_empty()).map(place).collect()
+}
+
 pub fn parse_css_with_stats(input: &str) -> (CustomTheme, usize) {
     let (vars, rules) = rules_of(&strip_comments(input));
 
     let mut theme = CustomTheme::default();
     let mut count = 0usize;
+    let mut room = MOST_RESOLVED;
 
     for (selectors, decls) in &rules {
         for (prop, raw_val) in decls {
-            let val = resolve_vars(raw_val, &vars, 0);
+            let val = resolve_vars(raw_val, &vars, 0, &mut room);
             if prop.starts_with("--") {
                 if apply_var(&mut theme, prop, &val) {
                     count += 1;
@@ -753,12 +812,14 @@ fn parse_css_block(
     body_raw: &str,
     vars: &mut HashMap<String, String>,
     rules: &mut Vec<Rule>,
+    depth: u8,
 ) {
     let raw = selectors_raw.trim();
     if raw.starts_with('@') {
-        if body_raw.contains('{') {
+        // More of them in each other would only fill the stack.
+        if body_raw.contains('{') && depth < 8 {
             for (sel, body) in split_blocks(body_raw) {
-                parse_css_block(sel, body, vars, rules);
+                parse_css_block(sel, body, vars, rules, depth + 1);
             }
         }
         return;
@@ -872,7 +933,13 @@ fn normalize_selector(s: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn resolve_vars(input: &str, vars: &HashMap<String, String>, depth: u8) -> String {
+/// How many bytes the variables of one style may take in all. A few that name each other many times
+/// would otherwise fill the memory.
+const MOST_RESOLVED: usize = 1 << 20;
+
+/// Puts in the values of variables. `room` is what is left of [`MOST_RESOLVED`]; without any the rest
+/// stays as it is, and has no effect.
+fn resolve_vars(input: &str, vars: &HashMap<String, String>, depth: u8, room: &mut usize) -> String {
     if depth >= 8 || !input.contains("var(") {
         return input.to_string();
     }
@@ -881,20 +948,19 @@ fn resolve_vars(input: &str, vars: &HashMap<String, String>, depth: u8) -> Strin
     while let Some(pos) = rest.find("var(") {
         out.push_str(&rest[..pos]);
         let after = &rest[pos + 4..];
-        if let Some(end) = find_matching_paren(after) {
-            let inner = &after[..end];
-            let (name, fallback) = split_top_level_comma(inner);
-            let key = name.trim().to_ascii_lowercase();
-            if let Some(val) = vars.get(&key) {
-                out.push_str(&resolve_vars(val, vars, depth + 1));
-            } else if let Some(fb) = fallback {
-                out.push_str(&resolve_vars(fb.trim(), vars, depth + 1));
-            }
-            rest = &after[end + 1..];
-        } else {
-            out.push_str("var(");
-            rest = after;
-        }
+        let Some(end) = find_matching_paren(after) else {
+            rest = &rest[pos..];
+            break;
+        };
+        let (name, fallback) = split_top_level_comma(&after[..end]);
+        let val = vars.get(&name.trim().to_ascii_lowercase()).map(String::as_str).or(fallback.map(str::trim)).unwrap_or("");
+        let Some(left) = room.checked_sub(val.len() + 1) else {
+            rest = &rest[pos..];
+            break;
+        };
+        *room = left;
+        out.push_str(&resolve_vars(val, vars, depth + 1, room));
+        rest = &after[end + 1..];
     }
     out.push_str(rest);
     out
@@ -1687,6 +1753,27 @@ mod tests {
     }
 
     #[test]
+    fn a_style_cannot_grow_without_end() {
+        for value in ["#fff", "var(--none)"] {
+            let mut css = format!(":root {{ --a0: {value};");
+            for n in 1..8 {
+                css += &format!("--a{n}: {};", format!("var(--a{})", n - 1).repeat(100));
+            }
+            css += "--text: var(--a7); } button { color: #00ff00 }";
+            let (theme, _) = parse_css_with_stats(&css);
+            assert_eq!((theme.text, theme.button_color), (None, Some(Color::rgb(0., 1., 0.))));
+            assert!(unknown(&css).iter().any(|u| u.starts_with("--text")));
+        }
+        for css in [format!("body {{ color: {} }}", "var(".repeat(16_000)), format!("{}{}", "@a{".repeat(16_000), "}".repeat(16_000))] {
+            assert_eq!(parse_css_with_stats(&css).0, CustomTheme::default());
+        }
+
+        let named = ":root { --a: #ff0000; --b: var(--a); --text: var(--none, var(--b)) } @media all { @supports (a) { body { background: var(--b) } } }";
+        let (theme, _) = parse_css_with_stats(named);
+        assert_eq!((theme.text, theme.bg_top), (Some(Color::rgb(1., 0., 0.)), Some(Color::rgb(1., 0., 0.))));
+    }
+
+    #[test]
     fn parses_variables_gradients_buttons_and_opacity() {
         let css = r#"
             /* Theme variables */
@@ -1921,8 +2008,10 @@ mod tests {
         for _ in 0..5 {
             tick(&mut ctx)
         }
-        assert_eq!((active().text, active().bg_top), (None, None));
+        assert_eq!((active().text, active().bg_top), (None, Some(USUAL_BG[0])));
+        assert_eq!(active().wallpaper_alpha(), 0., "a theme without a background is not the music either");
         set_backdrop(false, false);
+        assert_eq!((active().bg_top, active().wallpaper_alpha()), (None, 1.));
         set_active(CustomTheme::default());
         set_skin(skin);
     }

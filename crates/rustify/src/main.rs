@@ -1,18 +1,26 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod appearance;
+mod apple;
+mod apple_devices;
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
 mod chrome;
 mod connect;
 mod cover_cache;
+mod cover_view;
 mod credits;
 mod css;
 mod debug_info;
+mod device_names;
+mod devices;
 mod dj;
 mod equalizer;
+mod feed;
 mod glass;
 mod hotkeys;
 mod i18n;
+mod icons;
 mod instance;
 #[cfg(feature = "lab")]
 mod lab;
@@ -29,29 +37,37 @@ use rust_glass::winit::window::{Fullscreen, Window};
 mod canvas_codec;
 mod changes;
 mod library;
+mod memory;
 mod menus;
+mod motion;
 mod native;
 mod offline;
+mod pace;
 mod pages;
 mod playback;
 mod proxy;
 mod session;
+mod shows;
 #[cfg(windows)]
 mod setup;
 mod shell;
 mod shortcuts;
 mod sidebar;
 mod skin;
+mod sparks;
 #[cfg(test)]
 mod smoke;
 mod spotify;
 mod themes;
 mod toolbar;
+mod song_tempo;
+mod transpose;
 mod tray;
 mod ui_kit;
 mod updater;
 mod worker;
 
+use motion::Move;
 use i18n::{format_count, format_duration_long, label, subtitle, tf, tr};
 use model::*;
 use rust_glass::{context::HostCommand, input::Key, prelude::*, widgets::press::PressEffect};
@@ -67,7 +83,7 @@ use rustify_core::{
 };
 use rustify_player::{Player, PlayerCommand, PlayerState, RepeatMode, EQ_BANDS, EQ_MAX_DB};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{mpsc, Arc},
     time::{Duration, Instant},
@@ -135,10 +151,11 @@ impl Rustify {
         let display = display_scale(size.width.min(size.height) as f32 / w.scale_factor() as f32);
         self.display.replace(display) != Some(display)
     }
+    fn on_screen(&self) -> bool {
+        self.window.as_ref().is_some_and(|w| w.is_visible() != Some(false) && w.is_minimized() != Some(true))
+    }
     fn sync_tray_visibility(&self) {
-        tray::set_visible(self.window.as_ref().is_some_and(|w| {
-            w.is_visible() != Some(false) && w.is_minimized() != Some(true)
-        }));
+        tray::set_visible(self.on_screen());
     }
     fn pump_tray(&mut self, ctx: &mut Context) {
         let mut show = false;
@@ -172,9 +189,12 @@ impl Rustify {
         if quit {
             ctx.host_commands.push(HostCommand::Close);
         } else if show {
+            let there = self.on_screen();
             ctx.show_window();
             tray::set_visible(true);
-            if let Some(d) = self.desk.as_mut() {
+            if there {
+                // A click in the Dock only brings it to the front.
+            } else if let Some(d) = self.desk.as_mut() {
                 d.v.transition = Transition::Reveal;
                 d.v.transition_at = -1.;
                 d.v.entered = -1.;
@@ -308,11 +328,11 @@ impl Rustify {
         welcome_panel("sign", ctx.screen, t, 0.).show(ctx, |ui| {
             let a = ui.available();
             let w = a.width();
-            let primary = sub(a, 142., 306., w - 142., 58.);
-            let secondary = sub(a, 0., 306., 130., 58.);
+            let start = self.proxy.is_none() && matches!(self.auth, Auth::Start(_));
+            let (secondary, primary) = updater::two_buttons(ui, a, if start { tr("Retry") } else { tr("Cancel") });
             if let Some(form) = &mut self.proxy {
                 welcome_header(ui, tr("Proxy settings"), "", t, false);
-                text(ui, sub(a, 0., 124., w - 276., 36.), tr("Proxy type"), 15., Weight::Medium, WHITE);
+                text_snug(ui, sub(a, 0., 124., w - 276., 36.), tr("Proxy type"), 15., Weight::Medium, WHITE);
                 form.mode(ui, sub(a, w - 266., 124., 266., 36.));
                 // Escape first leaves the field. That happens while it is drawn, so ask before.
                 let typing = form.typing;
@@ -343,8 +363,8 @@ impl Rustify {
                     );
                     let code_box = sub(a, 80., 147., w - 160., 68.);
                     surface(ui, code_box, 21., 0.25);
-                    center(ui, code_box.shrink(8.), code, 36., Weight::Bold, ACCENT);
-                    center(
+                    center_snug(ui, code_box.shrink(8.), code, 36., Weight::Bold, ACCENT);
+                    center_snug(
                         ui,
                         sub(a, 0., 222., w, 26.),
                         base,
@@ -360,7 +380,7 @@ impl Rustify {
                             .push(rust_glass::context::HostCommand::OpenUrl(url.clone()))
                     }
                     let secs = end.saturating_duration_since(Instant::now()).as_secs();
-                    center(
+                    center_snug(
                         ui,
                         sub(a, 0., 249., w, 28.),
                         &tf(
@@ -385,7 +405,7 @@ impl Rustify {
                 Auth::Start(msg) => {
                     welcome_header(ui, tr("Welcome to Rustify"), msg, t, false);
                     let retry = !signed_out().exists();
-                    center(
+                    center_snug(
                         ui,
                         sub(a, 0., 178., w, 32.),
                         tr("Sign in through your browser"),
@@ -393,7 +413,7 @@ impl Rustify {
                         Weight::Semibold,
                         WHITE,
                     );
-                    center(
+                    center_snug(
                         ui,
                         sub(a, 0., 213., w, 28.),
                         tr("Use a one-time code to link this device to Spotify."),
@@ -442,13 +462,27 @@ impl Rustify {
     fn apply_skin(&self, ctx: &mut Context) {
         let skin = self.skin().unwrap_or_default();
         css::set_skin(skin);
-        Look::of(skin, &Default::default()).apply(ctx)
+        fonts(ctx, skin);
+        Look::of(skin).apply(ctx)
     }
+}
+/// The least time between two frames that the listener wants.
+fn chosen_limit(d: &Desk) -> Option<Duration> {
+    if d.extra.eco { Some(Duration::from_micros(33333)) } else { d.extra.fps_limit.interval() }
 }
 impl App for Rustify {
     fn zoom(&self) -> f32 {
+        // The mini player is small whatever the size of everything else.
+        if self.mini.active() {
+            return 1.;
+        }
         // Spotify's 100 % is about a step smaller than the glass layout's usual size.
-        let usual = if self.skin() == Some(Skin::Spotify) { USUAL * 0.9 } else { USUAL };
+        let usual = match self.skin() {
+            Some(Skin::Spotify) => USUAL * 0.9,
+            // As large as everything else on a Mac.
+            Some(Skin::Apple) => 1.,
+            _ => USUAL,
+        };
         usual
             * self.display.unwrap_or(1.)
             * self
@@ -465,6 +499,21 @@ impl App for Rustify {
             0.
         } else {
             14.
+        }
+    }
+    fn see_through(&self) -> bool {
+        // Keep the window itself opaque; macOS Apple Music uses a split transparent
+        // sidebar layer via `see_through_left` so the main Metal layer stays opaque.
+        false
+    }
+    fn see_through_left(&self) -> (f32, bool) {
+        if !cfg!(target_os = "macos") || self.mini.active() {
+            return (0.0, true);
+        }
+        match self.desk.as_ref() {
+            Some(d) if css::apple() => (apple::SIDE, !d.v.apple.bright),
+            None if self.stored_skin == Some(Skin::Apple) => (apple::SIDE, true),
+            _ => (0.0, true),
         }
     }
     fn minimized_interval(&self) -> Option<Duration> {
@@ -487,19 +536,40 @@ impl App for Rustify {
             d.sleep_poll(None);
             d.sync_discord();
             d.sync_tray();
+            d.drop_pictures()
         }
     }
+    fn rest(&mut self, ctx: &mut Context) {
+        if let Some(d) = &mut self.desk {
+            d.movie.release_video(ctx);
+            d.art.rest(ctx);
+        }
+    }
+    fn sleep(&mut self, ctx: &mut Context) {
+        self.glow = None;
+        if let Some(d) = &mut self.desk {
+            d.v.app_icons = None;
+            d.movie.release_video(ctx);
+            d.v.mini_artwork.clear(ctx);
+            d.art.sleep();
+        }
+        memory::give_back()
+    }
+    fn awake(&mut self, ctx: &mut Context) {
+        self.glow = Some(glow(ctx))
+    }
+    fn loading(&self) -> bool {
+        self.desk.as_ref().is_some_and(|d| !d.art.settled())
+    }
     fn frame_limit(&self) -> Option<Duration> {
-        self.desk.as_ref().and_then(|d| {
-            if d.extra.eco {
-                Some(Duration::from_micros(33333))
-            } else {
-                d.extra.fps_limit.interval()
-            }
-        })
+        // `None` is the least of all.
+        self.desk.as_ref().and_then(|d| chosen_limit(d).max(d.pace.interval().filter(|_| !d.extra.no_tune && !d.extra.eco)))
     }
     fn host_window(&mut self, w: Arc<Window>) {
         chrome::native_frame(&w, true);
+        chrome::follow_screen(&w);
+        chrome::window_menu();
+        icons::follow(&w);
         tray::init(w.clone());
         tray::set_visible(true);
         #[cfg(windows)]
@@ -537,22 +607,7 @@ impl App for Rustify {
         ctx.theme.accent = ACCENT;
         ctx.theme.body_size = 15.;
         ctx.theme.scroll_bars = true;
-        for font in [
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Regular.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Regular.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Extrabold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Extrabold.ttf").as_slice(),
-        ] {
-            ctx.text.add_font(font.to_vec());
-        }
-        ctx.text.sans = "Spotify Mix UI".into();
-        ctx.text.title = "Spotify Mix UI Title".into();
-        ctx.text.sans_cyrillic = "Spotify Mix UI Cyrillic".into();
-        ctx.text.title_cyrillic = "Spotify Mix UI Title Cyrillic".into();
+        load_fonts(ctx);
         self.apply_skin(ctx);
         ctx.theme.reduce_motion = self.stored_reduce;
         ctx.quality = Quality::Reduced;
@@ -565,6 +620,7 @@ impl App for Rustify {
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
         ctx.request_repaint_after(Duration::from_millis(400));
+        ctx.text.set_locale(i18n::current().glyphs());
         if self.measure_display() {
             ctx.request_repaint()
         }
@@ -572,13 +628,21 @@ impl App for Rustify {
         self.poll_auth();
         if let Some(d) = self.desk.as_mut() {
             d.pump_hotkeys(ctx);
+            let limit = chosen_limit(d);
+            d.pace.feed(info, limit, ctx.time);
         }
         self.css
             .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
         self.css.poll();
         css::apply_to_context(ctx, ACCENT);
+        ctx.clear_color = ctx.clear_color.alpha(1.);
+        ctx.set(Id::new("apple-sheet-right"), 0.0f32);
         if let Some(w) = self.window.as_deref() {
+            icons::follow(w);
             self.mini.observe(w);
+            if !self.mini.active() {
+                chrome::match_skin(w)
+            }
         }
         let mut drew_mini = false;
         if self.skin().is_none() {
@@ -602,6 +666,14 @@ impl App for Rustify {
             }
             if self.mini.active() {
                 drew_mini = true;
+                if let Some(w) = self.window.as_deref() {
+                    if !ctx.input.down {
+                        chrome::compact_controls(w, mini::on_corner(ctx))
+                    }
+                    if self.mini.settle(w) {
+                        ctx.request_repaint_after(Duration::from_millis(50))
+                    }
+                }
                 d.apply_look(ctx);
                 if let Some(action) = d.mini_ui(ctx, self.glow.unwrap(), self.mini.lyrics_open()) {
                     if action == mini::MiniAction::Restore {
@@ -610,6 +682,12 @@ impl App for Rustify {
                         d.v.mini_lyrics.clear();
                         ctx.set_focus(None);
                         ctx.request_repaint();
+                    } else if action == mini::MiniAction::Move {
+                        if let Some(w) = self.window.as_deref().filter(|_| ctx.hand_off_press()) {
+                            let _ = w.drag_window();
+                        }
+                    } else if let mini::MiniAction::Pull(corner) = action {
+                        if let Some(w) = self.window.as_deref() { self.mini.pull(w, corner) }
                     } else if action == mini::MiniAction::Lyrics {
                         if let Some(w) = self.window.as_deref() { self.mini.toggle_lyrics(w); }
                         ctx.request_repaint();
@@ -632,6 +710,7 @@ impl App for Rustify {
             }
             d.windows(self.window.as_deref());
             d.copy_debug_info(ctx, self.window.as_deref(), info);
+            d.share(ctx, self.window.as_deref());
             if d.v.logout {
                 if std::fs::write(signed_out(), b"").is_ok() && login::logout().is_ok() {
                     if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
@@ -752,13 +831,15 @@ fn run_app() -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let entered = rt.enter();
-    let stored = std::fs::read(user_data::data_dir().join("interface.json"))
+    let mut stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     css::set_colors(stored.as_ref().map_or_else(Default::default, |e| e.colors));
-    css::set_backdrop(stored.as_ref().is_some_and(|e| e.theme_background), false);
-    if let Some(e) = &stored {
-        themes::start(e.custom.as_deref(), e.theme.as_deref())
+    icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
+    if let Some(e) = &mut stored {
+        themes::convert(e);
+        css::set_backdrop(e.theme_choice("background") == "From the theme", false);
+        themes::start(e)
     }
     let app = Rustify {
         #[cfg(windows)]
@@ -776,16 +857,16 @@ fn run_app() -> Result<(), String> {
         display: None,
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
-        stored_skin: stored.as_ref().and_then(|e| e.skin),
+        stored_skin: stored.as_ref().and_then(|e| e.skin).or(user_data::OWN_NAME.map(|_| Skin::Apple)),
         mini: mini::MiniWindow::default(),
     };
     let result = run(
         Options {
             #[cfg(windows)]
             visible: !app.start_minimized,
-            title: tr("Rustify").into(),
+            title: user_data::OWN_NAME.unwrap_or(tr("Rustify")).into(),
             app_id: APP_ID.into(),
-            icon: Some(chrome::app_icon()),
+            icon: Some(icons::chosen().picture(64)),
             size: (1340. * USUAL, 844. * USUAL),
             min_size: MIN_SIZE,
             ..Default::default()
@@ -852,8 +933,11 @@ struct Desk {
     connect: connect::Receiver,
     media: Option<media::Media>,
     hotkeys: Option<hotkeys::Hotkeys>,
+    pace: pace::Pace,
     jobs: Jobs,
     rx: mpsc::Receiver<Event>,
+    /// Events that arrived while nobody saw the window.
+    waiting: VecDeque<Event>,
     player: Player,
     audio: Arc<PlayerState>,
     local: Arc<PlayerState>,

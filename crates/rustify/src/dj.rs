@@ -20,6 +20,10 @@ const SUGGESTIONS: &[&str] = &[
     "Late night synthwave",
     "Find new artists I might like",
     "Chill jazz for cooking",
+    "Upbeat hits for a road trip",
+    "Focus music without words",
+    "Throwback hits from the 2000s",
+    "Something calm before sleep",
 ];
 
 struct Job {
@@ -50,6 +54,8 @@ pub struct PanelState {
     skip_pending: bool,
     segment: Option<usize>,
     thread: Thread,
+    /// All ideas are shown, not only a line of them.
+    more: bool,
     /// Where the request that is sent next sets off, from the lower left corner of the panel.
     origin: Option<Rect>,
     last_tick: f64,
@@ -73,6 +79,7 @@ impl Default for PanelState {
             skip_pending: false,
             segment: None,
             thread: Thread::default(),
+            more: false,
             origin: None,
             last_tick: 0.,
             last_clip: String::new(),
@@ -388,6 +395,7 @@ impl Desk {
     pub fn dj_close(&mut self) {
         self.dj.open = false;
         self.dj.editing = false;
+        self.dj.more = false;
     }
     /// Gives up on a request that is not answered yet. The set that plays goes on.
     fn dj_stop(&mut self, now: f64) {

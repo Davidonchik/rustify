@@ -6,8 +6,9 @@ on:
       - "v*"
   workflow_dispatch:
 
+# Only the job that publishes may write. The others run the build scripts of all dependencies.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   version:
@@ -118,7 +119,12 @@ jobs:
             target/aarch64-apple-darwin/release/rustify-cli
           lipo -info dist/mac/Rustify
       - name: Package app
+        env:
+          LAYERED_ICON: required
         run: |
+          python3 -m venv "$RUNNER_TEMP/dmg"
+          "$RUNNER_TEMP/dmg/bin/pip" install -q --require-hashes -r scripts/dmg-requirements.txt
+          export PATH="$RUNNER_TEMP/dmg/bin:$PATH"
           chmod +x scripts/package-macos.sh
           ARCH=universal ./scripts/package-macos.sh dist/mac/Rustify dist/mac/rustify-cli
       - uses: actions/upload-artifact@v4
@@ -132,6 +138,8 @@ jobs:
     needs: [version, windows, linux, macos, packages]
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -194,7 +202,8 @@ jobs:
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git commit -m "docs: refresh release downloads" -- README.md README_RU.md
-            git push origin HEAD
+            # The release is out by now, whether or not this gets past the rules of the branch.
+            git push origin HEAD || echo "::warning::The README links have to be changed in a pull request"
           fi
 
   snap-store:

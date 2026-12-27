@@ -183,6 +183,19 @@ pub fn pick_image() -> Option<String> {
     )
 }
 
+/// Whether the listener uses light windows. The app has windows of its own look, so the system
+/// does not tell it through them.
+#[cfg(target_os = "macos")]
+pub fn light_system() -> bool {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    let style = NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str("AppleInterfaceStyle"));
+    !style.is_some_and(|s| s.to_string().eq_ignore_ascii_case("dark"))
+}
+#[cfg(not(target_os = "macos"))]
+pub fn light_system() -> bool {
+    false
+}
+
 #[cfg(target_os = "macos")]
 pub fn pick_image() -> Option<String> {
     use std::process::Command;

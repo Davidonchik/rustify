@@ -27,13 +27,21 @@ fn field_color(hover: f32) -> Color {
         Color::white(0.07 + 0.06 * hover)
     }
 }
-/// Buttons between the waves have to stand out from any of them.
-fn wave_button(hover: f32) -> Color {
+/// What a button between the waves is made of: it has to stand out from any of them, so it is glass
+/// over them, or a plain fill in the Spotify version. Returns where it is now, how much larger than
+/// at rest, and the color of what is on it.
+fn wave_bezel(ui: &mut Ui, r: &Response, a: Rect, hover: f32) -> (Rect, f32, Color) {
     if css::spotify() {
-        Color::hex(0x454545).lerp(Color::hex(0x616161), hover)
-    } else {
-        Color::hex(0x2c2836).lerp(Color::hex(0x4a4459), hover)
+        let b = a.shrink(press(ui, r));
+        ui.painter().fill(b, 12., Color::hex(0x454545).lerp(Color::hex(0x616161), hover));
+        ui.painter().stroke(b, 12., 1., Color::white(0.12));
+        return (b, 1., WHITE);
     }
+    // The waves are its page, not the glass of the panel below them.
+    let panel = std::mem::replace(&mut ui.surface, Surface::Content { dark: true });
+    let (gel, ink) = bezel(ui, r, Tone::Main, 0.);
+    ui.surface = panel;
+    (gel.rect, gel.scale, ink)
 }
 /// Corners are rounder in glass.
 fn corner(r: f32) -> f32 {
@@ -152,10 +160,10 @@ impl Desk {
         let open = editor.is_some();
         let expanded = editor.is_some_and(|e| e.expanded);
         let t = ctx
-            .animate_bool(Id::new("mix-panel-vis"), open, Tuning::new(0.24, 1.))
+            .animate_bool(Id::new("mix-panel-vis"), open, motion::tune(Move::Panel, Tuning::new(0.24, 1.)))
             .clamp(0., 1.);
         let full = ctx
-            .animate_bool(Id::new("mix-panel-full"), expanded, Tuning::new(0.26, 1.))
+            .animate_bool(Id::new("mix-panel-full"), expanded, motion::tune(Move::Panel, Tuning::new(0.26, 1.)))
             .clamp(0., 1.);
         let (t, full) = if self.extra.reduce {
             (u8::from(open) as f32, u8::from(expanded) as f32)
@@ -276,9 +284,22 @@ impl Desk {
             }
         }
         let x = a.left();
-        let title = tr("Edit transition");
+        let mut title = tr("Edit transition");
         let room = (right - x - 8.).max(1.);
-        let l = clamp(ui, title, 16., Weight::Bold, room, 1);
+        let small = TextStyle::new(12.).weight(Weight::Bold);
+        let word = |ui: &mut Ui, s: &str| s.split(' ').map(|s| ui.ctx.measure(s, 12., Weight::Bold).x).fold(1., f32::max);
+        if word(ui, title) > room || ui.layout_text(title, &small.wrap(room)).size.y > ui.layout_text("A", &small).size.y * 2.5 {
+            title = tr("Mix")
+        }
+        // Next to a page it has two lines.
+        let lines = 1 + (ui.ctx.measure(title, 16., Weight::Bold).x > room) as usize;
+        // A word is not broken.
+        let word = title.split(' ').map(|s| ui.ctx.measure(s, 16., Weight::Bold).x).fold(1., f32::max);
+        let mut size = (16. * room / word * 0.99).clamp(12., 16.);
+        while size > 12. && ui.layout_text(title, &TextStyle::new(size).weight(Weight::Bold).wrap(room)).size.y > ui.ctx.measure("A", size, Weight::Bold).y * (lines as f32 + 0.5) {
+            size = (size - 0.5).max(12.)
+        }
+        let l = clamp(ui, title, size, Weight::Bold, room, lines);
         let r = rect(x, a.top(), l.size.x, a.height());
         ui.painter()
             .text(vec2(x, r.center().y - l.size.y * 0.5), &l, WHITE);
@@ -286,8 +307,9 @@ impl Desk {
             e.expanded = false;
             self.go(Route::item(&e.list));
         }
-        if room >= l.size.x + 46. {
-            let badge = rect(r.right() + 8., r.center().y - 8., 36., 16.);
+        let beta = (ui.ctx.measure(tr("Beta"), 11., Weight::Bold).x + 10.).ceil().max(36.);
+        if room >= l.size.x + beta + 10. {
+            let badge = rect(r.right() + 8., r.center().y - 8., beta, 16.);
             ui.painter().fill(badge, 4., accent_color());
             center(ui, badge, tr("Beta"), 11., Weight::Bold, Color::BLACK);
         }
@@ -310,14 +332,12 @@ impl Desk {
     fn playing_transition(&self, e: &Editor) -> Option<f32> {
         let local = &self.local;
         let (from, blend) = local.mixing_from.as_ref()?;
-        if e.list != local.context_uri
-            || e.songs[0].uri != *from
-            || e.songs[1].uri != local.now_playing.as_ref()?.uri
-        {
+        let now = &local.now_playing.as_ref()?.uri;
+        if e.list != local.context_uri || e.songs[0].uri != *from || e.songs[1].uri != *now {
             return None;
         }
         let elapsed = local.position_ms.saturating_sub(blend.enter_ms) as f32;
-        Some((elapsed / (blend.length_ms as f32 * blend.speed)).clamp(0., 1.))
+        Some((elapsed / blend.entered_ms([from, now].map(|uri| self.extra.paces.of(uri)))).clamp(0., 1.))
     }
 
     fn drive_preview(&mut self, ctx: &mut Context, e: &mut Editor) {

@@ -107,6 +107,7 @@ impl OfflinePlaylist {
             album_type: self.album_type.clone(),
             label: self.label.clone(),
             copyright: self.copyright.clone(),
+            feed: None,
         }
     }
 
@@ -127,6 +128,9 @@ impl OfflinePlaylist {
             } else {
                 self.tracks.iter().map(|t| t.duration_ms).sum()
             },
+            feed: None,
+            made_for: String::new(),
+            public: None,
         }
     }
 
@@ -504,6 +508,7 @@ impl OfflineManifest {
                     count: Some(p.tracks.len() as u64),
                     added_at: String::new(),
                     played_at: String::new(),
+                    year: None,
                 }
             })
             .collect();

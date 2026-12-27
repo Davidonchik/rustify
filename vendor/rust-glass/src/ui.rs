@@ -268,7 +268,8 @@ impl<'a> Ui<'a> {
     /// Returns a painter on this `Ui`'s layer, with its clip, mask and opacity.
     pub fn painter(&mut self) -> Painter<'_> {
         let (l, c, m, o) = (self.layer, self.clip, self.mask, self.opacity);
-        let o = if self.enabled { o } else { o * 0.4 };
+        // More than all of it would add light to the picture.
+        let o = (if self.enabled { o } else { o * 0.4 }).min(1.0);
         let mut p = self.ctx.painter(l, c);
         p.mask = m;
         p.opacity = o;

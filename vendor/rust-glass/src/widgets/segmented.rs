@@ -10,7 +10,7 @@ use crate::material::Corner;
 use crate::paint::Feather;
 use crate::text::{TextStyle, Weight};
 use crate::ui::{Ui, Widget};
-use crate::widgets::thumb::{load_thumb, store_thumb, thumb_glass, thumb_rect};
+use crate::widgets::thumb::{FOLLOW, load_thumb, store_thumb, thumb_glass, thumb_rect};
 
 /// Pick one of a few options. The selected label is drawn inside the thumb and
 /// seen through it, so it bends and splits at the rim while the thumb moves.
@@ -62,9 +62,9 @@ impl Widget for Segmented<'_> {
         let h = 34.0 * k;
         let font = 12.8 * k;
         let n = self.labels.len().max(1);
-        let quiet = TextStyle::new(font).weight(Weight::Medium);
-        let loud = TextStyle::new(font).weight(Weight::Semibold);
-        let texts: Vec<_> =
+        let mut quiet = TextStyle::new(font).weight(Weight::Medium);
+        let mut loud = TextStyle::new(font).weight(Weight::Semibold);
+        let mut texts: Vec<_> =
             self.labels.iter().map(|l| (ui.layout_text(l, &quiet), ui.layout_text(l, &loud))).collect();
         let natural: Vec<f32> = texts.iter().map(|t| t.1.size.x + 36.0 * k).collect();
         let total: f32 = if self.fit {
@@ -75,6 +75,20 @@ impl Widget for Segmented<'_> {
         let w = self.width.unwrap_or(total).min(ui.available_width().max(60.0));
         let mut widths: Vec<f32> =
             if self.fit { natural.iter().map(|x| x * w / total).collect() } else { vec![w / n as f32; n] };
+        // Long labels take room from the short ones, and get smaller only after that.
+        let edge = 14.0 * k;
+        if texts.iter().zip(&widths).any(|(t, cell)| t.1.size.x + edge > *cell) {
+            let words: f32 = texts.iter().map(|t| t.1.size.x).sum();
+            let room = (w - edge * n as f32).max(1.0);
+            let small = (room / words * 0.995).clamp(0.6, 1.0);
+            if small < 1.0 {
+                (quiet.size, loud.size) = (quiet.size * small, loud.size * small);
+                texts = self.labels.iter().map(|l| (ui.layout_text(l, &quiet), ui.layout_text(l, &loud))).collect();
+            }
+            let words: f32 = texts.iter().map(|t| t.1.size.x).sum();
+            let rest = (w - words) / n as f32;
+            widths = texts.iter().map(|t| t.1.size.x + rest).collect();
+        }
         if widths.is_empty() {
             widths.push(w);
         }
@@ -93,10 +107,10 @@ impl Widget for Segmented<'_> {
 
         let before = *self.selected;
         *self.selected = before.min(n - 1);
-        let mut d = load_thumb(ui.ctx, r.id);
         let ox = rect.min.x;
         let first = cells[0].center().x - ox;
         let last = cells[n - 1].center().x - ox;
+        let mut d = load_thumb(ui.ctx, r.id, (first, last), n);
         let drag = d.drag(ui.ctx, &r, ox, first..=last, 8.0 * k, 0.36 / 0.45);
         let nearest = |x: f32| {
             (0..n)
@@ -142,15 +156,15 @@ impl Widget for Segmented<'_> {
         let target = drag.held.unwrap_or(cells[sel].center().x - ox);
         // Interpolate the resting width while travelling between cells.
         let hover_cell = nearest(target);
-        let cell_w = ui.ctx.animate(r.id.with("w"), cells[hover_cell].width(), Tuning::SMOOTH);
+        let share = cells[hover_cell].width() / rect.width().max(1.0);
+        let cell_w = ui.ctx.animate(r.id.with("w"), share, Tuning::SMOOTH) * rect.width();
         // The thumb sits half a point inside the track, rounded to whole
         // pixels so the snapped thumb has the same gap above and below.
         let ppp = ui.ctx.pixels_per_point;
         let inset = (0.5 * k * ppp).round().max(1.0) / ppp;
         let rest = vec2(cell_w, h - 2.0 * inset);
         let lifted = vec2(cell_w * 1.07 + 4.0 * k, h * 1.34);
-        let follow =
-            if drag.held.is_some() && drag.moving { Tuning::new(0.13, 0.9) } else { Tuning::new(0.36, 0.80) };
+        let follow = if drag.held.is_some() && drag.moving { FOLLOW } else { Tuning::new(0.36, 0.80) };
         if r.changed && d.lift.value < 0.3 {
             // A tap: hop into the lens for the trip.
             d.lift.value = 0.31;

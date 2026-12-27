@@ -22,6 +22,8 @@ const PLACE: f32 = 48.;
 const APART: f32 = 10.;
 const PICTURE: f32 = 24.;
 const LEAD: f32 = (PLACE + PICTURE) * 0.5 + 8.;
+/// What this theme lets people change.
+pub const SETTINGS: &[appearance::Setting] = &[appearance::Setting::slider("cover-color", "Color from the cover", (0., 100.), 100., "%")];
 const PLACES: [(Icon, &str, Route); 3] = [(Icon::Palette, "Themes", Route::Themes), (Icon::Clock, "Recents", Route::Recents(0)), (Icon::Folder, "Local files", Route::Files)];
 
 /// Color of the panels.
@@ -87,7 +89,7 @@ impl Desk {
         let (edge, room) = self.fit_library(ctx, most, side);
         let slide = |ctx: &mut Context, name: &str, on: bool| ctx.animate_bool(Id::new(name), on, SLIDE).clamp(0., 1.);
         let fold = slide(ctx, "library-fold", self.v.rail);
-        let expand = slide(ctx, "expand", self.v.expanded);
+        let expand = shell::player_slide(ctx, self.v.expanded);
 
         let (top, bottom) = (strip + TOP, s.bottom() - BAR);
         let h = bottom - top;
@@ -121,6 +123,7 @@ impl Desk {
                     ui.clip = ui.clip.intersect(shelf);
                     if fold > 0.5 { self.spotify_rail(ui) } else { self.spotify_shelf(ui) }
                 });
+                self.library_drop_target(ctx, shelf, corner());
                 self.library_edge(ctx, shelf, edge, room);
             }
         }
@@ -193,6 +196,8 @@ impl Desk {
         self.recent_searches(ctx);
         self.library_menu(ctx);
         self.more_menu(ctx, f32::MAX);
+        self.key_menu(ctx);
+        self.tempo_menu(ctx);
         self.leave_mix(ctx)
     }
     /// The color Spotify picked for a cover, or its average, dark enough for white text.
@@ -272,6 +277,7 @@ impl Desk {
             _ if home => (self.cover_color(self.audio.now_playing.as_ref().map(|t| (&t.art, t.color))).lerp(panel, 0.45), 0.),
             _ => (panel, 0.),
         };
+        let tint = panel.lerp(tint, self.extra.theme_number("cover-color") / 100.);
         let mut channel = |n: u8, v: f32| ctx.animate(Id::new(("page-tint", n)), v, Tuning::SMOOTH);
         let tint = Color::rgb(channel(0, tint.r), channel(1, tint.g), channel(2, tint.b));
         let scrolled = self.v.page_scroll;
@@ -388,7 +394,6 @@ impl Desk {
         }
     }
     fn spotify_shelf(&mut self, ui: &mut Ui) {
-        self.v.liked_apart = false;
         let a = ui.available();
         let w = a.width() - 32.;
         let shift = self.spotify_download_header(ui, a);
@@ -465,7 +470,6 @@ impl Desk {
         self.items(ui, Rect { min: vec2(a.left(), a.top() + y + 40.), max: a.max }, false)
     }
     fn spotify_rail(&mut self, ui: &mut Ui) {
-        self.v.liked_apart = false;
         let a = ui.available();
         let b = sub(a, a.width() * 0.5 - 20., 12., 40., 40.);
         let (r, h) = hit(ui, "unfold", b, tr("Open library"));
@@ -643,7 +647,11 @@ impl Desk {
                 self.go(Route::User(format!("spotify:user:{}", h.owner_id)))
             }
         }
-        let more = if x > 0. && !h.facts.is_empty() { " • " } else { "" };
+        // On its own, because facts that are read from the right would take it to their other end.
+        if x > 0. && !h.facts.is_empty() {
+            text(ui, sub(line, x, 0., w - x, 24.), " • ", 12.5, Weight::Regular, WHITE);
+            x += ui.ctx.measure(" • ", 12.5, Weight::Regular).x;
+        }
         let facts = if let Some(list) = mixed {
             let secs = list.total_ms.saturating_add(500) / 1000;
             if (1..3600).contains(&secs) {
@@ -655,7 +663,7 @@ impl Desk {
         } else {
             h.facts.join(" • ")
         };
-        text(ui, sub(line, x, 0., w - x, 24.), &format!("{more}{facts}"), 12.5, Weight::Regular, WHITE);
+        text(ui, sub(line, x, 0., w - x, 24.), &facts, 12.5, Weight::Regular, WHITE);
         ui.space(SIDE * 2.);
         let a = row(ui, 56.);
         let end = self.actions(ui, a, h, order);

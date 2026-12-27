@@ -2,7 +2,8 @@
 use super::*;
 
 pub mod fixture;
+mod report;
 mod tune;
 #[cfg(test)]
-mod walk;
+pub(crate) mod walk;
 pub use tune::{look, Lab};
