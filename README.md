@@ -238,6 +238,14 @@ Sign in to the same Spotify account on both devices and enable **Settings → Pl
 
 Remote volume control depends on the device. If the slider is disabled, adjust the volume on the device playing the music.
 
+### Jam
+
+Start a Jam in the devices panel, or paste the link of one, and listen together. Friends join with the code or the link. A guest's songs go to the queue of the host, and a small face shows who added a song.
+
+<p align="center">
+  <img src="docs/screenshots/jam.gif" alt="A Jam starts, friends join and add songs to its queue, one leaves, and the Jam ends" width="480">
+</p>
+
 ## Proxy
 
 Choose the proxy in **Settings → Proxy**, or with **Proxy settings** on the sign-in screen:

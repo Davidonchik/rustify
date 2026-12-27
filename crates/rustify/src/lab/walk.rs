@@ -6446,7 +6446,11 @@ async fn a_jam_has_a_code_and_its_people() {
         assert!(w.desk().v.jam_invited.is_none() && w.desk().v.jam_sending.is_none());
         w.save(&format!("28-jam-{tag}-not-sent"));
         w.click("Tove");
-        w.wait().await;
+        let since = Instant::now();
+        while w.desk().v.jam_invited.is_none() && since.elapsed().as_secs() < 10 {
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         w.frames(20);
         assert_eq!(w.desk().v.jam_invited.as_ref().map(|(id, _)| id.as_str()), Some("friend-1"));
         w.save(&format!("28-jam-{tag}-invited"));
