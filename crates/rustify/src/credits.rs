@@ -31,7 +31,7 @@ impl Desk {
     }
 
     pub fn credits_modal(&mut self, ctx: &mut Context) {
-        let Some(mut m) = self.v.credits.take() else {
+        let Some(m) = self.v.credits.take() else {
             return;
         };
         let reduce = self.extra.reduce;

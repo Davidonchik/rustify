@@ -32,6 +32,7 @@ fn a_suggestion_leaves_its_list_to_open_again() {
     assert_eq!(left_at(&a, &song("a")), ("a".into(), 0));
 }
 
+#[cfg(test)]
 fn same_folder(a: &str, b: &str) -> bool {
     if cfg!(any(windows, target_os = "macos")) { a.eq_ignore_ascii_case(b) } else { a == b }
 }
@@ -1235,7 +1236,16 @@ impl Desk {
             ctx.set(id, run)
         }
     }
+    pub(crate) fn note_volume(&mut self, volume: f32) {
+        if let Some(before) = self.v.volume_run.moved(self.audio.volume, volume, Instant::now()) {
+            self.extra.last_volume = Some(before)
+        }
+    }
     pub fn set_volume_active(&mut self, volume: f32) {
+        self.note_volume(volume);
+        self.send_volume(volume)
+    }
+    pub(crate) fn send_volume(&mut self, volume: f32) {
         if let Some(id) = self.remote_target().map(str::to_owned) {
             let locked = self
                 .v

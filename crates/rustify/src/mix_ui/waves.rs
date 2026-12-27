@@ -868,11 +868,7 @@ impl Desk {
             if let Some((lane_i, idx)) = hovered_node {
                 if let Some(kind) = e.editing_curve {
                     let handles = handles_for(kind, b, lane_i == 1);
-                    if let Some(&p) = handles.points().get(idx) {
-                        let pos = vec2(
-                            inners[lane_i].left() + p.position * inners[lane_i].width(),
-                            inners[lane_i].bottom() - p.value * inners[lane_i].height(),
-                        );
+                    if handles.points().get(idx).is_some() {
                         let locked = kind == CurveKind::Volume && (idx == 0 || idx + 1 == handles.points().len());
                         if e.curve_drag.is_none() {
                             ui.ctx.cursor = if locked { Cursor::Pointer } else { Cursor::Grab };

@@ -643,7 +643,8 @@ impl EqRuntime {
         }
         y as f32 * self.preamp
     }
-    /// Zero-latency, channel-linked sample peak limiter after volume and fade.
+    /// Zero-latency, channel-linked sample peak limiter. It works before the volume: after it, the limiter
+    /// would take back what the slider adds, and a boosted song would be as loud at 80% as at 100%.
     #[inline]
     pub(crate) fn frame(&mut self, frame: &mut [f32], volume: f32) {
         let mut peak = 0f32;
@@ -653,8 +654,9 @@ impl EqRuntime {
         if self.capture {
             self.shared.tap.push(frame);
         }
+        let (boost, volume) = (volume.max(1.), volume.min(1.));
         for x in frame.iter_mut() {
-            *x *= volume;
+            *x *= boost;
             peak = peak.max(x.abs());
         }
         if self.enabled
@@ -678,6 +680,9 @@ impl EqRuntime {
                     *s = (*s * self.limit).clamp(-1., 1.);
                 }
             }
+        }
+        for x in frame.iter_mut() {
+            *x *= volume;
         }
     }
 }
@@ -721,6 +726,34 @@ mod tests {
         }
         rt.frame(&mut peak, 0.5);
         assert_eq!(peak, [0.5, -0.2]);
+    }
+
+    #[test]
+    fn the_volume_is_heard_all_the_way_up_when_the_sound_is_boosted() {
+        let heard = |slider: f32| {
+            let eq = Arc::new(EqShared::new());
+            let mut cfg = EqConfig::basic(true, [0.; 6]);
+            cfg.preamp = Some(6.);
+            eq.configure(cfg);
+            sine_rms_at(48000., 440., 1., slider.powi(3), &mut EqRuntime::new(eq, 48000., 1))
+        };
+        let full = heard(1.);
+        for slider in [0.95, 0.9, 0.8, 0.75, 0.5f32] {
+            let (db, wanted) = (20. * (heard(slider) / full).log10(), 60. * slider.log10());
+            assert!((db - wanted).abs() < 0.1, "{db} dB at {slider}, and the slider asks for {wanted}");
+        }
+    }
+
+    fn sine_rms_at(rate: f32, freq: f32, size: f32, volume: f32, rt: &mut EqRuntime) -> f32 {
+        let mut sum = 0.;
+        for n in 0..48000 {
+            let mut frame = [size * (std::f32::consts::TAU * freq * n as f32 / rate).sin()];
+            rt.frame(&mut frame, volume);
+            if n >= 24000 {
+                sum += frame[0] * frame[0]
+            }
+        }
+        (sum / 24000.).sqrt()
     }
 
     #[test]

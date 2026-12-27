@@ -244,7 +244,7 @@ pub fn playlist_cover_art(path: &str) -> ImageSet {
 }
 
 pub fn apply_playlist_covers(page: &mut Page, covers: &HashMap<String, String>) {
-    let mut card = |c: &mut Card| {
+    let card = |c: &mut Card| {
         if let Some(path) = covers.get(&c.uri) {
             c.art = playlist_cover_art(path);
         }
@@ -989,6 +989,24 @@ impl Extras {
         self.history.truncate(10)
     }
 }
+/// One movement of the volume, from the first change until it rests. Unmuting after a drag to zero goes
+/// back to where the drag began, not to the last step before zero.
+#[derive(Default)]
+pub struct VolumeRun {
+    before: f32,
+    at: Option<Instant>,
+}
+impl VolumeRun {
+    const REST: Duration = Duration::from_millis(600);
+
+    pub fn moved(&mut self, from: f32, to: f32, now: Instant) -> Option<f32> {
+        if self.at.is_none_or(|at| now.saturating_duration_since(at) > Self::REST) {
+            self.before = from
+        }
+        self.at = Some(now);
+        (to <= 0. && self.before > 0.).then_some(self.before)
+    }
+}
 pub type Pages = HashMap<Route, Arc<Page>>;
 #[derive(Default)]
 pub struct View {
@@ -1231,8 +1249,6 @@ pub struct View {
     pub history_searches: Vec<RecentItem>,
     pub history_loading: bool,
     pub history_at: f64,
-    /// Kind of results the search page is narrowed to.
-    pub search_kind: &'static str,
     pub search_filter: usize,
     /// The filter that was shown before, and when it was left.
     pub filter_swap: Option<(usize, f64)>,
@@ -1264,7 +1280,6 @@ pub struct View {
     pub stream_note: Option<(String, Option<&'static str>)>,
     pub stream_note_prev: Option<(String, Option<&'static str>)>,
     pub stream_note_at: f64,
-    pub player_more: Option<Rect>,
     pub connect: connect::ConnectState,
     pub remote_tracks: HashMap<String, Track>,
     pub connect_fetching: HashSet<String>,
@@ -1274,6 +1289,7 @@ pub struct View {
     pub connect_prefetched: String,
     pub connect_pending: Option<(String, f64)>,
     pub connect_volume: Option<RemoteVolume>,
+    pub volume_run: VolumeRun,
     pub connect_active: Option<connect::DeviceView>,
     pub renaming: Option<crate::device_names::Renaming>,
     pub connect_prev_active: Option<connect::DeviceView>,
@@ -1590,6 +1606,18 @@ mod tests {
         assert!((p.y - 3150.).abs() < 0.5);
     }
 
+    #[test]
+    fn a_volume_dragged_to_nothing_comes_back_as_it_was_before() {
+        let (start, mut run) = (Instant::now(), VolumeRun::default());
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(run.moved(0.8, 0.5, at(0)), None);
+        assert_eq!(run.moved(0.5, 0.1, at(100)), None);
+        assert_eq!(run.moved(0.1, 0., at(200)), Some(0.8));
+        assert_eq!(run.moved(0., 0., at(250)), Some(0.8));
+        assert_eq!(run.moved(0., 0.3, at(5000)), None);
+        assert_eq!(run.moved(0.3, 0., at(9000)), Some(0.3));
+        assert_eq!(run.moved(0., 0., at(20000)), None);
+    }
     #[test]
     fn mute_preserves_quiet_volume_across_restart() {
         let mut prefs: Extras = serde_json::from_str("{}").unwrap();

@@ -334,7 +334,6 @@ impl Jobs {
             ),
             Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
             Route::Records(u) => Page::Records(load_artist_records(&pf, u).await?),
-            Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Author(u) => Page::Genre(load_author(&sp, &pf, u).await?),
             Route::Section(u) => {
                 let s = load_home_section(&pf, u).await?;

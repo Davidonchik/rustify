@@ -1036,13 +1036,11 @@ impl Desk {
             self.clear_track_selection();
             ui.ctx.request_repaint();
         } else if can && download {
-            let source = list.uri.to_string();
             self.clear_track_selection();
-            self.start_export(ui.ctx, tracks, source, None);
+            self.start_export(ui.ctx, tracks, None);
         } else if can && to_folder {
-            let source = list.uri.to_string();
             self.clear_track_selection();
-            self.pick_download_folder(ui.ctx, Some(offline::ExportPick { tracks, source }));
+            self.pick_download_folder(ui.ctx, Some(offline::ExportPick { tracks }));
         }
     }
 
@@ -2262,7 +2260,7 @@ impl Desk {
             return;
         }
         let mut changed = false;
-        let mut draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
+        let draw_rows = |ui: &mut Ui, colors: &mut crate::css::ThemeColors, all: bool, changed: &mut bool| {
             macro_rules! row {
                 ($key:expr, $field:ident, $fallback:expr) => {
                     if all || settings_hit(query, tr($key)) {

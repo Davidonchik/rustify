@@ -19,17 +19,6 @@ impl Hash for QueueEntry {
 }
 use worker::{FPS, VH, VW};
 const CANVAS_RETRY_DELAYS: [f64; 3] = [1.5, 4., 10.];
-pub fn localized_format(label: &str) -> String {
-    let (base, rate) = match label.split_once(" · ") {
-        Some((base, rate)) => (base, Some(rate)),
-        None => (label, None),
-    };
-    let base = tr(base);
-    match rate {
-        Some(rate) => format!("{base} · {rate}"),
-        None => base.to_owned(),
-    }
-}
 pub fn stream_badge(format_label: &str) -> Option<&'static str> {
     if format_label.starts_with("FLAC ") {
         Some(tr("Lossless"))
@@ -203,6 +192,7 @@ fn displayed_progress(position_ms: u64, duration_ms: u64, seek: Option<f32>) -> 
     let ms = position_ms / 125 * 125;
     (ms as f32 / duration_ms.max(1) as f32).clamp(0., 1.)
 }
+#[cfg(test)]
 pub fn active_line(l: &lyrics::Lyrics, ms: u64) -> Option<usize> {
     if l.sync_type == "UNSYNCED" {
         return None;
@@ -405,7 +395,9 @@ impl Desk {
             return;
         }
         let volume = self.extra.toggle_mute(self.audio.volume);
-        self.set_volume_active(volume);
+        // Mute remembers the volume itself, also right after a drag.
+        self.v.volume_run = VolumeRun::default();
+        self.send_volume(volume);
     }
     pub fn ab_available(&self) -> bool {
         self.audio.ab_repeat_available && !self.audio.audio_loading
@@ -440,6 +432,7 @@ impl Desk {
         if self.remote_volume_locked() {
             return;
         }
+        self.note_volume(v);
         if let Some(target) = remote {
             if let Some(rv) = self.v.connect_volume.as_mut() {
                 rv.target = target;
@@ -554,11 +547,8 @@ impl Desk {
         let b = Rect::from_center_size(mid, vec2(a.width() * angle.cos().max(0.03), a.height() * (1. - 0.05 * angle.sin())));
         self.cover_squashed(ui, b, &old.unwrap_or(t).art, false, Icon::Music, 1., angle.sin() * 0.4)
     }
-    /// Title over artists for the current track. Without one it offers Liked Songs.
-    pub fn track_line(&mut self, ui: &mut Ui, a: Rect, size: f32) {
-        self.track_line_with(ui, a, size, None, false)
-    }
-    /// [`Self::track_line`] with Spotify's tempo and key beside the title.
+    /// Title over artists for the current track, with Spotify's tempo and key beside the title. Without a
+    /// track it offers Liked Songs.
     pub fn track_line_tempo(&mut self, ui: &mut Ui, a: Rect, size: f32, tempo: Option<&rustify_core::mix::Tempo>) {
         self.track_line_with(ui, a, size, tempo, true)
     }

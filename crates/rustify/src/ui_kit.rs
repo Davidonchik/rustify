@@ -1181,29 +1181,6 @@ pub fn state(ui: &mut Ui, i: Icon, title: &str, detail: &str, action: Option<(&s
     })
 }
 
-/// Placeholder in the shape of a page that is on its way.
-pub fn skeleton(ui: &mut Ui, head: f32, line: f32) {
-    let k = if ui.ctx.theme.reduce_motion { 1. } else { 0.78 + 0.22 * ((ui.ctx.time * 3.4) as f32).sin() };
-    ui.ctx.request_repaint_after(Duration::from_millis(66));
-    let c = Color::white(0.085 * k);
-    if head > 0. {
-        let a = row(ui, head);
-        let mut p = ui.painter();
-        p.fill(sub(a, 0., 0., head, head), head * 0.14, c);
-        p.fill(sub(a, head + 24., head * 0.2, a.width() * 0.36, 28.), 9., c);
-        p.fill(sub(a, head + 24., head * 0.2 + 42., a.width() * 0.22, 14.), 6., c);
-        ui.space(14.);
-    }
-    for i in 0..9 {
-        let a = row(ui, line - ui.spacing);
-        let z = a.height() - 8.;
-        let mut p = ui.painter();
-        p.fill(sub(a, 40., 4., z, z), z * 0.18, c);
-        p.fill(sub(a, 54. + z, a.height() * 0.5 - 13., a.width() * (0.2 + 0.05 * (i % 4) as f32), 11.), 5., c);
-        p.fill(sub(a, 54. + z, a.height() * 0.5 + 4., a.width() * 0.13, 9.), 4., c);
-    }
-}
-
 /// Rectangles of a grid with `n` cells. Those out of view are left out.
 pub fn cells(ui: &mut Ui, n: usize, cols: usize, gap: Vec2, h: f32) -> Vec<(usize, Rect)> {
     let lines = n.div_ceil(cols);
@@ -1877,6 +1854,7 @@ impl Art {
             }
         }
     }
+    #[cfg(test)]
     pub fn insert(
         &mut self,
         ctx: &mut Context,

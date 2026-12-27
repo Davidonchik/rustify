@@ -28,13 +28,11 @@ pub enum Kept {
 pub struct ExportRequest {
     pub tracks: Vec<Track>,
     pub folder: PathBuf,
-    pub source: String,
 }
 
 #[derive(Clone)]
 pub struct ExportPick {
     pub tracks: Vec<Track>,
-    pub source: String,
 }
 
 pub struct ActiveExport {
@@ -42,7 +40,6 @@ pub struct ActiveExport {
     pub current: String,
     pub done: usize,
     pub total: usize,
-    pub source: String,
     pub canceling: bool,
     pub cancel: Arc<AtomicBool>,
 }
@@ -111,7 +108,7 @@ impl Desk {
         self.extra.download_dir = Some(path.clone());
         self.save();
         if let Some(pick) = pending {
-            self.start_export(ctx, pick.tracks, pick.source, Some(PathBuf::from(path)));
+            self.start_export(ctx, pick.tracks, Some(PathBuf::from(path)));
         } else {
             ctx.request_repaint();
         }
@@ -121,7 +118,6 @@ impl Desk {
         &mut self,
         ctx: &mut Context,
         tracks: Vec<Track>,
-        source: String,
         folder: Option<PathBuf>,
     ) {
         let tracks = downloadable_tracks(tracks);
@@ -133,7 +129,6 @@ impl Desk {
         let request = ExportRequest {
             tracks,
             folder,
-            source,
         };
         if self.v.export.is_some() {
             self.v.export_queue.push(request);
@@ -163,7 +158,6 @@ impl Desk {
             current: first,
             done: 0,
             total,
-            source: request.source,
             canceling: false,
             cancel: cancel.clone(),
         });

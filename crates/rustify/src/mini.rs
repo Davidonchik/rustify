@@ -502,9 +502,11 @@ impl MiniLyricsCache{
         if self.path.is_some()&&!self.requested{self.requested=true;self.ready=false;}
         self.poll(ctx)
     }
+    #[cfg(test)]
     pub fn request_path(&mut self,path:Option<PathBuf>){
         self.set_path(path);self.requested=true;self.ready=false;
     }
+    #[cfg(test)]
     pub fn load_path(&mut self,ctx:&mut Context,path:Option<PathBuf>)->LyricsPanel{
         self.set_path(path);self.poll(ctx)
     }
@@ -576,10 +578,6 @@ impl MiniArtwork {
             let path=uri.filter(|u| local_files::is_local_uri(u)).and_then(local_files::path_for_uri);
             self.update_path(ui.ctx,path);
         }
-        self.paint(ui,a);
-    }
-    pub fn draw_path(&mut self, ui: &mut Ui, a: Rect, path: Option<PathBuf>) {
-        self.update_path(ui.ctx,path);
         self.paint(ui,a);
     }
     fn update_path(&mut self, ctx: &mut Context, path: Option<PathBuf>) {

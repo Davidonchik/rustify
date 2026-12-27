@@ -80,23 +80,7 @@ pub fn shutdown() {
     imp::shutdown()
 }
 
-/// Wayland has no way to hide a mapped window: winit's `set_visible` does nothing there.
-static CAN_HIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-/// Whether the window can leave the screen and live only in the tray.
-pub fn can_hide() -> bool {
-    CAN_HIDE.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 pub fn init(window: std::sync::Arc<rust_glass::winit::window::Window>) {
-    #[cfg(target_os = "linux")]
-    {
-        use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let wayland = window
-            .window_handle()
-            .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_)));
-        CAN_HIDE.store(!wayland, std::sync::atomic::Ordering::Relaxed);
-    }
     imp::init(window);
 }
 

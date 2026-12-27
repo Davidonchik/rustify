@@ -1,7 +1,7 @@
 //! Mix: songs of a playlist go over into each other in time. What the listener chooses is kept on
 //! this computer, by playlist and pair of songs; tempo, key and beats come from Spotify.
 use super::*;
-use rustify_core::mix::{plan, Beatmatch, FxStyle, Grid, LoopStyle, Preset, Song, Tempo, Transition};
+use rustify_core::mix::{plan, Beatmatch, FxStyle, Grid, LoopStyle, Song, Tempo, Transition};
 use rustify_player::{Blend, Curve, EqBlend, UpcomingSource};
 
 /// Height a transition takes under its song.
@@ -647,7 +647,7 @@ fn a_mix_goes_on_into_autoplay() {
 #[test]
 fn a_transition_is_named_by_what_it_does() {
     assert_eq!(transition_name(None), "Auto");
-    let t = Preset::Fade.transition();
+    let t = rustify_core::mix::Preset::Fade.transition();
     assert_eq!(transition_name(Some(&t)), "Fade");
     let mut t = t;
     t.preset = None;
