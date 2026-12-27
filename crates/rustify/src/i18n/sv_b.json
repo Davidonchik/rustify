@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Kontrollera anslutningen och försök igen.",
  "No listening activity": "Ingen lyssningsaktivitet",
  "What the people you follow play on Spotify shows here.": "Här visas vad personer du följer spelar på Spotify.",
- "now": "nu"
+ "now": "nu",
+ "Desktop widget": "Skrivbordswidget",
+ "Allow desktop widget": "Tillåt skrivbordswidget",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Öppnar en lokal port på den här datorn så att widgeten kan se vad som spelas och ändra spellistor.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Det gick inte att öppna den lokala widgetporten. Slå av och på för att försöka igen."
 }

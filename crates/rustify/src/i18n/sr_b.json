@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Proverite vezu i probajte ponovo.",
  "No listening activity": "Nema aktivnosti slušanja",
  "What the people you follow play on Spotify shows here.": "Ovde se prikazuje šta na Spotifyju slušaju osobe koje pratite.",
- "now": "sada"
+ "now": "sada",
+ "Desktop widget": "Виџет радне површине",
+ "Allow desktop widget": "Дозволи виџет радне површине",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Отвара локални порт на овом рачунару како би виџет видео шта свира и могао да мења плејлисте.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Није успело отварање локалног порта виџета. Пребаците прекидач да покушате поново."
 }

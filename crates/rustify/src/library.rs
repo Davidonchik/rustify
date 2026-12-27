@@ -1958,6 +1958,18 @@ impl Desk {
                 tr("Uses the Rustify Discord application. The GitHub button is visible to other viewers; Discord hides it from your own profile."),
             );
         }
+        if !searching { group(ui, tr("Desktop widget")); }
+        if self.setting_switch(ui, tr("Allow desktop widget"), self.extra.desktop_widget) {
+            self.set_desktop_widget(!self.extra.desktop_widget);
+        }
+        note(
+            ui,
+            if self.extra.desktop_widget && self.widget_ipc.is_none() {
+                tr("Couldn’t open the local widget port. Toggle to retry.")
+            } else {
+                tr("Opens a local port on this computer so the widget can see what plays and change playlists.")
+            },
+        );
         if !searching { group(ui, tr("Storage")); }
         if let Some(a) = self.setting(ui, tr("Cache limit after restart")) {
             let limits = [128, 256, 512, 1024, 2048];

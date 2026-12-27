@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Ellenőrizd a kapcsolatot, és próbáld újra.",
  "No listening activity": "Nincs zenehallgatási tevékenység",
  "What the people you follow play on Spotify shows here.": "Itt jelenik meg, mit hallgatnak a Spotifyon azok, akiket követsz.",
- "now": "most"
+ "now": "most",
+ "Desktop widget": "Asztali widget",
+ "Allow desktop widget": "Asztali widget engedélyezése",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Helyi portot nyit ezen a számítógépen, hogy a widget lássa a lejátszást és módosíthassa a lejátszási listákat.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Nem sikerült megnyitni a widget helyi portját. Kapcsold ki és be az újrapróbáláshoz."
 }

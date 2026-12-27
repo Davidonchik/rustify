@@ -918,6 +918,9 @@ pub struct Extras {
     /// Folder track downloads are saved to. `None` means the system Downloads folder.
     #[serde(default)]
     pub download_dir: Option<String>,
+    /// Local control port on 127.0.0.1 for the desktop widget.
+    #[serde(default)]
+    pub desktop_widget: bool,
 }
 fn normal_size() -> usize {
     1
@@ -1660,6 +1663,17 @@ mod tests {
         assert!(!e.own_presence() && !e.private_session());
         e.discord = false;
         assert!(!e.own_presence() && e.private_session());
+    }
+    #[test]
+    fn desktop_widget_defaults_off() {
+        assert!(!Extras::default().desktop_widget);
+        let legacy: Extras = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.desktop_widget);
+        let enabled: Extras = serde_json::from_str("{\"desktop_widget\":true}").unwrap();
+        assert!(enabled.desktop_widget);
+        let restored: Extras =
+            serde_json::from_slice(&serde_json::to_vec(&enabled).unwrap()).unwrap();
+        assert!(restored.desktop_widget);
     }
     #[test]
     fn links() {

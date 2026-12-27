@@ -986,5 +986,9 @@
  "Check your connection and try again.": "接続を確認して、もう一度お試しください。",
  "No listening activity": "再生アクティビティはありません",
  "What the people you follow play on Spotify shows here.": "フォローしている人がSpotifyで再生している内容がここに表示されます。",
- "now": "たった今"
+ "now": "たった今",
+ "Desktop widget": "デスクトップウィジェット",
+ "Allow desktop widget": "デスクトップウィジェットを許可",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "このコンピューター上にローカルポートを開き、ウィジェットが再生中の曲を確認してプレイリストを変更できるようにします。",
+ "Couldn’t open the local widget port. Toggle to retry.": "ローカルのウィジェットポートを開けませんでした。切り替えて再試行してください。"
 }

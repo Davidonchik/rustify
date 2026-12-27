@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Pārbaudi savienojumu un mēģini vēlreiz.",
  "No listening activity": "Nav klausīšanās aktivitātes",
  "What the people you follow play on Spotify shows here.": "Šeit būs redzams, ko Spotify klausās cilvēki, kuriem tu seko.",
- "now": "tagad"
+ "now": "tagad",
+ "Desktop widget": "Darbvirsmas logrīks",
+ "Allow desktop widget": "Atļaut darbvirsmas logrīku",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Atver lokālu portu šajā datorā, lai logrīks redzētu, kas skan, un varētu mainīt atskaņošanas sarakstus.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Neizdevās atvērt lokālo logrīka portu. Pārslēdziet, lai mēģinātu vēlreiz."
 }

@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Kontrolli ühendust ja proovi uuesti.",
  "No listening activity": "Kuulamistegevust pole",
  "What the people you follow play on Spotify shows here.": "Siin kuvatakse, mida sinu jälgitavad inimesed Spotifys kuulavad.",
- "now": "praegu"
+ "now": "praegu",
+ "Desktop widget": "Töölauavidin",
+ "Allow desktop widget": "Luba töölauavidin",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Avab selles arvutis kohaliku pordi, et vidin näeks esitatavat muusikat ja saaks muuta esitusloendeid.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Kohalikku vidinaporti ei õnnestunud avada. Uuesti proovimiseks lülita uuesti sisse."
 }

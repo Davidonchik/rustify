@@ -991,5 +991,9 @@
  "Check your connection and try again.": "Periksa koneksimu lalu coba lagi.",
  "No listening activity": "Belum ada aktivitas mendengarkan",
  "What the people you follow play on Spotify shows here.": "Apa yang diputar orang yang kamu ikuti di Spotify akan muncul di sini.",
- "now": "baru saja"
+ "now": "baru saja",
+ "Desktop widget": "Widget desktop",
+ "Allow desktop widget": "Izinkan widget desktop",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Membuka port lokal di komputer ini agar widget dapat melihat lagu yang diputar dan mengubah playlist.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Tidak dapat membuka port lokal widget. Ubah sakelar untuk mencoba lagi."
 }

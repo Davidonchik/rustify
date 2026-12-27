@@ -986,5 +986,9 @@
  "Check your connection and try again.": "יש לבדוק את החיבור ולנסות שוב.",
  "No listening activity": "אין פעילות האזנה",
  "What the people you follow play on Spotify shows here.": "כאן יופיע מה שמנגנים ב-Spotify האנשים שבמעקב שלך.",
- "now": "עכשיו"
+ "now": "עכשיו",
+ "Desktop widget": "ווידג'ט שולחן עבודה",
+ "Allow desktop widget": "אפשר ווידג'ט שולחן עבודה",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "פותח פורט מקומי במחשב זה כדי שהווידג'ט יוכל לראות מה מתנגן ולשנות פלייליסטים.",
+ "Couldn’t open the local widget port. Toggle to retry.": "לא ניתן לפתוח את הפורט המקומי של הווידג'ט. הפעל מחדש את המתג כדי לנסות שוב."
 }

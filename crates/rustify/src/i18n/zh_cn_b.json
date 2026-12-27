@@ -986,5 +986,9 @@
  "Check your connection and try again.": "请检查网络连接，然后重试。",
  "No listening activity": "暂无收听动态",
  "What the people you follow play on Spotify shows here.": "你关注的人在 Spotify 上播放的内容会显示在这里。",
- "now": "刚刚"
+ "now": "刚刚",
+ "Desktop widget": "桌面小组件",
+ "Allow desktop widget": "允许桌面小组件",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "在此电脑上打开本地端口，以便小组件查看当前播放内容并修改歌单。",
+ "Couldn’t open the local widget port. Toggle to retry.": "无法打开本地小组件端口。切换开关以重试。"
 }

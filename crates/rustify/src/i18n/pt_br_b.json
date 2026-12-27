@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Confira sua conexão e tente novamente.",
  "No listening activity": "Nenhuma atividade de reprodução",
  "What the people you follow play on Spotify shows here.": "O que as pessoas que você segue estão ouvindo no Spotify aparece aqui.",
- "now": "agora"
+ "now": "agora",
+ "Desktop widget": "Widget da área de trabalho",
+ "Allow desktop widget": "Permitir widget da área de trabalho",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Abre uma porta local neste computador para que o widget veja o que está tocando e altere playlists.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Não foi possível abrir a porta local do widget. Alterne para tentar novamente."
 }

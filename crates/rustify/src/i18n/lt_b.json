@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Patikrinkite ryšį ir bandykite dar kartą.",
  "No listening activity": "Klausymosi veiklos nėra",
  "What the people you follow play on Spotify shows here.": "Čia rodoma, ką Spotify klausosi žmonės, kuriuos sekate.",
- "now": "dabar"
+ "now": "dabar",
+ "Desktop widget": "Darbalaukio valdiklis",
+ "Allow desktop widget": "Leisti darbalaukio valdiklį",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Atidaro vietinį prievadą šiame kompiuteryje, kad valdiklis matytų, kas groja, ir galėtų keisti grojaraščius.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Nepavyko atidaryti vietinio valdiklio prievado. Perjunkite, kad bandytumėte dar kartą."
 }

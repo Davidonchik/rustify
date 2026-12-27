@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Проверете връзката си и опитайте отново.",
  "No listening activity": "Няма активност на слушане",
  "What the people you follow play on Spotify shows here.": "Тук се показва какво слушат в Spotify хората, които следвате.",
- "now": "сега"
+ "now": "сега",
+ "Desktop widget": "Уиджет за работния плот",
+ "Allow desktop widget": "Разрешаване на уиджета за работния плот",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Отваря локален порт на този компютър, за да може уиджетът да вижда какво се възпроизвежда и да променя плейлисти.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Неуспешно отваряне на локалния порт на уиджета. Превключете за нов опит."
 }

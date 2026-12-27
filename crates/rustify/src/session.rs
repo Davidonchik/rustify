@@ -466,10 +466,10 @@ impl Desk {
             ),
             media: None,
             hotkeys: None,
-            widget_ipc: if cfg!(test) {
-                None
-            } else {
+            widget_ipc: if extra.desktop_widget && !cfg!(test) {
                 widget_ipc::WidgetBridge::start()
+            } else {
+                None
             },
             widget_folders: Vec::new(),
             widget_folder_seq: 0,
@@ -2672,12 +2672,21 @@ impl Desk {
         self.v.whole_screen = w.fullscreen().is_some()
     }
     pub fn shutdown_widget_ipc(&mut self) {
-        if let Some(bridge) = self.widget_ipc.as_mut() {
-            bridge.publish_snapshot(widget_ipc::WidgetSnapshot::empty(now_ms()));
-        }
         self.widget_ipc = None;
         self.widget_folders.clear();
         self.widget_cover_fetch = None;
+    }
+    pub fn set_desktop_widget(&mut self, enabled: bool) {
+        self.extra.desktop_widget = enabled;
+        if enabled {
+            if self.widget_ipc.is_none() {
+                self.widget_ipc = widget_ipc::WidgetBridge::start();
+            }
+            self.sync_widget_ipc();
+        } else {
+            self.shutdown_widget_ipc();
+        }
+        self.save();
     }
     pub fn take_widget_focus(&mut self) -> bool {
         std::mem::take(&mut self.widget_focus)

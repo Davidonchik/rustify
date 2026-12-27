@@ -986,5 +986,9 @@
  "Check your connection and try again.": "연결 상태를 확인하고 다시 시도하세요.",
  "No listening activity": "청취 활동 없음",
  "What the people you follow play on Spotify shows here.": "팔로우하는 사람들이 Spotify에서 재생하는 내용이 여기에 표시됩니다.",
- "now": "방금"
+ "now": "방금",
+ "Desktop widget": "데스크톱 위젯",
+ "Allow desktop widget": "데스크톱 위젯 허용",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "위젯이 재생 중인 곡을 확인하고 플레이리스트를 변경할 수 있도록 이 컴퓨터에 로컬 포트를 엽니다.",
+ "Couldn’t open the local widget port. Toggle to retry.": "로컬 위젯 포트를 열 수 없습니다. 다시 시도하려면 전환하세요."
 }

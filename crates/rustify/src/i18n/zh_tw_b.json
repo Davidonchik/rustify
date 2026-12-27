@@ -986,5 +986,9 @@
  "Check your connection and try again.": "請檢查網路連線，然後再試一次。",
  "No listening activity": "沒有收聽動態",
  "What the people you follow play on Spotify shows here.": "你追蹤的人在 Spotify 上播放的內容會顯示在這裡。",
- "now": "剛剛"
+ "now": "剛剛",
+ "Desktop widget": "桌面小工具",
+ "Allow desktop widget": "允許桌面小工具",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "在這台電腦上開啟本機連接埠，讓小工具檢視目前播放內容並變更播放清單。",
+ "Couldn’t open the local widget port. Toggle to retry.": "無法開啟本機小工具連接埠。切換開關以重試。"
 }

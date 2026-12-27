@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Hãy kiểm tra kết nối rồi thử lại.",
  "No listening activity": "Chưa có hoạt động nghe",
  "What the people you follow play on Spotify shows here.": "Những gì người bạn theo dõi đang phát trên Spotify sẽ hiện ở đây.",
- "now": "vừa xong"
+ "now": "vừa xong",
+ "Desktop widget": "Tiện ích màn hình",
+ "Allow desktop widget": "Cho phép tiện ích màn hình",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Mở một cổng cục bộ trên máy tính này để tiện ích xem bài đang phát và thay đổi danh sách phát.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Không thể mở cổng cục bộ của tiện ích. Bật tắt lại để thử lại."
 }

@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Zkontroluj připojení a zkus to znovu.",
  "No listening activity": "Žádná aktivita poslechu",
  "What the people you follow play on Spotify shows here.": "Tady se zobrazí, co na Spotify poslouchají lidé, které sleduješ.",
- "now": "teď"
+ "now": "teď",
+ "Desktop widget": "Widget na plochu",
+ "Allow desktop widget": "Povolit widget na plochu",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Otevře místní port na tomto počítači, aby widget viděl, co hraje, a mohl upravovat playlisty.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Nepodařilo se otevřít místní port widgetu. Přepnutím to zkuste znovu."
 }

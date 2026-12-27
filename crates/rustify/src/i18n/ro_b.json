@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Verifică-ți conexiunea și încearcă din nou.",
  "No listening activity": "Nicio activitate de ascultare",
  "What the people you follow play on Spotify shows here.": "Aici apare ce ascultă pe Spotify persoanele pe care le urmărești.",
- "now": "acum"
+ "now": "acum",
+ "Desktop widget": "Widget pentru desktop",
+ "Allow desktop widget": "Permite widgetul pentru desktop",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Deschide un port local pe acest computer pentru ca widgetul să vadă ce se redă și să modifice playlisturile.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Nu s-a putut deschide portul local al widgetului. Comută pentru a încerca din nou."
 }

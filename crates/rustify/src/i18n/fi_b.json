@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Tarkista verkkoyhteytesi ja yritä uudelleen.",
  "No listening activity": "Ei kuuntelutietoja",
  "What the people you follow play on Spotify shows here.": "Tässä näkyy, mitä seuraamasi ihmiset kuuntelevat Spotifyssa.",
- "now": "nyt"
+ "now": "nyt",
+ "Desktop widget": "Työpöytäwidgetti",
+ "Allow desktop widget": "Salli työpöytäwidgetti",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Avaa paikallisen portin tällä tietokoneella, jotta widgetti näkee toistettavan kappaleen ja voi muokata soittolistoja.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Paikallisen widgettiportin avaaminen epäonnistui. Yritä uudelleen vaihtamalla asetusta."
 }

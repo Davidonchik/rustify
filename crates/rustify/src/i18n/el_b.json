@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Έλεγξε τη σύνδεσή σου και δοκίμασε ξανά.",
  "No listening activity": "Καμία δραστηριότητα ακρόασης",
  "What the people you follow play on Spotify shows here.": "Εδώ εμφανίζεται τι ακούν στο Spotify τα άτομα που ακολουθείς.",
- "now": "τώρα"
+ "now": "τώρα",
+ "Desktop widget": "Γραφικό στοιχείο επιφάνειας εργασίας",
+ "Allow desktop widget": "Να επιτρέπεται το γραφικό στοιχείο επιφάνειας εργασίας",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Ανοίγει μια τοπική θύρα σε αυτόν τον υπολογιστή ώστε το γραφικό στοιχείο να βλέπει τι παίζει και να αλλάζει λίστες αναπαραγωγής.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Δεν ήταν δυνατό το άνοιγμα της τοπικής θύρας του γραφικού στοιχείου. Αλλάξτε τη ρύθμιση για νέα προσπάθεια."
 }

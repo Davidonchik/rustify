@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Tingnan ang koneksyon mo at subukan ulit.",
  "No listening activity": "Walang aktibidad sa pakikinig",
  "What the people you follow play on Spotify shows here.": "Dito lalabas kung ano ang pinapatugtog sa Spotify ng mga taong fina-follow mo.",
- "now": "ngayon"
+ "now": "ngayon",
+ "Desktop widget": "Desktop widget",
+ "Allow desktop widget": "Payagan ang desktop widget",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Nagbubukas ng lokal na port sa computer na ito para makita ng widget ang tumutugtog at makapagbago ng mga playlist.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Hindi mabuksan ang lokal na port ng widget. I-toggle upang subukan muli."
 }

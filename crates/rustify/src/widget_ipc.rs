@@ -445,12 +445,17 @@ pub fn encode_cover_thumbnail(raw_bytes: &[u8]) -> Option<String> {
     (encoded.len() + 128 <= MAX_LINE_BYTES).then_some(encoded)
 }
 
-type ClientWriter = Arc<Mutex<TcpStream>>;
+const CLIENT_OUTBOX_CAP: usize = 32;
+
+struct ClientHandle {
+    tx: mpsc::SyncSender<Arc<str>>,
+    ctrl: TcpStream,
+}
 
 struct SharedState {
     snapshot: WidgetSnapshot,
     cover: Option<(String, String)>,
-    clients: HashMap<u64, ClientWriter>,
+    clients: HashMap<u64, ClientHandle>,
 }
 
 impl SharedState {
@@ -463,53 +468,75 @@ impl SharedState {
     }
 }
 
-fn write_line_to_client(writer: &ClientWriter, line: &str) -> bool {
-    let Ok(mut stream) = writer.lock() else {
-        return false;
-    };
-    stream.write_all(line.as_bytes()).is_ok() && stream.flush().is_ok()
+fn client_writer_loop(
+    client_id: u64,
+    mut stream: TcpStream,
+    rx: mpsc::Receiver<Arc<str>>,
+    shared: Arc<Mutex<SharedState>>,
+    shutdown: Arc<AtomicBool>,
+) {
+    while let Ok(line) = rx.recv() {
+        if shutdown.load(Ordering::Acquire) {
+            break;
+        }
+        if stream.write_all(line.as_bytes()).is_err() || stream.flush().is_err() {
+            break;
+        }
+    }
+    let _ = stream.shutdown(Shutdown::Both);
+    let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+    guard.clients.remove(&client_id);
 }
 
-fn broadcast_line(shared: &Arc<Mutex<SharedState>>, line: &str) {
-    let clients: Vec<(u64, ClientWriter)> = {
-        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-        guard
+fn broadcast_line(shared: &Arc<Mutex<SharedState>>, line: Arc<str>) {
+    let mut evicted = Vec::new();
+    {
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let dead_ids: Vec<u64> = guard
             .clients
             .iter()
-            .map(|(id, w)| (*id, Arc::clone(w)))
-            .collect()
-    };
-    if clients.is_empty() {
-        return;
-    }
-    let mut dead = Vec::new();
-    for (id, writer) in clients {
-        if !write_line_to_client(&writer, line) {
-            dead.push(id);
+            .filter_map(|(&id, client)| match client.tx.try_send(Arc::clone(&line)) {
+                Ok(()) => None,
+                Err(mpsc::TrySendError::Full(_)) | Err(mpsc::TrySendError::Disconnected(_)) => {
+                    Some(id)
+                }
+            })
+            .collect();
+        for id in dead_ids {
+            if let Some(client) = guard.clients.remove(&id) {
+                evicted.push(client);
+            }
         }
     }
-    if !dead.is_empty() {
+    for client in evicted {
+        let _ = client.ctrl.shutdown(Shutdown::Both);
+    }
+}
+
+fn send_line_to_client(shared: &Arc<Mutex<SharedState>>, client_id: u64, line: Arc<str>) -> bool {
+    let (sent, evicted) = {
         let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-        for id in dead {
-            guard.clients.remove(&id);
+        match guard.clients.get(&client_id) {
+            Some(client) => match client.tx.try_send(line) {
+                Ok(()) => (true, None),
+                Err(mpsc::TrySendError::Full(_)) | Err(mpsc::TrySendError::Disconnected(_)) => {
+                    (false, guard.clients.remove(&client_id))
+                }
+            },
+            None => (false, None),
         }
+    };
+    if let Some(client) = evicted {
+        let _ = client.ctrl.shutdown(Shutdown::Both);
     }
+    sent
 }
 
 fn send_message_to_client(shared: &Arc<Mutex<SharedState>>, client_id: u64, msg: &ServerMessage) {
     let Ok(line) = encode_line(msg) else {
         return;
     };
-    let writer = {
-        let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-        guard.clients.get(&client_id).cloned()
-    };
-    if let Some(writer) = writer {
-        if !write_line_to_client(&writer, &line) {
-            let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-            guard.clients.remove(&client_id);
-        }
-    }
+    let _ = send_line_to_client(shared, client_id, Arc::from(line));
 }
 
 fn handle_client(
@@ -528,18 +555,22 @@ fn handle_client(
         let _ = stream.shutdown(Shutdown::Both);
         return;
     };
+    let Ok(ctrl_stream) = stream.try_clone() else {
+        let _ = stream.shutdown(Shutdown::Both);
+        return;
+    };
     let mut reader = BufReader::new(stream);
 
     // Line 1 MUST be a valid protocol v1 Hello within the handshake timeout and byte cap.
     let first_line = match read_bounded_line(&mut reader, HANDSHAKE_MAX_BYTES) {
         Ok(Some(line)) => line,
         _ => {
-            let _ = write_stream.shutdown(Shutdown::Both);
+            let _ = ctrl_stream.shutdown(Shutdown::Both);
             return;
         }
     };
     if looks_like_http_request(&first_line) {
-        let _ = write_stream.shutdown(Shutdown::Both);
+        let _ = ctrl_stream.shutdown(Shutdown::Both);
         return;
     }
     let hello_ok = matches!(
@@ -550,48 +581,80 @@ fn handle_client(
         }) if protocol_version == PROTOCOL_VERSION
     );
     if !hello_ok {
-        let _ = write_stream.shutdown(Shutdown::Both);
+        let _ = ctrl_stream.shutdown(Shutdown::Both);
         return;
     }
 
     // Idle widgets stay connected at 0% CPU without keepalive polling.
     let _ = reader.get_ref().set_read_timeout(None);
-    let writer: ClientWriter = Arc::new(Mutex::new(write_stream));
+    let (out_tx, out_rx) = mpsc::sync_channel::<Arc<str>>(CLIENT_OUTBOX_CAP);
 
-    let (initial_snapshot, initial_cover) = {
+    let registered = {
         let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
         if shutdown.load(Ordering::Acquire) {
-            return;
-        }
-        guard.clients.insert(client_id, Arc::clone(&writer));
-        let snap = guard.snapshot.clone();
-        let cover = guard.cover.clone().filter(|(uri, _)| {
-            snap.track.as_ref().is_some_and(|t| t.uri == *uri)
-        });
-        (snap, cover)
-    };
-
-    if let Ok(line) = encode_line(&ServerMessage::Snapshot {
-        snapshot: initial_snapshot,
-    }) {
-        if !write_line_to_client(&writer, &line) {
-            let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-            guard.clients.remove(&client_id);
-            return;
-        }
-    }
-    if let Some((track_uri, encoded_base64)) = initial_cover {
-        if let Ok(line) = encode_line(&ServerMessage::CoverArt {
-            track_uri,
-            encoded_base64,
-        }) {
-            if !write_line_to_client(&writer, &line) {
-                let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-                guard.clients.remove(&client_id);
-                return;
+            false
+        } else {
+            // Queue the initial state before exposing the handle so broadcasts cannot overtake it.
+            let initial_snapshot = guard.snapshot.clone();
+            let initial_cover = guard.cover.clone().filter(|(uri, _)| {
+                initial_snapshot.track.as_ref().is_some_and(|t| t.uri == *uri)
+            });
+            let mut ok = true;
+            if let Ok(line) = encode_line(&ServerMessage::Snapshot {
+                snapshot: initial_snapshot,
+            }) {
+                ok = out_tx.try_send(Arc::from(line)).is_ok();
             }
+            if ok {
+                if let Some((track_uri, encoded_base64)) = initial_cover {
+                    if let Ok(line) = encode_line(&ServerMessage::CoverArt {
+                        track_uri,
+                        encoded_base64,
+                    }) {
+                        ok = out_tx.try_send(Arc::from(line)).is_ok();
+                    }
+                }
+            }
+            if ok {
+                guard.clients.insert(
+                    client_id,
+                    ClientHandle {
+                        tx: out_tx,
+                        ctrl: ctrl_stream,
+                    },
+                );
+            }
+            ok
         }
+    };
+    if !registered {
+        let _ = write_stream.shutdown(Shutdown::Both);
+        return;
     }
+
+    let writer_shared = Arc::clone(&shared);
+    let writer_shutdown = Arc::clone(&shutdown);
+    let Ok(writer_thread) = std::thread::Builder::new()
+        .name(format!("widget-ipc-write-{client_id}"))
+        .spawn(move || {
+            client_writer_loop(
+                client_id,
+                write_stream,
+                out_rx,
+                writer_shared,
+                writer_shutdown,
+            );
+        })
+    else {
+        let removed = {
+            let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+            guard.clients.remove(&client_id)
+        };
+        if let Some(client) = removed {
+            let _ = client.ctrl.shutdown(Shutdown::Both);
+        }
+        return;
+    };
 
     while !shutdown.load(Ordering::Acquire) {
         let line = match read_bounded_line(&mut reader, MAX_LINE_BYTES) {
@@ -606,7 +669,7 @@ fn handle_client(
             ClientMessage::Hello { .. } => break,
             ClientMessage::Ping { timestamp_ms } => {
                 if let Ok(pong) = encode_line(&ServerMessage::Pong { timestamp_ms }) {
-                    if !write_line_to_client(&writer, &pong) {
+                    if !send_line_to_client(&shared, client_id, Arc::from(pong)) {
                         break;
                     }
                 }
@@ -621,7 +684,7 @@ fn handle_client(
                     (snap, cover)
                 };
                 if let Ok(snap_line) = encode_line(&ServerMessage::Snapshot { snapshot: snap }) {
-                    if !write_line_to_client(&writer, &snap_line) {
+                    if !send_line_to_client(&shared, client_id, Arc::from(snap_line)) {
                         break;
                     }
                 }
@@ -630,7 +693,7 @@ fn handle_client(
                         track_uri,
                         encoded_base64,
                     }) {
-                        if !write_line_to_client(&writer, &cover_line) {
+                        if !send_line_to_client(&shared, client_id, Arc::from(cover_line)) {
                             break;
                         }
                     }
@@ -645,8 +708,15 @@ fn handle_client(
         }
     }
 
-    let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-    guard.clients.remove(&client_id);
+    let removed = {
+        let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+        guard.clients.remove(&client_id)
+    };
+    if let Some(client) = removed {
+        let _ = client.ctrl.shutdown(Shutdown::Both);
+    }
+    let _ = reader.get_ref().shutdown(Shutdown::Both);
+    let _ = writer_thread.join();
 }
 
 fn cover_worker_loop(
@@ -696,7 +766,7 @@ fn cover_worker_loop(
             .ok()
         };
         if let Some(line) = line {
-            broadcast_line(&shared, &line);
+            broadcast_line(&shared, Arc::from(line));
         }
     }
 }
@@ -817,7 +887,7 @@ impl WidgetBridge {
         };
         if changed {
             if let Ok(line) = encode_line(&ServerMessage::Snapshot { snapshot }) {
-                broadcast_line(&self.shared, &line);
+                broadcast_line(&self.shared, Arc::from(line));
             }
         }
         changed
@@ -867,7 +937,7 @@ impl WidgetBridge {
             .ok()
         };
         if let Some(line) = line {
-            broadcast_line(&self.shared, &line);
+            broadcast_line(&self.shared, Arc::from(line));
             true
         } else {
             false
@@ -878,13 +948,12 @@ impl WidgetBridge {
 impl Drop for WidgetBridge {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
-        {
+        let clients: Vec<ClientHandle> = {
             let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-            for (_, writer) in guard.clients.drain() {
-                if let Ok(stream) = writer.lock() {
-                    let _ = stream.shutdown(Shutdown::Both);
-                }
-            }
+            guard.clients.drain().map(|(_, c)| c).collect()
+        };
+        for client in clients {
+            let _ = client.ctrl.shutdown(Shutdown::Both);
         }
         self.cover_tx = None;
         // Nudge the blocking accept() loop so the port is released synchronously.
@@ -1307,5 +1376,124 @@ mod tests {
         let occupied = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = occupied.local_addr().unwrap().port();
         assert!(WidgetBridge::start_on(port).is_none());
+    }
+
+    #[test]
+    fn stalled_clients_never_block_publish_snapshot_or_healthy_clients() {
+        let mut bridge = WidgetBridge::start_on(0).expect("bind");
+        let hello = encode_line(&ClientMessage::Hello {
+            protocol_version: PROTOCOL_VERSION,
+            client: "widget-rustify".into(),
+        })
+        .unwrap();
+
+        // Five clients complete Hello and then stop reading completely.
+        let mut stalled = Vec::new();
+        for _ in 0..5 {
+            let mut stream = TcpStream::connect(bridge.local_addr()).unwrap();
+            stream.write_all(hello.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            stalled.push(stream);
+        }
+
+        // One healthy client reads continuously on a background thread.
+        let mut healthy = TcpStream::connect(bridge.local_addr()).unwrap();
+        healthy.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        healthy.write_all(hello.as_bytes()).unwrap();
+        healthy.flush().unwrap();
+        let mut healthy_reader = BufReader::new(healthy);
+        let _ = read_server_msg(&mut healthy_reader);
+
+        // Wait briefly so all five stalled clients finish Hello and register.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            let count = bridge.shared.lock().unwrap().clients.len();
+            if count == 6 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let healthy_handle = std::thread::spawn(move || {
+            let mut last_pos = 0u64;
+            loop {
+                match read_bounded_line(&mut healthy_reader, MAX_LINE_BYTES) {
+                    Ok(Some(line)) => {
+                        if let Ok(ServerMessage::Snapshot { snapshot }) =
+                            serde_json::from_str::<ServerMessage>(line.trim())
+                        {
+                            last_pos = snapshot.position_ms;
+                            if last_pos == 80_000 {
+                                return last_pos;
+                            }
+                        }
+                    }
+                    _ => return last_pos,
+                }
+            }
+        });
+
+        let bulky_playlists: Vec<WidgetPlaylistItem> = (0..180)
+            .map(|i| WidgetPlaylistItem {
+                uri: format!("spotify:playlist:pl_{i:04}"),
+                name: format!("Long Playlist Title Number {i:04} — Synthwave Mix"),
+                kind: PlaylistItemKind::Playlist,
+                subtitle: "Playlist, Listener".into(),
+                folder_uri: None,
+            })
+            .collect();
+
+        let total_start = std::time::Instant::now();
+        for i in 1..=80u64 {
+            let mut snap = WidgetSnapshot::empty(1_000 + i * 1_000);
+            snap.connected_account = true;
+            snap.status = PlaybackStatus::Playing;
+            snap.track = Some(sample_track("spotify:track:bulk"));
+            snap.position_ms = i * 1_000;
+            snap.is_liked = i % 2 == 0;
+            snap.playlists_loaded = true;
+            snap.playlists = bulky_playlists.clone();
+
+            let call_start = std::time::Instant::now();
+            assert!(bridge.publish_snapshot(snap));
+            assert!(
+                call_start.elapsed() < Duration::from_millis(100),
+                "publish_snapshot #{i} blocked caller thread for {:?}",
+                call_start.elapsed()
+            );
+        }
+        assert!(
+            total_start.elapsed() < Duration::from_millis(800),
+            "80 broadcasts with 5 stalled clients took {:?} on window thread",
+            total_start.elapsed()
+        );
+
+        assert_eq!(healthy_handle.join().unwrap(), 80_000);
+        drop(stalled);
+    }
+
+    #[test]
+    fn stopping_bridge_closes_port_and_disconnects_clients() {
+        let bridge = WidgetBridge::start_on(0).expect("bind");
+        let addr = bridge.local_addr();
+
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let hello = encode_line(&ClientMessage::Hello {
+            protocol_version: PROTOCOL_VERSION,
+            client: "widget-rustify".into(),
+        })
+        .unwrap();
+        client.write_all(hello.as_bytes()).unwrap();
+        client.flush().unwrap();
+        let mut reader = BufReader::new(client);
+        let _ = read_server_msg(&mut reader);
+
+        drop(bridge);
+
+        // Connected client sees EOF immediately and port can be rebound right away.
+        assert_eq!(read_bounded_line(&mut reader, MAX_LINE_BYTES).unwrap(), None);
+        let rebound = TcpListener::bind(addr);
+        assert!(rebound.is_ok(), "port must be closed after bridge drop");
     }
 }

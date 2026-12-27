@@ -986,5 +986,9 @@
  "Check your connection and try again.": "Bağlantını kontrol edip tekrar dene.",
  "No listening activity": "Dinleme etkinliği yok",
  "What the people you follow play on Spotify shows here.": "Takip ettiğin kişilerin Spotify'da çaldıkları burada görünür.",
- "now": "şimdi"
+ "now": "şimdi",
+ "Desktop widget": "Masaüstü araç takımı",
+ "Allow desktop widget": "Masaüstü araç takımına izin ver",
+ "Opens a local port on this computer so the widget can see what plays and change playlists.": "Araç takımının çalan parçayı görmesi ve çalma listelerini değiştirmesi için bu bilgisayarda yerel bir bağlantı noktası açar.",
+ "Couldn’t open the local widget port. Toggle to retry.": "Yerel araç takımı bağlantı noktası açılamadı. Yeniden denemek için değiştirin."
 }
