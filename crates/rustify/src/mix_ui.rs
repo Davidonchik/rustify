@@ -320,6 +320,7 @@ impl Desk {
         let [a, b] = songs.each_ref().map(|t| Song {
             duration_ms: t.duration_ms,
             bpm: self.tempo(&t.uri).map_or(0., |t| t.bpm),
+            key: "",
             grid: self.mixer.grids.get(&t.uri).and_then(Option::as_deref),
         });
         if beatmatchable(&a, &b).is_some() {

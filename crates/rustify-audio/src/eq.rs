@@ -200,6 +200,13 @@ pub(crate) struct Biquad {
     a2: f64,
 }
 impl Biquad {
+    /// The share of the power it lets through at a frequency, given as a part of the sample rate.
+    pub(crate) fn power(&self, hz: f32) -> f32 {
+        let (sin, cos) = (std::f64::consts::TAU * hz as f64).sin_cos();
+        let (sin2, cos2) = (2. * sin * cos, 2. * cos * cos - 1.);
+        let of = |c0: f64, c1: f64, c2: f64| (c0 + c1 * cos + c2 * cos2).powi(2) + (c1 * sin + c2 * sin2).powi(2);
+        (of(self.b0, self.b1, self.b2) / of(1., self.a1, self.a2)) as f32
+    }
     fn peaking(fs: f32, freq: f32, db: f32) -> Self {
         let w = std::f64::consts::TAU * (freq as f64 / fs as f64).min(0.45);
         let a = 10f64.powf(db as f64 / 40.);

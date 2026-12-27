@@ -445,6 +445,7 @@ impl Jobs {
             #[cfg(feature = "lab")]
             if lab::fixture::active() {
                 let _ = tx.send(mixer::Loaded::Tempos(Some(lab::fixture::tempos(&uris))));
+                let _ = tx.send(mixer::Loaded::TemposEnd);
                 return;
             }
             // What has arrived stays, also when a later request of a long list fails.
@@ -456,10 +457,22 @@ impl Jobs {
                     break;
                 }
             }
+            let _ = tx.send(mixer::Loaded::TemposEnd);
+            crate::tray::wake()
+        });
+    }
+    /// The best order for a mixed list, whose places are those of the `items` and of the `rest`, which
+    /// comes last. Long ones take a moment.
+    pub fn arrange(&self, uri: String, key: u64, items: Vec<rustify_core::mix::order::Item>, first: usize, [heard, rest]: [Vec<usize>; 2], tx: mpsc::Sender<mixer::Loaded>) {
+        tokio::task::spawn_blocking(move || {
+            let order = rustify_core::mix::order::arrange(&items, first).into_iter().map(|i| heard[i]).chain(rest).collect();
+            let _ = tx.send(mixer::Loaded::Order(uri, key, order));
+            crate::tray::wake()
         });
     }
     pub fn grid(&self, uri: String, tx: mpsc::Sender<mixer::Loaded>) {
-        let sp = SpClient::new(self.api.clone());
+        let api = self.api.clone();
+        let sp = SpClient::new(api.clone());
         tokio::spawn(async move {
             #[cfg(feature = "lab")]
             if lab::fixture::active() {
@@ -467,8 +480,24 @@ impl Jobs {
                 let _ = tx.send(mixer::Loaded::Grid(uri, Some(grid)));
                 return;
             }
-            let grid = sp.grid(&uri).await.ok();
-            let _ = tx.send(mixer::Loaded::Grid(uri, grid));
+            let song = uri.clone();
+            let sung = lyrics::load_sung(&api, &song);
+            tokio::pin!(sung);
+            // Both at once, but no plan waits long for the lyrics. It gets better when they arrive.
+            let (grid, early) = tokio::join!(sp.grid(&uri), tokio::time::timeout(Duration::from_millis(1200), &mut sung));
+            let Ok(mut grid) = grid else {
+                let _ = tx.send(mixer::Loaded::Grid(uri, None));
+                return;
+            };
+            let late = early.is_err();
+            grid.sung = early.ok().flatten();
+            let _ = tx.send(mixer::Loaded::Grid(uri.clone(), Some(grid.clone())));
+            if late {
+                if let Ok(Some(sung)) = tokio::time::timeout(Duration::from_secs(10), sung).await {
+                    grid.sung = Some(sung);
+                    let _ = tx.send(mixer::Loaded::Grid(uri, Some(grid)));
+                }
+            }
         });
     }
     pub fn outputs(&self) {

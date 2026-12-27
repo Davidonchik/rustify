@@ -295,6 +295,8 @@ pub enum PlayerCommand {
     /// incoming one. An empty map turns it off.
     SetMix { context_uri: String, blends: HashMap<(String, String), Blend> },
     PreviewMix { songs: [(String, u64); 2], blend: Blend },
+    /// Another order for the songs of a context, which goes on behind the current one.
+    Arrange { context_uri: String, tracks: Vec<Track> },
     /// Update an audible pair in place. Discard restores the saved blend without
     /// starting another audition.
     EditMix {
@@ -1139,6 +1141,19 @@ impl QueueModel {
             }
         }
         out
+    }
+
+    /// Another order for the songs of `uri`, if those are what plays. Shuffled ones have their own.
+    fn arrange(&mut self, uri: &str, tracks: Vec<Track>) -> bool {
+        if self.context_uri != uri || self.shuffle {
+            return false;
+        }
+        let Some(current) = self.context_tracks.get(self.context_index) else { return false };
+        let Some(at) = tracks.iter().position(|t| t.uri == current.uri) else { return false };
+        self.context_index = at;
+        self.context_tracks = tracks;
+        self.seen_uris.extend(self.context_tracks.iter().map(|t| t.uri.clone()).filter(|u| !u.is_empty()));
+        true
     }
 
     /// Reorders an item inside the current upcoming snapshot. Tracks can move
@@ -2550,6 +2565,12 @@ impl Engine {
                     return true;
                 }
             }
+            PlayerCommand::Arrange { context_uri, tracks } => {
+                if self.queue.arrange(&context_uri, tracks) {
+                    self.sync_queue_state();
+                    self.publish();
+                }
+            }
             PlayerCommand::MoveUpcoming { from, to } => {
                 if self.queue.move_upcoming(from, to) {
                     self.sync_queue_state();
@@ -2715,7 +2736,9 @@ impl Engine {
                         }
                     }
                     PlayerCommand::SeekMs(ms) => {
-                        let target = self.state.ab_repeat.seek_target(ms.min(self.state.duration_ms).min(duration_ms));
+                        // The bar ends where the mix begins, and its end means the next song. A line of the
+                        // lyrics behind it is still a place in this one.
+                        let target = self.state.ab_repeat.seek_target(ms.min(duration_ms));
                         if target == self.state.duration_ms && target < duration_ms && self.state.ab_repeat == AbRepeat::Off {
                             if let Some((_, blend)) = self.state.now_playing.as_ref().and_then(|t| self.queue.next_blend(t)) {
                                 if let Some(next) = self.queue.next_track(true) {
@@ -3636,6 +3659,23 @@ mod blends {
     }
 
     #[test]
+    fn another_order_goes_on_behind_the_current_song() {
+        let song = |n: u32| Track { uri: format!("spotify:track:{n}"), playable: true, ..Default::default() };
+        let all: Vec<Track> = (0..5).map(song).collect();
+        let mut q = QueueModel::new();
+        q.set_context("l".into(), "list".into(), all.clone(), 2);
+        q.add_to_queue(song(9));
+        let other: Vec<Track> = [2, 4, 0, 3, 1].map(song).into();
+        assert!(!q.arrange("another", other.clone()));
+        assert!(q.arrange("list", other.clone()));
+        assert_eq!(q.current_track().unwrap().uri, all[2].uri);
+        let next: Vec<String> = std::iter::from_fn(|| q.next_track(true)).map(|t| t.uri).collect();
+        assert_eq!(next, [9, 4, 0, 3, 1].map(|n| format!("spotify:track:{n}")), "the queue of the listener stays in front");
+        q.set_shuffle(true);
+        assert!(!q.arrange("list", other));
+    }
+
+    #[test]
     fn the_queue_knows_what_comes_next() {
         for shuffle in [false, true] {
             for repeat in [RepeatMode::Off, RepeatMode::Context] {
@@ -3859,6 +3899,16 @@ mod blends {
         let next = until(&player, "the incoming song", |s| title(s) == "b" && s.playing && !s.audio_loading);
         assert_eq!(next.playback_generation, shortened.playback_generation + 1);
         assert!((500..800).contains(&next.position_ms), "{}", next.position_ms);
+    }
+
+    #[test]
+    fn a_place_behind_the_mix_is_still_in_this_song() {
+        let (player, tracks) = play(0);
+        player.send(mix(&tracks));
+        until(&player, "the shortened scale", |s| s.duration_ms == 1500);
+        player.seek_ms(2000);
+        let state = until(&player, "the seek", |s| s.position_ms >= 2000 || title(s) != "a");
+        assert_eq!((title(&state), state.mixing), ("a", false));
     }
 
     #[test]

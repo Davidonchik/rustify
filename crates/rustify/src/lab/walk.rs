@@ -623,6 +623,53 @@ async fn songs_are_mixed() {
         assert!(w.find("Transition: Auto").is_none());
     }
 }
+/// Mix puts a list in the order that mixes best, for the ear as well, and gives it back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_mixed_list_is_put_in_order() {
+    let mut w = Walk::new(NORMAL).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+    let route = list("m_road");
+    w.go(route.clone()).await;
+    let page = w.desk().pages[&route].clone();
+    let Page::List(l) = &*page else { panic!("a list") };
+    let mut l = l.clone();
+    l.tracks[5].playable = false;
+    w.desk().pages.insert(route.clone(), Arc::new(Page::List(l.clone())));
+    let l = &l;
+    let uri = &l.uri;
+    w.desk().extra.mixes.remove(uri);
+    w.desk().start(&l.title, uri, &l.tracks, 3);
+    w.wait().await;
+    w.click("Mix");
+    w.wait().await;
+    let uris = |ts: &[Track]| ts.iter().map(|t| t.uri.clone()).collect::<Vec<_>>();
+    let best = w.desk().playlist_tracks_ordered(l);
+    assert_eq!(best[0].uri, l.tracks[3].uri, "from the song that plays");
+    assert_ne!(uris(&best), uris(&l.tracks));
+    assert_eq!(best.last().unwrap().uri, l.tracks[5].uri, "nobody hears it, so it stands between no two");
+    let bpm = |w: &mut Walk, t: &Track| w.desk().tempo(&t.uri).unwrap().bpm;
+    let mut jumps = |w: &mut Walk, ts: &[Track]| ts.windows(2).map(|t| (bpm(w, &t[0]) / bpm(w, &t[1])).log2().abs()).sum::<f32>();
+    assert!(jumps(&mut w, &best) * 2. < jumps(&mut w, &l.tracks));
+    let ahead = |w: &mut Walk| w.desk().local.upcoming.iter().take(8).map(|u| u.track.uri.clone()).collect::<Vec<_>>();
+    assert_eq!(ahead(&mut w), uris(&best[1..9]));
+    assert_eq!(w.desk().local.now_playing.as_ref().unwrap().uri, best[0].uri, "it plays on");
+    w.save("mix-50-best");
+    // The other order is one choice away, and is kept.
+    w.click("Best mix");
+    w.wait().await;
+    w.save("mix-51-orders");
+    w.click("Custom order");
+    w.wait().await;
+    assert_eq!(uris(&w.desk().playlist_tracks_ordered(l)), uris(&l.tracks));
+    w.save("mix-52-own");
+    assert_eq!(ahead(&mut w), uris(&l.tracks[4..12]));
+    assert!(w.desk().mixes(uri));
+    w.click("Mix");
+    w.click("Mix");
+    w.wait().await;
+    assert!(w.desk().mixes(uri) && uris(&w.desk().playlist_tracks_ordered(l)) == uris(&l.tracks));
+}
 /// The whole way: a list with Mix on, the tempos, the plan, and the player that follows it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -636,6 +683,7 @@ async fn a_mix_plays_through() {
     let (label, uri, tracks) = page.playback().expect("a playable page");
     w.desk().extra.mixes.remove(uri);
     w.desk().toggle_mix(uri);
+    w.desk().extra.mixes.get_mut(uri).unwrap().best = false;
     let short = rustify_core::mix::Transition { bars: 2, ..Default::default() };
     w.desk().extra.mixes.get_mut(uri).unwrap().pairs.insert(format!("{} {}", tracks[0].uri, tracks[1].uri), short);
     w.desk().start(label, uri, tracks, 0);

@@ -239,12 +239,15 @@ pub enum VolumeBlend {
     SlowInFastOut,
     /// Both duck in the middle.
     Switcheroo,
+    /// The incoming song is there at once, and the outgoing stops within two beats of eight. Its echo
+    /// repeats only what was still heard of it.
+    EchoOut,
 }
 
 impl VolumeBlend {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Smooth, Self::Overlap, Self::FadeInFadeOut, Self::CutInFadeOut, Self::FadeInCutOut,
-        Self::Cut, Self::Linear, Self::FadeInFastOut, Self::SlowInFastOut, Self::Switcheroo,
+        Self::Cut, Self::Linear, Self::FadeInFastOut, Self::EchoOut, Self::SlowInFastOut, Self::Switcheroo,
     ];
 
     /// Gain of the outgoing and the incoming song. A cut takes `cut` on each side of the middle.
@@ -266,6 +269,7 @@ impl VolumeBlend {
             Self::FadeInCutOut => (1. - ramp(progress, 0.66, 1.0), smooth(progress)),
             Self::FadeInFastOut => ((1. - progress).powf(1.5), progress * progress),
             Self::SlowInFastOut => ((1. - progress).sqrt(), progress * progress),
+            Self::EchoOut => (1. - smooth(ramp(progress, 0., 0.25)), ramp(progress, 0., cut)),
             Self::Switcheroo => ((1. - progress).powi(4), progress.powi(4)),
         }
     }
@@ -367,6 +371,11 @@ impl FilterBlend {
             Self::HighPassHalf => Some(ramp(progress, 0.5, 1.)),
             _ => None,
         }
+    }
+    /// How much of the power around each of `hz` it lets through. `None` when it leaves the song alone.
+    pub fn passes<const N: usize>(self, incoming: bool, progress: f32, hz: [f32; N]) -> Option<[f32; N]> {
+        let filter = self.biquad(incoming, self.cutoff(incoming, progress)?, 44_100.)?;
+        Some(hz.map(|hz| filter.power(hz / 44_100.)))
     }
     fn biquad(self, incoming: bool, cutoff: f32, rate: f32) -> Option<Biquad> {
         let low_pass = if incoming {
@@ -569,7 +578,9 @@ impl Blender {
                 let pos = self.echo_at[c];
                 let read = (pos + len - delay) % len;
                 let wet = buf[read];
-                buf[pos] = from as f32 + wet * blend.echo_feedback;
+                // More than the usual repeats, as nothing else is left of the song.
+                let (send, feedback) = if blend.volume == VolumeBlend::EchoOut { (leaves, blend.echo_feedback * 1.5) } else { (1., blend.echo_feedback) };
+                buf[pos] = from as f32 * send + wet * feedback;
                 self.echo_at[c] = (pos + 1) % len;
                 let env = fade_start * if blend.echo_cut { cut_end } else { fade_end };
                 heard += wet * blend.echo_amount * env;
@@ -772,6 +783,16 @@ mod tests {
         let hp = Blend { filter: FilterBlend::LowPassInHighPass, ..base };
         assert!(level(&render(lp, 80., 0.), 0.8) > level(&render(hp, 80., 0.), 0.8));
         assert!(level(&render(hp, 0., 80.), 0.2) > level(&render(lp, 0., 80.), 0.2));
+    }
+
+    #[test]
+    fn an_echo_is_what_stays_of_the_song_that_stops() {
+        let out = Blend { echo_ms: 300, echo_amount: 0.42, echo_feedback: 0.38, ..blend(VolumeBlend::EchoOut, EqBlend::None, FilterBlend::None) };
+        let heard = render(out, 400., 0.);
+        let levels = [0.3, 0.5, 0.7, 0.98].map(|x| level(&heard, x));
+        assert!(levels[0] > 0.1 && levels.windows(2).all(|w| w[1] < w[0] * 0.8) && levels[3] < 0.01, "{levels:?}");
+        assert!(level(&render(out, 0., 400.), 0.02) > 0.95, "the other one is there at once");
+        assert!(level(&render(Blend { echo_ms: 0, echo_amount: 0., ..out }, 400., 0.), 0.3) < 0.01);
     }
 
     #[test]

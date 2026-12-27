@@ -3949,7 +3949,7 @@ impl Desk {
         self.want_moods(&l.tracks);
         self.mood_chips(ui);
         let sort = self.playlist_sort_for(&l.uri, true);
-        let sorted = remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort), || playlist_sort_order(&l.tracks, sort));
+        let sorted = remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort, self.mixer.arranged), || self.songs_in_order(&l.uri, &l.tracks, sort));
         let order = self.in_mood(&l.tracks, sorted.to_vec());
         let order = self.found_in_page(ui.ctx, &l.tracks, Some(&order)).unwrap_or(order);
         self.rows_apple(ui, Rows { name: item_title(&l.uri, &l.title), uri: &l.uri, tracks: &l.tracks, order: Some(&order), own: None, limit: usize::MAX, art: true })
