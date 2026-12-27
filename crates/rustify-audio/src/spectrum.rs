@@ -22,9 +22,14 @@ impl Default for Tap {
 }
 impl Tap {
     pub fn requested(&self) -> bool {
-        self.lease
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .is_ok()
+        let mut left = self.lease.load(Ordering::Relaxed);
+        while left > 0 {
+            match self.lease.compare_exchange_weak(left, left - 1, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => return true,
+                Err(now) => left = now,
+            }
+        }
+        false
     }
     pub fn push(&self, frame: &[f32]) {
         let l = frame[0].to_bits() as u64;
