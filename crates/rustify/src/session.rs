@@ -315,7 +315,7 @@ impl Desk {
         }
     }
     pub fn new(s: AuthSession) -> Self {
-        let prefs = user_data::load_preferences();
+        let mut prefs = user_data::load_preferences();
         let mut extra: Extras = match user_data::read_settings(&extras_path()) {
             Some(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(extra) => extra,
@@ -359,6 +359,9 @@ impl Desk {
             extra.quality_split = true;
         }
         extra.validate_eq();
+        if let Some(moved) = prefs.move_volume() {
+            extra.last_volume = extra.last_volume.map(moved)
+        }
         css::set_colors(extra.colors);
         css::set_backdrop(extra.theme_choice("background") == "From the theme", false);
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
@@ -397,6 +400,7 @@ impl Desk {
         let player = Player::spawn_with(s.clone(), cache);
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
+        player.normalize(extra.normalized());
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.send(PlayerCommand::SetPace(extra.pace.unwrap_or(1.)));
         player.equalizer().configure(extra.eq_config());
@@ -405,6 +409,7 @@ impl Desk {
         player.set_autoplay(prefs.autoplay);
         player.set_blocked_artists(extra.blocked_artists.clone());
         player.set_transpose(extra.transpose.clone());
+        player.set_paces(extra.paces.clone());
         player.set_shuffle(prefs.shuffle);
         player.set_smart_shuffle(prefs.shuffle && prefs.smart_shuffle && !extra.no_smart_shuffle);
         player.set_repeat(match prefs.repeat.as_str() {
@@ -1118,7 +1123,7 @@ impl Desk {
         let until = Instant::now() + Duration::from_secs(minutes * 60);
         self.v.sleep = Some(SleepTimer::Minutes { until, minutes });
         ctx.toast(
-            Some(Icon::Clock),
+            Some(Icon::Sleep),
             &tf(
                 "Sleep timer set for {count} minutes",
                 &[("count", &minutes.to_string())],
@@ -1133,7 +1138,7 @@ impl Desk {
         };
         self.v.sleep = Some(SleepTimer::EndOfTrack { uri });
         ctx.toast(
-            Some(Icon::Clock),
+            Some(Icon::Sleep),
             tr("Sleep timer set for the end of this track"),
         );
         ctx.request_repaint();
@@ -1141,7 +1146,7 @@ impl Desk {
     pub fn clear_sleep(&mut self, ctx: Option<&mut Context>) {
         self.v.sleep = None;
         if let Some(c) = ctx {
-            c.toast(Some(Icon::Clock), tr("Sleep timer turned off"));
+            c.toast(Some(Icon::Sleep), tr("Sleep timer turned off"));
             c.request_repaint();
         }
     }
@@ -1547,7 +1552,7 @@ impl Desk {
         }
         if ended {
             if let Some(c) = ctx {
-                c.toast(Some(Icon::Moon), tr("Sleep timer ended"));
+                c.toast(Some(Icon::Sleep), tr("Sleep timer ended"));
                 c.request_repaint();
             }
         }
@@ -1622,13 +1627,15 @@ impl Desk {
         }
         let Some(p) = self.presence.as_ref().filter(|_| self.v.own_presence) else { return };
         let a = &self.audio;
+        // Its timer goes by the clock, whatever the tempo is.
+        let by_clock = |ms: u64| (ms as f64 / a.speed() as f64) as u64;
         // Discord can show an elapsed timer even for a timestamp-free Listening activity.
         if let Some(t) = a.now_playing.as_ref().filter(|_| a.playing && !a.paused) {
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as i64
-                - a.position_ms as i64;
+                - by_clock(a.position_ms) as i64;
             if self
                 .v
                 .last_presence
@@ -1643,7 +1650,7 @@ impl Desk {
             } else {
                 t.duration_ms
             };
-            p.set(discord::DiscordActivity::for_track(t, a.position_ms, duration));
+            p.set(discord::DiscordActivity::for_track(t, by_clock(a.position_ms), by_clock(duration)));
         } else if self.v.last_presence.take().is_some() {
             p.clear()
         }

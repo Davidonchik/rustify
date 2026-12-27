@@ -429,6 +429,7 @@ impl Desk {
         self.library_menu(ctx);
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar.width() });
         self.key_menu(ctx);
+        self.tempo_menu(ctx);
         self.leave_mix(ctx)
     }
     /// Folds the library where the window has no room for it. `most` is what it may take while no
@@ -854,8 +855,15 @@ impl Desk {
             0.
         };
         if spinner_alpha > 0.002 && !ctx.theme.reduce_motion {
-            region(ctx, "loading", body, |ui| {
-                spinner(ui, body.center(), spinner_alpha)
+            let mut spin_body = body;
+            if css::apple() {
+                let right = self.v.apple.sheet - apple::PAD;
+                if self.v.apple.sheet > 0. && spin_body.left() < right && spin_body.right() > right {
+                    spin_body.max.x = right.max(spin_body.left() + 80.);
+                }
+            }
+            region(ctx, "loading", spin_body, |ui| {
+                spinner(ui, spin_body.center(), spinner_alpha)
             });
         }
     }

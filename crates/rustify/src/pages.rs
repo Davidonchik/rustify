@@ -304,7 +304,8 @@ impl Desk {
     /// Below a page of which some is missing: says so, and asks for it again.
     fn cut_line(&mut self, ui: &mut Ui, route: &Route) {
         ui.space(24.);
-        let a = row(ui, 56.);
+        let r = row(ui, 56.);
+        let a = visible_row(ui, r);
         if self.loading.contains_key(route) {
             return sized_spinner(ui, a.center(), 0.8, 9.);
         }
@@ -481,7 +482,7 @@ impl Desk {
     pub fn pending(&mut self, ui: &mut Ui, route: &Route) {
         if let Some(why) = self.errors.get(route).copied() {
             lower(ui);
-            if state(ui, Icon::Wifi, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Repeat))) {
+            if state(ui, Icon::WifiOff, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Refresh))) {
                 self.reload(route.clone())
             }
         } else {
@@ -1960,7 +1961,7 @@ impl Desk {
                 ("search-retry", group),
                 b,
                 tr("Try again"),
-                Some(Icon::Repeat),
+                Some(Icon::Refresh),
                 false,
             ) {
                 self.v.search_errors.remove(&key);
@@ -2514,7 +2515,8 @@ impl Desk {
     pub fn over(&self, ui: &Ui, a: Rect) -> bool {
         let above = |p| {
             self.v.menu.is_some() && !self.menu_leaves()
-                || [Self::sort_id(), Self::more_id(), Self::key_menu_id()].iter().any(|id| ui.ctx.popup_open(*id))
+                || Self::song_menu_open(ui.ctx)
+                || [Self::sort_id(), Self::more_id()].iter().any(|id| ui.ctx.popup_open(*id))
                 || self.v.search_history_open
                 || self.v.suggest_open
                 || self.v.floating.iter().any(|r| r.contains(p))

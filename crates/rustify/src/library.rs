@@ -61,8 +61,6 @@ pub struct Found {
     kind: Option<usize>,
     sort: LibrarySort,
     q: String,
-    /// Without Liked Songs, which are among the places above the list.
-    apart: bool,
     items: Rc<Vec<LibraryItem>>,
 }
 /// How an entry is drawn: a line of text, a cover next to two lines, or just a cover this large.
@@ -258,8 +256,7 @@ impl Desk {
         let sort = self.extra.library_sort;
         let search = !q.trim().is_empty();
         let pages = if search { self.pages.len() } else { 0 };
-        let apart = slot < 2 && self.v.liked_apart && !search;
-        if let Some(f) = self.v.found[slot].as_ref().filter(|f| Arc::ptr_eq(&f.page, &page) && (f.pages, f.kind, f.sort, f.apart) == (pages, kind, sort, apart) && f.q == q) {
+        if let Some(f) = self.v.found[slot].as_ref().filter(|f| Arc::ptr_eq(&f.page, &page) && (f.pages, f.kind, f.sort) == (pages, kind, sort) && f.q == q) {
             return Some(f.items.clone());
         }
         // A search looks into folders too. Those that are not loaded yet join in when they arrive.
@@ -283,7 +280,7 @@ impl Desk {
             Page::Library(l) => &l.items[..],
             _ => &[],
         });
-        let mut items = if slot == 2 {
+        let items = if slot == 2 {
             let plays = self.v.library_plays.entry(route.clone()).or_default();
             let held: Vec<_> = all
                 .map(|i| {
@@ -295,19 +292,15 @@ impl Desk {
         } else {
             filter(all, kind, &q, sort)
         };
-        if apart {
-            items.retain(|i| i.kind != LibraryKind::LikedSongs)
-        }
         let items = Rc::new(items);
-        self.v.found[slot] = Some(Found { page, pages, kind, sort, q, apart, items: items.clone() });
+        self.v.found[slot] = Some(Found { page, pages, kind, sort, q, items: items.clone() });
         Some(items)
     }
     /// Where [`sidebar_index`] says they are. Home is above the page, next to the search.
-    fn places(&self) -> [(Icon, &'static str, Route); 7] {
+    fn places(&self) -> [(Icon, &'static str, Route); 6] {
         [
             (Icon::Home, "Home", Route::home()),
             (Icon::Search, "Search", Route::Search(String::new())),
-            (Icon::Heart, "Liked Songs", Route::item(LIKED)),
             (Icon::Clock, "Recents", Route::Recents(0)),
             (Icon::Folder, "Local files", Route::Files),
             (Icon::Palette, "Themes", Route::Themes),
@@ -423,12 +416,11 @@ impl Desk {
         // A low window needs the room for the library. The rest is in reach from there or above
         // the page.
         let tall = a.height() >= TALL;
-        self.v.liked_apart = tall;
         let round = self.nested(8., PLACE);
         let mut y = if tall { 8. } else { 10. };
         if tall {
-            self.place_rows(ui, sub(a, 8., y, a.width() - 16., PLACE * 5.));
-            y += PLACE * 5. + 8.;
+            self.place_rows(ui, sub(a, 8., y, a.width() - 16., PLACE * 4.));
+            y += PLACE * 4. + 8.;
             let b = sub(a, 8., a.height() - PLACE - 8., a.width() - 16., PLACE);
             let on = self.route == Route::Settings;
             let t = ui.ctx.animate_bool(ui.make_id("settings-on"), on, Tuning::SNAP).clamp(0., 1.);
@@ -437,7 +429,7 @@ impl Desk {
                 self.visit(Route::Settings)
             }
         } else {
-            let places = [1, 3, 4, 5].map(|n| self.places()[n].clone());
+            let places = [1, 2, 3, 4].map(|n| self.places()[n].clone());
             let at = sidebar_index(&self.route);
             let cell = (w - 12.) / 4.;
             for (n, (i, label, route)) in places.into_iter().enumerate() {
@@ -504,10 +496,10 @@ impl Desk {
     /// below them.
     fn place_rows(&mut self, ui: &mut Ui, a: Rect) {
         // A folder has a line of its own in the list.
-        let at = sidebar_index(&self.route).filter(|n| (1..6).contains(n) || self.route == Route::library());
+        let at = sidebar_index(&self.route).filter(|n| (1..5).contains(n) || self.route == Route::library());
         let last = ui.make_id("place-last");
         if let Some(n) = at {
-            ui.ctx.set(last, (n - 1) as f32 * PLACE + if n == 6 { LIBRARY_GAP } else { 0. })
+            ui.ctx.set(last, (n - 1) as f32 * PLACE + if n == 5 { LIBRARY_GAP } else { 0. })
         }
         let to: f32 = ui.ctx.get(last);
         let y = ui.ctx.animate(ui.make_id("place-at"), to, Tuning::SNAP);
@@ -515,7 +507,7 @@ impl Desk {
         let mark = sub(a, 0., y, a.width(), PLACE);
         let round = self.nested(8., PLACE);
         ui.painter().fill(mark, round, accent_color().fade(0.16 * shown));
-        for (n, (i, label, route)) in self.places().into_iter().enumerate().take(6).skip(1) {
+        for (n, (i, label, route)) in self.places().into_iter().enumerate().take(5).skip(1) {
             if place(ui, sub(a, 0., (n - 1) as f32 * PLACE, a.width(), PLACE), round, i, label, at == Some(n)) {
                 self.visit(route)
             }
@@ -639,7 +631,7 @@ impl Desk {
                 if !rail {
                     text(ui, line, tr("Couldn’t load your library"), 13., Weight::Regular, MUTED);
                 }
-                if icon(ui, "again", sub(a, a.width() * 0.5 - 18., 40., 36., 36.), Icon::Repeat, tr("Try again"), false) {
+                if icon(ui, "again", sub(a, a.width() * 0.5 - 18., 40., 36., 36.), Icon::Refresh, tr("Try again"), false) {
                     self.reload(route)
                 }
             } else {
@@ -791,7 +783,7 @@ impl Desk {
         if r.clicked() {
             self.v.shelf_row = n;
             match route {
-                Some(route) => self.navigate_side(route, 7 + n),
+                Some(route) => self.navigate_side(route, 6 + n),
                 None => self.open(ui.ctx, &i.uri),
             }
         } else if r.secondary_clicked {
@@ -816,7 +808,6 @@ impl Desk {
     pub fn rail(&mut self, ui: &mut Ui) {
         let a = ui.available();
         let at = sidebar_index(&self.route);
-        self.v.liked_apart = true;
         let round = self.nested((a.width() - 44.) * 0.5, 34.);
         let line = |ui: &mut Ui, y: f32, i: Icon, label: &'static str, on: bool| {
             let b = sub(a, a.width() * 0.5 - 22., y, 44., 34.);
@@ -1342,7 +1333,7 @@ impl Desk {
             self.jobs.pick_folder()
         }
         let b = sub(a, add + 8., 0., rescan, 36.);
-        if if words { pill(ui, "rescan", b, label, Some(Icon::Repeat), false) } else { icon(ui, "rescan", b, Icon::Repeat, label, false) } {
+        if if words { pill(ui, "rescan", b, label, Some(Icon::Refresh), false) } else { icon(ui, "rescan", b, Icon::Refresh, label, false) } {
             self.scan()
         }
         let w = (a.width() - add - rescan - 24.).clamp(120., 320.);
@@ -1574,6 +1565,25 @@ impl Desk {
         if let Some(a) = self.setting(ui, tr("Volume")) {
             self.volume(ui, a);
         }
+        let normalized = self.extra.normalized();
+        if self.setting_switch(ui, tr("Normalize volume"), normalized.is_some()) {
+            self.extra.no_normalize ^= true;
+        }
+        note(ui, tr("All songs play equally loud."));
+        if !self.extra.no_normalize {
+            if let Some(b) = self.setting(ui, tr("Volume level")) {
+                let labels = [tr("Loud|level"), tr("Normal|level"), tr("Quiet|level")];
+                let mut level = VolumeLevel::ALL.iter().position(|l| *l == self.extra.volume_level).unwrap_or(1);
+                if ui.in_rect("volume-level", b, |ui| ui.add(Segmented::new(&mut level, &labels).width(b.width()))).changed() {
+                    self.extra.volume_level = VolumeLevel::ALL[level]
+                }
+            }
+        }
+        if self.extra.normalized() != normalized {
+            self.player.normalize(self.extra.normalized());
+            self.player.equalizer().configure(self.extra.eq_config());
+            self.save()
+        }
         if let Some(b) = self.setting(ui, tr("Audio output")) {
             if pill(ui, "output", b, tr("Choose device"), Some(Icon::Devices), false) {
                 self.v.pane = Pane::AudioOutput;
@@ -1661,6 +1671,7 @@ impl Desk {
             draw_note(ui, &self.v.stream_note, if self.v.stream_note_at > 0. { ease } else { 1. });
         }
         self.transpose_settings(ui);
+        self.tempo_settings(ui);
         if !searching { group(ui, tr("Downloads")); }
         if let Some(b) = self.setting(ui, tr("Download quality")) {
             let mut quality = self.extra.download_quality.index();

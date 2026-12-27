@@ -176,7 +176,7 @@ impl Desk {
                     "retry",
                     Rect::from_center_size(a.center() + vec2(0., 54.), vec2(112., 36.)),
                     tr("Retry"),
-                    Some(Icon::Repeat),
+                    Some(Icon::Refresh),
                     false,
                 )
             {

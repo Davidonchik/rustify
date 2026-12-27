@@ -694,9 +694,9 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
             if snapshot.lyrics.can_load&&!snapshot.lyrics.loading {
                 let row=row(ui,34.);
                 let (key,label,icon)=if snapshot.lyrics.local{
-                    ("mini-load-local-lyrics",tr("Retry"),Icon::Repeat)
+                    ("mini-load-local-lyrics",tr("Retry"),Icon::Refresh)
                 }else{
-                    ("mini-retry-lyrics",tr("Retry"),Icon::Repeat)
+                    ("mini-retry-lyrics",tr("Retry"),Icon::Refresh)
                 };
                 return pill(ui,key,row,label,Some(icon),false);
             }
@@ -912,7 +912,7 @@ pub fn draw(
             action=Some(MiniAction::Restore);
         }
         if ui.add_enabled(snapshot.has_track||snapshot.lyrics.open,|ui|
-            icon(ui,"mini-lyrics-toggle",l.lyrics,Icon::Mic,tr("Lyrics"),snapshot.lyrics.open)){
+            icon(ui,"mini-lyrics-toggle",l.lyrics,Icon::Lyrics,tr("Lyrics"),snapshot.lyrics.open)){
             action=Some(MiniAction::Lyrics);
         }
         if ui.add_enabled(snapshot.can_previous,|ui|

@@ -317,7 +317,7 @@ impl Desk {
             ("artist-report", &p.uri),
             sub(b, 0., 0., 112., 36.),
             tr("Report"),
-            Some(Icon::Warning),
+            Some(Icon::Flag),
             false,
         ) {
             ui.ctx.host_commands.push(HostCommand::OpenUrl(
@@ -440,7 +440,7 @@ impl Desk {
                 let Some(p) = artist else {
                     lower(ui);
                     if let Some(why) = self.errors.get(&route).copied() {
-                        if state(ui, Icon::Wifi, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Repeat))) {
+                        if state(ui, Icon::WifiOff, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Refresh))) {
                             self.errors.remove(&route);
                             self.reload(route.clone())
                         }
@@ -901,10 +901,10 @@ impl Desk {
                                 lower(ui);
                                 if state(
                                     ui,
-                                    Icon::Wifi,
+                                    Icon::WifiOff,
                                     tr("Couldn’t open this page"),
                                     why,
-                                    Some((tr("Try again"), Icon::Repeat)),
+                                    Some((tr("Try again"), Icon::Refresh)),
                                 ) {
                                     let r = Route::item(&m.uri);
                                     self.errors.remove(&r);
