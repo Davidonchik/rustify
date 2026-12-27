@@ -557,7 +557,8 @@ impl Desk {
         let blend = next.and_then(|(a, b)| {
             if self.tempo(&a.uri).is_none() || self.tempo(&b.uri).is_none() {
                 let ahead = audio.upcoming.iter().map(|i| i.track.uri.as_str());
-                self.want_tempos(&a.uri, audio.upcoming.len(), ahead.chain([a.uri.as_str()]))
+                // Named by both songs, as one that is queued later need not change how many there are.
+                self.want_tempos(&pair(&a.uri, &b.uri), audio.upcoming.len(), ahead.chain([a.uri.as_str()]))
             }
             Some(([a.uri.clone(), b.uri.clone()], self.blend(context, [a, b])?))
         });
@@ -722,17 +723,16 @@ impl Desk {
         self.player.send(PlayerCommand::PreviewMix { songs, blend });
     }
 }
-/// The song that plays, and the one a mixed playlist takes it into. A queued song or repeat wrapping
-/// to the first song gets its full duration. What autoplay brings after the last song goes on as the
-/// playlist did, unless shuffle has taken that out of its order.
+/// The song that plays, and the one a mixed playlist takes it into: whatever is heard next, be it from
+/// the list, shuffled, queued or found by autoplay. Only a list that begins again does so without a
+/// transition. The player leaves that out for a shuffled one, whose order is new each time.
 fn next_in_mix(audio: &PlayerState) -> Option<(&Track, &Track)> {
     let next = audio.upcoming.iter().find(|i| i.track.is_playable())?;
     let follows = match next.source {
-        UpcomingSource::Context(n) => n == audio.context_index + 1,
-        UpcomingSource::Autoplay(_) => !audio.shuffle,
-        UpcomingSource::UserQueue(_) => false,
+        UpcomingSource::Context(n) => audio.shuffle || n > audio.context_index,
+        UpcomingSource::Autoplay(_) | UpcomingSource::UserQueue(_) => true,
     };
-    audio.now_playing.as_ref().zip(follows.then_some(&next.track))
+    audio.now_playing.as_ref().filter(|a| follows && a.uri != next.track.uri).map(|a| (a, &next.track))
 }
 pub(crate) fn mixable(track: &Track) -> bool {
     track.is_playable() && track.narration.is_none() && track.duration_ms >= 1250
@@ -754,7 +754,7 @@ fn it_is_known_how_the_last_songs_came_in() {
     assert!(m.came_in.len() <= 8 && bars(&m, "20") == [4; 5]);
 }
 #[test]
-fn a_mix_goes_on_into_autoplay() {
+fn a_mix_goes_on_into_whatever_comes_next() {
     use rustify_player::UpcomingItem;
     use UpcomingSource::*;
     let track = |id: &str| Track { uri: format!("spotify:track:{id}"), playable: true, ..Default::default() };
@@ -770,7 +770,12 @@ fn a_mix_goes_on_into_autoplay() {
     };
     assert!(next(Context(4), false) && next(Autoplay(0), false) && next(Autoplay(7), false));
     assert!(!next(Context(0), false), "repeat begins the list again");
-    assert!(!next(UserQueue(0), false) && !next(Autoplay(0), true));
+    assert!(next(Context(5), false), "a song in between cannot be played");
+    assert!(next(Context(9), true) && next(Context(0), true) && next(Autoplay(0), true), "shuffled");
+    assert!(next(UserQueue(0), false) && next(UserQueue(0), true), "queued");
+    let track = track("a");
+    let again = PlayerState { now_playing: Some(track.clone()), upcoming: Arc::new(vec![UpcomingItem { source: UserQueue(0), track }]), ..Default::default() };
+    assert!(next_in_mix(&again).is_none(), "a song does not go over into itself");
 }
 #[test]
 fn a_transition_is_named_by_what_it_does() {

@@ -746,6 +746,15 @@ async fn a_mix_plays_through() {
     w.wait().await;
     assert!(w.desk().mixer.sent.is_none());
     w.desk().v.sleep = None;
+    // A queued song is gone over into, and so is one that shuffle chose.
+    let queued = tracks[5].clone();
+    w.desk().player.play_next(queued.clone());
+    mixes_into_next(&mut w, &queued.uri).await;
+    w.desk().player.set_shuffle(true);
+    w.wait().await;
+    let shuffled = w.desk().local.upcoming[0].track.uri.clone();
+    mixes_into_next(&mut w, &shuffled).await;
+    w.desk().player.set_shuffle(false);
     w.desk().player.set_repeat(RepeatMode::Context);
     w.desk().start(label, uri, tracks, tracks.len() - 1);
     w.wait().await;
@@ -754,6 +763,21 @@ async fn a_mix_plays_through() {
     assert!(w.desk().mixer.sent.is_none(), "repeat does not invent a transition back to the first row");
     w.desk().player.set_repeat(RepeatMode::Off);
     w.desk().toggle_mix(uri);
+}
+/// Plays the end of the current song, and hears it together with `next`.
+async fn mixes_into_next(w: &mut Walk, next: &str) {
+    w.wait().await;
+    let (_, songs, blend) = w.desk().mixer.sent.clone().expect("a transition into the next song");
+    let from = w.desk().local.now_playing.as_ref().unwrap().uri.clone();
+    assert_eq!(songs, [from, next.to_owned()]);
+    w.desk().player.seek_ms(blend.leave_ms.saturating_sub(2_000));
+    let start = Instant::now();
+    while !w.desk().local.now_playing.as_ref().is_some_and(|t| t.uri == next) || !w.desk().local.mixing {
+        w.frames(1);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let a = w.desk().local.clone();
+        assert!(start.elapsed().as_secs() < 15, "at {} of {:?}, blend {blend:?}", a.position_ms, a.now_playing.as_ref().map(|t| &t.uri));
+    }
 }
 /// The choice of the first start, on its own.
 struct Choice(Option<Skin>);
