@@ -1,6 +1,7 @@
 use super::*;
 use connect::jam::{is_link, Jam};
 use rust_glass::geometry::smoothstep;
+use rust_glass::paint::{Picture, Shred};
 use rustify_core::catalog::{ImageSet, ImageSource};
 
 const SIDE: f32 = 16.;
@@ -14,23 +15,25 @@ const KNOWN: usize = 12;
 const INVITED: Duration = Duration::from_secs(3);
 const CODE: f32 = 156.;
 const CODE_CORNER: f32 = 14.;
+const CARD_CORNER: f32 = 22.;
+const GRAIN: f32 = 3.;
+const GRAINS: f32 = 9000.;
 const GATHERS: f32 = 1.3;
-const SCATTERS: f32 = 1.9;
+const SCATTERS: f32 = 2.2;
 
 #[derive(Clone)]
 struct Standing {
     link: String,
-    a: Rect,
-    clip: Rect,
     frame: u64,
     since: f64,
 }
-#[derive(Clone)]
-struct Scattered {
-    link: String,
-    a: Rect,
-    clip: Rect,
-    at: f64,
+#[derive(Default)]
+pub struct Sand {
+    picture: Picture,
+    area: Rect,
+    frame: u64,
+    shreds: Vec<Shred>,
+    since: Option<f64>,
 }
 
 fn code(link: &str) -> Option<(Vec<(i32, i32, i32)>, i32)> {
@@ -98,7 +101,7 @@ fn gathered(x: i32, y: i32, size: i32, t: f32) -> f32 {
     1. - (1. - ((t - late) / 0.7).clamp(0., 1.)).powi(3)
 }
 fn scattered(along: f32, down: f32, x: i32, y: i32, t: f32) -> f32 {
-    let late = 0.6 * along + 0.1 * down + 0.15 * chance(x, y, 2);
+    let late = 0.65 * along + 0.3 * down + 0.15 * chance(x, y, 2);
     ((t - late) / (0.65 + 0.35 * chance(x, y, 3))).clamp(0., 1.)
 }
 fn code_grid(a: Rect, size: i32, ppp: f32) -> (Vec2, f32) {
@@ -106,19 +109,13 @@ fn code_grid(a: Rect, size: i32, ppp: f32) -> (Vec2, f32) {
     let at = a.center() - Vec2::splat(one * size as f32 * 0.5);
     (vec2((at.x * ppp).round() / ppp, (at.y * ppp).round() / ppp), one)
 }
-fn in_plate(a: Rect, p: Vec2) -> bool {
-    let d = p - a.center();
-    let x = (d.x.abs() - a.width() * 0.5 + CODE_CORNER).max(0.);
-    let y = (d.y.abs() - a.height() * 0.5 + CODE_CORNER).max(0.);
-    a.contains(p) && x * x + y * y <= CODE_CORNER * CODE_CORNER
-}
 fn draw_code(ui: &mut Ui, a: Rect, link: &str) {
     let id = ui.make_id("jam-code");
     let code = remember(ui.ctx, id, link.to_owned(), || code(link));
     let Some((runs, size)) = code.as_ref() else { return };
     let (now, frame) = (ui.ctx.time, ui.ctx.frame);
     let since = ui.ctx.try_get::<Standing>(id).filter(|s| s.link == link && s.frame + 1 >= frame).map_or(now, |s| s.since);
-    ui.ctx.set(id, Standing { link: link.into(), a, clip: ui.clip, frame, since });
+    ui.ctx.set(id, Standing { link: link.into(), frame, since });
     let t = if ui.ctx.theme.reduce_motion { GATHERS } else { (now - since) as f32 };
     let (at, one) = code_grid(a, *size, ui.ctx.pixels_per_point);
     if t >= GATHERS {
@@ -147,75 +144,63 @@ fn draw_code(ui: &mut Ui, a: Rect, link: &str) {
         }
     }
 }
-fn scatter_code(ui: &mut Ui, gone: bool) {
-    let id = ui.make_id("jam-code");
-    let (now, frame) = (ui.ctx.time, ui.ctx.frame);
-    if !gone {
-        ui.ctx.take::<Option<Scattered>>(id);
-        return;
+fn is_glass() -> bool {
+    !css::apple() && !css::spotify() && css::active().surface_bg.is_none()
+}
+
+impl Sand {
+    fn keep(&mut self, ui: &mut Ui, from: usize, a: Rect) {
+        self.since = None;
+        self.shreds.clear();
+        self.picture.clear();
+        self.area = a.intersect(ui.clip);
+        self.frame = ui.ctx.frame;
+        let clip = std::mem::replace(&mut ui.clip, self.area);
+        let mut paint = ui.painter();
+        if is_glass() {
+            let painted = paint.painted();
+            paint.fill(a, CARD_CORNER, text_color().fade(0.07));
+            paint.move_since(painted, &mut self.picture)
+        }
+        paint.copy_since(from, &mut self.picture);
+        ui.clip = clip
     }
-    if let Some(s) = ui.ctx.try_get::<Standing>(id).filter(|s| s.frame + 1 == frame && !ui.ctx.theme.reduce_motion) {
-        ui.ctx.set(id, Some(Scattered { link: s.link, a: s.a, clip: s.clip, at: now }))
-    }
-    let Some(s) = ui.ctx.try_get::<Option<Scattered>>(id).flatten() else { return };
-    let t = (now - s.at) as f32;
-    let code = remember(ui.ctx, id, s.link.clone(), || code(&s.link));
-    let Some((runs, size)) = code.as_ref().as_ref().filter(|_| t < SCATTERS).map(|(runs, size)| (runs, *size)) else {
-        ui.ctx.take::<Option<Scattered>>(id);
-        return;
-    };
-    ui.ctx.request_repaint();
-    let ppp = ui.ctx.pixels_per_point;
-    let (at, one) = code_grid(s.a, size, ppp);
-    let edge = ((at.x - s.a.left()).max(at.y - s.a.top()) / one).ceil() as i32;
-    let wide = size + 2 * edge;
-    let mut dark = vec![false; (size * size) as usize];
-    for (x, y, n) in runs {
-        dark[(y * size + x) as usize..(y * size + x + n) as usize].fill(true)
-    }
-    let to_left = s.a.center().x > ui.ctx.screen.center().x;
-    let wind = if to_left { -1. } else { 1. };
-    let layer = ui.ctx.layer(id.with("sand"), Order::Popover);
-    let mut paint = ui.ctx.painter(layer, Rect::EVERYTHING);
-    let (mut plate, mut dots, mut flying) = (vec![], vec![], vec![]);
-    for y in -edge..size + edge {
-        let (mut white, mut ink) = (None, None);
-        for x in -edge..size + edge {
-            let cell = rect(at.x + x as f32 * one, at.y + y as f32 * one, one, one).intersect(s.a);
-            let seen = cell.is_positive() && in_plate(s.a, cell.center()) && s.clip.contains(cell.center());
-            let black = (0..size).contains(&x) && (0..size).contains(&y) && dark[(y * size + x) as usize];
-            let along = (x + edge) as f32 / wide as f32;
-            let along = if to_left { along } else { 1. - along };
-            let p = scattered(along, (y + edge) as f32 / wide as f32, x, y, t);
-            let still = seen && p <= 0.;
-            for (run, runs, rests) in [(&mut white, &mut plate, still), (&mut ink, &mut dots, still && black)] {
-                match run {
-                    Some(r) if rests => *r = Rect { max: cell.max, ..*r },
-                    _ => runs.extend(std::mem::replace(run, rests.then_some(cell))),
+    fn blow(&mut self, ui: &mut Ui) -> Option<f32> {
+        let now = ui.ctx.time;
+        if self.frame + 1 == ui.ctx.frame && !ui.ctx.theme.reduce_motion {
+            let side = GRAIN.max((self.area.width() * self.area.height() / GRAINS).sqrt());
+            self.shreds = self.picture.cut(self.area, side);
+            self.since = Some(now)
+        }
+        let t = (now - self.since?) as f32;
+        if t >= SCATTERS {
+            *self = Self::default();
+            return None;
+        }
+        ui.ctx.request_repaint();
+        let a = self.area;
+        let to_left = a.center().x > ui.ctx.screen.center().x;
+        let wind = if to_left { -1. } else { 1. };
+        let layer = ui.ctx.layer(ui.make_id("jam-sand"), Order::Popover);
+        let mut paint = ui.ctx.painter(layer, Rect::EVERYTHING);
+        paint.opacity = ui.opacity;
+        for flies in [false, true] {
+            for shred in &self.shreds {
+                let at = shred.rect.center() - a.min;
+                let along = (at.x / a.width()).clamp(0., 1.);
+                let along = if to_left { along } else { 1. - along };
+                let (x, y) = (shred.column, shred.row);
+                let p = scattered(along, (at.y / a.height()).clamp(0., 1.), x, y, t);
+                if flies != (p > 0.) || p >= 1. {
+                    continue;
                 }
-            }
-            if seen && p > 0. && p < 1. {
-                flying.push((cell, x, y, p, black))
+                let far = p.powf(1.7) * (150. + 230. * chance(x, y, 6));
+                let sway = (p * 7. + y as f32 * 0.22 + chance(x, y, 7) * 2.).sin() * 16. * p;
+                let rise = p * (34. - 95. * chance(x, y, 8));
+                paint.shred(&self.picture, shred, vec2(wind * far, sway + rise), 1. - 0.5 * p, (1. - p).powf(1.3))
             }
         }
-        plate.extend(white);
-        dots.extend(ink)
-    }
-    let seam = 1. / ppp;
-    for r in plate {
-        paint.fill(Rect { max: r.max + vec2(0., seam), ..r }.intersect(s.a), 0., Color::WHITE)
-    }
-    for r in dots {
-        paint.fill(r, 0., Color::BLACK)
-    }
-    for (cell, x, y, p, black) in flying {
-        let far = p.powf(1.7) * (150. + 230. * chance(x, y, 6));
-        let sway = (p * 7. + y as f32 * 0.22 + chance(x, y, 7) * 2.).sin() * 16. * p;
-        let rise = p * (34. - 95. * chance(x, y, 8));
-        let z = 1. - 0.6 * p;
-        let dot = cell.translate(vec2(wind * far, sway + rise)).scale_from_center(z, z);
-        let color = if black { Color::BLACK } else { Color::WHITE }.fade((1. - p).powf(1.3));
-        paint.turned(wind * p * (2. + 5. * chance(x, y, 9)), |paint| paint.fill(dot, 0., color))
+        Some(t)
     }
 }
 
@@ -360,7 +345,6 @@ impl Desk {
         }
     }
     pub fn jam_card(&mut self, ui: &mut Ui, snap: &connect::ConnectState) {
-        scatter_code(ui, snap.jam.is_none());
         if snap.jam.is_none() && !snap.connected {
             return;
         }
@@ -373,19 +357,33 @@ impl Desk {
         let shown = smoothstep(0.25, 1., if snap.jam.is_some() { t } else { 1. - t });
         let usual = (ui.opacity, ui.clip);
         match &snap.jam {
-            Some(jam) => self.jam_joined(ui, snap, jam, &friends, shown),
-            None => self.jam_invite(ui, snap, &friends, shown),
+            Some(jam) => {
+                let from = ui.painter().painted();
+                let a = self.jam_joined(ui, snap, jam, &friends, shown);
+                self.v.jam_sand.keep(ui, from, a)
+            }
+            None => {
+                let blown = self.v.jam_sand.blow(ui);
+                let shown = blown.map_or(shown, |t| smoothstep(0.45, 1.25, t));
+                if blown.is_some() {
+                    ui.opacity *= shown
+                }
+                self.jam_invite(ui, snap, &friends, shown, blown.is_some())
+            }
         }
         (ui.opacity, ui.clip) = usual;
     }
-    fn jam_plate(ui: &mut Ui, h: f32, shown: f32) -> Rect {
+    fn jam_plate(ui: &mut Ui, h: f32, shown: f32, at_once: bool) -> Rect {
         let id = ui.make_id("jam-height");
+        if at_once {
+            ui.ctx.set(id, Spring::new(h))
+        }
         let h = ui.ctx.animate(id, h, Tuning::new(0.46, 0.9)).round();
         let a = row(ui, h);
         if css::apple() {
             apple_devices::plate(ui, a, 0.)
         } else {
-            card(ui, "jam", a, 22., 0.)
+            card(ui, "jam", a, CARD_CORNER, 0.)
         }
         ui.clip = ui.clip.intersect(a);
         ui.opacity *= shown;
@@ -396,12 +394,12 @@ impl Desk {
         ui.painter().text(vec2(a.left() + SIDE, a.top() + 38.), words, muted_color());
         38. + words.size.y + GAP
     }
-    fn jam_invite(&mut self, ui: &mut Ui, snap: &connect::ConnectState, friends: &[JamFriend], shown: f32) {
+    fn jam_invite(&mut self, ui: &mut Ui, snap: &connect::ConnectState, friends: &[JamFriend], shown: f32, at_once: bool) {
         let style = TextStyle::new(13.).wrap(ui.available_width() - 2. * SIDE);
         let words = ui.layout_text(tr("Listen to the same music as your friends."), &style);
         let people = Self::friends_height(friends.len(), ui.available_width() - 2. * SIDE);
         let people = if people > 0. { people + 6. } else { 0. };
-        let a = Self::jam_plate(ui, 38. + words.size.y + GAP + 2. * BUTTON + 10. + people + SIDE, shown);
+        let a = Self::jam_plate(ui, 38. + words.size.y + GAP + 2. * BUTTON + 10. + people + SIDE, shown, at_once);
         let y = Self::jam_words(ui, a, "Jam", &words);
         let w = a.width() - 2. * SIDE;
         let start = sub(a, SIDE, y, w, BUTTON);
@@ -431,12 +429,12 @@ impl Desk {
             }
         }
     }
-    fn jam_joined(&mut self, ui: &mut Ui, snap: &connect::ConnectState, jam: &Jam, friends: &[JamFriend], shown: f32) {
+    fn jam_joined(&mut self, ui: &mut Ui, snap: &connect::ConnectState, jam: &Jam, friends: &[JamFriend], shown: f32) -> Rect {
         let style = TextStyle::new(13.).wrap(ui.available_width() - 2. * SIDE);
         let words = ui.layout_text(tr("Friends can scan the code or open the link."), &style);
         let people = jam.members.len() as f32 * PERSON;
         let invite = Self::friends_height(friends.len(), ui.available_width() - 2. * SIDE);
-        let a = Self::jam_plate(ui, 38. + words.size.y + GAP + CODE + GAP + BUTTON + 8. + people + invite + 8. + BUTTON + SIDE, shown);
+        let a = Self::jam_plate(ui, 38. + words.size.y + GAP + CODE + GAP + BUTTON + 8. + people + invite + 8. + BUTTON + SIDE, shown, false);
         let title = match jam.host().filter(|h| !h.name.is_empty()) {
             Some(host) => tf("{name}’s Jam", &[("name", &host.name)]),
             None => "Jam".into(),
@@ -480,6 +478,7 @@ impl Desk {
         } else if button(ui, "jam-leave", leave, if jam.is_host { tr("End Jam") } else { tr("Leave Jam") }, None, 14., Tone::Danger, false) {
             self.connect.leave_jam()
         }
+        a
     }
 }
 
