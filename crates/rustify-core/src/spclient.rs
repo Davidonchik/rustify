@@ -965,14 +965,13 @@ impl SpClient {
     }
 
     /// Whether `other` is the song `uri` under another address. Spotify also answers
-    /// with songs that only stand in for one that is gone. When nothing can be asked
-    /// right now the answer is yes, as playing the song would fail just the same.
-    async fn is_same_song(&self, uri: &str, other: &str) -> bool {
+    /// with songs that only stand in for one that is gone.
+    async fn is_same_song(&self, uri: &str, other: &str) -> Result<bool, SpotifyError> {
         let (uri, other) = ([uri], [other]);
         let (a, b) = tokio::join!(self.extended_metadata(&uri, 10), self.extended_metadata(&other, 10));
-        let (Ok(a), Ok(b)) = (a, b) else { return true };
+        let (a, b) = (a?, b?);
         let song = |raw: &[u8]| extension_value(raw).ok().and_then(Identity::parse);
-        matches!((song(&a), song(&b)), (Some(a), Some(b)) if a.is(&b))
+        Ok(matches!((song(&a), song(&b)), (Some(a), Some(b)) if a.is(&b)))
     }
 
     /// Fetch extended-metadata audio file entries (Ogg/FLAC/AAC formats), and how loud the song is.
@@ -1263,7 +1262,8 @@ impl SpClient {
             result => return result,
         };
         for uri in self.alternative_tracks(track_uri).await.unwrap_or_default() {
-            if !self.is_same_song(track_uri, &uri).await {
+            // When it can't be asked right now, playing the song would fail just the same.
+            if !self.is_same_song(track_uri, &uri).await.unwrap_or(true) {
                 continue;
             }
             match self
@@ -1464,7 +1464,7 @@ impl SpClient {
         );
         let v = self.api.get_json(&url).await?;
         let Some(other) = playback_audio_uri(&v, uri) else { return Ok(None) };
-        Ok(self.is_same_song(uri, &other).await.then_some(other))
+        Ok(self.is_same_song(uri, &other).await?.then_some(other))
     }
 }
 
@@ -1941,6 +1941,14 @@ mod tests {
         }
         reset_format_access();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_an_answer_a_song_is_not_taken_for_another() {
+        // Without a token the requests fail before they are sent.
+        let sp = SpClient::new(ApiClient::new(""));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(rt.block_on(sp.is_same_song("spotify:track:a", "spotify:track:b")).is_err());
     }
 
     #[test]
