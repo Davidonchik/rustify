@@ -265,7 +265,10 @@ fn split_word_tags(line: &str, line_ms: u64) -> Option<(String, Vec<LyricLine>)>
     while let Some((before, after)) = rest.split_once('<') {
         parts.last_mut()?.words.push_str(before);
         text.push_str(before);
-        let tag = after.split_once('>').and_then(|(tag, next)| Some((parse_lrc_timestamp(tag)?, next)));
+        // The longest time is `1440:00.000`. Looking for the end in the whole rest of the line takes too
+        // long when the line is full of `<`.
+        let end = after.bytes().take(16).position(|b| b == b'>');
+        let tag = end.and_then(|end| Some((parse_lrc_timestamp(&after[..end])?, &after[end + 1..])));
         if let Some((start_ms, next)) = tag {
             parts.push(LyricLine { start_ms, ..Default::default() });
             rest = next;
@@ -680,6 +683,18 @@ mod tests {
         assert_eq!(starts(&l.lines[0]), [(0, 1000, None), ("Тёмная ".len(), 1400, Some(2100))]);
         assert_eq!(starts(&l.lines[1]), [(0, 3000, None), (3, 3300, None), (6, 3600, None)]);
         assert_eq!(precision(&l), 3);
+    }
+
+    #[test]
+    fn a_word_tag_ends_close_to_where_it_begins() {
+        let l = parse_lrc(true, b"[1439:00.000]<1439:00.000>a <1439:01.000>b").unwrap();
+        assert_eq!((l.lines[0].words.as_str(), l.lines[0].syllables.len()), ("a b", 2));
+        let l = parse_lrc(true, "[00:01.00]I <3 you, señor, and here it ends > or not".as_bytes()).unwrap();
+        assert_eq!(l.lines[0].words, "I <3 you, señor, and here it ends > or not");
+        // Well under a second, and over ten when every `<` looks through the whole line.
+        let start = std::time::Instant::now();
+        assert!(split_word_tags(&"<".repeat(1 << 19), 0).is_none());
+        assert!(start.elapsed() < Duration::from_secs(4));
     }
 
     #[test]
