@@ -38,6 +38,7 @@ use rust_glass::winit::window::{Fullscreen, Window};
 #[cfg(any(not(windows), test))]
 mod canvas_codec;
 mod changes;
+mod crash;
 mod library;
 mod memory;
 mod menus;
@@ -634,6 +635,9 @@ impl App for Rustify {
         }
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
+        if !ctx.graphics.is_empty() {
+            crash::note_gpu(&ctx.graphics);
+        }
         ctx.request_repaint_after(Duration::from_millis(400));
         ctx.text.set_locale(i18n::current().glyphs());
         if self.measure_display() {
@@ -904,6 +908,13 @@ fn report_startup_error(error: &str) {
     let dir = user_data::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join("startup-error.log"), format!("{error}\n"));
+    // The same error, with the build and the machine, for a bug report.
+    let report = crash::record_startup(error);
+    let error = match &report {
+        Some(path) => format!("{error}\n\nReport: {}", path.display()),
+        None => error.to_owned(),
+    };
+    let error = error.as_str();
     #[cfg(windows)]
     {
         use windows::core::PCWSTR;
@@ -936,6 +947,8 @@ fn larger_monitors_get_a_larger_interface() {
 }
 
 fn main() {
+    // First, so that a panic anywhere after this leaves a report.
+    crash::install();
     native::tune_allocator();
     let _ = i18n::init_for_launch();
     if let Err(error) = run_app() {
