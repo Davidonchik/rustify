@@ -937,6 +937,8 @@ async fn export_track(
     let resolved = sp
         .resolved_track_uri(&track.uri)
         .await
+        .ok()
+        .flatten()
         .unwrap_or_else(|| track.uri.clone());
     let cached = cache
         .get(&track.uri)
@@ -976,6 +978,8 @@ async fn download_track(
     let resolved = sp
         .resolved_track_uri(track_uri)
         .await
+        .ok()
+        .flatten()
         .unwrap_or_else(|| track_uri.to_string());
     if let Some((format, data)) = cache.get(track_uri) {
         return cache.put_pinned(track_uri, format, rustify_core::downloads::playable_ogg(&data));

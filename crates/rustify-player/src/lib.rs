@@ -83,7 +83,8 @@ async fn resolve_track_uri(sp: &SpClient, uri: &str) -> String {
     if let Some(resolved) = known_relink(uri) {
         return resolved;
     }
-    let resolved = sp.resolved_track_uri(uri).await;
+    // Without an answer nothing is kept, so the next try asks again.
+    let Ok(resolved) = sp.resolved_track_uri(uri).await else { return uri.to_string() };
     if let Ok(mut guard) = relinked_uris().lock() {
         // A track that needs no relink stays without one for this run.
         guard.insert(uri.to_string(), resolved.clone().unwrap_or_else(|| uri.to_string()));
@@ -4221,6 +4222,16 @@ mod blends {
         assert!(engine.open_cached("spotify:track:broken").is_none());
         assert!(engine.cache.open("spotify:track:broken").is_none());
         let _ = std::fs::remove_dir_all(engine.cache.dir());
+    }
+
+    #[test]
+    fn a_relink_that_could_not_be_asked_for_is_asked_again() {
+        // Without a token the request fails before it is sent.
+        let sp = SpClient::new(ApiClient::new(""));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let uri = "spotify:track:no-answer";
+        assert_eq!(rt.block_on(resolve_track_uri(&sp, uri)), uri);
+        assert_eq!(known_relink(uri), None);
     }
 
     #[test]

@@ -244,8 +244,10 @@ pub fn restore_format_access(dir: &Path, account: &str) {
             if let Ok(mut access) = shared_format_access().lock() {
                 access.granted = saved.granted.into_iter().filter(|f| *f <= 32).collect();
                 for (format, until) in saved.refused {
-                    if format <= 32 && until > now {
-                        access.refused.insert(format, Instant::now() + Duration::from_secs(until - now));
+                    // The clock may have been wrong when this was written.
+                    let left = Duration::from_secs(until.saturating_sub(now)).min(REFUSAL_TTL);
+                    if format <= 32 && !left.is_zero() {
+                        access.refused.insert(format, Instant::now() + left);
                     }
                 }
             }
@@ -263,8 +265,8 @@ fn remember_format_access() {
         let refused = access
             .refused
             .iter()
-            .filter_map(|(&format, &at)| {
-                let left = REFUSAL_TTL.saturating_sub(at.elapsed());
+            .filter_map(|(&format, until)| {
+                let left = until.saturating_duration_since(Instant::now());
                 (!left.is_zero()).then(|| (format, now + left.as_secs()))
             })
             .collect();
@@ -300,6 +302,7 @@ const REFUSAL_TTL: Duration = Duration::from_secs(60 * 60);
 #[derive(Default)]
 struct FormatAccess {
     granted: HashSet<u32>,
+    /// Until when each refusal holds.
     refused: HashMap<u32, Instant>,
 }
 
@@ -317,7 +320,7 @@ impl FormatAccess {
     fn is_refused(&self, format: u32) -> bool {
         self.refused
             .get(&format)
-            .is_some_and(|at| at.elapsed() < REFUSAL_TTL)
+            .is_some_and(|&until| Instant::now() < until)
     }
 
     /// Records one track's outcome. A track that is refused in every format is
@@ -326,7 +329,7 @@ impl FormatAccess {
     fn learn(&mut self, granted: u32, refused: &[u32]) {
         for &format in refused {
             self.granted.remove(&format);
-            self.refused.insert(format, Instant::now());
+            self.refused.insert(format, Instant::now() + REFUSAL_TTL);
         }
         self.granted.insert(granted);
         self.refused.remove(&granted);
@@ -1449,18 +1452,19 @@ impl SpClient {
 
     /// Official track relinking. Returns the playable audio track URI when
     /// Spotify maps a track to another edition (e.g. explicit -> clean), or
-    /// provides a separate video version alongside the audio track.
-    pub async fn resolved_track_uri(&self, uri: &str) -> Option<String> {
+    /// provides a separate video version alongside the audio track. `None` is
+    /// Spotify's answer that there is no other one, not a failed request.
+    pub async fn resolved_track_uri(&self, uri: &str) -> Result<Option<String>, SpotifyError> {
         if !uri.starts_with("spotify:track:") {
-            return None;
+            return Ok(None);
         }
         let url = format!(
             "{SPCLIENT_BASE}{PATH_TRACK_PLAYBACK_MEDIA}{}?manifestFileFormat=file_ids_mp3",
             encode_segment(uri)
         );
-        let v = self.api.get_json(&url).await.ok()?;
-        let other = playback_audio_uri(&v, uri)?;
-        self.is_same_song(uri, &other).await.then_some(other)
+        let v = self.api.get_json(&url).await?;
+        let Some(other) = playback_audio_uri(&v, uri) else { return Ok(None) };
+        Ok(self.is_same_song(uri, &other).await.then_some(other))
     }
 }
 
@@ -1924,6 +1928,17 @@ mod tests {
             assert!(access.granted.contains(&1));
             assert!(access.is_refused(2));
         }
+        // A restart does not start the hour again, and neither does a clock that was wrong.
+        let path = format_store().lock().unwrap().clone().unwrap();
+        let refused = || serde_json::from_slice::<SavedFormatAccess>(&std::fs::read(&path).unwrap()).unwrap().refused;
+        let hour = REFUSAL_TTL.as_secs();
+        for (left, most) in [(60, 60), (u64::from(u32::MAX), hour)] {
+            let saved = SavedFormatAccess { granted: vec![1], refused: vec![(2, unix_seconds() + left)] };
+            std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+            restore_format_access(&dir, "night");
+            learn_format_access(0, &[]);
+            assert!(matches!(refused()[..], [(2, until)] if until <= unix_seconds() + most), "{:?}", refused());
+        }
         reset_format_access();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1998,10 +2013,8 @@ mod tests {
         assert_eq!(order(&access, AudioQuality::VeryHigh, &offered), [1, 0, 2]);
         assert!(access.granted.contains(&1) && !access.granted.contains(&2));
 
-        if let Some(old) = Instant::now().checked_sub(REFUSAL_TTL) {
-            access.refused.insert(2, old);
-            assert_eq!(order(&access, AudioQuality::VeryHigh, &offered), [2, 1, 0]);
-        }
+        access.refused.insert(2, Instant::now());
+        assert_eq!(order(&access, AudioQuality::VeryHigh, &offered), [2, 1, 0]);
         // Granted after all, for example after an upgrade.
         access.learn(22, &[]);
         let lossless = order(&access, AudioQuality::Lossless, &offered);
