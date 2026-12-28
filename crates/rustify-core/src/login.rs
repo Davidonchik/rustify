@@ -4,7 +4,7 @@
 
 use crate::client::SPOTIFY_USER_AGENT;
 use crate::error::SpotifyError;
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
 mod dpapi;
+#[cfg(target_os = "macos")]
+mod keychain;
 
 const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
 const DEVICE_AUTHORIZE_URL: &str = "https://accounts.spotify.com/oauth2/device/authorize";
@@ -70,42 +72,52 @@ pub fn session_path() -> PathBuf {
 }
 
 pub fn load_stored_session() -> Option<StoredSession> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     read_session(&session_path())
 }
 
 fn read_session(path: &Path) -> Option<StoredSession> {
-    let bytes = fs::read(path).ok()?;
-    #[cfg(windows)]
-    let (session, legacy) = dpapi::decode(bytes).ok()?;
-    #[cfg(not(windows))]
-    let session: StoredSession = serde_json::from_slice(&bytes).ok()?;
+    let (session, legacy): (StoredSession, bool) = read_private(path).ok()?;
     if session.refresh_token.is_empty() {
         return None;
     }
-    #[cfg(windows)]
     if legacy {
-        write_session(path, &session).ok()?;
+        write_private(path, &session).ok()?;
     }
     Some(session)
+}
+
+/// Reads a file of [`write_private`]. The flag is set when it is still plain text on a system
+/// that encrypts it.
+pub(crate) fn read_private<T: DeserializeOwned>(path: &Path) -> Result<(T, bool), SpotifyError> {
+    let bytes = fs::read(path)?;
+    #[cfg(windows)]
+    return dpapi::decode(bytes);
+    #[cfg(target_os = "macos")]
+    return keychain::decode(bytes);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    Ok((serde_json::from_slice(&bytes)?, false))
 }
 
 static SESSION_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn save_stored_session(session: &StoredSession) -> Result<(), SpotifyError> {
     let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
-    write_session(&session_path(), session)
+    write_private(&session_path(), session)
 }
 
-fn write_session(path: &Path, session: &StoredSession) -> Result<(), SpotifyError> {
+/// Writes a file only this user can read, encrypted where the system keeps a key for it.
+pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> Result<(), SpotifyError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     #[cfg(windows)]
-    let data = dpapi::encode(session)?;
-    #[cfg(not(windows))]
-    let data = serde_json::to_vec_pretty(session)?;
+    let data = dpapi::encode(value)?;
+    #[cfg(target_os = "macos")]
+    let data = keychain::encode(value)?;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let data = serde_json::to_vec_pretty(value)?;
     let tmp = path.with_extension("json.tmp");
     #[cfg(unix)]
     {
@@ -205,7 +217,7 @@ fn rotate_session(
     current.refresh_token = refresh.into();
     current.access_token = access.into();
     current.expires_at_ms = expiry;
-    write_session(path, &current)
+    write_private(path, &current)
 }
 
 fn now_ms() -> u64 {
@@ -218,7 +230,7 @@ fn now_ms() -> u64 {
 /// Starts a device authorization flow. The returned code must be approved by
 /// the user at `verification_uri_complete` before polling the token endpoint.
 pub async fn start_device_login(scope: &str) -> Result<DeviceCode, SpotifyError> {
-    let client = reqwest::Client::builder()
+    let client = crate::proxy::client_builder()
         .user_agent(SPOTIFY_USER_AGENT)
         .build()?;
     let body = format!(
@@ -273,14 +285,30 @@ pub async fn start_device_login(scope: &str) -> Result<DeviceCode, SpotifyError>
 #[derive(Debug)]
 pub enum DevicePoll {
     Pending,
+    /// Spotify asked for fewer requests: add [`SLOW_DOWN`] to the interval.
+    SlowDown,
     Approved(StoredSession),
     Expired,
     Denied,
 }
 
+/// Extra wait after each `slow_down` reply (RFC 8628, section 3.5).
+pub const SLOW_DOWN: Duration = Duration::from_secs(5);
+
+/// Whether a failed poll is worth repeating while the code is still valid.
+pub fn poll_retryable(err: &SpotifyError) -> bool {
+    match err {
+        SpotifyError::Http(_) => true,
+        SpotifyError::Status { status, .. } => {
+            matches!(status, 408 | 429) || (500..600).contains(status)
+        }
+        _ => false,
+    }
+}
+
 /// Polls the token endpoint for a pending device code.
 pub async fn poll_device_token(device_code: &str) -> Result<DevicePoll, SpotifyError> {
-    let client = reqwest::Client::builder()
+    let client = crate::proxy::client_builder()
         .user_agent(SPOTIFY_USER_AGENT)
         .build()?;
     let body = format!(
@@ -300,7 +328,7 @@ pub async fn poll_device_token(device_code: &str) -> Result<DevicePoll, SpotifyE
     if status != 200 {
         match v.get("error").and_then(|e| e.as_str()) {
             Some("authorization_pending") => Ok(DevicePoll::Pending),
-            Some("slow_down") => Ok(DevicePoll::Pending),
+            Some("slow_down") => Ok(DevicePoll::SlowDown),
             Some("expired_token") => Ok(DevicePoll::Expired),
             Some("access_denied") => Ok(DevicePoll::Denied),
             _ => Err(SpotifyError::Status {
@@ -348,7 +376,7 @@ pub async fn await_device_login(
     notify(&code, "pending");
     let interval = code.interval.max(1).min(60);
     let deadline = now_ms().saturating_add(code.expires_in.saturating_mul(1000));
-    let wait = interval;
+    let mut wait = Duration::from_secs(interval);
     loop {
         if now_ms() >= deadline {
             return Err(SpotifyError::Status {
@@ -356,9 +384,17 @@ pub async fn await_device_login(
                 body: "device login expired".into(),
             });
         }
-        tokio::time::sleep(Duration::from_secs(wait)).await;
-        match poll_device_token(&code.device_code).await? {
+        tokio::time::sleep(wait).await;
+        let poll = match poll_device_token(&code.device_code).await {
+            Err(e) if poll_retryable(&e) => DevicePoll::Pending,
+            other => other?,
+        };
+        match poll {
             DevicePoll::Pending => {
+                notify(&code, "pending");
+            }
+            DevicePoll::SlowDown => {
+                wait += SLOW_DOWN;
                 notify(&code, "pending");
             }
             DevicePoll::Approved(mut session) => {
@@ -390,6 +426,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_dropped_poll_does_not_end_pairing() {
+        let status = |status| SpotifyError::Status { status, body: String::new() };
+        for code in [408, 429, 500, 503] {
+            assert!(poll_retryable(&status(code)), "{code}");
+        }
+        for code in [400, 401, 403] {
+            assert!(!poll_retryable(&status(code)), "{code}");
+        }
+        assert!(!poll_retryable(&SpotifyError::MissingToken));
+    }
+
+    #[test]
     fn form_encode_escapes_reserved_chars() {
         assert_eq!(form_encode("a b&c=d"), "a%20b%26c%3Dd");
         assert_eq!(form_encode("AZaz09-_.~"), "AZaz09-_.~");
@@ -412,7 +460,7 @@ mod tests {
             scope: None,
             username: None,
         };
-        write_session(&path, &session).unwrap();
+        write_private(&path, &session).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         let _ = fs::remove_dir_all(&dir);
@@ -439,7 +487,7 @@ mod tests {
 /// The fallback keeps library loading working with desktop/device tokens even
 /// when `api.spotify.com` rate-limits this client.
 pub async fn fetch_current_username(access_token: &str) -> Option<String> {
-    let client = reqwest::Client::builder()
+    let client = crate::proxy::client_builder()
         .user_agent(SPOTIFY_USER_AGENT)
         .build()
         .ok()?;
@@ -477,7 +525,7 @@ pub async fn fetch_current_username(access_token: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-fn form_encode(s: &str) -> String {
+pub(crate) fn form_encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {

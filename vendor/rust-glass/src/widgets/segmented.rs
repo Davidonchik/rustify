@@ -10,7 +10,7 @@ use crate::material::Corner;
 use crate::paint::Feather;
 use crate::text::{TextStyle, Weight};
 use crate::ui::{Ui, Widget};
-use crate::widgets::thumb::{load_thumb, store_thumb, thumb_glass, thumb_rect};
+use crate::widgets::thumb::{FOLLOW, load_thumb, store_thumb, thumb_glass, thumb_rect};
 
 /// Pick one of a few options. The selected label is drawn inside the thumb and
 /// seen through it, so it bends and splits at the rim while the thumb moves.
@@ -62,9 +62,9 @@ impl Widget for Segmented<'_> {
         let h = 34.0 * k;
         let font = 12.8 * k;
         let n = self.labels.len().max(1);
-        let quiet = TextStyle::new(font).weight(Weight::Medium);
-        let loud = TextStyle::new(font).weight(Weight::Semibold);
-        let texts: Vec<_> =
+        let mut quiet = TextStyle::new(font).weight(Weight::Medium);
+        let mut loud = TextStyle::new(font).weight(Weight::Semibold);
+        let mut texts: Vec<_> =
             self.labels.iter().map(|l| (ui.layout_text(l, &quiet), ui.layout_text(l, &loud))).collect();
         let natural: Vec<f32> = texts.iter().map(|t| t.1.size.x + 36.0 * k).collect();
         let total: f32 = if self.fit {
@@ -75,11 +75,25 @@ impl Widget for Segmented<'_> {
         let w = self.width.unwrap_or(total).min(ui.available_width().max(60.0));
         let mut widths: Vec<f32> =
             if self.fit { natural.iter().map(|x| x * w / total).collect() } else { vec![w / n as f32; n] };
+        // Long labels take room from the short ones, and get smaller only after that.
+        let edge = 14.0 * k;
+        if texts.iter().zip(&widths).any(|(t, cell)| t.1.size.x + edge > *cell) {
+            let words: f32 = texts.iter().map(|t| t.1.size.x).sum();
+            let room = (w - edge * n as f32).max(1.0);
+            let small = (room / words * 0.995).clamp(0.6, 1.0);
+            if small < 1.0 {
+                (quiet.size, loud.size) = (quiet.size * small, loud.size * small);
+                texts = self.labels.iter().map(|l| (ui.layout_text(l, &quiet), ui.layout_text(l, &loud))).collect();
+            }
+            let words: f32 = texts.iter().map(|t| t.1.size.x).sum();
+            let rest = (w - words) / n as f32;
+            widths = texts.iter().map(|t| t.1.size.x + rest).collect();
+        }
         if widths.is_empty() {
             widths.push(w);
         }
         let mut r = ui.allocate_response(vec2(w, h), Sense::Drag);
-        ui.ctx.focusable(r.id);
+        ui.focusable(r.id);
         let rect = r.rect;
         let mut x = rect.min.x;
         let cells: Vec<Rect> = widths
@@ -93,10 +107,10 @@ impl Widget for Segmented<'_> {
 
         let before = *self.selected;
         *self.selected = before.min(n - 1);
-        let mut d = load_thumb(ui.ctx, r.id);
         let ox = rect.min.x;
         let first = cells[0].center().x - ox;
         let last = cells[n - 1].center().x - ox;
+        let mut d = load_thumb(ui.ctx, r.id, (first, last), n);
         let drag = d.drag(ui.ctx, &r, ox, first..=last, 8.0 * k, 0.36 / 0.45);
         let nearest = |x: f32| {
             (0..n)
@@ -107,7 +121,7 @@ impl Widget for Segmented<'_> {
                 })
                 .unwrap_or(0)
         };
-        if r.released {
+        if r.released && !ui.ctx.input.canceled {
             let p = r.pointer.map_or(d.pos.value + ox, |p| p.x);
             *self.selected = if let Some(x) = drag.drop_x {
                 nearest(x)
@@ -142,15 +156,15 @@ impl Widget for Segmented<'_> {
         let target = drag.held.unwrap_or(cells[sel].center().x - ox);
         // Interpolate the resting width while travelling between cells.
         let hover_cell = nearest(target);
-        let cell_w = ui.ctx.animate(r.id.with("w"), cells[hover_cell].width(), Tuning::SMOOTH);
+        let share = cells[hover_cell].width() / rect.width().max(1.0);
+        let cell_w = ui.ctx.animate(r.id.with("w"), share, Tuning::SMOOTH) * rect.width();
         // The thumb sits half a point inside the track, rounded to whole
         // pixels so the snapped thumb has the same gap above and below.
         let ppp = ui.ctx.pixels_per_point;
         let inset = (0.5 * k * ppp).round().max(1.0) / ppp;
         let rest = vec2(cell_w, h - 2.0 * inset);
         let lifted = vec2(cell_w * 1.07 + 4.0 * k, h * 1.34);
-        let follow =
-            if drag.held.is_some() && drag.moving { Tuning::new(0.13, 0.9) } else { Tuning::new(0.36, 0.80) };
+        let follow = if drag.held.is_some() && drag.moving { FOLLOW } else { Tuning::new(0.36, 0.80) };
         if r.changed && d.lift.value < 0.3 {
             // A tap: hop into the lens for the trip.
             d.lift.value = 0.31;
@@ -183,26 +197,33 @@ impl Widget for Segmented<'_> {
         glass.material.light_range.0 = 0.0;
         glass.material.dark_range.0 = 0.0;
         let grow = 1.0 + 0.15 * lift;
+        let corner = ui.ctx.theme.control_corner;
+        // The thumb lies a little inside the track.
+        let inner = match corner {
+            Corner::Radius(r) => Corner::Radius((r - 2.0).max(0.0)),
+            other => other,
+        };
+        glass.shapes[0].corner = inner;
         // How much of the platter stays under the lifted lens.
         let clear = lerp(0.68, 0.92, ui.ctx.theme.tint_above_default());
 
         let mut p = ui.painter();
-        p.fill(rect, Corner::Capsule, track_c);
-        let outside = p.add_mask(thumb, Corner::Capsule, true, Feather::default());
+        p.fill(rect, corner, track_c);
+        let outside = p.add_mask(thumb, inner, true, Feather::default());
         p.with_mask(outside, |p| {
             for (i, c) in cells.iter().enumerate() {
                 p.text_centered(*c, &texts[i].0, quiet_c, 1.0);
             }
         });
-        p.fill(thumb, Corner::Capsule, knob.fade(lerp(1.0, clear, lift)));
-        let inside = p.add_mask(thumb, Corner::Capsule, false, Feather::default());
+        p.fill(thumb, inner, knob.fade(lerp(1.0, clear, lift)));
+        let inside = p.add_mask(thumb, inner, false, Feather::default());
         p.with_mask(inside, |p| {
             for (i, c) in cells.iter().enumerate() {
                 p.text_centered(*c, &texts[i].1, text_c, grow);
             }
         });
         p.glass(&glass);
-        ui.focus_ring(r.id, rect, Corner::Capsule);
+        ui.focus_ring(r.id, rect, corner);
         r
     }
 }

@@ -1,6 +1,9 @@
 //! Same-account Spotify Connect receiver. No LAN listener or pairing credentials.
+mod ab_repeat;
+pub(crate) use ab_repeat::{AbKey, RemoteAbRepeat};
 mod commands;
 mod event_sender;
+mod pace;
 mod state;
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -8,19 +11,25 @@ use futures_util::{SinkExt, StreamExt};
 include!(concat!(env!("OUT_DIR"), "/connect/mod.rs"));
 use protobuf::{Message, MessageField};
 use serde_json::{json, Value};
+use std::future::Future;
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::watch;
 use tokio::time::timeout;
 use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, http::HeaderValue, Message as Frame},
-    MaybeTlsStream, WebSocketStream,
+    tungstenite::{
+        handshake::{client::generate_key, derive_accept_key},
+        http::HeaderValue,
+        protocol::Role,
+        Message as Frame,
+    },
+    WebSocketStream,
 };
 use uuid::Uuid;
 use wire::*;
 
 const BASE: &str = "https://spclient.wg.spotify.com/connect-state/v1";
-type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+type Socket = WebSocketStream<reqwest::Upgraded>;
 type Result<T> = std::result::Result<T, &'static str>;
 
 fn timestamp() -> u64 {
@@ -30,8 +39,10 @@ fn timestamp() -> u64 {
         .as_millis() as u64
 }
 
-// Only static labels and numbers. Transport errors may contain the access token.
-fn diagnostic(event: &'static str, detail: u64) {
+pub(crate) fn ab_clock_ms() -> u64 { timestamp() }
+
+// Only labels, `commands::shape` and numbers. Transport errors may contain the access token.
+fn diagnostic(event: &str, detail: u64) {
     use std::io::Write;
     if cfg!(test) {
         return;
@@ -79,9 +90,10 @@ fn device(id: &str, volume: f32) -> DeviceInfo {
         spirc_version: "3.2.6".into(),
         volume: (volume.clamp(0., 1.) * 65535.).round() as u32,
         can_play: true,
-        // Non-private sessions keep listening history, Last.fm scrobbling
-        // and Spotify's Discord status in sync with this device.
-        is_private_session: false,
+        // A private session keeps playback out of Spotify's own Discord card
+        // (which would duplicate Rustify's activity); our event sender still
+        // reports listening history and stats. `Publisher::private` lifts it.
+        is_private_session: true,
         client_id: "65b708073fc0480ea92a077233ca87bd".into(),
         brand: "spotify".into(),
         model: "PC desktop".into(),
@@ -399,17 +411,27 @@ fn remote_player(p: &RemoteState) -> RemotePlayerView {
     }
 }
 
+/// Some speakers send no name of their own, only aliases, and Spotify then puts
+/// the device ID in `name`. So the selected alias goes first, then the device's
+/// own alias before a group's.
+fn shown_name(d: &DeviceInfo) -> String {
+    d.device_aliases
+        .values()
+        .filter(|a| !a.display_name.trim().is_empty())
+        .min_by_key(|a| (a.id != d.selected_alias_id, a.is_group, a.id))
+        .map(|a| &a.display_name)
+        .or(Some(&d.name).filter(|name| !name.is_empty()))
+        .cloned()
+        .unwrap_or_else(|| tr("Device").into())
+}
+
 fn device_view(id: &str, d: &DeviceInfo, active: &str, local_id: &str) -> DeviceView {
     let caps = &d.capabilities;
     let offline = d.is_offline;
     let controllable = caps.is_controllable && !offline && !caps.connect_disabled;
     DeviceView {
         id: id.into(),
-        name: if d.name.is_empty() {
-            "Device".into()
-        } else {
-            d.name.clone()
-        },
+        name: shown_name(d),
         kind: DeviceKind::from_raw(d.device_type.enum_value_or_default() as i32),
         volume_raw: d.volume.min(65535),
         is_active: id == active,
@@ -474,6 +496,32 @@ fn payload(value: &Value) -> Option<Vec<u8>> {
     (out.len() <= LIMIT).then_some(out)
 }
 
+/// Opens a WebSocket through `http`, because tungstenite knows no proxies.
+async fn dealer_socket(http: &reqwest::Client, url: reqwest::Url) -> Result<Socket> {
+    let key = generate_key();
+    // Never propagate transport errors: the handshake URL contains a bearer token.
+    let response = http
+        .get(url)
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Sec-WebSocket-Key", &key)
+        .header("User-Agent", rustify_core::client::SPOTIFY_USER_AGENT)
+        .header("App-Platform", "Win32")
+        .header("Spotify-App-Version", rustify_core::client::SPOTIFY_DESKTOP_VERSION)
+        .send()
+        .await
+        .map_err(|_| "Dealer unavailable")?;
+    let accept = response.headers().get("Sec-WebSocket-Accept");
+    if response.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS
+        || accept.is_none_or(|a| a.as_bytes() != derive_accept_key(key.as_bytes()).as_bytes())
+    {
+        return Err("Dealer unavailable");
+    }
+    let upgraded = response.upgrade().await.map_err(|_| "Dealer unavailable")?;
+    Ok(WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await)
+}
+
 async fn receive(socket: &mut Socket) -> Result<Value> {
     loop {
         match socket.next().await {
@@ -504,6 +552,8 @@ struct Client {
     session: AuthSession,
     http: reqwest::Client,
     sender: event_sender::Sender,
+    /// Seconds that Spotify asked to wait with the last refusal, or 0.
+    wait: Arc<std::sync::atomic::AtomicU64>,
 }
 
 struct Link {
@@ -513,28 +563,16 @@ struct Link {
 
 impl Link {
     async fn open(session: &AuthSession, id: &str) -> Result<Self> {
-        // Never propagate transport errors: the handshake URL contains a bearer token.
         let token = session.token().await.map_err(|_| "Sign in again")?;
-        let mut url = reqwest::Url::parse("wss://dealer.g2.spotify.com:443/").unwrap();
+        let mut url = reqwest::Url::parse("https://dealer.g2.spotify.com:443/").unwrap();
         url.query_pairs_mut().append_pair("access_token", &token);
-        let mut request = url
-            .as_str()
-            .into_client_request()
-            .map_err(|_| "Dealer unavailable")?;
-        request.headers_mut().insert(
-            "user-agent",
-            HeaderValue::from_static(rustify_core::client::SPOTIFY_USER_AGENT),
-        );
-        request
-            .headers_mut()
-            .insert("app-platform", HeaderValue::from_static("Win32"));
-        request.headers_mut().insert(
-            "spotify-app-version",
-            HeaderValue::from_static(rustify_core::client::SPOTIFY_DESKTOP_VERSION),
-        );
-        let (mut socket, _) = connect_async(request)
-            .await
-            .map_err(|_| "Dealer unavailable")?;
+        // No redirects: the next request would carry this URL as its referer.
+        let http = rustify_core::proxy::client_builder()
+            .http1_only()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| "HTTP unavailable")?;
+        let mut socket = dealer_socket(&http, url).await?;
         let hello = receive(&mut socket).await?;
         let connection = hello["headers"]["Spotify-Connection-Id"]
             .as_str()
@@ -542,7 +580,7 @@ impl Link {
             .ok_or("Missing connection ID")?;
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert("app-platform", HeaderValue::from_static("Win32"));
-        let http = reqwest::Client::builder()
+        let http = rustify_core::proxy::client_builder()
             .timeout(Duration::from_secs(8))
             .pool_idle_timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
@@ -558,16 +596,18 @@ impl Link {
                 session: session.clone(),
                 sender: event_sender::Sender::new(session, http.clone(), id),
                 http,
+                wait: Default::default(),
             },
         })
     }
 
-    async fn put(&self, state: &PutStateRequest) -> Result<Cluster> {
-        self.client.put(state).await
+    // Not `async`: the future would hold the socket, which is not `Sync`, and could not be spawned.
+    fn put<'a>(&'a self, state: &'a PutStateRequest) -> impl Future<Output = Result<Cluster>> + 'a {
+        self.client.put(state)
     }
 
-    async fn cluster(&self) -> Result<Cluster> {
-        self.client.cluster().await
+    fn cluster(&self) -> impl Future<Output = Result<Cluster>> + '_ {
+        self.client.cluster()
     }
 
     async fn close(&mut self) -> Result<()> {
@@ -684,6 +724,10 @@ impl Client {
             };
             diagnostic(kind, status as u64);
         }
+        if status == 429 {
+            let after = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()?.trim().parse().ok());
+            self.wait.store(after.unwrap_or(0), Ordering::Relaxed)
+        }
         match status {
             200..=299 => resp
                 .bytes()
@@ -775,6 +819,13 @@ enum Request {
         target: String,
         command: Value,
     },
+    AbSeek {
+        key: AbKey,
+        ms: u64,
+        queued: Instant,
+        valid: Arc<std::sync::atomic::AtomicBool>,
+        completion: mpsc::Sender<Option<u64>>,
+    },
     Transfer {
         from: String,
         to: String,
@@ -788,6 +839,7 @@ enum Request {
 
 pub struct Receiver {
     enabled: watch::Sender<bool>,
+    private: Arc<AtomicBool>,
     commands: tokio::sync::mpsc::UnboundedSender<Request>,
     state: watch::Receiver<ConnectState>,
     seen: bool,
@@ -892,8 +944,17 @@ fn optimistic_volume(tx: &watch::Sender<ConnectState>, target: &str, raw: u32) {
 }
 
 impl Receiver {
-    pub fn spawn(session: AuthSession, jobs: Jobs, player: Player, id: String, on: bool) -> Self {
+    pub fn spawn(
+        session: AuthSession,
+        jobs: Jobs,
+        player: Player,
+        id: String,
+        on: bool,
+        private: bool,
+    ) -> Self {
         let (enabled, mut flag) = watch::channel(on);
+        let private = Arc::new(AtomicBool::new(private));
+        let shared = private.clone();
         let initial = ConnectState {
             local_id: id.clone(),
             enabled: on,
@@ -918,6 +979,7 @@ impl Receiver {
                 }
                 let mut delay = 1;
                 let mut publisher = state::Publisher::new(&id, player.snapshot());
+                publisher.private = shared.clone();
                 while *flag.borrow() {
                     tx.send_modify(|s| {
                         s.enabled = true;
@@ -988,6 +1050,7 @@ impl Receiver {
         });
         Self {
             enabled,
+            private,
             commands,
             state,
             seen: false,
@@ -995,7 +1058,14 @@ impl Receiver {
     }
 
     pub fn enable(&self, on: bool) {
+        // A made-up profile has nothing to say to Spotify.
+        #[cfg(feature = "lab")]
+        let on = on && !lab::fixture::active();
         self.enabled.send_replace(on);
+    }
+    /// The next state sent to Spotify carries the change, a moment later.
+    pub fn set_private(&self, on: bool) {
+        self.private.store(on, Ordering::Relaxed);
     }
     pub fn close(&self) {
         if !*self.enabled.borrow() {
@@ -1046,6 +1116,14 @@ impl Receiver {
             target,
             json!({"endpoint": "seek_to", "value": ms, "position": ms}),
         );
+    }
+    pub(crate) fn seek_ab(&self, key: AbKey, ms: u64) -> ab_repeat::SeekReceipt {
+        let (tx, rx) = mpsc::channel();
+        let valid = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let _ = self.commands.send(Request::AbSeek {
+            key, ms, queued: Instant::now(), valid: valid.clone(), completion: tx,
+        });
+        ab_repeat::SeekReceipt { completion: rx, valid }
     }
     pub fn skip(&self, target: &str, step: i8) {
         self.command(
@@ -1128,7 +1206,7 @@ impl Link {
         commands_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Request>,
     ) -> Result<()> {
         let id = self.client.id.clone();
-        let cluster = self.put(&initial(&id, player.snapshot().volume)).await?;
+        let cluster = self.put(&state.registration(player.snapshot().volume)).await?;
         if cluster.device.get(&id).is_none_or(|d| d.is_offline) {
             return Err("Device registration failed");
         }
@@ -1143,14 +1221,9 @@ impl Link {
             &id,
             Some(tr("Ready · Select Rustify in Spotify on your phone")),
         );
-        let (wire_tx, mut wire_rx) = tokio::sync::mpsc::unbounded_channel::<Request>();
+        let (wire_tx, wire_rx) = tokio::sync::mpsc::unbounded_channel::<Request>();
         let worker = self.client.clone();
-        let worker_view = view.clone();
-        tokio::spawn(async move {
-            while let Some(req) = wire_rx.recv().await {
-                handle_request(req, &worker, &worker_view).await;
-            }
-        });
+        tokio::spawn(work(wire_rx, worker, view.clone()));
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
@@ -1289,6 +1362,7 @@ impl Link {
                             let start =
                                 matches!(cmd["endpoint"].as_str(), Some("transfer" | "play"));
                             let cluster = view.borrow().cluster.clone();
+                            let began = Instant::now();
                             if (start || (state.request.is_active && !state.yielding))
                                 && timeout(
                                     Duration::from_secs(8),
@@ -1312,12 +1386,81 @@ impl Link {
                                 last_key = key.into();
                                 success = true;
                             }
+                            if start || !success {
+                                let event = format!("{} {}", if success { "Command" } else { "Refused" }, commands::shape(cmd));
+                                diagnostic(&event, began.elapsed().as_millis() as u64);
+                            }
                         }
                     }
                     self.send(json!({"type":"reply","key":key,"payload":{"success":success}}))
                         .await?;
                 }
                 _ => {}
+            }
+        }
+    }
+}
+
+/// Who the requests go to. The tests have one of their own.
+trait Wire: Send + Sync {
+    fn volume(&self, target: &str, raw: u32) -> impl Future<Output = Result<()>> + Send;
+    /// How long Spotify asked to wait with the last refusal.
+    fn wait(&self) -> Option<Duration>;
+    fn other(&self, req: Request, view: &watch::Sender<ConnectState>) -> impl Future<Output = ()> + Send;
+}
+impl Wire for Client {
+    fn volume(&self, target: &str, raw: u32) -> impl Future<Output = Result<()>> + Send {
+        self.set_volume(target, raw)
+    }
+    fn wait(&self) -> Option<Duration> {
+        Some(self.wait.swap(0, Ordering::Relaxed)).filter(|s| *s > 0).map(Duration::from_secs)
+    }
+    fn other(&self, req: Request, view: &watch::Sender<ConnectState>) -> impl Future<Output = ()> + Send {
+        handle_request(req, self, view)
+    }
+}
+
+/// Sends what is asked for, one after the other. A volume waits until nothing else does, so of many
+/// only the last one is sent.
+async fn work(mut asked: tokio::sync::mpsc::UnboundedReceiver<Request>, wire: impl Wire, view: watch::Sender<ConnectState>) {
+    let mut pace = pace::Pace::new();
+    loop {
+        let req = match pace.due() {
+            Some(at) => tokio::select! {
+                biased;
+                req = asked.recv() => req,
+                _ = tokio::time::sleep_until(at) => {
+                    if let Some(value) = pace.take() {
+                        send_volume(value, &mut pace, &wire, &view).await
+                    }
+                    continue;
+                }
+            },
+            None => asked.recv().await,
+        };
+        match req {
+            Some(Request::Volume { target, raw }) => {
+                optimistic_volume(&view, &target, raw);
+                pace.set(target, raw)
+            }
+            Some(req) => wire.other(req, &view).await,
+            None => break,
+        }
+    }
+}
+
+async fn send_volume(value: (String, u32), pace: &mut pace::Pace, wire: &impl Wire, view: &watch::Sender<ConnectState>) {
+    match wire.volume(&value.0, value.1).await {
+        Err("Rate limited") => {
+            if pace.refused(tokio::time::Instant::now(), value, wire.wait()) {
+                set_error(view, "Rate limited")
+            }
+        }
+        result => {
+            pace.sent(tokio::time::Instant::now());
+            match result {
+                Ok(()) | Err("Volume is controlled on the device") => {}
+                Err(e) => set_error(view, e),
             }
         }
     }
@@ -1337,6 +1480,26 @@ async fn handle_request(req: Request, client: &Client, view: &watch::Sender<Conn
                 Err(e) => set_error(view, e),
             }
         }
+        Request::AbSeek { key, ms, queued, valid, completion } => {
+            // Use the existing seek command only after rechecking the currently
+            // published playback occurrence and permission. Queued stale seeks
+            // are discarded without dispatch; in-flight seeks cannot be recalled.
+            let still_current = || valid.load(std::sync::atomic::Ordering::Acquire)
+                && AbKey::current(&view.borrow(), &key.device).as_ref() == Some(&key);
+            let mut ack = None;
+            if queued.elapsed() < ab_repeat::SEEK_TIMEOUT && still_current() {
+                let command = json!({"endpoint": "seek_to", "value": ms, "position": ms});
+                match timeout(ab_repeat::SEEK_TIMEOUT.saturating_sub(queued.elapsed()), client.send_command(&key.device, &command)).await {
+                    Ok(Ok(())) if still_current() => {
+                        optimistic_command(view, &key.device, &command);
+                        ack = Some(view.borrow().revision);
+                    }
+                    Ok(Err(e)) => set_error(view, e),
+                    _ => {}
+                }
+            }
+            let _ = completion.send(ack);
+        }
         Request::Transfer { from, to, paused } => match client.transfer(&from, &to, paused).await {
             Ok(()) => {
                 if let Ok(cluster) = client.cluster().await {
@@ -1345,17 +1508,72 @@ async fn handle_request(req: Request, client: &Client, view: &watch::Sender<Conn
             }
             Err(e) => set_error(view, e),
         },
-        Request::Volume { target, raw } => match client.set_volume(&target, raw).await {
-            Ok(()) => optimistic_volume(view, &target, raw),
-            Err("Volume is controlled on the device") => {}
-            Err(e) => set_error(view, e),
-        },
+        // Has a pace of its own.
+        Request::Volume { .. } => {}
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustify_core::proxy::{ProxyMode, ProxySettings};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    /// Refuses the first volumes, as Spotify does after too many of them.
+    #[derive(Default)]
+    struct Speaker {
+        refuses: std::sync::atomic::AtomicU64,
+        heard: std::sync::Mutex<Vec<String>>,
+    }
+    impl Wire for Arc<Speaker> {
+        async fn volume(&self, _: &str, raw: u32) -> Result<()> {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let left = self.refuses.load(Ordering::Relaxed);
+            self.refuses.store(left.saturating_sub(1), Ordering::Relaxed);
+            self.heard.lock().unwrap().push(format!("{raw}{}", if left > 0 { " refused" } else { "" }));
+            if left > 0 { Err("Rate limited") } else { Ok(()) }
+        }
+        fn wait(&self) -> Option<Duration> {
+            Some(Duration::from_secs(1))
+        }
+        async fn other(&self, _: Request, _: &watch::Sender<ConnectState>) {
+            self.heard.lock().unwrap().push("other".into())
+        }
+    }
+    #[tokio::test(start_paused = true)]
+    async fn turning_the_volume_of_a_speaker_is_a_few_requests() {
+        let speaker = Arc::new(Speaker::default());
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (view, seen) = watch::channel(ConnectState::default());
+        let job = tokio::spawn(work(rx, speaker.clone(), view));
+        let turn = |raw| tx.send(Request::Volume { target: "speaker".into(), raw }).ok().unwrap();
+        for raw in 0..100 {
+            turn(raw);
+            tokio::time::sleep(Duration::from_millis(5)).await
+        }
+        tx.send(Request::Refresh).ok().unwrap();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let heard = std::mem::take(&mut *speaker.heard.lock().unwrap());
+        assert!(heard.len() <= 5 && heard.last().unwrap() == "99" && heard.contains(&"other".into()), "{heard:?}");
+        // It is refused twice. Nobody is told, and the newest value arrives.
+        speaker.refuses.store(2, Ordering::Relaxed);
+        for raw in 230..260 {
+            turn(raw);
+            tokio::time::sleep(Duration::from_millis(5)).await
+        }
+        tokio::time::sleep(Duration::from_millis(2600)).await;
+        let heard = std::mem::take(&mut *speaker.heard.lock().unwrap());
+        assert!(heard.len() == 3 && heard[1] == "259 refused" && heard[2] == "259", "{heard:?}");
+        assert_eq!(seen.borrow().error_seq, 0);
+        // Only when it goes on being refused there is a message, and it is one.
+        speaker.refuses.store(50, Ordering::Relaxed);
+        turn(300);
+        tokio::time::sleep(Duration::from_millis(4600)).await;
+        assert_eq!((seen.borrow().error_seq, speaker.heard.lock().unwrap().len()), (1, 4));
+        drop(tx);
+        job.await.unwrap()
+    }
 
     #[test]
     fn dealer_gzip_and_invalid_request() {
@@ -1366,6 +1584,119 @@ mod tests {
         let request = json!({"payload":{"compressed":STANDARD.encode(gz.finish().unwrap())}});
         assert_eq!(command(&request), Some(body));
         assert!(command(&json!({"payload":{"compressed":"!"}})).is_none());
+    }
+
+    #[test]
+    fn device_name_comes_from_the_alias() {
+        // Encoded by hand, so a wrong tag in wire.proto fails here:
+        // name (3) = "0123abcd", device_aliases (20) = {"1": {id: 1, display_name: "Kitchen"}}.
+        let mut wire = b"\x1a\x080123abcd".to_vec();
+        wire.extend(b"\xa2\x01\x10\x0a\x011\x12\x0b\x08\x01\x12\x07Kitchen");
+        let mut d = DeviceInfo::parse_from_bytes(&wire).unwrap();
+        let name = |d: &DeviceInfo| device_view("0123abcd", d, "", "").name;
+        assert_eq!(name(&d), "Kitchen");
+
+        let alias = |id, display_name: &str, is_group| DeviceAlias {
+            id,
+            display_name: display_name.into(),
+            is_group,
+            ..Default::default()
+        };
+        d.device_aliases.insert("0".into(), alias(0, "", false));
+        d.device_aliases.insert("2".into(), alias(2, "Whole house", true));
+        assert_eq!(name(&d), "Kitchen");
+        d.selected_alias_id = 2;
+        assert_eq!(name(&d), "Whole house");
+
+        d.device_aliases.clear();
+        assert_eq!(name(&d), "0123abcd");
+        d.name.clear();
+        assert_eq!(name(&d), tr("Device"));
+    }
+
+    /// Serves one SOCKS5 client without a login and returns after it disconnects.
+    async fn socks5_proxy(listener: TcpListener) {
+        let (mut client, _) = listener.accept().await.unwrap();
+        let mut greeting = [0; 2];
+        client.read_exact(&mut greeting).await.unwrap();
+        assert_eq!(greeting[0], 5);
+        client.read_exact(&mut vec![0; greeting[1] as usize]).await.unwrap();
+        client.write_all(&[5, 0]).await.unwrap();
+        let mut request = [0; 4];
+        client.read_exact(&mut request).await.unwrap();
+        assert_eq!(request[..3], [5, 1, 0]);
+        let host = if request[3] == 1 {
+            std::net::Ipv4Addr::from(client.read_u32().await.unwrap()).to_string()
+        } else {
+            assert_eq!(request[3], 3);
+            let mut name = vec![0; client.read_u8().await.unwrap() as usize];
+            client.read_exact(&mut name).await.unwrap();
+            String::from_utf8(name).unwrap()
+        };
+        let port = client.read_u16().await.unwrap();
+        let mut server = TcpStream::connect((host, port)).await.unwrap();
+        client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+    }
+
+    #[tokio::test]
+    async fn dealer_socket_goes_through_the_proxy() {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/?access_token=test", server.local_addr().unwrap());
+        let http = ProxySettings {
+            mode: ProxyMode::Socks5,
+            host: "127.0.0.1".into(),
+            port: proxy.local_addr().unwrap().port(),
+            ..Default::default()
+        }
+        .client_builder()
+        .http1_only()
+        .build()
+        .unwrap();
+        let proxy = tokio::spawn(socks5_proxy(proxy));
+        let server = tokio::spawn(async move {
+            let (stream, _) = server.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            socket.send(Frame::text(r#"{"type":"hello"}"#)).await.unwrap();
+            socket.next().await.unwrap().unwrap()
+        });
+        timeout(Duration::from_secs(10), async {
+            let mut socket = dealer_socket(&http, url.parse().unwrap()).await.unwrap();
+            assert_eq!(receive(&mut socket).await.unwrap()["type"], "hello");
+            socket.send(Frame::text("reply")).await.unwrap();
+            assert_eq!(server.await.unwrap(), Frame::text("reply"));
+            drop(socket);
+            // Ends without a panic only after it carried the connection.
+            proxy.await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn dealer_socket_refuses_a_failed_handshake() {
+        for answer in [
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: wrong\r\n\r\n",
+        ] {
+            let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/", server.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = server.accept().await.unwrap();
+                let _ = stream.read(&mut [0; 4096]).await.unwrap();
+                stream.write_all(answer.as_bytes()).await.unwrap();
+                stream
+            });
+            let http = ProxySettings { mode: ProxyMode::Off, ..Default::default() }
+                .client_builder()
+                .http1_only()
+                .build()
+                .unwrap();
+            let opened = timeout(Duration::from_secs(10), dealer_socket(&http, url.parse().unwrap()));
+            assert_eq!(opened.await.unwrap().err(), Some("Dealer unavailable"));
+            server.await.unwrap();
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1387,6 +1718,7 @@ mod tests {
             tx: mpsc::channel().0,
             limit: Arc::new(tokio::sync::Semaphore::new(1)),
             tracks: Default::default(),
+            show_sort: Default::default(),
         };
         let (tx, mut status) = watch::channel(ConnectState::default());
         let (_cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel();

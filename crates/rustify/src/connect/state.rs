@@ -107,6 +107,48 @@ pub(super) fn controllable(s: &PlayerState) -> bool {
     })
 }
 
+/// The quality fields reported to Spotify Connect, taken from the stream
+/// Rustify is actually playing rather than fixed constants.
+fn playback_quality(
+    quality: rustify_core::spclient::AudioQuality,
+    format: Option<u32>,
+    sample_rate: u32,
+) -> PlaybackQuality {
+    use rustify_core::spclient::AudioQuality;
+    // BitrateLevel: unknown 0, low 1, normal 2, high 3, very_high 4,
+    // hifi 5, hifi24 6. HiFiStatus: none 0, off 1, on 2.
+    let (bitrate_level, hifi_status, bit_depth) = match format {
+        Some(22) => (6, 2, 24),
+        Some(16) => (5, 2, 16),
+        Some(2) => (4, 1, 0),
+        Some(1) => (3, 1, 0),
+        Some(0) => (2, 1, 0),
+        _ => (0, 1, 0),
+    };
+    let target = match quality {
+        AudioQuality::Auto => bitrate_level,
+        AudioQuality::Lossless => 5,
+        AudioQuality::VeryHigh => 4,
+        AudioQuality::High => 3,
+        AudioQuality::Normal | AudioQuality::Low => 2,
+    };
+    let local = format == Some(100);
+    PlaybackQuality {
+        bitrate_level,
+        // best_matching for streams, local_file for a local track.
+        strategy: if local { 5 } else { 1 },
+        target_bitrate_level: target,
+        target_bitrate_available: target != 0 && bitrate_level >= target,
+        hifi_status,
+        playing_sample_rate_hz: sample_rate as i32,
+        playing_bit_depth: bit_depth,
+        ..Default::default()
+    }
+}
+
+/// How long Spotify sees a pause when a private session begins.
+const SWITCH_PAUSE: Duration = Duration::from_millis(1500);
+
 pub(super) struct Publisher {
     pub request: PutStateRequest,
     previous: Arc<PlayerState>,
@@ -116,6 +158,11 @@ pub(super) struct Publisher {
     pub yielding: bool,
     revision: i64,
     needs_state_updates: bool,
+    /// Whether Spotify keeps what plays to itself.
+    pub private: Arc<AtomicBool>,
+    switching: Option<Instant>,
+    /// Send the song as a new playback.
+    restart: bool,
 }
 
 impl Publisher {
@@ -129,7 +176,27 @@ impl Publisher {
             yielding: false,
             revision: 0,
             needs_state_updates: false,
+            private: Arc::new(AtomicBool::new(true)),
+            switching: None,
+            restart: false,
         }
+    }
+
+    /// The first message of a connection.
+    pub fn registration(&mut self, volume: f32) -> PutStateRequest {
+        if !self.request.is_active {
+            self.set_private(self.private.load(Ordering::Relaxed));
+        }
+        let info = &self.request.device.device_info;
+        let mut r = initial(&info.device_id, volume);
+        let dev = r.device.mut_or_insert_default();
+        dev.device_info.mut_or_insert_default().is_private_session = info.is_private_session;
+        r
+    }
+
+    fn set_private(&mut self, on: bool) {
+        let dev = self.request.device.mut_or_insert_default();
+        dev.device_info.mut_or_insert_default().is_private_session = on;
     }
 
     pub fn acknowledge(&mut self, from: String, message: u32) {
@@ -175,7 +242,32 @@ impl Publisher {
         false
     }
 
+    /// Spotify tells Discord nothing about a private session, not even that one has begun. So the
+    /// song has to pause first, or it stays in Discord until it ends. The other way round Discord
+    /// takes notice of a new playback only, and the song that plays becomes one.
     pub fn update(&mut self, s: Arc<PlayerState>) -> bool {
+        let private = self.private.load(Ordering::Relaxed);
+        if self.switching.is_some_and(|at| at.elapsed() < SWITCH_PAUSE) {
+            return false;
+        }
+        let paused = self.switching.take().is_some();
+        if paused || self.request.device.device_info.is_private_session != private {
+            self.dirty = true;
+            if private && !paused && self.request.is_active && !self.yielding && s.is_playing() {
+                self.switching = Some(Instant::now());
+                return self.publish(Arc::new(PlayerState {
+                    playing: false,
+                    paused: true,
+                    ..(*s).clone()
+                }));
+            }
+            self.set_private(private);
+            self.restart = !private;
+        }
+        self.publish(s)
+    }
+
+    fn publish(&mut self, s: Arc<PlayerState>) -> bool {
         let old = &self.previous;
         let was_active = self.request.is_active;
         if self.yielding && active(&s) {
@@ -196,6 +288,7 @@ impl Publisher {
             != s.now_playing.as_ref().map(|t| &t.uri)
             || old.finished_serial != s.finished_serial
             || old.context_index != s.context_index;
+        let new_playback = std::mem::take(&mut self.restart) || changed_track;
         let changed_queue = !Arc::ptr_eq(&old.upcoming, &s.upcoming);
         let changed = changed_track
             || changed_queue
@@ -233,12 +326,12 @@ impl Publisher {
             if !was_active || old.context_uri != s.context_uri {
                 p.session_id = Uuid::new_v4().to_string();
             }
-            if !was_active || changed_track {
+            if !was_active || new_playback {
                 p.playback_id = Uuid::new_v4().simple().to_string();
                 p.logical_playback_identifier = p.playback_id.clone();
                 r.started_playing_at = r.client_side_timestamp;
             }
-            if !was_active || changed_track {
+            if !was_active || new_playback {
                 r.has_been_playing_for_ms = 0;
             } else if old.is_playing() {
                 r.has_been_playing_for_ms = r.has_been_playing_for_ms.saturating_add(elapsed);
@@ -265,7 +358,7 @@ impl Publisher {
                 track.metadata.insert("media.type".into(), "audio".into());
                 track
                     .metadata
-                    .insert("playback_speed".into(), "1.000000".into());
+                    .insert("playback_speed".into(), format!("{:.6}", s.speed()));
                 if t.narration.is_some() {
                     track
                         .metadata
@@ -284,18 +377,11 @@ impl Publisher {
                 referrer_identifier: "app_integration".into(),
                 ..Default::default()
             });
-            p.playback_quality = MessageField::some(PlaybackQuality {
-                bitrate_level: 3,
-                strategy: 4,
-                target_bitrate_level: 3,
-                target_bitrate_available: true,
-                hifi_status: 1,
-                highest_available_quality: 6,
-                file_origin: 1,
-                playing_sample_rate_hz: 44100,
-                hardware_sample_rate_hz: 48000,
-                ..Default::default()
-            });
+            p.playback_quality = MessageField::some(playback_quality(
+                rustify_core::spclient::audio_quality(),
+                s.stream_format,
+                s.sample_rate,
+            ));
             p.index = MessageField::some(ContextIndex {
                 track: s.context_index as u32,
                 ..Default::default()
@@ -303,7 +389,7 @@ impl Publisher {
             p.position_as_of_timestamp = s.position_ms as i64;
             p.position = p.position_as_of_timestamp;
             p.duration = s.duration_ms as i64;
-            p.playback_speed = 1.;
+            p.playback_speed = s.speed() as f64;
             p.is_playing = true;
             p.is_paused = s.paused;
             p.is_buffering = s.audio_loading;
@@ -351,7 +437,7 @@ mod tests {
     #[test]
     fn narration_keeps_connect_active_without_sharing_the_transcript() {
         let mut state = Publisher::new("desk", Arc::new(PlayerState::default()));
-        assert!(!state.request.device.device_info.is_private_session);
+        assert!(state.request.device.device_info.is_private_session);
         let mut s = PlayerState {
             context_uri: rustify_core::dj::URI.into(),
             now_playing: Some(Track {
@@ -379,6 +465,83 @@ mod tests {
         s.playing = false;
         s.paused = true;
         assert!(state.update(Arc::new(s)));
+        assert!(state.request.is_active);
+    }
+
+    #[test]
+    fn a_change_of_the_private_session_is_sent_once() {
+        let s = Arc::new(PlayerState::default());
+        let mut state = Publisher::new("desk", s.clone());
+        assert!(state.registration(0.5).device.device_info.is_private_session);
+        assert!(!state.update(s.clone()));
+        state.private.store(false, Ordering::Relaxed);
+        assert!(state.update(s.clone()));
+        assert!(!state.request.device.device_info.is_private_session);
+        assert!(!state.update(s.clone()));
+        let hello = state.registration(0.5);
+        assert!(!hello.device.device_info.is_private_session);
+        assert_eq!(hello.device.device_info.device_id, "desk");
+        assert_eq!(hello.device.device_info.volume, 32768);
+    }
+
+    #[test]
+    fn discord_follows_a_switch_in_the_middle_of_a_song() {
+        let mut s = PlayerState {
+            now_playing: Some(Track {
+                uri: "spotify:track:3zOYmiNOuyDL0ClxJcEJ0T".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut state = Publisher::new("desk", Arc::new(s.clone()));
+        s.playing = true;
+        assert!(state.update(Arc::new(s.clone())));
+        let sent = |state: &Publisher| {
+            let dev = &state.request.device;
+            (dev.device_info.is_private_session, dev.player_state.is_paused)
+        };
+        let playback = |state: &Publisher| state.request.device.player_state.playback_id.clone();
+        assert_eq!(sent(&state), (true, false));
+
+        let hidden = playback(&state);
+        state.private.store(false, Ordering::Relaxed);
+        assert!(state.update(Arc::new(s.clone())));
+        assert_eq!(sent(&state), (false, false));
+        assert_ne!(playback(&state), hidden, "Discord ignores a playback that was private");
+        assert!(!state.update(Arc::new(s.clone())));
+
+        let shown = playback(&state);
+        for private in [true, false] {
+            // The second time the listener changes their mind during the pause.
+            state.private.store(true, Ordering::Relaxed);
+            assert!(state.update(Arc::new(s.clone())));
+            assert_eq!(sent(&state), (false, true), "Discord hears of the pause");
+            assert!(!state.update(Arc::new(s.clone())));
+            // A new connection does not cut the pause short.
+            assert!(!state.registration(0.5).device.device_info.is_private_session);
+            state.private.store(private, Ordering::Relaxed);
+            state.switching = Instant::now().checked_sub(SWITCH_PAUSE);
+            assert!(state.update(Arc::new(s.clone())));
+            assert_eq!(sent(&state), (private, false));
+            assert_eq!(playback(&state) == shown, private);
+            assert!(!state.update(Arc::new(s.clone())));
+            state.private.store(false, Ordering::Relaxed);
+            state.update(Arc::new(s.clone()));
+        }
+
+        // While paused there is nothing to take back, but the song has to show up once it goes on.
+        s.playing = false;
+        s.paused = true;
+        assert!(state.update(Arc::new(s.clone())));
+        state.private.store(true, Ordering::Relaxed);
+        assert!(state.update(Arc::new(s.clone())));
+        assert_eq!(sent(&state), (true, true));
+        let hidden = playback(&state);
+        state.private.store(false, Ordering::Relaxed);
+        assert!(state.update(Arc::new(s.clone())));
+        assert_eq!(sent(&state), (false, true));
+        assert_ne!(playback(&state), hidden);
+        assert!(!state.update(Arc::new(s)));
         assert!(state.request.is_active);
     }
 
@@ -476,5 +639,51 @@ mod tests {
         assert!(!state.request.is_active);
         assert!(!state.request.device.player_state.track.is_some());
         assert!(state.request.device.transfer_data.is_empty());
+    }
+
+    #[test]
+    fn reports_the_format_that_is_playing() {
+        use rustify_core::spclient::AudioQuality;
+        let flac24 = playback_quality(AudioQuality::Lossless, Some(22), 96_000);
+        assert_eq!(flac24.bitrate_level, 6);
+        assert_eq!(flac24.hifi_status, 2);
+        assert_eq!(flac24.playing_sample_rate_hz, 96_000);
+        assert_eq!(flac24.playing_bit_depth, 24);
+        assert_eq!((flac24.target_bitrate_level, flac24.target_bitrate_available), (5, true));
+
+        let vorbis = playback_quality(AudioQuality::High, Some(2), 44_100);
+        assert_eq!((vorbis.bitrate_level, vorbis.hifi_status, vorbis.playing_bit_depth), (4, 1, 0));
+        assert_eq!(vorbis.playing_sample_rate_hz, 44_100);
+        assert!(vorbis.target_bitrate_available);
+
+        // Lossless fell back to 160 kbps: report what plays, not the setting.
+        let fallback = playback_quality(AudioQuality::Lossless, Some(1), 44_100);
+        assert_eq!(fallback.bitrate_level, 3);
+        assert!(!fallback.target_bitrate_available);
+
+        let local = playback_quality(AudioQuality::Auto, Some(100), 48_000);
+        assert_eq!((local.bitrate_level, local.strategy), (0, 5));
+
+        let unknown = playback_quality(AudioQuality::Auto, None, 0);
+        assert_eq!((unknown.bitrate_level, unknown.playing_sample_rate_hz), (0, 0));
+    }
+
+    #[test]
+    fn connect_publishes_the_playing_format() {
+        let s = PlayerState {
+            now_playing: Some(Track {
+                uri: "spotify:track:3zOYmiNOuyDL0ClxJcEJ0T".into(),
+                ..Default::default()
+            }),
+            playing: true,
+            stream_format: Some(22),
+            sample_rate: 96_000,
+            ..Default::default()
+        };
+        let mut state = Publisher::new("desk", Arc::new(PlayerState::default()));
+        assert!(state.update(Arc::new(s)));
+        let q = state.request.device.player_state.playback_quality.as_ref().unwrap();
+        assert_eq!((q.bitrate_level, q.hifi_status, q.playing_bit_depth), (6, 2, 24));
+        assert_eq!(q.playing_sample_rate_hz, 96_000);
     }
 }

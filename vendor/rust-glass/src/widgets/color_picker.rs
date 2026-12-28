@@ -24,9 +24,9 @@ impl<'a> ColorPicker<'a> {
 impl Widget for ColorPicker<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let mut r = ui.allocate_response(vec2(46.0, 30.0), Sense::Click);
-        ui.ctx.focusable(r.id);
+        ui.focusable(r.id);
         if let Some(n) = ui.access(r.id, Role::ColorWell, r.rect) {
-            n.label("Color").value(format!("#{:06X}", self.color.to_hex() >> 8));
+            n.label("Color").value(format!("#{:06X}", self.color.to_hex()));
         }
         if r.hovered {
             ui.ctx.cursor = Cursor::Pointer;
@@ -109,7 +109,7 @@ impl Widget for ColorPicker<'_> {
             );
             p.glass(&Glass::new(d, Corner::Capsule, lens));
             if pad.held || bar.held {
-                *color = Color::from_hsv(hs.h, s, v);
+                *color = Color::from_hsv(hs.h, s, v).alpha(color.a);
             }
             let hex = format!("#{:06X}", color.to_hex());
             ui.caption(&hex);

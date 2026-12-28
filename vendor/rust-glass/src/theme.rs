@@ -1,7 +1,7 @@
 //! Appearance and accessibility settings shared by every widget.
 
 use crate::color::Color;
-use crate::material::Material;
+use crate::material::{Corner, Material};
 
 /// Appearance and accessibility settings. Change them through
 /// [`Context::theme`](crate::Context::theme) at any time.
@@ -16,6 +16,11 @@ pub struct Theme {
     pub accent: Color,
     /// Paint an outline on keyboard focus. Leaving it off preserves navigation.
     pub focus_ring: bool,
+    /// Show scroll bars while an area scrolls. Without them the wheel, touch and keys still scroll.
+    pub scroll_bars: bool,
+    /// Keep the scroll bars away while the pointer only moves over an area, as macOS does. They
+    /// come when it scrolls and where the pointer is on one.
+    pub quiet_scroll_bars: bool,
     /// How tinted glass is, from 0 (clearest) to 1 (fully tinted). This is
     /// the system wide transparency setting of iOS 27. The material presets
     /// are tuned for [`Theme::DEFAULT_GLASS_TINT`].
@@ -25,6 +30,9 @@ pub struct Theme {
     pub adaptive: bool,
     /// Makes glass nearly opaque.
     pub reduce_transparency: bool,
+    /// Paints glass as plain surfaces of this color. Nothing is captured or blurred then, so the
+    /// renderer keeps no backdrops in memory.
+    pub flat: Option<Color>,
     /// Replaces bouncy springs with short, calm ones and turns off stretching.
     pub reduce_motion: bool,
     /// Strengthens outlines and edges.
@@ -45,6 +53,8 @@ pub struct Theme {
 
     /// Height of buttons and fields, in points.
     pub control_height: f32,
+    /// Corners of fields, menu buttons and segmented controls.
+    pub control_corner: Corner,
     /// Default gap between widgets, in points.
     pub spacing: f32,
     /// Font size of body text.
@@ -61,10 +71,13 @@ impl Default for Theme {
             dark: false,
             transition_darkness: None,
             accent: Color::BLUE,
-            focus_ring: true,
+            focus_ring: false,
+            scroll_bars: true,
+            quiet_scroll_bars: false,
             glass_tint: Theme::DEFAULT_GLASS_TINT,
             adaptive: true,
             reduce_transparency: false,
+            flat: None,
             reduce_motion: false,
             increase_contrast: false,
             regular: Material::REGULAR,
@@ -74,6 +87,7 @@ impl Default for Theme {
             blob: Material::BLOB,
             blob_labels: Material::BLOB_LABELS,
             control_height: 36.0,
+            control_corner: Corner::Capsule,
             spacing: 10.0,
             body_size: 14.0,
             caption_size: 12.0,

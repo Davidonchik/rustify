@@ -72,6 +72,13 @@ fn read_u64(data: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(data.get(at..at + 8)?.try_into().ok()?))
 }
 
+/// Entry count of a table, or `None` if they don't fit in the box.
+fn entries(data: &[u8], table: BoxRef, width: usize) -> Option<usize> {
+    let count = read_u32(data, table.payload + 4)? as usize;
+    let end = table.payload.checked_add(8)?.checked_add(count.checked_mul(width)?)?;
+    (end <= table.end).then_some(count)
+}
+
 fn video_track(data: &[u8]) -> Option<VideoTrack> {
     let moov = child(data, 0, data.len(), b"moov")?;
     let mut at = moov.payload;
@@ -207,7 +214,7 @@ fn parse_track(data: &[u8], start: usize, end: usize) -> Option<VideoTrack> {
     }
 
     let stsc = child(data, stbl.payload, stbl.end, b"stsc")?;
-    let stsc_count = read_u32(data, stsc.payload + 4)? as usize;
+    let stsc_count = entries(data, stsc, 12)?;
     let mut chunks = Vec::with_capacity(stsc_count);
     let mut at = stsc.payload.checked_add(8)?;
     for _ in 0..stsc_count {
@@ -218,7 +225,7 @@ fn parse_track(data: &[u8], start: usize, end: usize) -> Option<VideoTrack> {
         Some(b) => (b, false),
         None => (child(data, stbl.payload, stbl.end, b"co64")?, true),
     };
-    let chunk_count = read_u32(data, stco.payload + 4)? as usize;
+    let chunk_count = entries(data, stco, if wide { 8 } else { 4 })?;
     let mut chunk_offsets = Vec::with_capacity(chunk_count);
     let mut at = stco.payload.checked_add(8)?;
     for _ in 0..chunk_count {
@@ -453,5 +460,16 @@ mod tests {
         let mut short = include_bytes!("../tests/fixtures/canvas_tiny.mp4").to_vec();
         short.truncate(200);
         assert!(decode(&short, 288, 512, 20.).is_none());
+    }
+
+    #[test]
+    fn rejects_tables_longer_than_their_box() {
+        let good = include_bytes!("../tests/fixtures/canvas_tiny.mp4");
+        for tag in [b"stsc", b"stco"] {
+            let mut mp4 = good.to_vec();
+            let at = mp4.windows(4).position(|w| w == tag).expect("table in the fixture");
+            mp4[at + 8..at + 12].copy_from_slice(&u32::MAX.to_be_bytes());
+            assert!(video_track(&mp4).is_none());
+        }
     }
 }

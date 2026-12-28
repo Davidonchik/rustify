@@ -5,10 +5,45 @@ pub enum Command {
     Show,
     Hide,
     Toggle,
+    ToggleLike,
     Next,
     Previous,
     #[cfg_attr(windows, allow(dead_code))]
     Quit,
+}
+
+/// Adds a command to those the window has not handled yet. A window that hangs drops all but the
+/// request to quit.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn enqueue(queue: &std::sync::Mutex<std::collections::VecDeque<Command>>, command: Command) {
+    let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+    if queue.len() < 8 || command == Command::Quit {
+        queue.push_back(command);
+    }
+}
+
+static WAKER: std::sync::OnceLock<rust_glass::context::Waker> = std::sync::OnceLock::new();
+
+/// Commands do not wait for the next frame: a hidden window has none.
+pub fn set_waker(waker: Option<rust_glass::context::Waker>) {
+    if let Some(waker) = waker {
+        let _ = WAKER.set(waker);
+    }
+}
+
+pub fn wake() {
+    if let Some(waker) = WAKER.get() {
+        waker.wake()
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use imp::raise_running;
+
+/// Brings the window back, also from the tray.
+#[cfg(target_os = "linux")]
+pub fn show() {
+    imp::push(Command::Show)
 }
 
 pub fn next() -> Option<Command> {
@@ -17,6 +52,10 @@ pub fn next() -> Option<Command> {
 
 pub fn status(tip: &str, playing: bool) {
     imp::status(tip, playing)
+}
+
+pub fn liked(liked: Option<bool>) {
+    imp::liked(liked)
 }
 
 pub fn set_visible(visible: bool) {
@@ -36,16 +75,44 @@ pub fn request_quit(hwnd: isize) {
     imp::request_quit(hwnd)
 }
 
+/// Asks the copy that owns `hwnd` to show its window. Returns whether it did.
+#[cfg(windows)]
+pub fn request_show(hwnd: isize) -> bool {
+    imp::request_show(hwnd)
+}
+
 pub fn shutdown() {
     imp::shutdown()
 }
 
+/// Wayland has no way to hide a mapped window: winit's `set_visible` does nothing there.
+static CAN_HIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether the window can leave the screen and live only in the tray.
+pub fn can_hide() -> bool {
+    CAN_HIDE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn init(window: std::sync::Arc<rust_glass::winit::window::Window>) {
+    #[cfg(target_os = "linux")]
+    {
+        use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let wayland = window
+            .window_handle()
+            .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_)));
+        CAN_HIDE.store(!wayland, std::sync::atomic::Ordering::Relaxed);
+    }
     imp::init(window);
 }
 
 pub fn refresh_language() {
     imp::refresh_language();
+}
+
+/// After [`crate::icons`] has another icon.
+pub fn refresh_icon() {
+    #[cfg(any(windows, target_os = "linux"))]
+    imp::refresh_icon();
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -57,6 +124,7 @@ mod imp {
         None
     }
     pub fn status(_tip: &str, _playing: bool) {}
+    pub fn liked(_liked: Option<bool>) {}
     pub fn set_visible(_visible: bool) {}
     pub fn enabled() -> bool {
         false
@@ -72,6 +140,7 @@ mod imp {
 mod imp {
     use super::Command;
     use crate::i18n::tr;
+    use crate::icons::{self, AppIcon};
     use std::collections::{HashMap, VecDeque};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{Mutex, OnceLock};
@@ -79,8 +148,11 @@ mod imp {
     use zbus::interface;
     use zbus::zvariant::{OwnedObjectPath, OwnedValue, Str, Value};
 
-    const BUS_NAME: &str = "org.kde.StatusNotifierItem.rustify";
+    /// Flatpak lets an app own only names that start with its id.
+    const BUS_NAME: &str = "io.github.davidonchik.Rustify.Tray";
     const ITEM_PATH: &str = "/StatusNotifierItem";
+    const ITEM: &str = "org.kde.StatusNotifierItem";
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
     const MENU_PATH: &str = "/MenuBar";
     type Pixmap = (i32, i32, Vec<u8>);
     type Props = HashMap<String, OwnedValue>;
@@ -92,16 +164,34 @@ mod imp {
     static VISIBLE: AtomicBool = AtomicBool::new(true);
     static TIP: Mutex<String> = Mutex::new(String::new());
     static QUEUE: Mutex<VecDeque<Command>> = Mutex::new(VecDeque::new());
-    static ICON: OnceLock<Vec<Pixmap>> = OnceLock::new();
     static CONN: OnceLock<zbus::blocking::Connection> = OnceLock::new();
     static REV: AtomicU32 = AtomicU32::new(1);
 
-    fn push(command: Command) {
-        if let Ok(mut queue) = QUEUE.lock() {
-            if queue.len() < 8 {
-                queue.push_back(command);
-            }
-        }
+    pub fn push(command: Command) {
+        super::enqueue(&QUEUE, command);
+        super::wake();
+    }
+
+    fn quit() {
+        EXITING.store(true, Ordering::Relaxed);
+        push(Command::Quit)
+    }
+
+    /// The Wayland and the X11 display programs open their windows on.
+    type Desktop = (String, String);
+
+    fn desktop() -> Desktop {
+        let name = |key| std::env::var(key).unwrap_or_default();
+        (name("WAYLAND_DISPLAY"), name("DISPLAY"))
+    }
+
+    fn same_desktop(a: &Desktop, b: &Desktop) -> bool {
+        // Wayland may be given with its folder, and X11 with a screen.
+        let wayland = |d: &Desktop| d.0.rsplit('/').next().unwrap_or_default().to_owned();
+        let x11 = |d: &Desktop| d.1.strip_suffix(".0").unwrap_or(&d.1).to_owned();
+        let [a, b] = [a, b].map(|d| [wayland(d), x11(d)]);
+        let known = |d: &[String; 2]| d.iter().any(|name| !name.is_empty());
+        !known(&a) || !known(&b) || a.iter().zip(&b).any(|(a, b)| !a.is_empty() && a == b)
     }
 
     fn tip() -> String {
@@ -111,15 +201,19 @@ mod imp {
     }
 
     fn icon_pixmap() -> Vec<Pixmap> {
-        ICON.get_or_init(|| {
-            let icon = crate::chrome::app_icon();
-            let mut data = Vec::with_capacity(icon.rgba.len());
-            for px in icon.rgba.chunks_exact(4) {
-                data.extend_from_slice(&[px[3], px[0], px[1], px[2]]);
-            }
-            vec![(icon.width as i32, icon.height as i32, data)]
-        })
-        .clone()
+        let icon = icons::chosen();
+        [16, 24, 32, 48, 64]
+            .map(|size| {
+                let p = icon.picture(size);
+                let argb = p.rgba.chunks_exact(4).flat_map(|px| [px[3], px[0], px[1], px[2]]).collect();
+                (p.width as i32, p.height as i32, argb)
+            })
+            .to_vec()
+    }
+
+    /// The desktop has the usual icon by this name. Another one it can only get as a picture.
+    fn icon_name() -> String {
+        if icons::chosen() == AppIcon::default() { crate::APP_ID.into() } else { String::new() }
     }
 
     fn sval(s: &str) -> OwnedValue {
@@ -158,7 +252,7 @@ mod imp {
         }
         #[zbus(property)]
         fn icon_name(&self) -> String {
-            "rustify".into()
+            icon_name()
         }
         #[zbus(property)]
         fn icon_pixmap(&self) -> Vec<Pixmap> {
@@ -187,7 +281,7 @@ mod imp {
         #[zbus(property)]
         fn tool_tip(&self) -> (String, Vec<Pixmap>, String, String) {
             let t = tip();
-            ("rustify".into(), icon_pixmap(), t.clone(), t)
+            (icon_name(), icon_pixmap(), t.clone(), t)
         }
         #[zbus(property)]
         fn item_is_menu(&self) -> bool {
@@ -203,6 +297,17 @@ mod imp {
         fn context_menu(&self, _x: i32, _y: i32) {}
         fn secondary_activate(&self, _x: i32, _y: i32) {}
         fn scroll(&self, _delta: i32, _orientation: String) {}
+        /// Our own addition, for `raise_running`. Started again on another desktop of the same user,
+        /// Rustify moves there: two of them would take the playback and the settings from each other.
+        /// `false` when this one is about to end.
+        fn open_on(&self, wayland: String, x11: String) -> bool {
+            if EXITING.load(Ordering::Relaxed) {
+                return false;
+            }
+            let here = same_desktop(&desktop(), &(wayland, x11));
+            if here { push(Command::Show) } else { quit() }
+            here
+        }
     }
 
     fn toggle_visibility() {
@@ -250,12 +355,21 @@ mod imp {
         (p, children)
     }
 
-    fn layout(id: i32) -> Layout {
-        let (props, children) = item_props(id);
+    /// The properties with these names, or all of them.
+    fn named_props(id: i32, names: &[String]) -> Props {
+        let mut props = item_props(id).0;
+        props.retain(|name, _| names.is_empty() || names.contains(name));
+        props
+    }
+
+    /// A `depth` of 0 leaves the children out, and a negative one has no end.
+    fn layout(id: i32, depth: i32, names: &[String]) -> Layout {
+        let props = named_props(id, names);
+        let children = if depth == 0 { Vec::new() } else { item_props(id).1 };
         let items = children
             .into_iter()
             .map(|cid| {
-                let (_, cp, cc) = layout(cid);
+                let (_, cp, cc) = layout(cid, depth.saturating_sub(1), names);
                 OwnedValue::try_from(Value::new((cid, cp, cc))).unwrap()
             })
             .collect();
@@ -285,17 +399,19 @@ mod imp {
         fn get_layout(
             &self,
             parent_id: i32,
-            _recursion_depth: i32,
-            _property_names: Vec<String>,
+            recursion_depth: i32,
+            property_names: Vec<String>,
         ) -> (u32, Layout) {
-            (REV.load(Ordering::Relaxed), layout(parent_id))
+            (REV.load(Ordering::Relaxed), layout(parent_id, recursion_depth, &property_names))
         }
         fn get_group_properties(
             &self,
             ids: Vec<i32>,
-            _property_names: Vec<String>,
+            property_names: Vec<String>,
         ) -> Vec<(i32, Props)> {
-            ids.into_iter().map(|id| (id, item_props(id).0)).collect()
+            // No ids at all ask for every item.
+            let ids = if ids.is_empty() { (0..=7).collect() } else { ids };
+            ids.into_iter().map(|id| (id, named_props(id, &property_names))).collect()
         }
         fn get_property(&self, id: i32, name: String) -> OwnedValue {
             item_props(id).0.remove(&name).unwrap_or_else(|| sval(""))
@@ -312,36 +428,60 @@ mod imp {
                 2 => push(Command::Toggle),
                 3 => push(Command::Next),
                 4 => push(Command::Previous),
-                5 => {
-                    EXITING.store(true, Ordering::Relaxed);
-                    push(Command::Quit)
-                }
+                5 => quit(),
                 _ => {}
             }
         }
     }
 
-    fn start() -> Option<()> {
-        let conn = zbus::blocking::connection::Builder::session()
-            .ok()?
-            .name(BUS_NAME)
-            .ok()?
-            .serve_at(ITEM_PATH, StatusItem)
-            .ok()?
-            .serve_at(MENU_PATH, Menu)
-            .ok()?
+    fn serve() -> zbus::Result<zbus::blocking::Connection> {
+        zbus::blocking::connection::Builder::session()?
+            .name(BUS_NAME)?
+            .serve_at(ITEM_PATH, StatusItem)?
+            .serve_at(MENU_PATH, Menu)?
             .build()
-            .ok()?;
+    }
+
+    fn register(conn: &zbus::blocking::Connection) -> bool {
         conn.call_method(
-            Some("org.kde.StatusNotifierWatcher"),
+            Some(WATCHER),
             "/StatusNotifierWatcher",
-            Some("org.kde.StatusNotifierWatcher"),
+            Some(WATCHER),
             "RegisterStatusNotifierItem",
             &(BUS_NAME,),
         )
-        .ok()?;
-        let _ = CONN.set(conn);
-        Some(())
+        .is_ok()
+    }
+
+    /// Keeps the icon in the tray, also when the bar starts later or restarts. While there is
+    /// no tray, closing the window quits.
+    fn follow_watcher(conn: &zbus::blocking::Connection) -> zbus::Result<()> {
+        let bus = zbus::blocking::fdo::DBusProxy::new(conn)?;
+        let mut changes = bus.receive_name_owner_changed_with_args(&[(0, WATCHER)])?;
+        let mut there = true;
+        loop {
+            // A bar that has just started may need a moment before it answers.
+            let registered = there
+                && (0..10).any(|_| {
+                    register(conn) || {
+                        std::thread::sleep(Duration::from_millis(300));
+                        false
+                    }
+                });
+            ACTIVE.store(registered, Ordering::Relaxed);
+            let Some(change) = changes.next() else {
+                return Ok(());
+            };
+            there = change.args()?.new_owner().is_some();
+        }
+    }
+
+    /// Shows the window of the Rustify that is already running, unless that one ends.
+    pub fn raise_running() -> bool {
+        zbus::blocking::connection::Builder::session()
+            .and_then(|b| b.method_timeout(Duration::from_secs(1)).build())
+            .and_then(|conn| conn.call_method(Some(BUS_NAME), ITEM_PATH, Some(ITEM), "OpenOn", &desktop()))
+            .is_ok_and(|reply| reply.body().deserialize().unwrap_or(false))
     }
 
     pub fn init(_window: std::sync::Arc<rust_glass::winit::window::Window>) {
@@ -352,13 +492,15 @@ mod imp {
         let _ = std::thread::Builder::new()
             .name("rustify-tray".into())
             .spawn(|| {
-                while start().is_none() {
-                    std::thread::sleep(Duration::from_secs(3));
-                }
-                ACTIVE.store(true, Ordering::Relaxed);
-                loop {
-                    std::thread::park_timeout(Duration::from_secs(3600));
-                }
+                let conn = loop {
+                    match serve() {
+                        Ok(conn) => break conn,
+                        Err(_) => std::thread::sleep(Duration::from_secs(3)),
+                    }
+                };
+                let _ = CONN.set(conn.clone());
+                let _ = follow_watcher(&conn);
+                ACTIVE.store(false, Ordering::Relaxed);
             });
     }
     pub fn next() -> Option<Command> {
@@ -375,6 +517,8 @@ mod imp {
             &(rev, 0i32),
         );
     }
+
+    pub fn liked(_liked: Option<bool>) {}
 
     pub fn status(t: &str, playing: bool) {
         let playing_changed = PLAYING.swap(playing, Ordering::Relaxed) != playing;
@@ -393,7 +537,7 @@ mod imp {
                 let _ = conn.emit_signal(
                     None::<&str>,
                     ITEM_PATH,
-                    "org.kde.StatusNotifierItem",
+                    ITEM,
                     "NewToolTip",
                     &(),
                 );
@@ -417,10 +561,51 @@ mod imp {
     }
     pub fn shutdown() {
         ACTIVE.store(false, Ordering::Relaxed);
+        // The icon goes with the window, and a second start no longer finds this one.
+        if let Some(conn) = CONN.get() {
+            let _ = conn.clone().close();
+        }
     }
 
     pub fn refresh_language() {
         refresh_menu();
+    }
+
+    pub fn refresh_icon() {
+        let Some(conn) = CONN.get() else { return };
+        for signal in ["NewIcon", "NewToolTip"] {
+            let _ = conn.emit_signal(None::<&str>, ITEM_PATH, ITEM, signal, &());
+        }
+        // KDE keeps the icons of its menu until it hears this.
+        let _ = conn.emit_signal(None::<&str>, "/KIconLoader", "org.kde.KIconLoader", "iconChanged", &(0i32,));
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_menu_answers_as_the_protocol_asks() {
+            assert_eq!(Menu.get_group_properties(vec![], vec![]).len(), 8);
+            let labels = Menu.get_group_properties(vec![3, 6], vec!["label".into()]);
+            assert_eq!(labels.iter().map(|(id, p)| (*id, p.len())).collect::<Vec<_>>(), [(3, 1), (6, 0)]);
+            let children = |id, depth| Menu.get_layout(id, depth, vec![]).1 .2.len();
+            assert_eq!([children(0, -1), children(0, 1), children(0, 0), children(3, -1)], [7, 7, 0, 0]);
+        }
+
+        #[test]
+        fn a_second_start_knows_its_desktop() {
+            let same = |a: [&str; 2], b: [&str; 2]| {
+                let [a, b] = [a, b].map(|d| (d[0].to_owned(), d[1].to_owned()));
+                same_desktop(&a, &b) && same_desktop(&b, &a)
+            };
+            assert!(same(["wayland-0", ":0"], ["wayland-0", ""]));
+            assert!(same(["wayland-0", ":0"], ["/run/user/1000/wayland-0", ":0.0"]));
+            assert!(same(["", ":0"], ["wayland-0", ":0"]), "X11 was asked for on the same desktop");
+            assert!(same(["", ""], ["", ":1"]), "it has nowhere else to open a window");
+            assert!(!same(["", ":0"], ["", ":1"]));
+            assert!(!same(["wayland-0", ":0"], ["wayland-1", ":1"]));
+        }
     }
 }
 
@@ -430,11 +615,11 @@ mod imp {
     use crate::i18n::tr;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, Sel};
-    use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
+    use objc2::{class, define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadOnly};
     use objc2_app_kit::{
-        NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+        NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
     };
-    use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
+    use objc2_foundation::{MainThreadMarker, NSData, NSObject, NSObjectProtocol, NSSize, NSString};
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -442,15 +627,13 @@ mod imp {
 
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     static EXITING: AtomicBool = AtomicBool::new(false);
+    static PLAYING: AtomicBool = AtomicBool::new(false);
     static VISIBLE: AtomicBool = AtomicBool::new(true);
     static QUEUE: Mutex<VecDeque<Command>> = Mutex::new(VecDeque::new());
 
     fn push(command: Command) {
-        if let Ok(mut queue) = QUEUE.lock() {
-            if queue.len() < 8 {
-                queue.push_back(command);
-            }
-        }
+        super::enqueue(&QUEUE, command);
+        super::wake();
     }
 
     define_class!(
@@ -487,8 +670,27 @@ mod imp {
                 EXITING.store(true, Ordering::Relaxed);
                 push(Command::Quit);
             }
+            #[unsafe(method(reopen:withReplyEvent:))]
+            fn reopen(&self, _event: Option<&AnyObject>, _reply: Option<&AnyObject>) {
+                push(Command::Show);
+            }
         }
     );
+
+    /// What macOS sends to a running app when its icon in the Dock is clicked or it is opened once more:
+    /// kCoreEventClass and kAEReopenApplication. winit does not pass that on.
+    const REOPEN: (u32, u32) = (u32::from_be_bytes(*b"aevt"), u32::from_be_bytes(*b"rapp"));
+
+    /// The target is not kept alive by the system, so it has to be taken back before it goes.
+    fn answer_reopen(target: Option<&AnyObject>) {
+        unsafe {
+            let events: Retained<AnyObject> = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+            let _: () = match target {
+                Some(target) => msg_send![&events, setEventHandler: target, andSelector: sel!(reopen:withReplyEvent:), forEventClass: REOPEN.0, andEventID: REOPEN.1],
+                None => msg_send![&events, removeEventHandlerForEventClass: REOPEN.0, andEventID: REOPEN.1],
+            };
+        }
+    }
 
     impl TrayDelegate {
         fn new(mtm: MainThreadMarker) -> Retained<Self> {
@@ -538,13 +740,20 @@ mod imp {
         };
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = item.button(mtm) {
-            button.setTitle(&NSString::from_str("♪"));
+            // A template takes the color of the menu bar.
+            let bars = NSData::with_bytes(include_bytes!("../../../assets/macos/menu.png"));
+            if let Some(image) = NSImage::initWithData(NSImage::alloc(), &bars) {
+                image.setSize(NSSize::new(18., 18.));
+                image.setTemplate(true);
+                button.setImage(Some(&image));
+            }
             button.setToolTip(Some(&NSString::from_str("Rustify")));
         }
         let menu = NSMenu::new(mtm);
         menu.setAutoenablesItems(false);
         let delegate = TrayDelegate::new(mtm);
         let target: &AnyObject = unsafe { &*(Retained::as_ptr(&delegate) as *const AnyObject) };
+        answer_reopen(Some(target));
         let visibility = menu_item(
             &menu,
             mtm,
@@ -631,7 +840,10 @@ mod imp {
         });
     }
 
+    pub fn liked(_liked: Option<bool>) {}
+
     pub fn status(tip: &str, playing: bool) {
+        PLAYING.store(playing, Ordering::Relaxed);
         let label = if playing {
             crate::i18n::tr("Pause")
         } else {
@@ -669,7 +881,9 @@ mod imp {
         EXITING.load(Ordering::Relaxed)
     }
     pub fn shutdown() {
-        ACTIVE.store(false, Ordering::Relaxed);
+        if ACTIVE.swap(false, Ordering::Relaxed) {
+            answer_reopen(None)
+        }
         TRAY.with(|cell| {
             *cell.borrow_mut() = None;
         });
@@ -677,8 +891,11 @@ mod imp {
 }
 
 #[cfg(windows)]
+pub(crate) mod thumbnail;
+
+#[cfg(windows)]
 mod imp {
-    use super::Command;
+    use super::{thumbnail, Command};
     use crate::i18n::tr;
     use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use rust_glass::winit::window::Window;
@@ -697,11 +914,12 @@ mod imp {
                     NOTIFYICONDATAW,
                 },
                 WindowsAndMessaging::{
-                    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, LoadIconW,
-                    PostMessageW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow,
-                    TrackPopupMenu, HICON, ICON_SMALL, IDI_APPLICATION, MF_SEPARATOR, MF_STRING,
-                    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CLOSE, WM_GETICON,
-                    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_RBUTTONUP,
+                    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, KillTimer, LoadIconW,
+                    PostMessageW, RegisterWindowMessageW, SendMessageTimeoutW, SendMessageW,
+                    SetForegroundWindow, SetTimer, TrackPopupMenu, HICON, ICON_SMALL, IDI_APPLICATION,
+                    MF_SEPARATOR, MF_STRING, SMTO_ABORTIFHUNG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
+                    TPM_RIGHTBUTTON, WM_CLOSE, WM_COMMAND, WM_GETICON, WM_LBUTTONDBLCLK,
+                    WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_RBUTTONUP, WM_TIMER,
                 },
             },
         },
@@ -710,10 +928,12 @@ mod imp {
     const TRAY_ID: u32 = 1;
     const CALLBACK: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
     const QUIT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
+    const SHOW: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
     const SUBCLASS_ID: usize = 2;
+    const RETRY: usize = 0x5254;
 
     static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
-    static HICON_RAW: AtomicIsize = AtomicIsize::new(0);
+    static BUTTON_CREATED: AtomicU32 = AtomicU32::new(0);
     static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     static EXITING: AtomicBool = AtomicBool::new(false);
@@ -732,6 +952,13 @@ mod imp {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    /// The small icon of the window.
+    fn window_icon(window: HWND) -> HICON {
+        let icon = unsafe { SendMessageW(window, WM_GETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(0))) };
+        let icon = HICON(icon.0 as *mut _);
+        if icon.is_invalid() { unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default() } else { icon }
+    }
+
     fn icon_data() -> NOTIFYICONDATAW {
         let mut data = NOTIFYICONDATAW::default();
         data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -739,7 +966,7 @@ mod imp {
         data.uID = TRAY_ID;
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         data.uCallbackMessage = CALLBACK;
-        data.hIcon = HICON(HICON_RAW.load(Ordering::Relaxed) as *mut _);
+        data.hIcon = window_icon(data.hWnd);
         let tip = TIP.lock().map(|s| s.clone()).unwrap_or_default();
         let tip = if tip.is_empty() {
             "Rustify".to_owned()
@@ -760,6 +987,19 @@ mod imp {
         unsafe { Shell_NotifyIconW(NIM_ADD, &data).as_bool() }
     }
 
+    /// Explorer may not be ready for the icon yet, and a window in the tray has no other way back.
+    fn place_icon(window: HWND) {
+        let placed = add_icon();
+        ACTIVE.store(placed, Ordering::Relaxed);
+        unsafe {
+            if placed {
+                let _ = KillTimer(Some(window), RETRY);
+            } else {
+                SetTimer(Some(window), RETRY, 3000, None);
+            }
+        }
+    }
+
     fn shown() -> bool {
         WINDOW.with(|slot| {
             slot.borrow()
@@ -768,14 +1008,8 @@ mod imp {
         })
     }
 
-    fn show_window(_raw: isize) {
-        let window = WINDOW.with(|slot| slot.borrow().clone());
-        if let Some(window) = window {
-            window.set_visible(true);
-            window.set_minimized(false);
-            window.focus_window();
-            window.request_redraw();
-        }
+    /// Not from here: after a while in the tray a picture has to be drawn first.
+    fn show_window() {
         push(Command::Show);
     }
 
@@ -848,7 +1082,7 @@ mod imp {
                 if visible {
                     hide_window();
                 } else {
-                    show_window(raw);
+                    show_window();
                 }
             }
             2 => push(Command::Toggle),
@@ -865,6 +1099,7 @@ mod imp {
                 queue.push_back(command);
             }
         }
+        super::wake();
     }
 
     fn quit(raw: isize) {
@@ -880,9 +1115,19 @@ mod imp {
         id: usize,
         _: usize,
     ) -> LRESULT {
+        if msg == WM_COMMAND {
+            if let Some(command) = thumbnail::command(wp) {
+                push(command);
+                return LRESULT(0);
+            }
+        }
+        let created = BUTTON_CREATED.load(Ordering::Relaxed);
+        if created != 0 && msg == created {
+            thumbnail::created(window);
+        }
         if msg == CALLBACK && wp.0 as u32 == TRAY_ID {
             match lp.0 as u32 {
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK => show_window(window.0 as isize),
+                WM_LBUTTONUP | WM_LBUTTONDBLCLK => show_window(),
                 WM_RBUTTONUP => popup(window.0 as isize),
                 _ => {}
             }
@@ -893,12 +1138,17 @@ mod imp {
             let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
             return LRESULT(0);
         }
+        if msg == SHOW && !EXITING.load(Ordering::Relaxed) {
+            show_window();
+            return LRESULT(1);
+        }
         let taskbar = TASKBAR_CREATED.load(Ordering::Relaxed);
-        if taskbar != 0 && msg == taskbar {
-            add_icon();
+        if taskbar != 0 && msg == taskbar || msg == WM_TIMER && wp.0 == RETRY {
+            place_icon(window);
             return LRESULT(0);
         }
         if msg == WM_NCDESTROY {
+            thumbnail::reset();
             let _ = RemoveWindowSubclass(window, Some(tray_proc), id);
         }
         DefSubclassProc(window, msg, wp, lp)
@@ -915,29 +1165,16 @@ mod imp {
             return;
         };
         let hwnd = HWND(raw.hwnd.get() as _);
-        let mut icon = HICON(
-            unsafe {
-                SendMessageW(
-                    hwnd,
-                    WM_GETICON,
-                    Some(WPARAM(ICON_SMALL as usize)),
-                    Some(LPARAM(0)),
-                )
-            }
-            .0 as *mut _,
-        );
-        if icon.0.is_null() {
-            icon = unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or(HICON::default()) };
-        }
+        crate::instance::mark(hwnd.0 as isize);
         HWND_RAW.store(hwnd.0 as isize, Ordering::Relaxed);
-        HICON_RAW.store(icon.0 as isize, Ordering::Relaxed);
+        BUTTON_CREATED.store(thumbnail::register(), Ordering::Relaxed);
         let created = wide("TaskbarCreated");
         let message = unsafe { RegisterWindowMessageW(PCWSTR(created.as_ptr())) };
         TASKBAR_CREATED.store(message, Ordering::Relaxed);
-        if add_icon() {
-            let _ = unsafe { SetWindowSubclass(hwnd, Some(tray_proc), SUBCLASS_ID, 0) };
+        // The taskbar thumbnail works even if the notification icon is unavailable.
+        if unsafe { SetWindowSubclass(hwnd, Some(tray_proc), SUBCLASS_ID, 0) }.as_bool() {
             WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
-            ACTIVE.store(true, Ordering::Relaxed);
+            place_icon(hwnd);
         }
     }
 
@@ -945,7 +1182,12 @@ mod imp {
         QUEUE.lock().ok()?.pop_front()
     }
 
+    pub fn liked(liked: Option<bool>) {
+        thumbnail::liked(liked);
+    }
+
     pub fn status(tip: &str, playing: bool) {
+        thumbnail::status(Some(playing));
         PLAYING.store(playing, Ordering::Relaxed);
         let changed = TIP
             .lock()
@@ -958,7 +1200,13 @@ mod imp {
                 }
             })
             .unwrap_or(false);
-        if changed && ACTIVE.load(Ordering::Relaxed) {
+        if changed {
+            refresh_icon()
+        }
+    }
+
+    pub fn refresh_icon() {
+        if ACTIVE.load(Ordering::Relaxed) {
             let data = icon_data();
             unsafe {
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
@@ -982,19 +1230,51 @@ mod imp {
         }
     }
 
+    pub fn request_show(raw: isize) -> bool {
+        let mut shown = 0;
+        unsafe {
+            SendMessageTimeoutW(
+                hwnd(raw),
+                SHOW,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                1000,
+                Some(&mut shown),
+            );
+        }
+        shown == 1
+    }
+
     pub fn shutdown() {
+        thumbnail::reset();
         if ACTIVE.swap(false, Ordering::Relaxed) {
             let data = icon_data();
             unsafe {
                 let _ = Shell_NotifyIconW(NIM_DELETE, &data);
-                let _ = RemoveWindowSubclass(
-                    hwnd(HWND_RAW.load(Ordering::Relaxed)),
-                    Some(tray_proc),
-                    SUBCLASS_ID,
-                );
             }
         }
+        let raw = HWND_RAW.swap(0, Ordering::Relaxed);
+        if raw != 0 {
+            unsafe {
+                let _ = RemoveWindowSubclass(hwnd(raw), Some(tray_proc), SUBCLASS_ID);
+            }
+        }
+        WINDOW.take();
     }
 
-    pub fn refresh_language() {}
+    pub fn refresh_language() {
+        thumbnail::refresh();
+    }
+}
+
+#[test]
+fn a_full_queue_still_takes_the_request_to_quit() {
+    let queue = std::sync::Mutex::default();
+    for _ in 0..20 {
+        enqueue(&queue, Command::Next)
+    }
+    enqueue(&queue, Command::Quit);
+    let queue = queue.into_inner().unwrap();
+    assert_eq!((queue.len(), queue.back()), (9, Some(&Command::Quit)));
 }

@@ -95,6 +95,7 @@ pub static WEB_DEFS: &[WebGraphqlDef] = &[
         WebGraphqlDef { name: "similarAlbumsBasedOnThisTrack", op: "query", hash: "1d1f93a737498adca2c892c73af87fc0b052afe4e1a33c989540c32413dfae17" },
         WebGraphqlDef { name: "smartShuffle", op: "query", hash: "3384085be84fbf2f855b024f99bc06cded1c0fd71af3a8fb8abb84e9656faba2" },
         WebGraphqlDef { name: "unfollowUsers", op: "mutation", hash: "c00e0cb6c7766e7230fc256cf4fe07aec63b53d1160a323940fce7b664e95596" },
+        WebGraphqlDef { name: "userTopContent", op: "query", hash: "61b7353d3625780022dbc63d459eb64cd609e7e5e2a820f9160d65030efe2e15" },
         WebGraphqlDef { name: "unpinLibraryItem", op: "mutation", hash: "896ebcb47815681340860d121cb5d494e157e2a78d3950385cd54e0393c67148" },
         WebGraphqlDef { name: "whatsNewFeedNewItems", op: "query", hash: "d889c8c936ab192af8ced595427f5ba2acdf63478fdc0a181c8d477f8322630e" },
 ];
@@ -121,6 +122,7 @@ mod tests {
             ("moveItemsInPlaylist", "mutation"),
             ("followUsers", "mutation"),
             ("profileAttributes", "query"),
+            ("userTopContent", "query"),
         ] {
             let def = find(name).unwrap_or_else(|| panic!("missing web operation {name}"));
             assert_eq!(def.op, op);

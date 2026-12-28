@@ -8,8 +8,11 @@
 
 use std::collections::HashSet;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::context::{Id, Order};
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Vec2, vec2};
+use crate::text::TextLayout;
 
 /// What kind of element a node is. Screen readers announce it with the label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -125,7 +128,191 @@ pub struct Node {
     pub disabled: bool,
     /// Set when the node was registered with [`Context::focusable`](crate::Context::focusable).
     pub focusable: bool,
+    /// Lines and selection of a text field.
+    pub(crate) text: Option<FieldText>,
     pub(crate) layer: usize,
+}
+
+impl Node {
+    /// The layer it was painted in, to find controls that lie on each other.
+    #[cfg(feature = "marks")]
+    pub fn layer(&self) -> usize {
+        self.layer
+    }
+}
+
+/// What a text field shows, for screen readers that follow the caret.
+#[derive(Clone, Debug)]
+pub(crate) struct FieldText {
+    runs: Vec<Run>,
+    /// Bytes of the value. The caret is at the second one.
+    selection: (usize, usize),
+}
+
+/// A line of a field, or a piece of a long one.
+#[derive(Clone, Debug)]
+struct Run {
+    /// Where it starts in the value, in bytes.
+    start: usize,
+    text: String,
+    rect: Rect,
+    /// The line started in the run before.
+    joined: bool,
+    /// Bytes in each character, which is what one press of an arrow key goes over.
+    lengths: Vec<u8>,
+    /// Characters that start a word.
+    words: Vec<u8>,
+    /// Where each character begins and its width, from the edge of the run the text starts at.
+    xs: Vec<f32>,
+    widths: Vec<f32>,
+    /// Read from right to left.
+    rtl: bool,
+}
+
+/// AccessKit counts the characters before a word in a byte.
+const RUN: usize = 255;
+
+impl FieldText {
+    /// Describes `value` laid out as `l` with its top left corner at `origin`.
+    pub fn new(l: &TextLayout, value: &str, origin: Vec2, selection: (usize, usize)) -> Self {
+        let mut runs = Vec::new();
+        for (i, line) in l.lines.iter().enumerate() {
+            // Up to the next line, so a line break and the space at a wrap are part of it.
+            let end = l.lines.get(i + 1).map_or(value.len(), |n| n.start);
+            let text = value.get(line.start..end).unwrap_or_default();
+            let words: HashSet<usize> = text.unicode_word_indices().map(|w| line.start + w.0).collect();
+            let mut chars: Vec<&str> = Vec::new();
+            for g in text.graphemes(true) {
+                // The length has to fit a byte too.
+                if g.len() <= u8::MAX as usize {
+                    chars.push(g);
+                } else {
+                    chars.extend(g.split("").filter(|c| !c.is_empty()));
+                }
+            }
+            // Left and right edge of each character and whether it reads from right to left.
+            let mut places: Vec<(f32, f32, bool)> = Vec::with_capacity(chars.len());
+            let (mut at, mut cell, mut last) = (line.start, 0, (0.0, 0.0, line.rtl));
+            for c in &chars {
+                while line.cells.get(cell).is_some_and(|x| x.end <= at) {
+                    cell += 1;
+                }
+                let end = |(left, right, rtl)| if rtl { left } else { right };
+                last = match line.cells.get(cell) {
+                    Some(x) if (x.start..x.end).contains(&at) => {
+                        // Letters that are shaped together share what they take.
+                        let part = |i: usize| (i.min(x.end) - x.start) as f32 / (x.end - x.start) as f32;
+                        let (from, to, w) = (part(at), part(at + c.len()), x.right - x.left);
+                        if x.rtl {
+                            (x.right - w * to, x.right - w * from, true)
+                        } else {
+                            (x.left + w * from, x.left + w * to, false)
+                        }
+                    }
+                    // A line break, or the space at a wrap.
+                    _ => (end(last), end(last), last.2),
+                };
+                places.push(last);
+                at += c.len();
+            }
+            let (mut at, mut from) = (line.start, 0);
+            loop {
+                let rtl = places.get(from).map_or(line.rtl, |p| p.2);
+                let n = places[from..].iter().take(RUN).take_while(|p| p.2 == rtl).count();
+                let (chars, spots) = (&chars[from..from + n], &places[from..from + n]);
+                let left = spots.iter().map(|p| p.0).reduce(f32::min).unwrap_or_default();
+                let right = spots.iter().map(|p| p.1).reduce(f32::max).unwrap_or_default();
+                let mut run = Run {
+                    start: at,
+                    text: chars.concat(),
+                    rect: Rect {
+                        min: origin + vec2(left, line.top),
+                        max: origin + vec2(right, line.top + line.height),
+                    },
+                    joined: from > 0,
+                    lengths: chars.iter().map(|c| c.len() as u8).collect(),
+                    words: Vec::new(),
+                    xs: spots.iter().map(|p| if rtl { right - p.1 } else { p.0 - left }).collect(),
+                    widths: spots.iter().map(|p| p.1 - p.0).collect(),
+                    rtl,
+                };
+                for (n, c) in chars.iter().enumerate() {
+                    if words.contains(&at) {
+                        run.words.push(n as u8);
+                    }
+                    at += c.len();
+                }
+                runs.push(run);
+                from += n;
+                if from >= places.len() {
+                    break;
+                }
+            }
+        }
+        Self { runs, selection }
+    }
+
+    fn id(field: Id, run: usize) -> accesskit::NodeId {
+        accesskit::NodeId(field.with(("run", run)).0)
+    }
+
+    /// Where byte `at` of the value is.
+    fn position(&self, field: Id, at: usize) -> accesskit::TextPosition {
+        let last = self.runs.len().saturating_sub(1);
+        // The end of a run is the start of the next one.
+        let i = self.runs.iter().position(|r| at < r.start + r.text.len()).unwrap_or(last);
+        let run = &self.runs[i];
+        let mut end = run.start;
+        let character_index = run
+            .lengths
+            .iter()
+            .take_while(|n| {
+                end += **n as usize;
+                end <= at
+            })
+            .count();
+        accesskit::TextPosition { node: Self::id(field, i), character_index }
+    }
+
+    /// The byte of the value at a position.
+    fn offset(&self, field: Id, p: accesskit::TextPosition) -> Option<usize> {
+        let (_, run) = self.runs.iter().enumerate().find(|(i, _)| Self::id(field, *i) == p.node)?;
+        Some(run.start + run.lengths.iter().take(p.character_index).map(|n| *n as usize).sum::<usize>())
+    }
+
+    /// Hangs the lines and the selection below the node of the field.
+    fn describe(&self, field: Id, node: &mut accesskit::Node, out: &mut Vec<(accesskit::NodeId, accesskit::Node)>) {
+        node.set_children((0..self.runs.len()).map(|i| Self::id(field, i)).collect::<Vec<_>>());
+        node.set_text_selection(accesskit::TextSelection {
+            anchor: self.position(field, self.selection.0),
+            focus: self.position(field, self.selection.1),
+        });
+        for (i, r) in self.runs.iter().enumerate() {
+            let mut n = accesskit::Node::new(accesskit::Role::TextRun);
+            n.set_bounds(bounds(r.rect));
+            n.set_value(r.text.as_str());
+            n.set_text_direction(if r.rtl {
+                accesskit::TextDirection::RightToLeft
+            } else {
+                accesskit::TextDirection::LeftToRight
+            });
+            n.set_character_lengths(r.lengths.clone());
+            n.set_word_starts(r.words.clone());
+            n.set_character_positions(r.xs.clone());
+            n.set_character_widths(r.widths.clone());
+            if r.joined {
+                n.set_previous_on_line(Self::id(field, i - 1));
+            }
+            if self.runs.get(i + 1).is_some_and(|r| r.joined) {
+                n.set_next_on_line(Self::id(field, i + 1));
+            }
+            out.push((Self::id(field, i), n));
+        }
+    }
+}
+
+fn bounds(r: Rect) -> accesskit::Rect {
+    accesskit::Rect { x0: r.min.x as f64, y0: r.min.y as f64, x1: r.max.x as f64, y1: r.max.y as f64 }
 }
 
 impl Node {
@@ -143,6 +330,7 @@ impl Node {
             expanded: None,
             disabled: false,
             focusable: false,
+            text: None,
             layer: 0,
         }
     }
@@ -199,6 +387,9 @@ pub enum Action {
     SetNumber(f64),
     /// Insert text at the caret, replacing the selection.
     ReplaceSelection(String),
+    /// Select a part of the value of a field, in bytes, and leave the caret
+    /// at the second one.
+    Select(usize, usize),
 }
 
 /// Collected nodes and pending requests of one window.
@@ -227,10 +418,7 @@ pub(crate) fn tree(
     screen: Rect,
     title: &str,
 ) -> accesskit::TreeUpdate {
-    use accesskit::{
-        Action as A, Affine, Node as N, NodeId, Rect as R, Role as AR, Toggled, TreeInfo, TreeUpdate,
-    };
-    let rect = |r: Rect| R { x0: r.min.x as f64, y0: r.min.y as f64, x1: r.max.x as f64, y1: r.max.y as f64 };
+    use accesskit::{Action as A, Affine, Node as N, NodeId, Role as AR, Toggled, TreeInfo, TreeUpdate};
     let mut out: Vec<(NodeId, N)> = Vec::with_capacity(nodes.len() + layers.len() + 1);
     let mut seen = HashSet::new();
     seen.insert(ROOT);
@@ -238,14 +426,14 @@ pub(crate) fn tree(
     let mut focus_found = None;
     for l in layers {
         let mut children = Vec::new();
-        let mut bounds = Rect::NOTHING;
+        let mut area = Rect::NOTHING;
         for n in nodes.iter().filter(|n| n.layer == l.index) {
             // A widget drawn twice in one frame keeps its first node.
             if !seen.insert(n.id) {
                 continue;
             }
             children.push(NodeId(n.id.0));
-            bounds = bounds.union(n.rect);
+            area = area.union(n.rect);
             if focus == Some(n.id) {
                 focus_found = Some(n.id);
             }
@@ -276,7 +464,7 @@ pub(crate) fn tree(
                 Role::ListItem => AR::ListItem,
                 Role::Group => AR::Group,
             });
-            a.set_bounds(rect(n.rect));
+            a.set_bounds(bounds(n.rect));
             match (&n.value, n.role) {
                 // Static text is read from its value.
                 (None, Role::Label) => a.set_value(n.label.as_str()),
@@ -323,7 +511,11 @@ pub(crate) fn tree(
                 if n.role.text_input() {
                     a.add_action(A::SetValue);
                     a.add_action(A::ReplaceSelectedText);
+                    a.add_action(A::SetTextSelection);
                 }
+            }
+            if let Some(t) = &n.text {
+                t.describe(n.id, &mut a, &mut out);
             }
             out.push((NodeId(n.id.0), a));
         }
@@ -338,14 +530,14 @@ pub(crate) fn tree(
             Order::Tooltip => AR::Tooltip,
             _ => AR::Group,
         });
-        g.set_bounds(rect(bounds));
+        g.set_bounds(bounds(area));
         g.set_children(children);
         root_children.push(NodeId(group_id.0));
         out.push((NodeId(group_id.0), g));
     }
     let mut root = N::new(AR::Window);
     root.set_label(title);
-    root.set_bounds(rect(screen));
+    root.set_bounds(bounds(screen));
     root.set_transform(Affine::scale(ppp as f64));
     root.set_children(root_children);
     out.push((NodeId(ROOT.0), root));
@@ -360,9 +552,9 @@ pub(crate) fn tree(
     }
 }
 
-/// Translate a request from AccessKit. Returns `None` for actions no widget
-/// handles.
-pub(crate) fn from_accesskit(req: &accesskit::ActionRequest) -> Option<(Id, Action)> {
+/// Translate a request from AccessKit about one of `nodes`. Returns `None`
+/// for actions no widget handles.
+pub(crate) fn from_accesskit(req: &accesskit::ActionRequest, nodes: &[Node]) -> Option<(Id, Action)> {
     use accesskit::{Action as A, ActionData as D};
     let id = Id(req.target_node.0);
     let action = match (req.action, &req.data) {
@@ -374,6 +566,10 @@ pub(crate) fn from_accesskit(req: &accesskit::ActionRequest) -> Option<(Id, Acti
         (A::SetValue, Some(D::Value(v))) => Action::SetValue(v.to_string()),
         (A::SetValue, Some(D::NumericValue(v))) => Action::SetNumber(*v),
         (A::ReplaceSelectedText, Some(D::Value(v))) => Action::ReplaceSelection(v.to_string()),
+        (A::SetTextSelection, Some(D::SetTextSelection(s))) => {
+            let text = nodes.iter().find(|n| n.id == id)?.text.as_ref()?;
+            Action::Select(text.offset(id, s.anchor)?, text.offset(id, s.focus)?)
+        }
         _ => return None,
     };
     Some((id, action))

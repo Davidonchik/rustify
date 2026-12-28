@@ -11,6 +11,13 @@ use crate::geometry::{Rect, Vec2, vec2};
 /// pixel at any scale.
 pub(crate) const POINTS: f32 = 0.01;
 
+/// The share of the way to a target that something covers in `dt` seconds
+/// when it covers `share` of it in a 60th of a second. It smooths a value the
+/// same way at any frame rate.
+pub(crate) fn follow(share: f32, dt: f32) -> f32 {
+    1.0 - (1.0 - share).powf(dt * 60.0)
+}
+
 /// How a spring moves, in the SwiftUI convention.
 ///
 /// `response` is the period of the undamped spring in seconds: smaller is
@@ -29,6 +36,10 @@ impl Tuning {
     pub const fn new(response: f32, damping: f32) -> Self {
         Self { response, damping }
     }
+    /// The same motion, `speed` times as fast.
+    pub fn paced(self, speed: f32) -> Self {
+        Self { response: self.response / speed, ..self }
+    }
     /// Fast and without overshoot. For color and opacity.
     pub const SNAP: Tuning = Tuning::new(0.22, 1.0);
     /// The default for position and size.
@@ -37,6 +48,10 @@ impl Tuning {
     pub const PRESS: Tuning = Tuning::new(0.36, 0.62);
     /// A clear wobble, for menus and drops.
     pub const BOUNCY: Tuning = Tuning::new(0.48, 0.68);
+    /// Surfaces that appear by themselves: alerts, windows and toasts.
+    pub(crate) const APPEAR: Tuning = Tuning::new(0.44, 0.70);
+    /// The same surfaces on their way out.
+    pub(crate) const LEAVE: Tuning = Tuning::new(0.28, 1.0);
 }
 
 /// A value that follows its target like a damped spring.
@@ -105,6 +120,9 @@ impl Spring {
     pub fn step_within(&mut self, target: f32, tuning: Tuning, dt: f32, precision: f32) -> bool {
         if !self.started {
             *self = Spring::new(target);
+            return false;
+        }
+        if self.value == target && self.velocity == 0.0 {
             return false;
         }
         let w = std::f32::consts::TAU / tuning.response.max(0.01);

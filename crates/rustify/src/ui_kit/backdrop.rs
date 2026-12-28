@@ -14,25 +14,26 @@ pub struct Scene {
     pub eco: bool,
 }
 
-/// Opacity of everything drawn over the plain theme background.
-pub fn wall_alpha(theme: &css::CustomTheme) -> f32 {
-    let solid_custom_bg = theme.has_custom_bg()
-        && theme.bg_top.map_or(true, |c| c.a >= 0.99)
-        && theme.bg_bottom.map_or(true, |c| c.a >= 0.99);
-    match theme.wallpaper_opacity {
-        Some(op) => op.clamp(0., 1.),
-        None if solid_custom_bg => 0.,
-        None => 1.,
+/// The brightest a color of the gradient gets, so that white text stays readable on it.
+pub const BRIGHTEST: f32 = 0.6;
+
+/// What the listener chose in the settings of Liquid Glass.
+pub fn mode(extra: &Extras) -> Backdrop {
+    match extra.theme_choice("backdrop") {
+        "Gradient" => Backdrop::Gradient,
+        "Cover" => Backdrop::Cover,
+        _ => Backdrop::Canvas,
     }
 }
 
 /// Whether the clip can appear behind the app, so it is worth loading.
 pub fn wants_canvas(ctx: &Context, extra: &Extras) -> bool {
-    extra.backdrop == Backdrop::Canvas
-        && !extra.plain
+    extra.skin.unwrap_or_default() == Skin::Glass
+        && mode(extra) == Backdrop::Canvas
+        && extra.theme_switch("blurred-artwork")
         && !extra.reduce
         && !ctx.software_renderer()
-        && wall_alpha(&css::active()) > 0.001
+        && css::active().wallpaper_alpha() > 0.001
 }
 
 /// Four distinct colours of an 80x80 blurred cover. Greyscale covers stay grey.
@@ -76,7 +77,7 @@ pub fn palette(rgba: &[u8]) -> Palette {
         let s = if tone < 1. { s * tone } else { (s * 1.2).min(0.9) };
         let c = Color::from_hsv(h, s, 0.3 + 0.7 * v);
         // White text has to stay readable on pale covers.
-        let dim = (0.6 / c.luma().max(0.01)).min(1.);
+        let dim = (BRIGHTEST / c.luma().max(0.01)).min(1.);
         Color::rgb(c.r * dim, c.g * dim, c.b * dim)
     })
 }
@@ -236,6 +237,26 @@ mod tests {
             }
         }
         palette(&[]);
+    }
+
+    #[test]
+    fn the_choice_is_kept_with_the_theme() {
+        let mut e: Extras = serde_json::from_str(r#"{ "skin": "Glass" }"#).unwrap();
+        assert_eq!(mode(&e), Backdrop::Canvas);
+        let ctx = Context::new();
+        assert!(wants_canvas(&ctx, &e));
+        e.set_theme_setting("blurred-artwork", Some(false.into()));
+        assert!(!wants_canvas(&ctx, &e), "nothing lies behind the app then");
+        e.set_theme_setting("blurred-artwork", None);
+        for (word, is) in [("Gradient", Backdrop::Gradient), ("Cover", Backdrop::Cover)] {
+            e.set_theme_setting("backdrop", Some(word.into()));
+            let kept: Extras = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+            assert_eq!(mode(&kept), is);
+            assert!(!wants_canvas(&ctx, &kept));
+        }
+        e.set_theme_setting("backdrop", None);
+        e.skin = Some(Skin::Spotify);
+        assert!(!wants_canvas(&ctx, &e), "only Liquid Glass shows it");
     }
 
     #[test]

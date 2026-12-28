@@ -3,6 +3,8 @@
 //! The window host turns platform events into [`Event`]s. The state of the
 //! current frame is in [`Context::input`](crate::Context::input).
 
+use std::collections::VecDeque;
+
 use crate::accessibility::Action;
 use crate::context::Id;
 use crate::geometry::{Vec2, vec2};
@@ -25,7 +27,8 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
-    F11,
+    /// A function key, by its number.
+    F(u8),
     /// A character key, lowercase.
     Char(char),
 }
@@ -41,6 +44,9 @@ pub struct Modifiers {
     pub alt: bool,
     /// The key for shortcuts: Command on macOS, Control elsewhere.
     pub command: bool,
+    /// The key of the system: Windows or Super. Never on macOS, where it is
+    /// Command.
+    pub system: bool,
 }
 
 /// Something that happened since the last frame. Positions are in points.
@@ -54,6 +60,8 @@ pub enum Event {
     PointerDown,
     /// The primary button or a touch went up.
     PointerUp,
+    /// The system took the press away, so it is no click.
+    PointerCanceled,
     /// The secondary button went down.
     SecondaryDown,
     /// The mouse back (X1) button was pressed.
@@ -62,8 +70,15 @@ pub enum Event {
     Forward,
     /// The wheel or touchpad scrolled by this many points.
     Scroll(Vec2),
+    /// The same from a trackpad whose movement the system has smoothed already.
+    ScrollPrecise(Vec2),
     /// A key was pressed.
     Key(Key),
+    /// The same key again, because it is held.
+    Repeat(Key),
+    /// The digit or symbol that a US keyboard has where the key of the next
+    /// [`Event::Key`] is.
+    Place(char),
     /// Text was typed.
     Text(String),
     /// The modifier keys changed.
@@ -90,6 +105,14 @@ pub struct Preedit {
     pub cursor: Option<(usize, usize)>,
 }
 
+/// A key or a piece of text. See [`Input::typing`].
+#[derive(Clone, Debug)]
+pub(crate) enum Typed {
+    Key(Key, Modifiers),
+    /// The flag is set for text from the clipboard.
+    Text(String, bool),
+}
+
 /// Input state of the current frame.
 #[derive(Clone, Debug, Default)]
 pub struct Input {
@@ -103,6 +126,9 @@ pub struct Input {
     pub pressed: bool,
     /// The primary button went up this frame.
     pub released: bool,
+    /// The press ended this frame without a click: the window lost focus, or the system took over
+    /// the touch. `released` is set as well.
+    pub canceled: bool,
     /// The secondary button went down this frame.
     pub secondary_clicked: bool,
     /// The mouse back button was pressed this frame.
@@ -115,9 +141,17 @@ pub struct Input {
     pub press_origin: Vec2,
     /// Wheel movement this frame. Shift turns vertical movement sideways.
     pub scroll: Vec2,
+    /// `true` when [`Self::scroll`] came from continuous pixel-accurate input
+    /// such as a trackpad, which should track 1:1 without a wheel spring.
+    pub scroll_precise: bool,
     /// Keys pressed this frame. Widgets remove the ones they handle with
     /// [`Input::take_key`].
     pub keys: Vec<(Key, Modifiers)>,
+    /// Keys of this frame come from one that is held.
+    pub repeat: bool,
+    /// The digit or symbol that a US keyboard has where the first key of this
+    /// frame is, whatever the layout and the modifiers make of it.
+    pub place: Option<char>,
     /// Text typed or pasted this frame.
     pub text: String,
     /// Modifier keys held now.
@@ -127,8 +161,42 @@ pub struct Input {
     /// Text an input method is composing. Persists across frames.
     pub preedit: Option<Preedit>,
     last_press: f64,
-    /// A press and its release in the same frame: the release waits one frame.
-    deferred_up: bool,
+    /// The way that the fingers on a touchpad go.
+    swipe: Swipe,
+    /// Keys and text of this frame in the order they came.
+    typed: Vec<Typed>,
+    /// Events for the next frames, see [`Input::waits`].
+    waiting: VecDeque<Event>,
+}
+
+/// Holds a swipe to the axis that it mostly goes along, so a page does not
+/// move while a row on it is scrolled sideways, and the other way around.
+#[derive(Clone, Copy, Debug, Default)]
+struct Swipe {
+    /// How far it went along each axis lately.
+    way: Vec2,
+    sideways: bool,
+    last: f64,
+}
+
+impl Swipe {
+    fn hold(&mut self, d: Vec2, time: f64) -> Vec2 {
+        if d == Vec2::ZERO {
+            return d;
+        }
+        // The fingers were lifted in between.
+        let pause = (time - self.last).max(0.0) as f32;
+        let fresh = pause > 0.12;
+        self.way = if fresh { Vec2::ZERO } else { self.way * (-8.0 * pause).exp() };
+        self.last = time;
+        // One fast step says no more than a few slow ones.
+        let (x, y) = (d.x.abs(), d.y.abs());
+        let part = (40.0 / x.max(y)).min(1.0);
+        self.way += vec2(x, y) * part;
+        let (x, y) = (self.way.x, self.way.y);
+        self.sideways = if fresh { x > y } else if self.sideways { y <= 1.5 * x } else { x > 1.5 * y };
+        if self.sideways { vec2(d.x, 0.0) } else { vec2(0.0, d.y) }
+    }
 }
 
 impl Input {
@@ -142,24 +210,30 @@ impl Input {
         self.delta = Vec2::ZERO;
         self.pressed = false;
         self.released = false;
+        self.canceled = false;
         self.secondary_clicked = false;
         self.back = false;
         self.forward = false;
         self.double_clicked = false;
         self.scroll = Vec2::ZERO;
+        self.scroll_precise = false;
         self.keys.clear();
+        self.repeat = false;
+        self.place = None;
         self.text.clear();
-        if std::mem::take(&mut self.deferred_up) {
-            self.released = true;
-            self.down = false;
-        }
-        for e in events {
+        self.typed.clear();
+        let mut events: VecDeque<Event> = self.waiting.drain(..).chain(events.iter().cloned()).collect();
+        while let Some(e) = events.pop_front() {
+            if self.waits(&e) {
+                events.push_front(e);
+                break;
+            }
             match e {
                 Event::PointerMoved(p) => {
                     if let Some(old) = self.pointer {
-                        self.delta += *p - old;
+                        self.delta += p - old;
                     }
-                    self.pointer = Some(*p);
+                    self.pointer = Some(p);
                 }
                 Event::PointerLeft => {
                     if !self.down {
@@ -176,43 +250,107 @@ impl Input {
                     self.press_origin = p;
                 }
                 Event::PointerUp => {
-                    if self.pressed {
-                        self.deferred_up = true;
-                    } else {
-                        self.released = true;
-                        self.down = false;
-                    }
+                    self.released = true;
+                    self.down = false;
                 }
+                Event::PointerCanceled => self.cancel(),
                 Event::SecondaryDown => self.secondary_clicked = true,
                 Event::Back => self.back = true,
                 Event::Forward => self.forward = true,
-                Event::Scroll(d) => self.scroll += *d,
-                Event::Key(k) => self.keys.push((*k, self.modifiers)),
-                Event::Text(t) => self.text.push_str(t),
-                Event::Paste(t) => self.text.push_str(t),
-                Event::Preedit(t, c) => {
-                    self.preedit = (!t.is_empty()).then(|| Preedit { text: t.clone(), cursor: *c });
+                Event::Scroll(d) => self.scroll += d,
+                Event::ScrollPrecise(d) => {
+                    self.scroll += d;
+                    self.scroll_precise = true;
+                }
+                Event::Place(c) if self.keys.is_empty() => self.place = Some(c),
+                Event::Place(_) => {}
+                Event::Key(k) => self.push_key(k, self.modifiers),
+                Event::Repeat(k) => {
+                    self.repeat = true;
+                    self.push_key(k, self.modifiers)
+                }
+                Event::Text(t) => self.push_text(t, false),
+                Event::Paste(t) => self.push_text(t, true),
+                Event::Preedit(text, cursor) => {
+                    self.preedit = (!text.is_empty()).then_some(Preedit { text, cursor });
                 }
                 Event::Access(..) => {}
-                Event::Modifiers(m) => self.modifiers = *m,
+                Event::Modifiers(m) => self.modifiers = m,
                 Event::Focus(f) => {
-                    self.focused = *f;
-                    if !*f && self.down {
-                        self.down = false;
-                        self.released = true;
+                    self.focused = f;
+                    if !f {
+                        self.cancel();
                     }
                 }
             }
         }
+        self.waiting = events;
+        self.scroll = self.swipe.hold(self.scroll, time);
         // Shift turns a mouse wheel sideways.
         if self.modifiers.shift && self.scroll.x == 0.0 {
             self.scroll = vec2(self.scroll.y, 0.0);
         }
     }
 
-    /// Another frame is needed to deliver everything.
+    /// Whether `e` and all that follows is for the next frame. A frame has one pointer position, one
+    /// press and one focused field, so what would change them comes after what was done with them.
+    fn waits(&self, e: &Event) -> bool {
+        let clicked = self.pressed || self.secondary_clicked || self.released && !self.canceled;
+        match e {
+            Event::PointerMoved(_) | Event::PointerLeft => clicked,
+            Event::PointerDown => clicked || self.released || !self.typed.is_empty(),
+            Event::PointerUp | Event::PointerCanceled | Event::Focus(false) => self.pressed,
+            Event::Key(Key::Tab) | Event::Repeat(Key::Tab) => self.typed.iter().any(|t| !matches!(t, Typed::Key(Key::Tab, _))),
+            // Keys belong to an input method while it composes.
+            Event::Preedit(t, _) => !t.is_empty() && !self.keys.is_empty(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn push_key(&mut self, key: Key, modifiers: Modifiers) {
+        self.keys.push((key, modifiers));
+        self.typed.push(Typed::Key(key, modifiers));
+    }
+
+    pub(crate) fn push_text(&mut self, text: String, pasted: bool) {
+        self.text.push_str(&text);
+        self.typed.push(Typed::Text(text, pasted));
+    }
+
+    /// Keys and text of this frame in the order they came, without the keys that were taken.
+    pub(crate) fn typing(&self) -> Vec<Typed> {
+        let mut keys = self.keys.clone();
+        let mut typed = self.typed.clone();
+        typed.retain(|t| match t {
+            Typed::Key(k, m) => match keys.iter().position(|x| *x == (*k, *m)) {
+                Some(i) => {
+                    keys.remove(i);
+                    true
+                }
+                None => false,
+            },
+            Typed::Text(..) => true,
+        });
+        typed
+    }
+
+    /// Ends a press that is still held. One that was let go already stays a click.
+    fn cancel(&mut self) {
+        if self.down {
+            self.down = false;
+            self.released = true;
+            self.canceled = true;
+        }
+    }
+
+    /// The end of the press waits for the next frame.
     pub(crate) fn pending(&self) -> bool {
-        self.deferred_up
+        self.waiting.iter().any(|e| matches!(e, Event::PointerUp | Event::PointerCanceled | Event::Focus(false)))
+    }
+
+    /// Another frame is needed to deliver everything.
+    pub(crate) fn unfinished(&self) -> bool {
+        !self.waiting.is_empty()
     }
 
     /// Returns `true` if `key` was pressed this frame and no widget took it.
@@ -253,6 +391,83 @@ mod tests {
     }
 
     #[test]
+    fn a_touch_keeps_its_place_until_the_click() {
+        let at = vec2(1.0, 1.0);
+        // Up in a later frame, and in the frame of the press.
+        for same in [false, true] {
+            let mut i = Input::new();
+            let (down, up) = ([Event::PointerMoved(at), Event::PointerDown], [Event::PointerUp, Event::PointerLeft]);
+            if same {
+                i.begin(&[down, up].concat(), 0.0);
+                i.begin(&[], 0.016);
+            } else {
+                i.begin(&down, 0.0);
+                i.begin(&up, 0.1);
+            }
+            assert!(i.released && !i.canceled && i.pointer == Some(at) && i.unfinished(), "same frame: {same}");
+            i.begin(&[], 0.2);
+            assert!(!i.released && i.pointer.is_none() && !i.unfinished());
+        }
+    }
+
+    #[test]
+    fn a_press_that_loses_the_window_is_canceled() {
+        for end in [Event::Focus(false), Event::PointerCanceled] {
+            let mut i = Input::new();
+            i.begin(&[Event::PointerMoved(vec2(1.0, 1.0)), Event::PointerDown], 0.0);
+            i.begin(&[end], 0.1);
+            assert!(i.released && i.canceled && !i.down);
+            i.begin(&[], 0.2);
+            assert!(!i.released && !i.canceled);
+        }
+        // Let go before: a click.
+        let mut i = Input::new();
+        i.begin(&[Event::PointerDown, Event::PointerUp, Event::Focus(false)], 0.0);
+        i.begin(&[], 0.1);
+        assert!(i.released && !i.canceled);
+    }
+
+    #[test]
+    fn a_press_stays_where_it_was() {
+        let (a, b) = (vec2(1.0, 1.0), vec2(50.0, 1.0));
+        let mut i = Input::new();
+        i.begin(&[Event::PointerMoved(a), Event::PointerDown, Event::PointerMoved(b), Event::PointerUp, Event::PointerMoved(a)], 0.0);
+        assert!(i.pressed && i.pointer == Some(a) && i.pending());
+        i.begin(&[], 0.1);
+        assert!(i.released && i.pointer == Some(b) && i.delta == b - a);
+        i.begin(&[], 0.2);
+        assert!(!i.released && i.pointer == Some(a) && !i.unfinished());
+    }
+
+    #[test]
+    fn two_clicks_in_one_frame_are_two() {
+        let click = [Event::PointerDown, Event::PointerUp];
+        let mut i = Input::new();
+        i.begin(&[&[Event::PointerMoved(vec2(1.0, 1.0))][..], &click, &click].concat(), 0.0);
+        let (mut presses, mut releases, mut doubles) = (0, 0, 0);
+        for n in 1..9 {
+            presses += i.pressed as u8;
+            releases += i.released as u8;
+            doubles += i.double_clicked as u8;
+            i.begin(&[], n as f64 * 0.016);
+        }
+        assert_eq!((presses, releases, doubles), (2, 2, 1));
+        assert!(!i.down && !i.unfinished());
+    }
+
+    #[test]
+    fn taken_keys_leave_the_order_alone() {
+        let mut i = Input::new();
+        i.begin(&[Event::Key(Key::Left), Event::Text("a".into()), Event::Key(Key::Escape), Event::Text("b".into())], 0.0);
+        i.take_key(Key::Escape);
+        let told: Vec<_> = i.typing().iter().map(|t| match t {
+            Typed::Key(k, _) => format!("{k:?}"),
+            Typed::Text(t, _) => t.clone(),
+        }).collect();
+        assert_eq!(told, ["Left", "a", "b"]);
+    }
+
+    #[test]
     fn double_click() {
         let mut i = Input::new();
         for (t, want) in [(0.0, false), (0.2, true), (0.3, false)] {
@@ -260,5 +475,30 @@ mod tests {
             assert_eq!(i.double_clicked, want);
             i.begin(&[Event::PointerUp], t + 0.05);
         }
+    }
+}
+
+#[cfg(test)]
+mod swipes {
+    use super::*;
+
+    #[test]
+    fn a_swipe_stays_on_its_axis_until_it_turns() {
+        let mut s = Swipe::default();
+        let mut at = 1.0;
+        let mut step = |x: f32, y: f32| {
+            at += 1.0 / 60.0;
+            s.hold(vec2(x, y), at)
+        };
+        assert_eq!(step(2.0, -9.0), vec2(0.0, -9.0));
+        // Some steps of it go only a little to the side.
+        assert_eq!(step(1.0, 0.0), Vec2::ZERO);
+        assert_eq!(step(-5.0, -8.0), vec2(0.0, -8.0));
+        // Now the fingers go sideways without a pause.
+        let turned = (0..12).find(|_| step(-14.0, -1.0) != vec2(0.0, -1.0)).expect("it never turns");
+        assert!(turned > 0 && turned < 6, "{turned}");
+        assert_eq!(step(-14.0, 3.0), vec2(-14.0, 0.0));
+        // After a pause the first step decides.
+        assert_eq!(s.hold(vec2(-1.0, 200.0), at + 0.5), vec2(0.0, 200.0));
     }
 }

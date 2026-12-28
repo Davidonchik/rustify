@@ -30,12 +30,18 @@ struct Grab {
     landing: bool,
     /// The copy is over its place and fading into it.
     arrived: bool,
+    /// Center of that place in the last frame of the landing. The copy goes
+    /// along when the place moves, as in a list that scrolls or makes room
+    /// for another item.
+    slot: Vec2,
+    /// How far the copy was from the pointer's hold when it was caught again
+    /// before it had landed. It fades away.
+    lag: Vec2,
 }
 
 #[derive(Clone, Copy)]
 struct Reorder {
     list: Id,
-    from: usize,
 }
 
 impl Ui<'_> {
@@ -68,7 +74,7 @@ impl Ui<'_> {
         f: impl FnMut(&mut Ui),
     ) -> Response {
         let id = self.make_id(id);
-        self.drag_source_with_id(id, payload, f)
+        self.drag_source_with_id(id, payload, false, f)
     }
 
     /// [`Ui::drag_source`] with an id used as it is, not combined with the
@@ -76,14 +82,16 @@ impl Ui<'_> {
     /// dropped in, and it lands where it was let go when it moves from one
     /// list to another.
     pub fn drag_source_id<P: Any + Clone>(&mut self, id: Id, payload: P, f: impl FnMut(&mut Ui)) -> Response {
-        self.drag_source_with_id(id, payload, f)
+        self.drag_source_with_id(id, payload, false, f)
     }
 
-    /// [`Ui::drag_source`] with an id that is already final.
+    /// [`Ui::drag_source`] with an id that is already final. With `rows` it
+    /// stays where it is until the pointer has gone up or down by its height.
     fn drag_source_with_id<P: Any + Clone>(
         &mut self,
         id: Id,
         payload: P,
+        rows: bool,
         mut f: impl FnMut(&mut Ui),
     ) -> Response {
         let dragging = self.ctx.dragged_id() == Some(id);
@@ -104,14 +112,14 @@ impl Ui<'_> {
         let ((), rect) = self.scope_id(id.with("slot"), &mut f);
         self.opacity = old;
         let mut r = self.interact(id, rect, Sense::Drag);
-        if r.hovered && !dragging {
+        if r.hovered && !dragging && !rows {
             self.ctx.cursor = Cursor::Grab;
         }
         if r.held
             && !dragging
             && self.ctx.dragged_id().is_none()
             && let Some(p) = r.pointer
-            && (p - self.ctx.input.press_origin).length() > SLOP
+            && if rows { (p.y - self.ctx.input.press_origin.y).abs() >= rect.height() } else { (p - self.ctx.input.press_origin).length() > SLOP }
         {
             let grab = self.ctx.input.press_origin - rect.min;
             self.ctx.start_drag(id, Box::new(payload), grab, rect.size());
@@ -122,7 +130,7 @@ impl Ui<'_> {
         // the drag without a jump, and settles back into its slot when let
         // go. Where the press started, the lifted copy is exactly on the
         // slot, so the drag picks it up where it already is.
-        let held = dragging || r.held;
+        let held = dragging || r.held && !rows;
         let place = match (dragging, self.ctx.drag_rect(), r.pointer) {
             (true, Some(at), _) => Some(at),
             (false, _, Some(p)) if held => Some(rect.translate(p - self.ctx.input.press_origin)),
@@ -132,6 +140,19 @@ impl Ui<'_> {
         let mut moving = false;
         match place {
             Some(at) => {
+                if grab.landing {
+                    grab.lag = grab.shape.rect().center() - at.center();
+                } else if rows && !grab.carried {
+                    // The pointer is a way ahead already.
+                    grab.lag = rect.center() - at.center();
+                } else if grab.lag != Vec2::ZERO {
+                    grab.lag = grab.lag * (-18.0 * dt).exp();
+                    if grab.lag.length() < POINTS {
+                        grab.lag = Vec2::ZERO;
+                    }
+                    moving = true;
+                }
+                let at = at.translate(grab.lag);
                 if grab.carried && dt > 0.0 {
                     let v = (at.center() - grab.shape.rect().center()) / dt;
                     grab.velocity = grab.velocity.lerp(v, 0.35);
@@ -149,7 +170,18 @@ impl Ui<'_> {
                     let v = if v > 2600.0 { grab.velocity * (2600.0 / v) } else { grab.velocity };
                     grab.shape.center.x.velocity = v.x;
                     grab.shape.center.y.velocity = v.y;
-                    grab = Grab { carried: false, landing: true, arrived: false, ..grab };
+                    grab = Grab { carried: false, landing: true, arrived: false, slot: rect.center(), lag: Vec2::ZERO, ..grab };
+                }
+                if grab.landing {
+                    // Only how far it still is from its place is animated. A
+                    // place that is somewhere else at once is a new one, which
+                    // it flies to.
+                    let moved = rect.center() - grab.slot;
+                    if moved.length() < rect.height() * 0.6 {
+                        grab.shape.center.x.value += moved.x;
+                        grab.shape.center.y.value += moved.y;
+                    }
+                    grab.slot = rect.center();
                 }
                 let fly = self.ctx.tuning(Tuning::new(0.36, 0.84));
                 let size = self.ctx.tuning(Tuning::new(0.3, 0.9));
@@ -196,7 +228,9 @@ impl Ui<'_> {
             ui.surface = if lift > 0.35 { plate_surface } else { self.surface };
             ui.painter().glass(&g);
             ui.opacity = if landing { 1.0 } else { smoothstep(0.0, 0.5, lift) };
+            ui.ctx.ghost = true;
             f(&mut ui);
+            ui.ctx.ghost = false;
             r.changed = dragging;
         }
         self.ctx.set(lift_id, grab);
@@ -218,7 +252,9 @@ impl Ui<'_> {
             ui.reserve(min_size);
             out
         });
-        let over = self.ctx.drag_over::<P>(rect);
+        // Only the part that can be seen, and none of a disabled one.
+        let target = if self.enabled { rect.intersect(self.clip) } else { Rect::NOTHING };
+        let over = self.ctx.drag_over::<P>(target);
         let t = self.ctx.animate_bool(id.with("over"), over, Tuning::SNAP);
         if t > 0.005 {
             let c = self.ctx.theme.accent;
@@ -226,7 +262,7 @@ impl Ui<'_> {
             p.fill(rect.expand(4.0), 14.0, c.alpha(0.10 * t));
             p.stroke(rect.expand(4.0), 14.0, 2.0, c.alpha(0.65 * t));
         }
-        (out, self.ctx.take_drop::<P>(rect))
+        (out, self.ctx.take_drop::<P>(target))
     }
 
     /// A vertical list whose items can be dragged into a new order. While an
@@ -257,12 +293,35 @@ impl Ui<'_> {
         &mut self,
         id: impl Hash,
         items: &mut Vec<T>,
+        f: impl FnMut(&mut Ui, &T),
+    ) -> (bool, Vec<Response>) {
+        self.reorder_with(id, items, false, f)
+    }
+
+    /// [`Ui::reorder_with_responses`] for rows that are clicked more often
+    /// than moved. A row goes one place further each time the pointer has gone
+    /// up or down by its height, and stays where it is before that.
+    pub fn reorder_rows<T: Hash>(
+        &mut self,
+        id: impl Hash,
+        items: &mut Vec<T>,
+        f: impl FnMut(&mut Ui, &T),
+    ) -> (bool, Vec<Response>) {
+        self.reorder_with(id, items, true, f)
+    }
+
+    fn reorder_with<T: Hash>(
+        &mut self,
+        id: impl Hash,
+        items: &mut Vec<T>,
+        rows: bool,
         mut f: impl FnMut(&mut Ui, &T),
     ) -> (bool, Vec<Response>) {
         let list = self.make_id(id);
         let ids: Vec<Id> = items.iter().map(|item| self.make_id((list, item))).collect();
-        let dragged =
-            self.ctx.dragged::<Reorder>().filter(|d| d.list == list && d.from < items.len()).map(|d| d.from);
+        // Found by its id, because the app may change the list during the drag.
+        let source = self.ctx.dragged::<Reorder>().filter(|d| d.list == list).and(self.ctx.dragged_id());
+        let dragged = ids.iter().position(|id| Some(*id) == source);
         let mut state: ReorderState = self.ctx.get(list);
         let gap_id = |slot: usize| list.with(("gap", slot));
 
@@ -277,7 +336,7 @@ impl Ui<'_> {
             }
             let mut responses = Vec::with_capacity(items.len());
             for (i, item) in items.iter().enumerate() {
-                responses.push(self.drag_source_with_id(ids[i], Reorder { list, from: i }, |ui| f(ui, item)));
+                responses.push(self.drag_source_with_id(ids[i], Reorder { list }, rows, |ui| f(ui, item)));
             }
             return (false, responses);
         };
@@ -304,13 +363,13 @@ impl Ui<'_> {
                 let rest = Rect::from_min_size(self.next_pos(), vec2(self.available_width(), 1.0e5));
                 let response = self.in_rect(("dragged", i), rest, |ui| {
                     ui.opacity = 0.0;
-                    ui.drag_source_with_id(ids[i], Reorder { list, from: i }, |ui| f(ui, item))
+                    ui.drag_source_with_id(ids[i], Reorder { list }, rows, |ui| f(ui, item))
                 });
                 responses.push(response);
                 continue;
             }
             gaps += self.reorder_gap(gap_id(slot), state.slot == slot, state.height);
-            let response = self.drag_source_with_id(ids[i], Reorder { list, from: i }, |ui| f(ui, item));
+            let response = self.drag_source_with_id(ids[i], Reorder { list }, rows, |ui| f(ui, item));
             let rect = response.rect;
             responses.push(response);
             let below_dragged = if i > from { state.height } else { 0.0 };
@@ -324,6 +383,10 @@ impl Ui<'_> {
         // Outside the list it goes back to where it came from.
         let reach = area.expand2(vec2(48.0, 28.0 + state.height));
         let target = match (self.ctx.drag_rect(), self.ctx.input.pointer) {
+            (Some(_), Some(pointer)) if rows && reach.contains(pointer) => {
+                let steps = (pointer.y - self.ctx.input.press_origin.y) / state.height.max(1.0);
+                from.saturating_add_signed(steps as isize).min(centers.len())
+            }
             (Some(lifted), Some(pointer)) if reach.contains(pointer) => {
                 centers.iter().filter(|&&c| c < lifted.center().y).count()
             }
@@ -365,4 +428,128 @@ struct ReorderState {
     slot: usize,
     /// Height of the gap: the dragged item and one spacing.
     height: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::Context;
+    use crate::geometry::rect;
+    use crate::input::Event;
+    use crate::widgets::panel::region;
+
+    /// One frame of a page with a single item at `y`. Returns how far the copy is from the item.
+    fn frame(ctx: &mut Context, y: f32, events: &[Event]) -> f32 {
+        let t = ctx.time + 1.0 / 60.0;
+        let mut away = 0.0;
+        ctx.begin_frame(vec2(400.0, 600.0), 1.0, t, events);
+        region(ctx, "page", rect(0.0, y, 200.0, 40.0), |ui| {
+            let r = ui.drag_source("item", 1u8, |ui| {
+                ui.allocate(vec2(200.0, 40.0));
+            });
+            let grab: Grab = ui.ctx.get(r.id.with("lift"));
+            // Down on its place the copy is gone.
+            away = if grab.landing || grab.carried { grab.shape.rect().center().y - r.rect.center().y } else { 0.0 };
+        });
+        ctx.end_frame();
+        away
+    }
+    /// An item that was let go 60 points below its place.
+    fn dropped() -> Context {
+        let mut ctx = Context::new();
+        frame(&mut ctx, 100.0, &[Event::PointerMoved(vec2(50.0, 120.0))]);
+        frame(&mut ctx, 100.0, &[Event::PointerDown]);
+        for n in 1..=6 {
+            frame(&mut ctx, 100.0, &[Event::PointerMoved(vec2(50.0, 120.0 + 10.0 * n as f32))]);
+        }
+        for _ in 0..10 {
+            frame(&mut ctx, 100.0, &[]);
+        }
+        frame(&mut ctx, 100.0, &[Event::PointerUp]);
+        ctx
+    }
+
+    #[test]
+    fn a_landing_item_goes_along_with_its_place() {
+        let (mut still, mut moves) = (dropped(), dropped());
+        for n in 0..60 {
+            let a = frame(&mut still, 100.0, &[]);
+            // The pointer without a button changes nothing either.
+            let y = 100.0 + 3.0 * n as f32;
+            let b = frame(&mut moves, y, &[Event::PointerMoved(vec2(50.0 + n as f32, 180.0))]);
+            assert!((a - b).abs() < 0.01, "frame {n}: {a} and {b}");
+        }
+        assert!(frame(&mut still, 100.0, &[]).abs() < 0.1, "it is there");
+    }
+    #[test]
+    fn a_landing_item_that_is_caught_does_not_jump() {
+        let mut ctx = dropped();
+        let mut last = 0.0;
+        for _ in 0..4 {
+            last = frame(&mut ctx, 100.0, &[]);
+        }
+        assert!(last > 5.0, "still on its way: {last}");
+        let now = frame(&mut ctx, 100.0, &[Event::PointerMoved(vec2(50.0, 120.0))]);
+        let caught = frame(&mut ctx, 100.0, &[Event::PointerDown]);
+        assert!((now - caught).abs() < 12.0, "{now} to {caught}");
+        for _ in 0..40 {
+            last = frame(&mut ctx, 100.0, &[]);
+        }
+        assert!(last.abs() < 0.1, "under the pointer again: {last}");
+    }
+
+    fn page(ctx: &mut Context, ev: &[Event], f: impl FnOnce(&mut Ui)) {
+        ctx.begin_frame(vec2(200.0, 400.0), 1.0, ctx.time + 1.0 / 60.0, ev);
+        region(ctx, "page", rect(0.0, 0.0, 200.0, 400.0), f);
+        ctx.end_frame();
+    }
+
+    #[test]
+    fn a_dragged_item_stays_the_same_when_the_list_changes() {
+        let mut ctx = Context::new();
+        let mut items = vec!["a", "b", "c"];
+        let mut run = |ev: &[Event], items: &mut Vec<&'static str>| {
+            page(&mut ctx, ev, |ui| {
+                ui.spacing = 0.0;
+                ui.reorder("list", items, |ui, _| {
+                    ui.allocate(vec2(200.0, 40.0));
+                });
+            });
+        };
+        run(&[], &mut items);
+        run(&[Event::PointerMoved(vec2(20.0, 60.0))], &mut items);
+        run(&[Event::PointerDown], &mut items);
+        run(&[Event::PointerMoved(vec2(20.0, 75.0))], &mut items);
+        items.insert(0, "x");
+        // Below the last one.
+        run(&[Event::PointerMoved(vec2(20.0, 170.0))], &mut items);
+        run(&[Event::PointerUp], &mut items);
+        assert_eq!(items, ["x", "a", "c", "b"]);
+    }
+
+    #[test]
+    fn only_a_visible_and_enabled_zone_takes_a_drop() {
+        for (enabled, clipped, want) in [(true, false, Some(7)), (false, false, None), (true, true, None)] {
+            let mut ctx = Context::new();
+            let mut got = None;
+            let mut run = |ev: &[Event]| {
+                page(&mut ctx, ev, |ui| {
+                    ui.drag_source("item", 7, |ui| {
+                        ui.allocate(vec2(200.0, 40.0));
+                    });
+                    ui.enabled = enabled;
+                    if clipped {
+                        ui.clip = rect(0.0, 0.0, 200.0, 60.0);
+                    }
+                    got = got.or(ui.drop_zone::<i32, _>("zone", vec2(200.0, 200.0), |_| ()).1);
+                });
+            };
+            run(&[]);
+            run(&[Event::PointerMoved(vec2(20.0, 20.0))]);
+            run(&[Event::PointerDown]);
+            run(&[Event::PointerMoved(vec2(20.0, 150.0))]);
+            run(&[Event::PointerUp]);
+            assert_eq!(got, want, "enabled: {enabled}, clipped: {clipped}");
+        }
+    }
 }

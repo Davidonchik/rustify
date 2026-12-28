@@ -8,13 +8,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::Theme as WinitTheme;
 use winit::window::{CursorIcon, Window, WindowId};
 
+use crate::clipboard::Clipboard;
 use crate::color::Color;
 use crate::context::{Context, Cursor, HostCommand, Waker};
 use crate::geometry::{Rect, vec2};
@@ -42,6 +43,8 @@ pub struct FrameInfo {
     pub last: FrameTimes,
     /// The slowest values of the frames in the last two seconds.
     pub peak: FrameTimes,
+    /// Frames per second of the display the window is on, 0 while unknown.
+    pub refresh_hz: f32,
 }
 
 /// Timings of one frame, or the largest of several. See [`FrameInfo`].
@@ -90,14 +93,49 @@ impl Peaks {
 pub trait App {
     /// Use native window frames unless the application draws its own.
     fn decorations(&self) -> bool { true }
+    /// Corner radius of the window in points, for an application that draws its
+    /// own frame. Corners stay square when maximized, in full screen and where
+    /// the surface cannot be transparent. Read when the window is created.
+    fn corner_radius(&self) -> f32 { 0.0 }
+    /// Lets the desktop show where [`Context::clear_color`] is not opaque and nothing is painted.
+    /// Read when the window is created.
+    fn see_through(&self) -> bool { false }
+    /// Width in UI points from the left edge that reveals the desktop behind the
+    /// window through a native sidebar backdrop on macOS, and whether that backdrop
+    /// uses a dark appearance. The rest of the window stays opaque for direct
+    /// Metal compositing. Returning `0.0` keeps the whole window opaque.
+    fn see_through_left(&self) -> (f32, bool) { (0.0, true) }
     /// Minimum time between scheduled frames. None allows display refresh rate.
     fn frame_limit(&self) -> Option<Duration> { None }
+    /// How much larger than usual the interface is drawn. It stops where the window
+    /// would have less room than [`Options::min_size`].
+    fn zoom(&self) -> f32 { 1.0 }
     /// Opt in to servicing background work without drawing a minimized window.
     fn minimized_interval(&self) -> Option<Duration> { None }
     /// Service non-visual work at the interval requested above.
     fn minimized_update(&mut self) {}
+    /// The window has been out of sight for a while. Drop images and pages that the
+    /// frame it comes back with does not need. Needs [`Self::minimized_interval`].
+    fn rest(&mut self, _ctx: &mut Context) {}
+    /// The app keeps running without a window, so what draws is gone, and with it every image that was
+    /// added. Drop their ids, and what else only a window needs.
+    fn sleep(&mut self, _ctx: &mut Context) {}
+    /// The window is about to be back after [`Self::sleep`]. Load the images again that
+    /// [`Self::setup`] loaded.
+    fn awake(&mut self, _ctx: &mut Context) {}
+    /// Images of the last frame are on their way and will be there in a moment. A window that comes
+    /// back after [`Self::sleep`] waits a little for them.
+    fn loading(&self) -> bool { false }
     /// Retain the host window when native integration needs a live window handle.
+    /// Called again when a window that Wayland had to destroy to hide it is back.
     fn host_window(&mut self, window: Arc<Window>) { self.window_created(&window); }
+    /// The window is about to be destroyed, because Wayland cannot hide one or the app
+    /// ends there. Drop every handle from [`Self::host_window`], or it stays open.
+    fn window_dropped(&mut self) {}
+    /// A [`Waker`] was used. Runs at once, also while the window is hidden or gets no frames.
+    fn woken(&mut self, _ctx: &mut Context) {}
+    /// Called last, when the window is gone. Slow goodbyes belong here.
+    fn closed(&mut self) {}
     /// Called once, before the first frame. Load images here.
     fn setup(&mut self, _ctx: &mut Context) {}
     /// Describes the whole interface for this frame. Runs only when something
@@ -134,6 +172,8 @@ pub struct WindowIcon {
 pub struct Options {
     /// Window title.
     pub title: String,
+    /// Wayland app id and X11 window class: the name of the `.desktop` file.
+    pub app_id: String,
     /// Initial size in points. The window is made smaller if the screen is.
     pub size: (f32, f32),
     /// Smallest size in points.
@@ -162,6 +202,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             title: "rust-glass".into(),
+            app_id: String::new(),
             size: (1180.0, 780.0),
             min_size: (480.0, 360.0),
             vsync: true,
@@ -239,32 +280,154 @@ struct Live {
     config: wgpu::SurfaceConfiguration,
     renderer: Option<Renderer>,
     raster: Option<crate::raster::Raster>,
+    /// Radius of the window corners in points, 0 for a surface without alpha.
+    corner: f32,
     cursor: Cursor,
     access: accesskit_winit::Adapter,
     /// Caret rectangle given to the input method, `None` while no field has focus.
     ime: Option<Rect>,
+    /// macOS split-layer surfaces: transparent sidebar over `NSVisualEffectView`
+    /// plus an opaque main `CAMetalLayer`.
+    #[cfg(target_os = "macos")]
+    split: Option<macos_split::SplitViews>,
+}
+
+/// What draws in a window, all of it made with the same device.
+struct Graphics {
+    gpu: Gpu,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    renderer: Option<Renderer>,
+    raster: Option<crate::raster::Raster>,
+    corner: f32,
+    #[cfg(target_os = "macos")]
+    split: Option<macos_split::SplitViews>,
+}
+
+/// What outlives a destroyed window, so that images and glyphs are still there in the next one.
+struct Parked {
+    gpu: Gpu,
+    config: wgpu::SurfaceConfiguration,
+    renderer: Option<Renderer>,
+    maximized: bool,
+    fullscreen: bool,
+}
+
+fn round_corners(window: &Window, caps: &wgpu::SurfaceCapabilities, config: &mut wgpu::SurfaceConfiguration, radius: f32, see_through: bool) -> f32 {
+    if radius <= 0.0 && !see_through {
+        return 0.0;
+    }
+    // A Metal layer always takes premultiplied colors, although wgpu gives that mode another name.
+    let mode = if cfg!(target_os = "macos") { wgpu::CompositeAlphaMode::PostMultiplied } else { wgpu::CompositeAlphaMode::PreMultiplied };
+    if caps.alpha_modes.contains(&mode) {
+        config.alpha_mode = mode;
+        return radius;
+    }
+    config.alpha_mode = wgpu::CompositeAlphaMode::Auto;
+    window.set_transparent(false);
+    0.0
+}
+
+/// Wayland has no way to hide a window.
+fn hides_by_closing(_el: &ActiveEventLoop) -> bool {
+    #[cfg(target_os = "linux")]
+    return winit::platform::wayland::ActiveEventLoopExtWayland::is_wayland(_el);
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// Ends what a destroyed window was in the middle of, so that it does not go on in the next one.
+fn abandoned_input() -> Vec<Event> {
+    vec![Event::Focus(false), Event::PointerLeft, Event::Modifiers(Modifiers::default()), Event::Preedit(String::new(), None)]
+}
+
+#[test]
+fn a_press_does_not_outlive_its_window() {
+    let mut input = crate::input::Input::new();
+    let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
+    input.begin(&[Event::PointerMoved(vec2(9.0, 9.0)), Event::PointerDown, Event::Modifiers(ctrl)], 0.0);
+    assert!(input.down);
+    input.begin(&abandoned_input(), 1.0);
+    assert!(!input.down && input.pointer.is_none(), "the release must not click what was under the pointer");
+    assert_eq!(input.modifiers, Modifiers::default());
+}
+
+/// How long a window has to be out of sight before its memory is given back.
+const REST_AFTER: Duration = Duration::from_secs(20);
+/// How long the app has to be without a window before all that draws goes.
+const SLEEP_AFTER: Duration = Duration::from_secs(4);
+/// How long a window that comes back waits for its images at most.
+const LOADING: Duration = Duration::from_millis(150);
+
+/// Hands new images and glyphs to the renderer, and takes away those that were removed.
+fn send_images(renderer: &mut Renderer, ctx: &mut Context) {
+    for u in ctx.uploads.drain(..) {
+        renderer.upload_image(u);
+    }
+    for id in ctx.removed_images.drain(..) {
+        renderer.remove_image(id);
+    }
+    renderer.upload_atlas(&mut ctx.text);
 }
 
 /// Shortest time between frames that the GPU surface does not pace.
 const UNPACED_INTERVAL: Duration = Duration::from_micros(16666);
+/// How often an app runs that is covered by other windows, unless it says so itself.
+const COVERED_INTERVAL: Duration = Duration::from_millis(400);
 
-/// Minimum time between frames. A frame that never reached the GPU surface
-/// (software rendering, or a surface with nothing to present to) returns at
-/// once, so an uncapped frame rate would spin the event loop. Explicit limits
-/// (60/90 fps or Energy saver) are honored even when the surface is unpaced.
-fn frame_interval(limit: Option<Duration>, paced: bool) -> Option<Duration> {
-    if paced { limit } else { limit.or(Some(UNPACED_INTERVAL)) }
+/// What the next frame has to wait for.
+#[derive(Clone, Copy, PartialEq)]
+enum Paced {
+    /// The last frame reached the GPU surface, whose present mode paces the next.
+    Display,
+    /// It looked like the one before, so the window kept that.
+    Same,
+    /// It returned at once: software rendering, or a surface with nothing to present to.
+    No,
+}
+
+/// Minimum time between frames. Without a surface that paces them an uncapped
+/// frame rate would spin the event loop. Explicit limits (60/90 fps or Energy
+/// saver) are honored in any case.
+fn frame_interval(limit: Option<Duration>, paced: Paced, refresh_hz: f32) -> Option<Duration> {
+    match paced {
+        Paced::Display => limit,
+        Paced::Same if refresh_hz > 0.0 => limit.max(Some(Duration::from_secs_f32(1.0 / refresh_hz))),
+        _ => limit.or(Some(UNPACED_INTERVAL)),
+    }
 }
 
 #[test]
 fn frames_the_surface_does_not_pace_are_limited() {
     let eco = Duration::from_micros(33333);
     let fps90 = Duration::from_micros(11111);
-    assert_eq!(frame_interval(None, true), None);
-    assert_eq!(frame_interval(Some(eco), true), Some(eco));
-    assert_eq!(frame_interval(None, false), Some(UNPACED_INTERVAL));
-    assert_eq!(frame_interval(Some(eco), false), Some(eco));
-    assert_eq!(frame_interval(Some(fps90), false), Some(fps90));
+    assert_eq!(frame_interval(None, Paced::Display, 144.0), None);
+    assert_eq!(frame_interval(Some(eco), Paced::Display, 144.0), Some(eco));
+    assert_eq!(frame_interval(None, Paced::No, 144.0), Some(UNPACED_INTERVAL));
+    assert_eq!(frame_interval(Some(eco), Paced::No, 144.0), Some(eco));
+    assert_eq!(frame_interval(Some(fps90), Paced::No, 144.0), Some(fps90));
+    // What looks the same is not shown, so the display does not hold it back either.
+    assert_eq!(frame_interval(None, Paced::Same, 100.0), Some(Duration::from_millis(10)));
+    assert_eq!(frame_interval(Some(eco), Paced::Same, 100.0), Some(eco));
+    assert_eq!(frame_interval(None, Paced::Same, 0.0), Some(UNPACED_INTERVAL));
+}
+
+/// Pixels per point of a window of `size` pixels, with the zoom of the app as far as it leaves
+/// the window `min` points.
+fn pixels_per_point(size: PhysicalSize<u32>, scale: f64, zoom: f32, min: (f32, f32)) -> f32 {
+    let scale = scale as f32;
+    let room = (size.width as f32 / min.0).min(size.height as f32 / min.1) / scale;
+    scale * zoom.min(room.max(1.0))
+}
+
+#[test]
+fn zoom_leaves_room_for_the_smallest_window() {
+    let ppp = |w, h, scale, zoom| pixels_per_point(PhysicalSize::new(w, h), scale, zoom, (760.0, 540.0));
+    assert_eq!(ppp(1520, 1080, 1.0, 1.5), 1.5);
+    assert_eq!(ppp(1520, 1080, 1.0, 3.0), 2.0);
+    assert_eq!(ppp(1520, 1080, 2.0, 1.5), 2.0, "no room, and the scale of the display stays");
+    assert_eq!(ppp(400, 300, 1.0, 1.0), 1.0, "a tiled window can be smaller than allowed");
+    assert_eq!(ppp(400, 300, 1.0, 0.5), 0.5);
 }
 
 struct Host<A: App> {
@@ -272,17 +435,30 @@ struct Host<A: App> {
     ctx: Context,
     options: Options,
     live: Option<Live>,
+    /// Set instead of `live` while the window is hidden on Wayland.
+    parked: Option<Parked>,
+    /// Since when the window is out of sight, and whether its memory was given back since.
+    away: Option<(Instant, bool)>,
     proxy: EventLoopProxy<HostEvent>,
     events: Vec<Event>,
     start: Instant,
     last: Instant,
     info: FrameInfo,
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: Option<Clipboard>,
     redraw: bool,
     was_animating: bool,
-    /// The last frame reached the GPU surface, whose present mode paces the next.
-    paced: bool,
+    paced: Paced,
+    /// The window may have lost what it shows, so the next frame is presented in any case.
+    exposed: bool,
+    /// Since when a redraw that this loop asked for is on its way. Any other one comes from the system.
+    asked: Option<Instant>,
+    /// It has been on its way for so long that nobody can see the window.
+    unseen: bool,
+    /// When the refresh rate of the display is read again.
+    look_at: Instant,
     error: Option<String>,
+    /// See [`Host::sleep`].
+    asleep: bool,
     /// When the app asked for a frame with `request_repaint_after`.
     wake_at: Option<Instant>,
     peaks: Peaks,
@@ -303,6 +479,8 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         ctx: Context::new(),
         options,
         live: None,
+        parked: None,
+        away: None,
         proxy: el.create_proxy(),
         events: Vec::new(),
         start,
@@ -311,14 +489,21 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         clipboard: None,
         redraw: true,
         was_animating: false,
-        paced: false,
+        paced: Paced::No,
+        exposed: true,
+        asked: None,
+        unseen: false,
+        look_at: start,
         error: None,
+        asleep: false,
         wake_at: None,
         peaks: Peaks::default(),
         trace: Trace::open(),
         window_dark: None,
     };
-    el.run_app(&mut host).map_err(|e| e.to_string())?;
+    let ran = el.run_app(&mut host).map_err(|e| e.to_string());
+    host.app.closed();
+    ran?;
     match host.error {
         Some(e) => Err(e),
         None => Ok(()),
@@ -326,15 +511,20 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
 }
 
 impl<A: App> Host<A> {
-    fn create(&mut self, el: &ActiveEventLoop) -> Result<Live, String> {
+    fn open_window(&mut self, el: &ActiveEventLoop, maximized: bool, fullscreen: bool) -> Result<(Arc<Window>, accesskit_winit::Adapter), String> {
         let o = &self.options;
         let attrs = Window::default_attributes()
             .with_decorations(self.app.decorations())
+            .with_transparent(self.app.corner_radius() > 0.0 || self.app.see_through())
             .with_title(&o.title)
             .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
             .with_min_inner_size(LogicalSize::new(o.min_size.0, o.min_size.1))
+            .with_maximized(maximized)
+            .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
             // Shown after the first frame, so there is no flash.
             .with_visible(false);
+        #[cfg(target_os = "linux")]
+        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, &o.app_id, &o.app_id);
         let attrs = match &o.icon {
             Some(i) => match winit::window::Icon::from_rgba(i.rgba.clone(), i.width, i.height) {
                 Ok(icon) => {
@@ -359,13 +549,24 @@ impl<A: App> Host<A> {
             None => attrs,
         };
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        // Must exist before the window is shown.
+        let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
+        fit_on_screen(&window);
+        Ok((window, access))
+    }
+
+    fn create(&mut self, el: &ActiveEventLoop) -> Result<Live, String> {
+        let (window, access) = self.open_window(el, false, false)?;
         let proxy = self.proxy.clone();
         self.ctx.set_waker(Waker(Arc::new(move || {
             let _ = proxy.send_event(HostEvent::Wake);
         })));
-        // Must exist before the window is shown.
-        let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
-        fit_on_screen(&window);
+        let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.graphics(&window)?;
+        Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split })
+    }
+
+    fn graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
+        let o = &self.options;
         let open = |instance: wgpu::Instance, software: bool| {
             let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
             let gpu = if software {
@@ -428,26 +629,223 @@ impl<A: App> Host<A> {
         let cpu = cfg!(windows) && self.ctx.paint.software;
         config.present_mode =
             if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-        config.desired_maximum_frame_latency = 1;
-        if !cpu { surface.configure(&gpu.device, &config); }
-        let renderer = (!cpu).then(|| Renderer::new(&gpu, format));
+        // With a third buffer the CPU prepares the next frame while the GPU finishes the current one, so
+        // high-refresh displays (120/180 Hz) do not halve to 60/90 fps on minor overlap. It shows every
+        // frame one refresh later, so only the Mac, where two buffers are too few, has it.
+        config.desired_maximum_frame_latency = if cfg!(target_os = "macos") { 2 } else { 1 };
+        let corner = round_corners(window, &caps, &mut config, self.app.corner_radius(), self.app.see_through());
+        #[cfg(target_os = "macos")]
+        let (split, scene_alpha) = {
+            let (side_ui, dark) = self.app.see_through_left();
+            if !cpu && !self.app.see_through() && side_ui > 0.0 {
+                let sf = window.scale_factor();
+                let ppp = pixels_per_point(size, sf, self.app.zoom(), self.options.min_size);
+                let side_px = (side_ui * ppp).round().max(0.0) as u32;
+                match macos_split::SplitViews::create(window, &gpu.instance, &gpu, format, config.present_mode, side_px, dark) {
+                    Ok(s) => {
+                        // Keep the base winit surface minimal so it holds no 4K drawables.
+                        (config.width, config.height) = (1, 1);
+                        surface.configure(&gpu.device, &config);
+                        (Some(s), true)
+                    }
+                    Err(e) => {
+                        log::warn!("split sidebar surface unavailable: {e}");
+                        surface.configure(&gpu.device, &config);
+                        (None, false)
+                    }
+                }
+            } else {
+                if !cpu { surface.configure(&gpu.device, &config); }
+                (None, self.app.see_through())
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let scene_alpha = {
+            if !cpu { surface.configure(&gpu.device, &config); }
+            self.app.see_through()
+        };
+        let renderer = (!cpu).then(|| Renderer::new(&gpu, format, scene_alpha));
         let raster = cpu.then(crate::raster::Raster::default);
         log::info!("rendering on {}", gpu.describe());
-        Ok(Live { window, gpu, surface, config, renderer, raster, cursor: Cursor::Default, access, ime: None })
+        self.ctx.graphics = format!("{}, {:?}, {:?}, driver {} {}", info.name, info.device_type, info.backend, info.driver, info.driver_info).trim_end().trim_end_matches(", driver").into();
+        Ok(Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split })
+    }
+
+    /// Replaces a graphics device that is gone, for example after a driver update, and all that was
+    /// made with it. A driver that restarts takes a moment, so this tries for some seconds.
+    fn restore(&mut self) -> bool {
+        let Some(live) = self.live.take() else { return false };
+        let Live { window, access, gpu, surface, renderer, cursor, ime, #[cfg(target_os = "macos")] split, .. } = live;
+        // The window takes a new surface only when the old one is gone.
+        #[cfg(target_os = "macos")]
+        drop(split);
+        drop((renderer, surface));
+        // Overlays such as RivaTuner go on using the queue they saw first, and crash without it.
+        std::mem::forget(gpu);
+        let mut made = self.graphics(&window);
+        for _ in 0..20 {
+            // While the driver is away there may be a software one to be had.
+            if made.as_ref().is_ok_and(|g| g.raster.is_none()) {
+                break;
+            }
+            drop(made);
+            std::thread::sleep(Duration::from_millis(250));
+            made = self.graphics(&window);
+        }
+        match made {
+            Ok(Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split }) => {
+                self.live = Some(Live { window, gpu, surface, config, renderer, raster, corner, cursor, access, ime, #[cfg(target_os = "macos")] split });
+                self.ctx.forget_drawing();
+                self.app.sleep(&mut self.ctx);
+                self.app.awake(&mut self.ctx);
+                self.exposed = true;
+                self.redraw = true;
+                true
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// Gives back what only a window in sight needs.
+    fn rest(&mut self) {
+        self.app.rest(&mut self.ctx);
+        let renderer = match (&mut self.live, &mut self.parked) {
+            (Some(l), _) => l.renderer.as_mut(),
+            (_, Some(p)) => p.renderer.as_mut(),
+            _ => None,
+        };
+        if let Some(renderer) = renderer {
+            send_images(renderer, &mut self.ctx);
+            renderer.rest();
+        }
+        if let Some(raster) = self.live.as_mut().and_then(|l| l.raster.as_mut()) {
+            raster.upload(&mut self.ctx);
+            raster.rest()
+        }
+    }
+
+    /// Gives back everything on the graphics card, and what was kept to draw faster. Only the app
+    /// itself goes on. The device stays: overlays such as RivaTuner go on using its queue, and
+    /// crash when there is another one.
+    fn sleep(&mut self) {
+        let gpu = match (&mut self.live, &mut self.parked) {
+            (Some(l), _) => {
+                if l.renderer.take().is_some() {
+                    // As small as a surface gets. The first frame gives it its size again.
+                    (l.config.width, l.config.height) = (1, 1);
+                    l.surface.configure(&l.gpu.device, &l.config);
+                    #[cfg(target_os = "macos")]
+                    if let Some(split) = &mut l.split {
+                        split.sleep(&l.gpu.device);
+                    }
+                }
+                l.raster = l.raster.take().map(|_| Default::default());
+                &l.gpu
+            }
+            (_, Some(p)) => {
+                p.renderer = None;
+                &p.gpu
+            }
+            _ => return,
+        };
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        self.asleep = true;
+        self.ctx.forget_drawing();
+        self.app.sleep(&mut self.ctx);
+    }
+
+    /// Gets a window that is there ready to draw again after [`Self::sleep`].
+    fn wake(&mut self) -> bool {
+        let Some(live) = self.live.as_mut().filter(|_| self.asleep) else { return false };
+        self.asleep = false;
+        if live.gpu.lost() {
+            return self.restore();
+        }
+        if live.raster.is_none() {
+            let alpha = self.app.see_through() || (cfg!(target_os = "macos") && self.app.see_through_left().0 > 0.0);
+            live.renderer = Some(Renderer::new(&live.gpu, live.config.format, alpha))
+        }
+        self.app.awake(&mut self.ctx);
+        self.exposed = true;
+        self.redraw = true;
+        true
+    }
+
+    fn hide(&mut self, el: &ActiveEventLoop) {
+        if !hides_by_closing(el) {
+            if let Some(l) = &self.live {
+                l.window.set_visible(false);
+            }
+            return;
+        }
+        let Some(Live { window, gpu, config, renderer, .. }) = self.live.take() else { return };
+        let (maximized, fullscreen) = (window.is_maximized(), window.fullscreen().is_some());
+        if !maximized && !fullscreen {
+            let size = window.inner_size().to_logical(window.scale_factor());
+            self.options.size = (size.width, size.height);
+        }
+        self.app.window_dropped();
+        self.parked = Some(Parked { gpu, config, renderer, maximized, fullscreen });
+        self.events = abandoned_input();
+        self.ctx.set_accessibility(false);
+        self.window_dark = None;
+        self.was_animating = false;
+        (self.asked, self.unseen) = (None, false);
+    }
+
+    /// Opens the window again after [`Self::hide`] destroyed it.
+    fn reopen(&mut self, el: &ActiveEventLoop) {
+        let Some(mut p) = self.parked.take() else { return };
+        let opened = self.open_window(el, p.maximized, p.fullscreen).and_then(|(window, access)| {
+            let surface = p.gpu.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+            let caps = surface.get_capabilities(&p.gpu.adapter);
+            if !caps.formats.contains(&p.config.format) {
+                return Err("the surface has another format than the one before".into());
+            }
+            let corner = round_corners(&window, &caps, &mut p.config, self.app.corner_radius(), self.app.see_through());
+            Ok((window, access, surface, corner))
+        });
+        match opened {
+            Ok((window, access, surface, corner)) => {
+                // Makes the first frame configure the surface.
+                p.config.width = 0;
+                self.app.host_window(window.clone());
+                let Parked { gpu, config, renderer, .. } = p;
+                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split: None });
+            }
+            Err(e) => {
+                log::error!("the window stays hidden: {e}");
+                self.parked = Some(p);
+            }
+        }
     }
 
     fn frame(&mut self) {
-        let Some(live) = &mut self.live else { return };
+        let Some(live) = self.live.as_mut().filter(|_| !self.asleep) else { return };
         let PhysicalSize { width, height } = live.window.inner_size();
-        if width == 0 || height == 0 {
+        if width == 0 || height == 0 || live.gpu.lost() && !self.restore() {
             return;
         }
-        if (width, height) != (live.config.width, live.config.height) {
+        let Some(live) = &mut self.live else { return };
+        #[cfg(target_os = "macos")]
+        let using_split_base = live.split.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let using_split_base = false;
+        if !using_split_base && (width, height) != (live.config.width, live.config.height) {
             live.config.width = width;
             live.config.height = height;
             if live.raster.is_none() { live.surface.configure(&live.gpu.device, &live.config); }
+            self.exposed = true;
         }
         let now = Instant::now();
+        if now >= self.look_at {
+            self.look_at = now + Duration::from_secs(2);
+            let hz = live.window.current_monitor().and_then(|m| m.refresh_rate_millihertz());
+            self.info.refresh_hz = hz.unwrap_or(0) as f32 / 1000.0;
+        }
         let mut interval = 0.0;
         if self.was_animating {
             interval = (now - self.last).as_secs_f32() * 1000.0;
@@ -459,12 +857,24 @@ impl<A: App> Host<A> {
         }
         self.last = now;
         self.wake_at = None;
-        self.paced = false;
+        self.paced = Paced::No;
 
         if let Some(renderer) = &mut live.renderer { self.ctx.apply_stats(renderer.poll_stats()); }
-        let ppp = live.window.scale_factor() as f32;
+        if live.gpu.lost() {
+            self.redraw = true;
+            return;
+        }
+        let scale = live.window.scale_factor();
+        let ppp = pixels_per_point(PhysicalSize { width, height }, scale, self.app.zoom(), self.options.min_size);
         let size = vec2(width as f32, height as f32) / ppp;
-        let events = std::mem::take(&mut self.events);
+        let mut events = std::mem::take(&mut self.events);
+        // A new scale moves everything under a pointer that rests.
+        let old = self.ctx.pixels_per_point;
+        if old != ppp
+            && let Some(p) = self.ctx.input.pointer
+        {
+            events.insert(0, Event::PointerMoved(p * (old / ppp)));
+        }
         let time = (now - self.start).as_secs_f64();
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
         if self.ctx.accessibility() {
@@ -478,8 +888,8 @@ impl<A: App> Host<A> {
                         live.window.set_ime_allowed(true);
                     }
                     live.window.set_ime_cursor_area(
-                        LogicalPosition::new(r.min.x, r.min.y),
-                        LogicalSize::new(r.width().max(1.0), r.height().max(1.0)),
+                        PhysicalPosition::new(r.min.x * ppp, r.min.y * ppp),
+                        PhysicalSize::new(r.width().max(1.0) * ppp, r.height().max(1.0) * ppp),
                     );
                 }
                 None => live.window.set_ime_allowed(false),
@@ -492,18 +902,145 @@ impl<A: App> Host<A> {
         self.info.ui_ms = smooth(self.info.ui_ms, ui_ms);
 
         if let Some(renderer) = &mut live.renderer {
-            for u in self.ctx.uploads.drain(..) {
-                renderer.upload_image(u);
-            }
-            for id in self.ctx.removed_images.drain(..) {
-                renderer.remove_image(id);
-            }
-            renderer.upload_atlas(&mut self.ctx.text);
+            send_images(renderer, &mut self.ctx);
         } else if let Some(raster)=&mut live.raster {raster.upload(&mut self.ctx); }
 
-        let enc;
-        if let Some(renderer) = &mut live.renderer {
+        // On macOS, lazily activate or update split-layer sidebar vibrancy while keeping
+        // the main content surface opaque for direct Metal compositing.
+        #[cfg(target_os = "macos")]
+        let split_side_px: Option<u32> = if live.renderer.is_some() && !self.app.see_through() {
+            let (side_ui, dark) = self.app.see_through_left();
+            let side_px = if side_ui > 0.0 {
+                ((side_ui * ppp).round() as u32).min(width.saturating_sub(1))
+            } else {
+                0
+            };
+            if side_px > 0 && live.split.is_none() {
+                match macos_split::SplitViews::create(
+                    &live.window,
+                    &live.gpu.instance,
+                    &live.gpu,
+                    live.config.format,
+                    live.config.present_mode,
+                    side_px,
+                    dark,
+                ) {
+                    Ok(s) => {
+                        (live.config.width, live.config.height) = (1, 1);
+                        live.surface.configure(&live.gpu.device, &live.config);
+                        live.split = Some(s);
+                        self.exposed = true;
+                    }
+                    Err(e) => log::warn!("split sidebar surface unavailable: {e}"),
+                }
+            }
+            if let Some(split) = &mut live.split {
+                if let Some(renderer) = &mut live.renderer {
+                    let want_alpha = side_px > 0;
+                    if renderer.has_scene_alpha() != want_alpha {
+                        renderer.set_scene_alpha(want_alpha);
+                        self.exposed = true;
+                    }
+                }
+                if split.sync(&live.window, &live.gpu.device, width, height, side_px, dark) {
+                    self.exposed = true;
+                }
+                Some(side_px)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let mut enc = Instant::now();
+        let same = live.renderer.as_mut().is_some_and(|r| !r.changed(&self.ctx.paint.data, width, height)) && !self.exposed;
+        if same {
+            self.info.gpu = live.renderer.as_ref().map(|r| r.frame_stats).unwrap_or_default();
+            self.paced = Paced::Same;
+        } else if let Some(renderer) = &mut live.renderer {
+            #[cfg(target_os = "macos")]
+            let handled_split = if let (Some(split), Some(side_px)) = (&mut live.split, split_side_px) {
+                use wgpu::CurrentSurfaceTexture as C;
+                let looked = enc.elapsed();
+                let (side_dirty, main_dirty) = renderer.dirty_split(side_px);
+                let need_side = side_px > 0 && (side_dirty || !split.side_drawn || self.exposed);
+                let need_main = width > side_px && (main_dirty || !split.main_drawn || self.exposed);
+                let acquire = |surf: &wgpu::Surface<'static>, cfg: &mut wgpu::SurfaceConfiguration, dev: &wgpu::Device| -> Result<Option<wgpu::SurfaceTexture>, bool> {
+                    match surf.get_current_texture() {
+                        C::Success(t) => Ok(Some(t)),
+                        C::Suboptimal(t) => {
+                            cfg.width = 0;
+                            Ok(Some(t))
+                        }
+                        C::Outdated | C::Lost => {
+                            surf.configure(dev, cfg);
+                            Err(true)
+                        }
+                        C::Occluded => Err(false),
+                        _ => Err(true),
+                    }
+                };
+                let main_frame = if need_main {
+                    match acquire(&split.main_surface, &mut split.main_config, &live.gpu.device) {
+                        Ok(f) => f,
+                        Err(false) => {
+                            self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
+                            return;
+                        }
+                        Err(true) => {
+                            renderer.forget();
+                            self.exposed = true;
+                            self.redraw = !live.window.is_minimized().unwrap_or(false);
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+                let side_frame = if need_side {
+                    match acquire(&split.side_surface, &mut split.side_config, &live.gpu.device) {
+                        Ok(f) => f,
+                        Err(false) => {
+                            self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
+                            return;
+                        }
+                        Err(true) => {
+                            renderer.forget();
+                            self.exposed = true;
+                            self.redraw = !live.window.is_minimized().unwrap_or(false);
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+                enc = Instant::now() - looked;
+                let main_view = main_frame.as_ref().map(|f| f.texture.create_view(&Default::default()));
+                let side_view = side_frame.as_ref().map(|f| f.texture.create_view(&Default::default()));
+                renderer.corner = 0.0;
+                renderer.render_split(&self.ctx.paint.data, main_view.as_ref(), side_view.as_ref(), side_px, width, height);
+                self.info.gpu = renderer.frame_stats;
+                live.window.pre_present_notify();
+                if let Some(f) = main_frame {
+                    live.gpu.queue.present(f);
+                    split.main_drawn = true;
+                }
+                if let Some(f) = side_frame {
+                    live.gpu.queue.present(f);
+                    split.side_drawn = true;
+                }
+                self.paced = Paced::Display;
+                self.exposed = false;
+                true
+            } else {
+                false
+            };
+            #[cfg(not(target_os = "macos"))]
+            let handled_split = false;
+            if !handled_split {
             use wgpu::CurrentSurfaceTexture as C;
+            let looked = enc.elapsed();
             let frame = match live.surface.get_current_texture() {
                 C::Success(t) => t,
                 C::Suboptimal(t) => {
@@ -513,28 +1050,46 @@ impl<A: App> Host<A> {
                 }
                 C::Outdated | C::Lost => {
                     live.surface.configure(&live.gpu.device, &live.config);
+                    renderer.forget();
+                    self.exposed = true;
                     self.redraw = true;
                     return;
                 }
+                // Other windows cover all of it. The app goes on at the pace of a minimized one, and
+                // input, a wake or the window coming into view draw at once.
+                C::Occluded => {
+                    self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
+                    return;
+                }
                 _ => {
+                    renderer.forget();
+                    self.exposed = true;
                     self.redraw = !live.window.is_minimized().unwrap_or(false);
                     return;
                 }
             };
-            enc = Instant::now();
+            // Without the wait for the display.
+            enc = Instant::now() - looked;
             let view = frame.texture.create_view(&Default::default());
+            let square = live.corner <= 0.0
+                || live.window.is_maximized()
+                || live.window.fullscreen().is_some();
+            renderer.corner = if square { 0.0 } else { live.corner * ppp };
             renderer.render(&self.ctx.paint.data, &view, width, height);
             self.info.gpu = renderer.frame_stats;
             live.window.pre_present_notify();
             live.gpu.queue.present(frame);
-            self.paced = true;
+            self.paced = Paced::Display;
+            self.exposed = false;
+            }
         } else {
-            enc = Instant::now();
             #[cfg(windows)]
             if let Some(raster) = &mut live.raster {
                 let pixels = raster.draw(&self.ctx, width as usize, height as usize);
                 live.window.pre_present_notify();
                 crate::raster::present(&live.window, pixels, width, height);
+                // Drawn in full, and how long that took is in `encode_ms`.
+                self.info.gpu = crate::FrameStats { redrawn_px: u64::from(width) * u64::from(height), ..Default::default() };
             }
         }
         let encode_ms = enc.elapsed().as_secs_f32() * 1000.0;
@@ -569,6 +1124,9 @@ impl<A: App> Host<A> {
                 Cursor::Text => CursorIcon::Text,
                 Cursor::Grab => CursorIcon::Default,
                 Cursor::ResizeHorizontal => CursorIcon::EwResize,
+                Cursor::ResizeVertical => CursorIcon::NsResize,
+                Cursor::ResizeNwSe => CursorIcon::NwseResize,
+                Cursor::ResizeNeSw => CursorIcon::NeswResize,
                 Cursor::NotAllowed => CursorIcon::NotAllowed,
             });
         }
@@ -606,24 +1164,37 @@ impl<A: App> Host<A> {
             match c {
                 HostCommand::Copy(s) => {
                     if self.clipboard.is_none() {
-                        self.clipboard = arboard::Clipboard::new().ok();
+                        self.clipboard = Clipboard::new(el);
                     }
                     if let Some(cb) = &mut self.clipboard {
-                        let _ = cb.set_text(s);
+                        cb.set_text(s);
                     }
                 }
                 HostCommand::OpenUrl(u) => open_url(&u),
-                HostCommand::Close => if self.app.close_requested(&mut self.ctx) { el.exit() },
-                HostCommand::Hide => {
-                    if let Some(l) = &self.live {
-                        l.window.set_visible(false);
-                    }
-                }
+                HostCommand::Close => if self.app.close_requested(&mut self.ctx) {
+                    self.hide(el);
+                    el.exit();
+                },
+                HostCommand::Hide => self.hide(el),
                 HostCommand::Show => {
+                    // X11 says a moment later that the window is there.
+                    self.away = None;
+                    self.reopen(el);
+                    // The first picture is there before the window is.
+                    if self.wake() {
+                        let begun = Instant::now();
+                        self.frame();
+                        // macOS may keep back the frames of a window that nobody sees.
+                        while self.app.loading() && begun.elapsed() < LOADING && !cfg!(target_os = "macos") {
+                            std::thread::sleep(Duration::from_millis(8));
+                            self.frame()
+                        }
+                    }
                     if let Some(l) = &self.live {
                         l.window.set_visible(true);
                         l.window.set_minimized(false);
                         l.window.focus_window();
+                        self.exposed = true;
                         self.redraw = true;
                     }
                 }
@@ -648,10 +1219,35 @@ impl<A: App> Host<A> {
                 NamedKey::End => Key::End,
                 NamedKey::PageUp => Key::PageUp,
                 NamedKey::PageDown => Key::PageDown,
-                NamedKey::F11 => Key::F11,
+                NamedKey::F1 => Key::F(1),
+                NamedKey::F2 => Key::F(2),
+                NamedKey::F3 => Key::F(3),
+                NamedKey::F4 => Key::F(4),
+                NamedKey::F5 => Key::F(5),
+                NamedKey::F6 => Key::F(6),
+                NamedKey::F7 => Key::F(7),
+                NamedKey::F8 => Key::F(8),
+                NamedKey::F9 => Key::F(9),
+                NamedKey::F10 => Key::F(10),
+                NamedKey::F11 => Key::F(11),
+                NamedKey::F12 => Key::F(12),
+                NamedKey::F13 => Key::F(13),
+                NamedKey::F14 => Key::F(14),
+                NamedKey::F15 => Key::F(15),
+                NamedKey::F16 => Key::F(16),
+                NamedKey::F17 => Key::F(17),
+                NamedKey::F18 => Key::F(18),
+                NamedKey::F19 => Key::F(19),
+                NamedKey::F20 => Key::F(20),
+                NamedKey::F21 => Key::F(21),
+                NamedKey::F22 => Key::F(22),
+                NamedKey::F23 => Key::F(23),
+                NamedKey::F24 => Key::F(24),
                 _ => return None,
             },
             WKey::Character(s) => Key::Char(shortcut_letter(s.chars().next()?, physical)),
+            // With Option some letters of macOS wait for the one they are an accent of.
+            WKey::Dead(_) => Key::Char(letter(physical).or_else(|| place(physical))?),
             _ => return None,
         })
     }
@@ -660,14 +1256,19 @@ impl<A: App> Host<A> {
 // Preserve logical Latin shortcuts (e.g. AZERTY). With a non-Latin layout
 // use the physical letter key for commands only. Text stays in event.text.
 fn shortcut_letter(logical: char, physical: PhysicalKey) -> char {
-    use KeyCode::*;
     if logical.is_ascii_alphabetic() {
         return logical.to_ascii_lowercase();
     }
+    letter(physical).unwrap_or(logical)
+}
+
+/// The letter a US keyboard has there.
+fn letter(physical: PhysicalKey) -> Option<char> {
+    use KeyCode::*;
     let PhysicalKey::Code(code) = physical else {
-        return logical;
+        return None;
     };
-    match code {
+    Some(match code {
         KeyA => 'a',
         KeyB => 'b',
         KeyC => 'c',
@@ -694,8 +1295,40 @@ fn shortcut_letter(logical: char, physical: PhysicalKey) -> char {
         KeyX => 'x',
         KeyY => 'y',
         KeyZ => 'z',
-        _ => logical,
-    }
+        _ => return None,
+    })
+}
+
+/// The digit or symbol a US keyboard has there.
+fn place(physical: PhysicalKey) -> Option<char> {
+    use KeyCode::*;
+    let PhysicalKey::Code(code) = physical else {
+        return None;
+    };
+    Some(match code {
+        Digit1 => '1',
+        Digit2 => '2',
+        Digit3 => '3',
+        Digit4 => '4',
+        Digit5 => '5',
+        Digit6 => '6',
+        Digit7 => '7',
+        Digit8 => '8',
+        Digit9 => '9',
+        Digit0 => '0',
+        Minus => '-',
+        Equal => '=',
+        BracketLeft => '[',
+        BracketRight => ']',
+        Backslash => '\\',
+        Semicolon => ';',
+        Quote => '\'',
+        Comma => ',',
+        Period => '.',
+        Slash => '/',
+        Backquote => '`',
+        _ => return None,
+    })
 }
 
 #[test]
@@ -704,22 +1337,26 @@ fn shortcut_letters_follow_non_latin_key_positions() {
     assert_eq!(shortcut_letter('А', KeyCode::KeyF.into()), 'f');
     assert_eq!(shortcut_letter('М', KeyCode::KeyV.into()), 'v');
     assert_eq!(shortcut_letter('Q', KeyCode::KeyA.into()), 'q');
+    assert_eq!(shortcut_letter('!', KeyCode::Digit1.into()), '!');
+    assert_eq!((place(KeyCode::Digit1.into()), place(KeyCode::KeyA.into())), (Some('1'), None));
 }
 
 impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
-    fn user_event(&mut self, _: &ActiveEventLoop, ev: HostEvent) {
+    fn user_event(&mut self, el: &ActiveEventLoop, ev: HostEvent) {
         use accesskit_winit::WindowEvent as W;
         let ev = match ev {
             HostEvent::Access(ev) => ev,
             HostEvent::Wake => {
                 self.redraw = true;
+                self.app.woken(&mut self.ctx);
+                self.run_commands(el);
                 return;
             }
         };
         match ev.window_event {
             W::InitialTreeRequested => self.ctx.set_accessibility(true),
             W::ActionRequested(req) => {
-                if let Some((id, a)) = crate::accessibility::from_accesskit(&req) {
+                if let Some((id, a)) = crate::accessibility::from_accesskit(&req, self.ctx.access_nodes()) {
                     self.events.push(Event::Access(id, a));
                 }
             }
@@ -728,12 +1365,17 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         self.redraw = true;
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.clipboard = None;
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.live.is_some() {
+        if self.live.is_some() || self.parked.is_some() {
             return;
         }
         match self.create(el) {
             Ok(l) => {
+                self.clipboard = Clipboard::new(el);
                 self.app.host_window(l.window.clone());
                 self.live = Some(l);
                 self.app.setup(&mut self.ctx);
@@ -753,11 +1395,18 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         }
     }
 
-    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, ev: WindowEvent) {
+        // The app has shut down, or this is the rest of a window that was destroyed to hide it.
+        if el.exiting() || self.live.as_ref().is_none_or(|l| l.window.id() != id) {
+            return;
+        }
         if let Some(l) = &mut self.live {
             l.access.process_event(&l.window, &ev);
         }
-        let ppp = self.live.as_ref().map_or(1.0, |l| l.window.scale_factor());
+        let ppp = self.live.as_ref().map_or(1.0, |l| {
+            let (size, scale) = (l.window.inner_size(), l.window.scale_factor());
+            pixels_per_point(size, scale, self.app.zoom(), self.options.min_size).into()
+        });
         let mut dirty = true;
         let label = match &ev {
             WindowEvent::MouseInput { state: ElementState::Pressed, .. } => "press",
@@ -770,12 +1419,15 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         match ev {
             WindowEvent::CloseRequested => {
                 if self.app.close_requested(&mut self.ctx) {
+                    self.hide(el);
                     el.exit();
                     return;
                 }
             }
             WindowEvent::RedrawRequested => {
                 self.redraw = false;
+                self.exposed |= self.asked.take().is_none();
+                self.unseen = false;
                 self.frame();
                 dirty = false;
             }
@@ -798,21 +1450,29 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 match t.phase {
                     winit::event::TouchPhase::Started => self.events.push(Event::PointerDown),
                     winit::event::TouchPhase::Moved => {}
-                    _ => {
+                    winit::event::TouchPhase::Ended => {
                         self.events.push(Event::PointerUp);
+                        self.events.push(Event::PointerLeft);
+                    }
+                    winit::event::TouchPhase::Cancelled => {
+                        self.events.push(Event::PointerCanceled);
                         self.events.push(Event::PointerLeft);
                     }
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let d = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => vec2(x, y) * 56.0,
+                let ev = match delta {
+                    // Also touchpads on Windows and X11, in parts of a line. They send fewer events than a
+                    // fast display has frames, so they glide like the wheel.
+                    MouseScrollDelta::LineDelta(x, y) => Event::Scroll(vec2(x, y) * 56.0),
                     MouseScrollDelta::PixelDelta(p) => {
                         let p = p.to_logical::<f32>(ppp);
-                        vec2(p.x, p.y)
+                        let d = vec2(p.x, p.y);
+                        // Only macOS sends one for every frame, with the inertia in it.
+                        if cfg!(target_os = "macos") { Event::ScrollPrecise(d) } else { Event::Scroll(d) }
                     }
                 };
-                self.events.push(Event::Scroll(d));
+                self.events.push(ev);
             }
             WindowEvent::ModifiersChanged(m) => {
                 let s = m.state();
@@ -821,6 +1481,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     ctrl: s.control_key(),
                     alt: s.alt_key(),
                     command: if cfg!(target_os = "macos") { s.super_key() } else { s.control_key() },
+                    system: !cfg!(target_os = "macos") && s.super_key(),
                 }));
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -831,15 +1492,18 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     _ => None,
                 }).unwrap_or(self.ctx.input.modifiers);
                 if let Some(k) = self.key(&event.logical_key, event.physical_key) {
-                    if k == Key::Char('v') && m.command {
+                    if let Some(c) = place(event.physical_key) {
+                        self.events.push(Event::Place(c));
+                    }
+                    if k == Key::Char('v') && m.command && !m.alt {
                         if self.clipboard.is_none() {
-                            self.clipboard = arboard::Clipboard::new().ok();
+                            self.clipboard = Clipboard::new(el);
                         }
-                        if let Some(t) = self.clipboard.as_mut().and_then(|c| c.get_text().ok()) {
+                        if let Some(t) = self.clipboard.as_mut().and_then(Clipboard::text) {
                             self.events.push(Event::Paste(t));
                         }
                     } else {
-                        self.events.push(Event::Key(k));
+                        self.events.push(if event.repeat { Event::Repeat(k) } else { Event::Key(k) });
                     }
                 }
                 if !m.command
@@ -857,8 +1521,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             WindowEvent::Ime(Ime::Disabled) => self.events.push(Event::Preedit(String::new(), None)),
             WindowEvent::Focused(f) => self.events.push(Event::Focus(f)),
             WindowEvent::DroppedFile(p) => self.app.file_dropped(&mut self.ctx, &p),
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {}
-            WindowEvent::Occluded(false) | WindowEvent::ThemeChanged(_) => {}
+            WindowEvent::Moved(_) => {
+                self.look_at = Instant::now();
+                dirty = false
+            }
+            WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::Occluded(false)
+            | WindowEvent::ThemeChanged(_) => self.exposed = true,
             _ => dirty = false,
         }
         self.redraw |= dirty;
@@ -873,35 +1543,65 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_commands(el);
-        let Some(live) = &mut self.live else { return };
+        if self.error.is_some() {
+            el.exit();
+        }
+        if el.exiting() {
+            return;
+        }
         let now = Instant::now();
+        let hidden = match &self.live {
+            Some(l) => l.window.is_minimized() == Some(true) || l.window.is_visible() == Some(false),
+            None => self.parked.is_some(),
+        };
+        if !hidden {
+            self.away = None;
+            // Something else than this program may have shown the window.
+            self.wake();
+        }
+        // Closed, and not only minimized.
+        let closed = hidden && self.live.as_ref().is_none_or(|l| l.window.is_visible() == Some(false));
         if let Some(dt) = self.app.minimized_interval()
-            && (live.window.is_minimized() == Some(true)
-                || live.window.is_visible() == Some(false))
+            && hidden
         {
             if now.duration_since(self.last) >= dt {
                 self.last = now;
                 self.app.minimized_update();
+            }
+            let (since, rested) = *self.away.get_or_insert((now, false));
+            if !rested && now.duration_since(since) >= REST_AFTER {
+                self.away = Some((since, true));
+                self.rest();
+            }
+            if closed && !self.asleep && now.duration_since(since) >= SLEEP_AFTER {
+                self.sleep();
             }
             self.was_animating = false;
             self.redraw = true;
             el.set_control_flow(ControlFlow::WaitUntil(self.last + dt));
             return;
         }
+        let Some(live) = &mut self.live else { return el.set_control_flow(ControlFlow::Wait) };
         if self.wake_at.is_some_and(|at| at <= now) {
             self.wake_at = None;
             self.redraw = true;
         }
         if self.redraw {
-            if let Some(dt) = frame_interval(self.app.frame_limit(), self.paced) {
+            if let Some(dt) = frame_interval(self.app.frame_limit(), self.paced, self.info.refresh_hz) {
                 let ready = self.last + dt;
                 if now < ready {
                     el.set_control_flow(ControlFlow::WaitUntil(ready));
                     return;
                 }
             }
+            let rest_at = *self.asked.get_or_insert(now) + REST_AFTER;
             live.window.request_redraw();
-            el.set_control_flow(ControlFlow::Wait);
+            // Wayland does not tell that a window is minimized or covered, but it gets no frames.
+            if !self.unseen && now >= rest_at {
+                self.unseen = true;
+                self.rest();
+            }
+            el.set_control_flow(if self.unseen { ControlFlow::Wait } else { ControlFlow::WaitUntil(rest_at) });
             return;
         }
         // Nothing to draw, but measurements may still be on their way.
@@ -909,6 +1609,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         if let Some(renderer)=&mut live.renderer && renderer.stats_pending() {
             let stats = renderer.poll_stats();
             if self.ctx.apply_stats(stats) {
+                self.asked.get_or_insert(now);
                 live.window.request_redraw();
             }
             let soon = now + Duration::from_millis(8);
@@ -935,7 +1636,7 @@ fn fit_on_screen(window: &Window) {
     }
     let x = at.x + (area.width.saturating_sub(w) / 2) as i32;
     let y = at.y + (area.height.saturating_sub(h + reserve / 2) / 3) as i32;
-    window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+    window.set_outer_position(PhysicalPosition::new(x, y));
 }
 
 #[cfg(target_os = "windows")]
@@ -980,17 +1681,378 @@ fn open_url(u: &str) {
     }
     #[cfg(target_os = "windows")]
     let r = open_url_windows(u);
-    #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open")
+    // Something has to wait for the program, or it stays in the process list until this one ends.
+    #[cfg(not(target_os = "windows"))]
+    let r = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
         .arg(u)
         .spawn()
-        .map(|_| ());
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open")
-        .arg(u)
-        .spawn()
-        .map(|_| ());
+        .map(|mut child| drop(std::thread::spawn(move || child.wait())));
     if let Err(e) = r {
         log::warn!("could not open {u}: {e}");
+    }
+}
+
+/// Native macOS split-layer presentation: an `NSVisualEffectView` (Sidebar, BehindWindow)
+/// plus a narrow transparent `CAMetalLayer` on the left, paired with a fully opaque
+/// `CAMetalLayer` covering the rest of the window. Both subviews override `hitTest:` to
+/// return `nil` so all mouse, scroll, drag, and titlebar events pass straight through to
+/// winit's `NSView`.
+#[cfg(target_os = "macos")]
+mod macos_split {
+    use std::ffi::{c_char, c_void};
+    use std::sync::Once;
+    use winit::raw_window_handle::{
+        AppKitDisplayHandle, AppKitWindowHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
+    };
+    use winit::window::Window;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn objc_allocateClassPair(superclass: *mut c_void, name: *const c_char, extra: usize) -> *mut c_void;
+        fn objc_registerClassPair(cls: *mut c_void);
+        fn class_addMethod(cls: *mut c_void, sel: *mut c_void, imp: *const c_void, types: *const c_char) -> bool;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+
+    unsafe fn sel(name: &[u8]) -> *mut c_void {
+        unsafe { sel_registerName(name.as_ptr().cast()) }
+    }
+    unsafe fn cls(name: &[u8]) -> *mut c_void {
+        unsafe { objc_getClass(name.as_ptr().cast()) }
+    }
+
+    unsafe extern "C" fn pass_through_hit_test(
+        _this: *mut c_void,
+        _cmd: *mut c_void,
+        _point: CGPoint,
+    ) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+
+    fn register_classes() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| unsafe {
+            let hit_sel = sel(b"hitTest:\0");
+            let types = b"@24@0:8{CGPoint=dd}16\0".as_ptr().cast();
+            for (super_name, sub_name) in [
+                (b"NSView\0".as_slice(), b"RustGlassMetalView\0".as_slice()),
+                (b"NSVisualEffectView\0".as_slice(), b"RustGlassBackdropView\0".as_slice()),
+            ] {
+                if cls(sub_name).is_null() {
+                    let sup = cls(super_name);
+                    let pair = objc_allocateClassPair(sup, sub_name.as_ptr().cast(), 0);
+                    if !pair.is_null() {
+                        class_addMethod(pair, hit_sel, pass_through_hit_test as *const c_void, types);
+                        objc_registerClassPair(pair);
+                    }
+                }
+            }
+        });
+    }
+
+    unsafe fn msg0_ptr(obj: *mut c_void, s: *mut c_void) -> *mut c_void {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s) }
+    }
+    unsafe fn msg0_void(obj: *mut c_void, s: *mut c_void) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s) }
+    }
+    unsafe fn msg1_void_bool(obj: *mut c_void, s: *mut c_void, v: bool) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, v as i8) }
+    }
+    unsafe fn msg1_void_isize(obj: *mut c_void, s: *mut c_void, v: isize) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, isize) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, v) }
+    }
+    unsafe fn msg1_void_usize(obj: *mut c_void, s: *mut c_void, v: usize) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, v) }
+    }
+    unsafe fn msg1_void_ptr(obj: *mut c_void, s: *mut c_void, v: *mut c_void) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, v) }
+    }
+    unsafe fn msg1_ptr_rect(obj: *mut c_void, s: *mut c_void, r: CGRect) -> *mut c_void {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, CGRect) -> *mut c_void =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, r) }
+    }
+    unsafe fn msg1_void_rect(obj: *mut c_void, s: *mut c_void, r: CGRect) {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, CGRect) =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, r) }
+    }
+    unsafe fn msg1_ptr_ptr(obj: *mut c_void, s: *mut c_void, a: *mut c_void) -> *mut c_void {
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        unsafe { f(obj, s, a) }
+    }
+    unsafe fn set_vfx_appearance(vfx: *mut c_void, dark: bool) {
+        let name: &[u8] = if dark { b"NSAppearanceNameDarkAqua\0" } else { b"NSAppearanceNameAqua\0" };
+        let f_str: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
+            unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        let ns_str = unsafe { f_str(cls(b"NSString\0"), sel(b"stringWithUTF8String:\0"), name.as_ptr().cast()) };
+        let app_obj = unsafe { msg1_ptr_ptr(cls(b"NSAppearance\0"), sel(b"appearanceNamed:\0"), ns_str) };
+        unsafe { msg1_void_ptr(vfx, sel(b"setAppearance:\0"), app_obj) };
+    }
+
+    struct NativeViews {
+        vfx: *mut c_void,
+        side: *mut c_void,
+        main: *mut c_void,
+    }
+
+    impl Drop for NativeViews {
+        fn drop(&mut self) {
+            unsafe {
+                let remove = sel(b"removeFromSuperview\0");
+                let release = sel(b"release\0");
+                for v in [self.main, self.side, self.vfx] {
+                    if !v.is_null() {
+                        msg0_void(v, remove);
+                        msg0_void(v, release);
+                    }
+                }
+            }
+        }
+    }
+
+    pub struct SplitViews {
+        // Declared before `views` so Rust drops both wgpu surfaces before the
+        // underlying NSViews are removed and released.
+        pub side_surface: wgpu::Surface<'static>,
+        pub side_config: wgpu::SurfaceConfiguration,
+        pub main_surface: wgpu::Surface<'static>,
+        pub main_config: wgpu::SurfaceConfiguration,
+        views: NativeViews,
+        last_w: u32,
+        last_h: u32,
+        last_side_px: u32,
+        last_dark: bool,
+        pub side_drawn: bool,
+        pub main_drawn: bool,
+    }
+
+    impl SplitViews {
+        pub fn create(
+            window: &Window,
+            instance: &wgpu::Instance,
+            gpu: &crate::gpu::Gpu,
+            format: wgpu::TextureFormat,
+            present_mode: wgpu::PresentMode,
+            side_px: u32,
+            dark: bool,
+        ) -> Result<Self, String> {
+            register_classes();
+            let handle = window.window_handle().map_err(|e| e.to_string())?;
+            let RawWindowHandle::AppKit(raw) = handle.as_raw() else {
+                return Err("not an AppKit window".into());
+            };
+            let page = raw.ns_view.as_ptr();
+            let size = window.inner_size();
+            let sf = window.scale_factor().max(1.0);
+            let w_px = size.width.max(1);
+            let h_px = size.height.max(1);
+            let side_px = side_px.min(w_px.saturating_sub(1));
+            let main_px = w_px.saturating_sub(side_px).max(1);
+            let side_pt = side_px as f64 / sf;
+            let main_pt = main_px as f64 / sf;
+            let h_pt = h_px as f64 / sf;
+
+            let side_rect = CGRect {
+                origin: CGPoint { x: 0.0, y: 0.0 },
+                size: CGSize { width: side_pt.max(1.0), height: h_pt.max(1.0) },
+            };
+            let main_rect = CGRect {
+                origin: CGPoint { x: side_pt, y: 0.0 },
+                size: CGSize { width: main_pt.max(1.0), height: h_pt.max(1.0) },
+            };
+
+            unsafe {
+                let vfx_cls = {
+                    let c = cls(b"RustGlassBackdropView\0");
+                    if c.is_null() { cls(b"NSVisualEffectView\0") } else { c }
+                };
+                let metal_cls = {
+                    let c = cls(b"RustGlassMetalView\0");
+                    if c.is_null() { cls(b"NSView\0") } else { c }
+                };
+
+                let vfx = msg1_ptr_rect(msg0_ptr(vfx_cls, sel(b"alloc\0")), sel(b"initWithFrame:\0"), side_rect);
+                msg1_void_isize(vfx, sel(b"setMaterial:\0"), 7); // NSVisualEffectMaterialSidebar
+                msg1_void_isize(vfx, sel(b"setBlendingMode:\0"), 0); // BehindWindow
+                msg1_void_isize(vfx, sel(b"setState:\0"), 0); // FollowsWindowActiveState
+                msg1_void_usize(vfx, sel(b"setAutoresizingMask:\0"), 16); // ViewHeightSizable
+                set_vfx_appearance(vfx, dark);
+                msg1_void_bool(vfx, sel(b"setHidden:\0"), side_px == 0);
+
+                let side_view = msg1_ptr_rect(msg0_ptr(metal_cls, sel(b"alloc\0")), sel(b"initWithFrame:\0"), side_rect);
+                msg1_void_bool(side_view, sel(b"setWantsLayer:\0"), true);
+                msg1_void_usize(side_view, sel(b"setAutoresizingMask:\0"), 16);
+                msg1_void_bool(side_view, sel(b"setHidden:\0"), side_px == 0);
+
+                let main_view = msg1_ptr_rect(msg0_ptr(metal_cls, sel(b"alloc\0")), sel(b"initWithFrame:\0"), main_rect);
+                msg1_void_bool(main_view, sel(b"setWantsLayer:\0"), true);
+                msg1_void_usize(main_view, sel(b"setAutoresizingMask:\0"), 16 | 2);
+
+                let views = NativeViews { vfx, side: side_view, main: main_view };
+                msg1_void_ptr(page, sel(b"addSubview:\0"), views.vfx);
+                msg1_void_ptr(page, sel(b"addSubview:\0"), views.side);
+                msg1_void_ptr(page, sel(b"addSubview:\0"), views.main);
+
+                let make_surface = |v: *mut c_void| -> Result<wgpu::Surface<'static>, String> {
+                    let ptr = std::ptr::NonNull::new(v).ok_or("null NSView")?;
+                    let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+                        raw_display_handle: Some(RawDisplayHandle::AppKit(AppKitDisplayHandle::new())),
+                        raw_window_handle: RawWindowHandle::AppKit(AppKitWindowHandle::new(ptr)),
+                    };
+                    instance.create_surface_unsafe(target).map_err(|e| e.to_string())
+                };
+                let side_surface = make_surface(views.side)?;
+                let main_surface = make_surface(views.main)?;
+
+                let mut side_config = side_surface
+                    .get_default_config(&gpu.adapter, side_px.max(1), if side_px > 0 { h_px } else { 1 })
+                    .ok_or("side surface unsupported")?;
+                side_config.format = format;
+                side_config.present_mode = present_mode;
+                side_config.desired_maximum_frame_latency = 2;
+                side_config.alpha_mode = wgpu::CompositeAlphaMode::PostMultiplied;
+                side_surface.configure(&gpu.device, &side_config);
+
+                let mut main_config = main_surface
+                    .get_default_config(&gpu.adapter, main_px, h_px)
+                    .ok_or("main surface unsupported")?;
+                main_config.format = format;
+                main_config.present_mode = present_mode;
+                main_config.desired_maximum_frame_latency = 2;
+                main_config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
+                main_surface.configure(&gpu.device, &main_config);
+
+                Ok(Self {
+                    side_surface,
+                    side_config,
+                    main_surface,
+                    main_config,
+                    views,
+                    last_w: w_px,
+                    last_h: h_px,
+                    last_side_px: side_px,
+                    last_dark: dark,
+                    side_drawn: false,
+                    main_drawn: false,
+                })
+            }
+        }
+
+        pub fn sync(
+            &mut self,
+            window: &Window,
+            device: &wgpu::Device,
+            w_px: u32,
+            h_px: u32,
+            side_px: u32,
+            dark: bool,
+        ) -> bool {
+            let mut changed = false;
+            if dark != self.last_dark {
+                self.last_dark = dark;
+                unsafe { set_vfx_appearance(self.views.vfx, dark); }
+            }
+            let side_px = side_px.min(w_px.saturating_sub(1));
+            let main_px = w_px.saturating_sub(side_px).max(1);
+            let need_reconfig = (w_px, h_px, side_px) != (self.last_w, self.last_h, self.last_side_px)
+                || self.main_config.width != main_px
+                || self.main_config.height != h_px
+                || (side_px > 0 && (self.side_config.width != side_px || self.side_config.height != h_px));
+            if need_reconfig {
+                self.last_w = w_px;
+                self.last_h = h_px;
+                self.last_side_px = side_px;
+                let sf = window.scale_factor().max(1.0);
+                let side_pt = side_px as f64 / sf;
+                let main_pt = main_px as f64 / sf;
+                let h_pt = h_px as f64 / sf;
+                unsafe {
+                    let tx = cls(b"CATransaction\0");
+                    if !tx.is_null() {
+                        msg0_void(tx, sel(b"begin\0"));
+                        msg1_void_bool(tx, sel(b"setDisableActions:\0"), true);
+                    }
+                    let hide_side = side_px == 0;
+                    msg1_void_bool(self.views.vfx, sel(b"setHidden:\0"), hide_side);
+                    msg1_void_bool(self.views.side, sel(b"setHidden:\0"), hide_side);
+                    if !hide_side {
+                        let sr = CGRect {
+                            origin: CGPoint { x: 0.0, y: 0.0 },
+                            size: CGSize { width: side_pt, height: h_pt },
+                        };
+                        msg1_void_rect(self.views.vfx, sel(b"setFrame:\0"), sr);
+                        msg1_void_rect(self.views.side, sel(b"setFrame:\0"), sr);
+                    }
+                    let mr = CGRect {
+                        origin: CGPoint { x: side_pt, y: 0.0 },
+                        size: CGSize { width: main_pt, height: h_pt },
+                    };
+                    msg1_void_rect(self.views.main, sel(b"setFrame:\0"), mr);
+                    if !tx.is_null() {
+                        msg0_void(tx, sel(b"commit\0"));
+                    }
+                }
+                if side_px > 0 {
+                    self.side_config.width = side_px;
+                    self.side_config.height = h_px;
+                } else {
+                    self.side_config.width = 1;
+                    self.side_config.height = 1;
+                }
+                self.side_surface.configure(device, &self.side_config);
+                self.main_config.width = main_px;
+                self.main_config.height = h_px;
+                self.main_surface.configure(device, &self.main_config);
+                self.side_drawn = false;
+                self.main_drawn = false;
+                changed = true;
+            }
+            changed
+        }
+
+        pub fn sleep(&mut self, device: &wgpu::Device) {
+            (self.side_config.width, self.side_config.height) = (1, 1);
+            self.side_surface.configure(device, &self.side_config);
+            (self.main_config.width, self.main_config.height) = (1, 1);
+            self.main_surface.configure(device, &self.main_config);
+            self.side_drawn = false;
+            self.main_drawn = false;
+        }
     }
 }

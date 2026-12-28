@@ -46,7 +46,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
 <table>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/don-toliver.png" alt="Страница исполнителя — Don Toliver">
+      <img src="docs/screenshots/artist.png" alt="Страница исполнителя — Juno Vale">
       <br>
       <sub><b>Страницы исполнителей</b> — популярные треки, альбомы, синглы, биография и значки верификации</sub>
     </td>
@@ -68,7 +68,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Установщик</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для Windows"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для Windows"></a>
       <br><br>
       <a href="#установка-в-windows">Как установить</a>
     </td>
@@ -77,7 +77,7 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/macos.svg" width="60" alt=""><br>
       <strong>macOS</strong><br>
       <sub>Apple silicon и Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для macOS (DMG)"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Скачать Rustify для macOS (DMG)"></a>
       <br><br>
       <a href="MACOS.md#running-on-a-mac">Первый запуск</a>
     </td>
@@ -86,20 +86,20 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify_0.1.7_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify-0.1.7-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify-0.1.7-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-x86_64.AppImage"><b>Другие дистрибутивы</b> · AppImage</a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify_0.2.2_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-x86_64.AppImage"><b>Другие дистрибутивы</b> · AppImage</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.1.7">Rustify 0.1.7</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-windows-x86_64.exe">Портативная версия для Windows</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-macos-universal.zip">ZIP для macOS</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify-0.1.7-linux-x86_64.tar.gz">tar.gz для Linux</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.7/SHA256SUMS.txt">Контрольные суммы SHA-256</a>
+  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.2">Rustify 0.2.2</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-windows-x86_64.exe">Портативная версия для Windows</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-macos-universal.zip">ZIP для macOS</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-linux-x86_64.tar.gz">tar.gz для Linux</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.2/SHA256SUMS.txt">Контрольные суммы SHA-256</a>
 </p>
 
 <details>
@@ -110,28 +110,28 @@ Rustify не связан со Spotify AB. Воспроизведение, вх�
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify_0.1.7_amd64.deb &&
-sudo apt install ./rustify_0.1.7_amd64.deb
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify_0.2.2_amd64.deb &&
+sudo apt install ./rustify_0.2.2_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify-0.1.7-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.1.7-1.x86_64.rpm
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.2.2-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.7/rustify-0.1.7-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.1.7-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.2/rustify-0.2.2-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.2.2-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · Права root не нужны
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.1.7/Rustify-0.1.7-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.2/Rustify-0.2.2-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
@@ -165,6 +165,8 @@ environment.systemPackages = [ inputs.rustify.packages.${pkgs.system}.default ];
 
 Пакеты `.deb`, `.rpm`, Arch, AppImage и `.tar.gz` остаются стандартными вариантами загрузки для остальных дистрибутивов Linux.
 
+Rustify также подготовлен для публикации в Linux-репозиториях и магазинах: AUR (`rustify`), Flatpak/Flathub (`io.github.davidonchik.Rustify`), Snap Store (`rustify`) и Nix/NixOS flake. Пакеты `.flatpak` и `.snap` прикладываются к релизам на GitHub; автоматическая публикация в AUR и Snap Store включается секретами `AUR_SSH_PRIVATE_KEY` и `SNAPCRAFT_STORE_CREDENTIALS`, а первичная отправка в Flathub выполняется вручную. Подробности, команды установки и настройка — в [LINUX.md](LINUX.md#package-repositories-and-stores).
+
 ## Возможности
 
 - вход через OAuth Device Flow;
@@ -173,21 +175,72 @@ environment.systemPackages = [ inputs.rustify.packages.${pkgs.system}.default ];
 - поточное воспроизведение Ogg Vorbis, FLAC и локальных файлов с небольшим аудиобуфером и дисковым кэшем;
 - выбор качества потока: Auto, Lossless, High (320 kbps), Normal (160 kbps) и Low (96 kbps);
 - эквалайзер Basic/Pro (6/12 полос), пресеты, автопредусиление, лимитер, анализатор спектра и эффекты: Underwater, Underwater Wave, Lo-Fi, Telephone, Echo, Chorus, Reverb;
-- тексты песен, Canvas и Discord Rich Presence со встроенным приложением;
+- три версии интерфейса — Spotify, Liquid Glass и Apple Music: выбор при первом запуске и на странице **Themes**;
+- 39 языков, при первом запуске выбирается язык системы;
+- [темы](#темы): три образа интерфейса, галерея цветовых тем от людей и CSS для собственных изменений;
+- микс: песни плейлиста переходят друг в друга в такт, с темпом, тональностью и редактором каждого перехода;
+- тексты песен из Spotify и LRCLIB с подсветкой по словам, по строкам или заливкой;
+- Canvas и Discord Rich Presence со встроенным приложением;
 - системные мультимедийные клавиши и управление с гарнитуры: SMTC в Windows, MPRIS2 в Linux, Now Playing в macOS;
+- свои сочетания клавиш в Rustify и в других окнах: включите **Настройки → Клавиатура → Горячие клавиши в других окнах**;
 - Spotify DJ для подходящих аккаунтов Premium: откройте DJ рядом с ползунком громкости, затем введите запрос, выберите подсказку или позвольте DJ выбрать самому. Голосовые вставки DJ идут в обход музыкального эквалайзера. Используйте **Skip speech**, чтобы пропустить одну вставку, или **Auto-skip voice**, чтобы пропускать их все автоматически;
 - [Spotify Connect (бета)](#spotify-connect-бета) для двустороннего управления воспроизведением и переключения устройств;
 - автообновления из GitHub Releases в панели в стиле iOS: **Update Now / Not Now**, прогресс загрузки/пауза и проверка контрольной суммы SHA-256;
 - единственный запущенный экземпляр: повторный запуск Rustify выводит открытое окно на передний план, а переустановка автоматически закрывает его;
-- Windows: установщик для текущего пользователя и портативный `.exe`; Linux: `.deb`, `.rpm`, `.pkg.tar.zst`, AppImage, `.tar.gz` и NixOS/Nix flake; macOS: универсальные `.dmg` и `.zip`.
+- Windows: установщик для текущего пользователя и портативный `.exe`; Linux: `.deb`, `.rpm`, `.pkg.tar.zst`, AppImage, `.tar.gz`, Flatpak, Snap, AUR и NixOS/Nix flake; macOS: универсальные `.dmg` и `.zip`.
+
+## Темы
+
+**Themes** в боковой панели или палитра в верхней панели версии Spotify открывает галерею:
+
+- **Themes** — это целые образы интерфейса: где расположены элементы, как они нарисованы и как двигаются. Они написаны на Rust и входят в приложение. Spotify и Liquid Glass — наши, а Apple Music от [Glongq](https://github.com/Glongq) выглядит и работает как приложение на Mac, в светлой или тёмной теме. Нажатие на карточку открывает её страницу с картинками, а **Use theme** на картинке включает тему. У каждой темы есть свои настройки на вкладке **Appearance** — например, стекло, скругления и размеры, рядом с масштабом и производительностью.
+- **Color themes** меняют только цвета. Каждая тема хранит выбранные для неё цвета; **Default** возвращает цвета самой темы. В Liquid Glass фон берётся из обложки музыки или из цветовой темы, если так больше нравится.
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/themes.png" alt="Themes — три образа интерфейса и галерея цветовых тем">
+      <br>
+      <sub><b>Themes</b> — Spotify, Liquid Glass и Apple Music вместе с галереей цветовых тем</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/colors.png" alt="Цветовые темы — у каждой темы своя палитра">
+      <br>
+      <sub><b>Цветовые темы</b> — у каждой темы своя палитра; измените готовую или создайте свою</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/appearance.png" alt="Настройки темы — скругления, размеры и параметры каждой темы">
+      <br>
+      <sub><b>Настройки темы</b> — скругления, размеры, стекло и параметры каждой темы</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/apple-music.png" alt="Тема Apple Music">
+      <br>
+      <sub><b>Apple Music</b> — светлая или тёмная тема со своей раскладкой и управлением</sub>
+    </td>
+  </tr>
+</table>
+
+**New color theme** создаёт свою тему из текущих цветов. Их можно изменить на её странице, а **Suggest for everyone** предлагает тему в GitHub. Новая тема — это pull request с кодом на Rust, и она появляется у всех со следующей версией. **Copy guide for an AI** копирует инструкцию для ассистента по темам обоих типов. Подробнее — в [themes/README.md](themes/README.md).
+
+**Custom CSS** в конце страницы — для собственных изменений, которые ложатся поверх любой темы.
+
+Rustify загружает галерею и её картинки из этого репозитория при открытии страницы. В её файлах только числа и цвета, они не могут выполнять код или что-либо загружать.
 
 ## Discord Rich Presence
 
 Откройте десктопное приложение Discord и включите **Settings → Discord Rich Presence → Share listening activity** в Rustify. Rustify использует собственное зарегистрированное приложение Discord (`1583970475883626640`) через [настольный RPC Discord](https://docs.discord.com/developers/discord-social-sdk/development-guides/setting-rich-presence#rich-presence-without-authentication). Токен бота или отдельный лаунчер не нужны.
 
-Активность показывает название трека, исполнителя и прогресс воспроизведения. Для публичных треков и эпизодов Spotify нажатие на название или обложку открывает их в Spotify. Кнопка **GitHub** открывает [репозиторий Rustify](https://github.com/Davidonchik/rustify). Discord показывает эту кнопку только другим пользователям. При паузе таймер скрывается, при остановке воспроизведения активность очищается. Кто её видит, зависит от настроек Activity Privacy в Discord.
+Активность показывает название трека, исполнителя и прогресс воспроизведения. Для публичных треков и эпизодов Spotify нажатие на название или обложку открывает их в Spotify. Кнопка **GitHub** открывает [репозиторий Rustify](https://github.com/Davidonchik/rustify). Discord показывает эту кнопку только другим пользователям. При паузе или остановке активность исчезает. Когда воспроизведение продолжается, она снова показывает текущую позицию в треке. Кто её видит, зависит от настроек Activity Privacy в Discord.
 
-Spotify Connect сообщает о воспроизведении как об обычной сессии, поэтому прослушивания могут попадать в историю Spotify, Last.fm, Wrapped и интеграцию Discord от Spotify. Discord Rich Presence в Rustify показывает активность Rustify.
+Настройка **Показывать в Discord как** определяет, чью активность показывает Discord:
+
+- **Rustify** (по умолчанию): активность, описанная выше. Spotify Connect при этом использует приватную сессию, поэтому рядом не появляется карточка самого Spotify.
+- **Spotify**: обычная активность Spotify, её же читают сервисы вроде Lanyard. Сам Rustify в Discord ничего не отправляет. Привяжите Spotify в Discord в разделе **Интеграции**, включите там показ в статусе и не выключайте Spotify Connect (бета) в Rustify.
+
+В обоих случаях прослушивания могут попадать в историю Spotify, Last.fm и Wrapped.
 
 ## Spotify Connect (бета)
 
@@ -195,9 +248,20 @@ Spotify Connect сообщает о воспроизведении как об �
 
 - Чтобы управлять Rustify с телефона, выберите **Rustify** в списке устройств Spotify.
 - Чтобы управлять другим устройством из Rustify, запустите воспроизведение на нём и используйте панель плеера Rustify.
-- Чтобы перенести воспроизведение, нажмите **Connect** в панели плеера и выберите устройство.
+- Чтобы перенести воспроизведение, нажмите **Устройства** в панели плеера и выберите устройство.
+- Чтобы в Rustify играло одно, а в приложении Spotify другое, выключите **Синхронизацию** внизу той же панели. Это тот же переключатель, что и в настройках.
 
 Удалённое управление громкостью зависит от устройства. Если ползунок неактивен, изменяйте громкость на устройстве, которое воспроизводит музыку.
+
+## Прокси
+
+Прокси выбирается в **Settings → Proxy** или кнопкой **Proxy settings** на экране входа:
+
+- **Auto** (по умолчанию) берёт системный прокси в Windows и macOS, а также переменные `HTTPS_PROXY` и `ALL_PROXY` в любой системе. PAC-скрипты и системный прокси, где указан только SOCKS, не читаются.
+- **No proxy** всегда подключается напрямую.
+- **HTTP**, **SOCKS4** и **SOCKS5** требуют хост и порт. Для HTTP и SOCKS5 можно указать имя пользователя и пароль. SOCKS5-прокси сам определяет адреса по именам, при SOCKS4 это делает ваша система.
+
+**Apply and reconnect** останавливает воспроизведение и текущие загрузки и заново подключается к Spotify. Выбор действует на всё, что загружает Rustify, включая Spotify Connect и обновления. Пароль хранится так же, как вход в аккаунт: в Windows и macOS зашифрован, в Linux лежит в файле, доступном только вам.
 
 ## Установка в Windows
 
@@ -219,8 +283,8 @@ Spotify Connect сообщает о воспроизведении как об �
 
 Нужны Rust (edition 2021) и системные библиотеки для звука и графики:
 
-- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `pkg-config`;
-- macOS: Xcode Command Line Tools (CI использует `macos-latest`);
+- Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `libssl-dev`, `build-essential`, `pkg-config`;
+- macOS: Xcode Command Line Tools (CI использует `macos-15-intel`);
 - Windows: инструменты MSVC и Windows SDK.
 
 ```sh
@@ -238,7 +302,7 @@ Rustify — бесплатный независимый проект. Если �
 
 ## Данные и конфиденциальность
 
-Spotify Connect включён по умолчанию. Он регистрирует эту установку в Spotify и передаёт состояние воспроизведения: текущий трек Spotify, позицию, громкость и следующие треки. Локальные файлы исключены. Отключить его можно в **Settings → Playback**.
+Spotify Connect включён по умолчанию. Он регистрирует эту установку в Spotify и передаёт состояние воспроизведения: текущий трек Spotify, позицию, громкость и следующие треки. Локальные файлы исключены. Отключить его можно в **Settings → Playback** или под списком устройств.
 
 При включённом Connect Rustify также отправляет в Spotify сведения о завершённых прослушиваниях (недавно прослушанное / историю, сводки потоков и присутствие в listening-activity), чтобы разделы Recents, Last.fm и статистика совпадали с официальным клиентом. Он отправляет два события воспроизведения, а также обновления точки возобновления и присутствия за одно прослушивание, а не полный поток телеметрии десктопного клиента.
 
@@ -251,6 +315,10 @@ Spotify Connect включён по умолчанию. Он регистрир�
 - macOS: `~/Library/Application Support/rustify`
 
 Токены, ключи и `session.json` никогда не коммитятся в репозиторий.
+
+## Подпись кода
+
+Windows-сборки релизов собираются из этого публичного репозитория через GitHub Actions. Rustify подал заявку в SignPath Foundation на бесплатную подпись кода Windows-релизов: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* До одобрения заявки Windows-сборки публикуются без подписи. Политика подписи описана в [CODE_SIGNING.md](CODE_SIGNING.md).
 
 ## Ограничения
 

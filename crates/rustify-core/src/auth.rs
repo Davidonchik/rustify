@@ -209,14 +209,17 @@ async fn dpop_refresh(
             .unwrap_or("")
             .to_string(),
         new_nonce,
-        new_refresh_token: None,
+        new_refresh_token: body
+            .get("refresh_token")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
     })
 }
 
 /// Refreshes a standard (non-DPoP) OAuth refresh token, e.g. one obtained via
 /// the device authorization flow.
 pub async fn refresh_plain(refresh_token: &str) -> Result<RefreshedToken, SpotifyError> {
-    let client = reqwest::Client::builder()
+    let client = crate::proxy::client_builder()
         .user_agent(crate::client::SPOTIFY_USER_AGENT)
         .build()?;
     let body = format!(
@@ -410,11 +413,12 @@ impl AuthSession {
                     return Ok(session);
                 }
                 Err(err) => {
-                    if dbrts.is_none() {
+                    // The desktop login may belong to someone else, so only use
+                    // it when Spotify has ended the stored session. A timeout
+                    // or a server error says nothing about the account.
+                    if dbrts.is_none() || !login_rejected(&err) {
                         return Err(err);
                     }
-                    // Stored device session is no longer valid; fall through to
-                    // the desktop dbrts DPoP session if one is available.
                 }
             }
         }
@@ -457,8 +461,19 @@ impl AuthSession {
     }
 
     async fn refresh_locked(&self, state: &mut SessionState) -> Result<String, SpotifyError> {
-        if let Some(dbrts) = self.inner.dbrts.as_ref() {
-            let nonce = if state.nonce.is_empty() {
+        if let Some(cached) = self.inner.dbrts.clone() {
+            // The official desktop app refreshes/rotates the DPoP session in
+            // `dbrts`. Reload it before every refresh so an already running
+            // Rustify does not keep using a stale refresh token or nonce.
+            let fresh = Dbrts::load_default().ok().filter(|fresh| {
+                let old = cached.username.trim();
+                let new = fresh.username.trim();
+                new.is_empty() || old.is_empty() || old.eq_ignore_ascii_case(new)
+            });
+            let dbrts = fresh.as_ref().unwrap_or(&cached);
+            let nonce = if fresh.is_some() && !dbrts.nonce.is_empty() {
+                dbrts.nonce.clone()
+            } else if state.nonce.is_empty() {
                 dbrts.nonce.clone()
             } else {
                 state.nonce.clone()
@@ -531,6 +546,12 @@ impl AuthSession {
     }
 }
 
+/// Whether Spotify itself refused a refresh token, as opposed to the request
+/// failing on the way.
+pub fn login_rejected(err: &SpotifyError) -> bool {
+    matches!(err, SpotifyError::Status { status: 400 | 401 | 403, .. })
+}
+
 async fn post_token(
     dbrts: &Dbrts,
     nonce: Option<&str>,
@@ -541,7 +562,7 @@ async fn post_token(
         form_encode(&dbrts.refresh_token),
         CLIENT_ID
     );
-    let client = reqwest::Client::builder()
+    let client = crate::proxy::client_builder()
         .user_agent(crate::client::SPOTIFY_USER_AGENT)
         .build()?;
     let resp = client
@@ -777,4 +798,26 @@ fn string_field(fields: &[Field<'_>], num: u32) -> Result<String, SpotifyError> 
     let b = bytes_field(fields, num)?;
     String::from_utf8(b.to_vec())
         .map_err(|_| SpotifyError::Io(std::io::Error::other("protobuf: utf8")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(status: u16) -> SpotifyError {
+        SpotifyError::Status { status, body: String::new() }
+    }
+
+    #[test]
+    fn only_a_refusal_from_spotify_ends_the_login() {
+        assert!(login_rejected(&status(400)));
+        assert!(login_rejected(&status(401)));
+        assert!(login_rejected(&status(403)));
+        for code in [0, 408, 429, 500, 502, 503] {
+            assert!(!login_rejected(&status(code)), "{code}");
+        }
+        let io = std::io::Error::other("offline");
+        assert!(!login_rejected(&SpotifyError::Io(io)));
+        assert!(!login_rejected(&SpotifyError::MissingToken));
+    }
 }

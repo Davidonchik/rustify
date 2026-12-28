@@ -1,5 +1,6 @@
 //! Floating windows.
 
+use crate::accessibility::Role;
 use crate::animation::{Spring, Tuning};
 use crate::context::{Context, Id, Order, Sense};
 use crate::geometry::{Rect, Vec2, lerp, smoothstep, vec2};
@@ -122,9 +123,23 @@ impl<'a> Window<'a> {
         }
         for (cr, what) in spots {
             let res = ctx.interact(id.with(("btn", what)), cr, Rect::EVERYTHING, layer, Sense::Click);
+            if open {
+                ctx.focusable(res.id);
+                if let Some(n) = ctx.access_node(res.id, Role::Button, cr, layer) {
+                    if what == 0 {
+                        n.label("Close");
+                    } else {
+                        n.label("Show content").expanded(!s.folded);
+                    }
+                }
+            }
             let gel = PressEffect::update(ctx, &res, 1.0);
+            let ring = (ctx.theme.focus_ring && ctx.shows_focus(res.id)).then_some(ctx.theme.accent);
             let mut p = ctx.painter(layer, Rect::EVERYTHING);
             p.opacity = op;
+            if let Some(accent) = ring {
+                p.stroke(gel.rect.expand(3.5), Corner::Capsule, 2.5, accent.alpha(0.85));
+            }
             p.fill(gel.rect, Corner::Capsule, surf.fill_color().fade(1.0 + gel.hover));
             if what == 0 {
                 p.icon(gel.rect.center(), 13.0 * gel.scale, Icon::Close, surf.text_color());
@@ -162,7 +177,31 @@ impl<'a> Window<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::Event;
+    use crate::input::{Event, Key};
+
+    #[test]
+    fn the_buttons_of_a_window_work_from_the_keyboard() {
+        let (mut ctx, mut open) = (Context::new(), true);
+        ctx.set_accessibility(true);
+        let mut frame = |ctx: &mut Context, ev: &[Event]| {
+            ctx.begin_frame(vec2(900.0, 700.0), 1.0, ctx.time + 1.0 / 60.0, ev);
+            Window::new("W").open(&mut open).show(ctx, |ui| {
+                ui.button("Inside");
+            });
+            ctx.end_frame();
+            open
+        };
+        for _ in 0..60 {
+            frame(&mut ctx, &[]);
+        }
+        let folded = |ctx: &Context| ctx.access_nodes().iter().find(|n| n.label == "Show content").unwrap().expanded;
+        assert_eq!(folded(&ctx), Some(true));
+        for ev in [Event::Key(Key::Tab), Event::Key(Key::Enter), Event::Key(Key::Tab)] {
+            assert!(frame(&mut ctx, &[ev]));
+        }
+        assert_eq!(folded(&ctx), Some(false));
+        assert!(!frame(&mut ctx, &[Event::Key(Key::Space)]), "closed");
+    }
 
     #[test]
     fn controls_stay_put_inside_a_dragged_window() {

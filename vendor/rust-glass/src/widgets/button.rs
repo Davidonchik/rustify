@@ -177,9 +177,7 @@ impl Widget for Button<'_> {
                 n.selected(true);
             }
         }
-        if ui.enabled {
-            ui.ctx.focusable(id);
-        }
+        ui.focusable(id);
         if r.hovered {
             ui.ctx.cursor = Cursor::Pointer;
         }
@@ -282,7 +280,7 @@ impl<'a> ButtonGroup<'a> {
             if let Some(n) = ui.access(res.id, Role::Button, r) {
                 n.label(item.1);
             }
-            ui.ctx.focusable(res.id);
+            ui.focusable(res.id);
             if res.clicked {
                 clicked = Some(i);
             }
@@ -453,7 +451,7 @@ impl Ui<'_> {
         if r.hovered {
             self.ctx.cursor = Cursor::Pointer;
         }
-        self.ctx.focusable(r.id);
+        self.focusable(r.id);
         let mut p = self.painter();
         p.text(r.rect.min, &l, c);
         let y = r.rect.max.y - 1.0;

@@ -93,6 +93,12 @@ pub enum Cursor {
     Grab,
     /// A horizontal resize arrow.
     ResizeHorizontal,
+    /// A vertical resize arrow.
+    ResizeVertical,
+    /// A resize arrow from top left to bottom right.
+    ResizeNwSe,
+    /// A resize arrow from top right to bottom left.
+    ResizeNeSw,
     /// The widget is disabled.
     NotAllowed,
 }
@@ -261,6 +267,9 @@ pub struct Context {
     /// Appearance and accessibility settings.
     pub theme: Theme,
     pub(crate) paint: Paint,
+    /// Name, kind, API and driver of the GPU behind the window, for bug
+    /// reports. Empty without a window.
+    pub graphics: String,
     /// Text layout and fonts.
     pub text: TextEngine,
     /// Seconds since the app started.
@@ -274,7 +283,9 @@ pub struct Context {
     pub screen: Rect,
     /// Physical pixels per point, from the display scale.
     pub pixels_per_point: f32,
-    /// Color behind everything.
+    /// Color behind everything. Below full opacity the desktop shows where nothing is painted, in
+    /// a window of an application that is [`see_through`](crate::App::see_through). Glass there
+    /// takes this color for what it cannot see.
     pub clear_color: Color,
     /// How far glass may be simplified to keep up with the display. Windows
     /// start with [`Quality::Auto`](crate::Quality::Auto), which steps down
@@ -320,10 +331,14 @@ pub struct Context {
     scroll_energy: f32,
     toasts: Vec<crate::widgets::toast::ToastState>,
     open_popups: HashMap<Id, bool>,
+    /// The popup that the press going on now has closed.
+    dismissed: Option<Id>,
     access: Access,
     drawn: Vec<usize>,
     drag: Option<Drag>,
     morphs: HashMap<Id, Morph>,
+    /// Drawing a lifted drag copy: register no hits, focus targets or scroll areas.
+    pub(crate) ghost: bool,
 }
 
 /// A widget's state, with the frame and time it was last used.
@@ -362,6 +377,7 @@ impl Context {
             input: Input::new(),
             theme: Theme::default(),
             paint: Paint::default(),
+            graphics: String::new(),
             text: TextEngine::new(),
             time: 0.0,
             dt: 0.0,
@@ -402,10 +418,12 @@ impl Context {
             scroll_energy: 0.0,
             toasts: Vec::new(),
             open_popups: HashMap::new(),
+            dismissed: None,
             access: Access::default(),
             drawn: Vec::new(),
             drag: None,
             morphs: HashMap::new(),
+            ghost: false,
         }
     }
 
@@ -439,7 +457,9 @@ impl Context {
         self.paint.begin(ppp);
         self.paint.glass_tint = self.theme.glass_tint;
         self.paint.reduce_transparency = self.theme.reduce_transparency;
+        self.paint.flat = self.theme.flat;
         self.paint.increase_contrast = self.theme.increase_contrast;
+        self.paint.negative = false;
         self.text.begin_frame(ppp, time);
 
         std::mem::swap(&mut self.hits, &mut self.prev_hits);
@@ -503,9 +523,13 @@ impl Context {
             self.drag = None;
             self.active = None;
         }
-        if self.input.take_key(Key::Tab) {
-            self.move_focus(if self.input.modifiers.shift { -1 } else { 1 });
+        // Each with the Shift it was pressed with, which may be up again by now.
+        for (key, m) in self.input.keys.clone() {
+            if key == Key::Tab {
+                self.move_focus(if m.shift { -1 } else { 1 });
+            }
         }
+        self.input.take_key(Key::Tab);
         self.focus_list.clear();
         self.focus_seen = false;
 
@@ -532,6 +556,7 @@ impl Context {
         };
         crate::widgets::toast::show_toasts(self);
         if self.input.released || !self.input.down {
+            self.dismissed = None;
             self.active = None;
             if self.drag.take().is_some() {
                 self.repaint = true;
@@ -565,7 +590,7 @@ impl Context {
         d.time = self.time as f32;
         d.ppp = self.pixels_per_point;
         d.quality = self.quality;
-        if self.input.pending() || self.text.needs_rebuild() {
+        if self.input.unfinished() || self.text.needs_rebuild() {
             self.repaint = true;
         }
         // Glyphs drawn before the atlas grew point at the old layout of it.
@@ -691,6 +716,14 @@ impl Context {
         (*used, *at) = (f, now);
         b.downcast_ref::<T>().cloned()
     }
+    /// Like [`Self::get`], for what is in motion. A widget that was not shown
+    /// in the last frame starts from the default, at rest, so a value that
+    /// changed out of sight shows in place instead of travelling there.
+    pub(crate) fn motion<T: Clone + Default + 'static>(&mut self, id: Id) -> T {
+        let last = self.frame.saturating_sub(1);
+        let seen = self.states.get(&(id, TypeId::of::<T>())).is_some_and(|s| s.1 >= last);
+        if seen { self.get(id) } else { T::default() }
+    }
     /// Moves the state out, leaving nothing stored. Cheaper than [`Self::get`] for
     /// large state. Put it back with [`Self::set`].
     pub fn take<T: Default + 'static>(&mut self, id: Id) -> T {
@@ -802,12 +835,25 @@ impl Context {
             mask: 0,
             opacity: 1.0,
             hidden: self.hidden > 0,
+            turn: 0.0,
         }
     }
 
     /// True when the window uses the CPU rasterizer instead of GPU shaders.
     pub fn software_renderer(&self) -> bool {
         self.paint.software
+    }
+
+    /// Turns an interface that is drawn for a dark window into a light one: from here on greys are
+    /// painted as bright as they were dark, and dark glass is light. Colors, pictures and shadows
+    /// stay as they are. Ends with the frame. Returns what was set before, so that something with
+    /// a color of its own can be painted in between.
+    pub fn set_negative(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.paint.negative, on)
+    }
+    /// Whether greys are turned around, see [`Self::set_negative`].
+    pub fn negative(&self) -> bool {
+        self.paint.negative
     }
 
     /// Returns a painter for the whole window, behind all widgets.
@@ -824,7 +870,7 @@ impl Context {
     /// Parts outside `clip` do not react. Only the topmost widget under the
     /// pointer is hovered.
     pub fn interact(&mut self, id: Id, rect: Rect, clip: Rect, layer: usize, sense: Sense) -> Response {
-        if self.hidden > 0 {
+        if self.hidden > 0 || self.ghost {
             return Response::idle(id, rect, None);
         }
         if self.reveal.is_some_and(|(wanted, _)| wanted == id) {
@@ -845,7 +891,9 @@ impl Context {
         let pointer_click = match sense {
             Sense::Hover => false,
             Sense::Press => held && self.input.pressed,
-            Sense::Click | Sense::Drag => held && self.input.released && hovered,
+            Sense::Click | Sense::Drag => {
+                held && self.input.released && !self.input.canceled && hovered
+            }
         };
         // The app reacts to a click after this frame has laid out what it
         // showed before, so the next frame has to follow without waiting for
@@ -870,10 +918,14 @@ impl Context {
         }
     }
 
+    /// Lets only the widgets drawn after this take keyboard focus (for modal dialogs).
+    pub fn clear_focus_list(&mut self) {
+        self.focus_list.clear();
+    }
     /// Lets `id` take keyboard focus with Tab. Call it every frame the widget is
     /// visible.
     pub fn focusable(&mut self, id: Id) {
-        if self.hidden > 0 {
+        if self.hidden > 0 || self.ghost {
             return;
         }
         self.focus_list.push(id);
@@ -886,15 +938,48 @@ impl Context {
             self.focus_seen = true;
         }
     }
+    /// How many widgets take keyboard focus so far. See [`Context::focus_after`].
+    pub fn focus_mark(&self) -> usize {
+        self.focus_list.len()
+    }
+    /// Puts the widgets drawn since `mark` right behind `id` for Tab, such as what a field has opened
+    /// below itself. Returns `true` if one of them has the focus.
+    pub fn focus_after(&mut self, mark: usize, id: Id) -> bool {
+        let new = self.focus_list.split_off(mark.min(self.focus_list.len()));
+        let inside = self.focus.is_some_and(|f| new.contains(&f));
+        let at = self.focus_list.iter().position(|x| *x == id).map_or(self.focus_list.len(), |i| i + 1);
+        self.focus_list.splice(at..at, new);
+        inside
+    }
     /// Gives keyboard focus to `id`, or takes it away with `None`.
     pub fn set_focus(&mut self, id: Option<Id>) {
         self.focus = id;
         self.focus_seen = true;
     }
-    /// Returns `true` if `id` has focus from the keyboard, which is when the focus
-    /// ring shows.
+    /// Whether the widget `id` has the keyboard now, also when it only got it in this frame.
+    pub fn has_focus(&self, id: Id) -> bool {
+        self.focus == Some(id)
+    }
+    /// Moves keyboard focus among the widgets drawn so far, as Tab and Shift Tab do.
+    pub fn step_focus(&mut self, by: i32) {
+        self.move_focus(by);
+        self.focus_seen = true;
+        self.repaint = true;
+    }
+    /// Gives keyboard focus to `id` as Tab does: with a ring, scrolled into view and pressed by Enter.
+    pub fn focus_with_keys(&mut self, id: Id) {
+        self.set_focus(Some(id));
+        self.focus_by_key = true;
+        self.reveal = Some((id, 3));
+        self.repaint = true;
+    }
+    /// The widget that got the focus from the keyboard, to give it back later.
+    pub fn key_focus(&self) -> Option<Id> {
+        self.focus.filter(|_| self.focus_by_key)
+    }
+    /// Keyboard focus is independent of the theme's ring visibility.
     pub fn shows_focus(&self, id: Id) -> bool {
-        self.theme.focus_ring && self.focus == Some(id) && self.focus_by_key
+        self.focus == Some(id) && self.focus_by_key
     }
     fn move_focus(&mut self, dir: i32) {
         if self.focus_list.is_empty() {
@@ -945,9 +1030,51 @@ impl Context {
     pub fn grab(&mut self, id: Id) {
         self.active = Some(id);
     }
+    /// Drops the widget that owns the current press without releasing the
+    /// pointer, so a surrounding drag can take over.
+    pub fn cancel_press(&mut self) {
+        self.active = None;
+    }
+    /// [`Context::cancel_press`], but only for a widget of `layer`. A press on
+    /// anything that floats above that layer goes on.
+    pub fn cancel_press_on(&mut self, layer: usize) {
+        // The last frame has all widgets, and the press found its own there.
+        if self.prev_hits.iter().any(|h| Some(h.id) == self.active && h.layer == layer) {
+            self.active = None
+        }
+    }
+    /// Ends the current press without a click. Call it when the window system
+    /// takes over the pointer to move or resize the window, because it keeps
+    /// the release to itself. Returns `false` if the button is already up, when
+    /// there is no press left to hand over.
+    pub fn hand_off_press(&mut self) -> bool {
+        if !self.input.down || self.input.pending() {
+            return false;
+        }
+        self.input.down = false;
+        self.active = None;
+        true
+    }
     /// Returns `true` while any widget is being pressed or dragged.
     pub fn any_active(&self) -> bool {
         self.active.is_some()
+    }
+    /// Returns the order of the layer with the widget that takes a press at the
+    /// pointer, or `None` if a press there does nothing. Call it at the end of
+    /// a frame, because it goes by the widgets drawn so far.
+    pub fn pressable_at_pointer(&self) -> Option<Order> {
+        let p = self.input.pointer?;
+        let at = self.hits.iter().enumerate().filter(|(_, h)| h.scroll == 0 && h.rect.contains(p));
+        let (_, h) = at.max_by_key(|(i, h)| (self.layers[h.layer].order, self.layers[h.layer].z, *i))?;
+        (h.sense != Sense::Hover).then(|| self.layers[h.layer].order)
+    }
+    /// Returns the widgets in `area`, the uppermost first, with where they are, what they react to
+    /// and the orders of their layers. Like [`Self::pressable_at_pointer`] it goes by the widgets
+    /// drawn so far.
+    pub fn widgets_in(&self, area: Rect) -> Vec<(Rect, Sense, Order)> {
+        let mut found: Vec<(usize, &Hit)> = self.hits.iter().enumerate().filter(|(_, h)| h.scroll == 0 && h.rect.intersects(&area)).collect();
+        found.sort_by_key(|(i, h)| std::cmp::Reverse((self.layers[h.layer].order, self.layers[h.layer].z, *i)));
+        found.into_iter().map(|(_, h)| (h.rect, h.sense, self.layers[h.layer].order)).collect()
     }
 
     // ----- glass -----
@@ -981,9 +1108,10 @@ impl Context {
             // Hysteresis keeps the style stable over mid tones. Dark appearance
             // only gives way to really bright content and the other way round.
             let (to_dark, to_light) = if dark_theme { (0.62, 0.78) } else { (0.30, 0.44) };
-            if a.is_dark && a.mean > to_light {
+            let mean = if self.paint.negative { 1.0 - a.mean } else { a.mean };
+            if a.is_dark && mean > to_light {
                 a.is_dark = false;
-            } else if !a.is_dark && a.mean < to_dark {
+            } else if !a.is_dark && mean < to_dark {
                 a.is_dark = true;
             }
         }
@@ -1059,9 +1187,14 @@ impl Context {
     /// Labels the node `id` described this frame, for widgets without text of
     /// their own, such as sliders.
     pub fn access_label(&mut self, id: Id, label: impl Into<String>) {
-        if let Some(n) = self.access.nodes.iter_mut().rev().find(|n| n.id == id) {
+        if let Some(n) = self.access_edit(id) {
             n.label = label.into();
         }
+    }
+
+    /// The node `id` described this frame, to say more about it than its widget did.
+    pub fn access_edit(&mut self, id: Id) -> Option<&mut Node> {
+        self.access.nodes.iter_mut().rev().find(|n| n.id == id)
     }
 
     /// Labels every node described since `from` (an index into
@@ -1073,6 +1206,12 @@ impl Context {
                 n.label = label.to_string();
             }
         }
+    }
+
+    /// Returns what has been painted in this frame, each layer from back to front.
+    #[cfg(feature = "marks")]
+    pub fn marks(&self) -> &[crate::paint::Mark] {
+        &self.paint.marks
     }
 
     /// Returns the nodes described so far this frame.
@@ -1091,6 +1230,17 @@ impl Context {
             self.access.requests.iter().position(|(i, a)| *i == id && matches!(a, Action::SetValue(_)))?;
         match self.access.requests.remove(i).1 {
             Action::SetValue(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Returns what a screen reader wants to select in the field `id`, in bytes
+    /// of its value. The caret goes to the second one.
+    pub fn take_access_selection(&mut self, id: Id) -> Option<(usize, usize)> {
+        let i =
+            self.access.requests.iter().position(|(i, a)| *i == id && matches!(a, Action::Select(..)))?;
+        match self.access.requests.remove(i).1 {
+            Action::Select(anchor, caret) => Some((anchor, caret)),
             _ => None,
         }
     }
@@ -1123,13 +1273,13 @@ impl Context {
                 self.focus = Some(id);
                 self.focus_by_key = true;
                 let k = if a == Action::Increment { Key::Right } else { Key::Left };
-                self.input.keys.push((k, Default::default()));
+                self.input.push_key(k, Default::default());
             }
             Action::ReplaceSelection(t) => {
                 self.focus = Some(id);
-                self.input.text.push_str(t);
+                self.input.push_text(t.clone(), false);
             }
-            Action::Click | Action::SetValue(_) | Action::SetNumber(_) => {}
+            Action::Click | Action::SetValue(_) | Action::SetNumber(_) | Action::Select(..) => {}
         }
         self.access.requests.push((id, a));
     }
@@ -1255,7 +1405,7 @@ impl Context {
     /// Returns the payload when it is released over `rect`. Only the first caller
     /// gets it.
     pub fn take_drop<P: 'static>(&mut self, rect: Rect) -> Option<P> {
-        if !self.input.released || !self.drag_over::<P>(rect) {
+        if !self.input.released || self.input.canceled || !self.drag_over::<P>(rect) {
             return None;
         }
         let d = self.drag.take()?;
@@ -1291,6 +1441,15 @@ impl Context {
         Some(id)
     }
 
+    /// Drops what was made to draw the last frames: laid out text, glyphs, images on their way to the
+    /// renderer and the drawing itself.
+    pub(crate) fn forget_drawing(&mut self) {
+        self.text.forget();
+        self.paint = Paint { software: self.paint.software, ppp: self.paint.ppp, ..Default::default() };
+        self.uploads = Vec::new();
+        self.removed_images = Vec::new();
+    }
+
     /// Frees an image added with [`Self::add_image`]. Drawing it afterwards shows
     /// nothing.
     pub fn remove_image(&mut self, id: ImageId) {
@@ -1310,6 +1469,11 @@ impl Context {
     /// Puts `text` on the clipboard.
     pub fn copy_text(&mut self, text: impl Into<String>) {
         self.host_commands.push(HostCommand::Copy(text.into()));
+    }
+
+    /// Lays out `text`, for [`Painter::text_centered`] and its relatives.
+    pub fn layout_text(&mut self, text: &str, style: &TextStyle) -> std::rc::Rc<crate::text::TextLayout> {
+        self.text.layout(text, style)
     }
 
     /// Returns the size of `text` in one line at `size` points.
@@ -1334,18 +1498,56 @@ impl Context {
     }
     /// Opens or closes the popup `id`.
     pub fn set_popup(&mut self, id: Id, open: bool) {
-        self.open_popups.insert(id, open);
+        if open {
+            self.open_popups.insert(id, true);
+        } else {
+            self.open_popups.remove(&id);
+        }
         self.repaint = true;
     }
-    /// Opens the popup `id` if it is closed, and closes it if it is open.
+    /// Closes every open popup. Returns whether any popup was open.
+    pub fn close_popups(&mut self) -> bool {
+        let mut any = false;
+        for open in self.open_popups.values_mut() {
+            if *open {
+                *open = false;
+                any = true;
+            }
+        }
+        if any {
+            self.repaint = true;
+        }
+        any
+    }
+    /// Opens the popup `id` if it is closed, and closes it if it is open. One that the same press
+    /// has closed already stays closed.
     pub fn toggle_popup(&mut self, id: Id) {
-        let o = !self.popup_open(id);
+        let o = !self.popup_open(id) && self.dismissed != Some(id);
         self.set_popup(id, o);
     }
+    /// Closes the popup `id` for a press outside of it.
+    pub(crate) fn dismiss_popup(&mut self, id: Id) {
+        self.set_popup(id, false);
+        self.dismissed = Some(id);
+    }
 
-    /// Returns `true` if the pointer was pressed this frame outside `rect`.
+    /// Returns `true` if nothing drew the popup `id` since the frame `seen`
+    /// names, as when the app showed another page. It starts over then, and
+    /// closes unless the app opened it again meanwhile. `seen` also says
+    /// whether it was open in that frame.
+    pub(crate) fn popup_left(&mut self, id: Id, seen: (u64, bool)) -> bool {
+        let left = seen.0 + 1 < self.frame;
+        if left && seen.1 {
+            self.set_popup(id, false);
+        }
+        left
+    }
+
+    /// Returns `true` if the pointer was pressed this frame outside `rect`,
+    /// with either button.
     pub fn pressed_outside(&self, rect: Rect) -> bool {
-        self.input.pressed && self.input.pointer.is_some_and(|p| !rect.contains(p))
+        (self.input.pressed || self.input.secondary_clicked)
+            && self.input.pointer.is_some_and(|p| !rect.contains(p))
     }
 
     /// Returns the pointer position, or `fallback` while the pointer is outside
@@ -1394,6 +1596,75 @@ mod tests {
     }
 
     #[test]
+    fn tells_what_takes_a_press_at_the_pointer() {
+        let mut c = Context::new();
+        for (sense, x, want) in [
+            (Sense::Click, 10.0, Some(Order::Bar)),
+            // A surface that only covers what is below it.
+            (Sense::Hover, 10.0, None),
+            (Sense::Click, 60.0, Some(Order::Content)),
+            (Sense::Click, 150.0, None),
+        ] {
+            frame(&mut c, &[Event::PointerMoved(vec2(x, 10.0))], |c| {
+                let (a, b) = (c.layer(Id::new("a"), Order::Content), c.layer(Id::new("b"), Order::Bar));
+                let (page, bar) = (rect(0.0, 0.0, 100.0, 100.0), rect(0.0, 0.0, 50.0, 50.0));
+                c.interact(Id::new("bar"), bar, bar, b, sense);
+                c.interact(Id::new("page"), page, page, a, Sense::Click);
+            });
+            assert_eq!(c.pressable_at_pointer(), want, "{sense:?} at {x}");
+        }
+    }
+
+    #[test]
+    fn every_tab_moves_the_focus_its_own_way() {
+        let shift = |on| Event::Modifiers(crate::input::Modifiers { shift: on, ..Default::default() });
+        let tab = Event::Key(Key::Tab);
+        for (events, want) in [
+            (vec![tab.clone(), tab.clone()], "c"),
+            (vec![shift(true), tab.clone(), shift(false)], "c"),
+            (vec![tab.clone(), shift(true), tab.clone(), shift(false)], "a"),
+        ] {
+            let mut c = Context::new();
+            c.set_focus(Some(Id::new("a")));
+            let mut run = |ev: &[Event]| {
+                frame(&mut c, ev, |c| {
+                    for id in ["a", "b", "c"] {
+                        c.focusable(Id::new(id));
+                    }
+                });
+            };
+            run(&[]);
+            run(&events);
+            assert_eq!(c.focus, Some(Id::new(want)), "{events:?}");
+        }
+    }
+
+    #[test]
+    fn a_tap_clicks_and_a_canceled_press_does_not() {
+        let up = [Event::PointerUp, Event::PointerLeft];
+        for (end, want) in [
+            (&up[..], true),
+            (&[Event::Focus(false)], false),
+            (&[Event::PointerCanceled, Event::PointerLeft], false),
+        ] {
+            let mut c = Context::new();
+            let mut clicked = false;
+            let mut run = |c: &mut Context, ev: &[Event]| {
+                frame(c, ev, |c| {
+                    let l = c.layer(Id::new("l"), Order::Content);
+                    let r = rect(0.0, 0.0, 100.0, 100.0);
+                    clicked |= c.interact(Id::new("a"), r, r, l, Sense::Click).clicked;
+                });
+            };
+            run(&mut c, &[]);
+            run(&mut c, &[Event::PointerMoved(vec2(10.0, 10.0)), Event::PointerDown]);
+            run(&mut c, end);
+            run(&mut c, &[]);
+            assert_eq!(clicked, want, "{end:?}");
+        }
+    }
+
+    #[test]
     fn tab_moves_focus_and_space_clicks() {
         let mut c = Context::new();
         let (a, b) = (Id::new("a"), Id::new("b"));
@@ -1412,6 +1683,7 @@ mod tests {
         run(&mut c, &[]);
         run(&mut c, &[Event::Key(Key::Tab)]);
         run(&mut c, &[Event::Key(Key::Tab)]);
+        assert!(!c.theme.focus_ring && c.shows_focus(b));
         run(&mut c, &[Event::Key(Key::Space)]);
         assert_eq!(clicked, Some(b));
     }

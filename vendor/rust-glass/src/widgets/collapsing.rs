@@ -38,7 +38,7 @@ impl<'a> Collapsing<'a> {
         let w = ui.available_width();
         let rect = ui.allocate(vec2(w, 30.0));
         let r = ui.interact(id, rect, Sense::Click);
-        ui.ctx.focusable(id);
+        ui.focusable(id);
         if r.clicked {
             s.open = !s.open;
         }
@@ -72,7 +72,7 @@ impl<'a> Collapsing<'a> {
                 max: vec2(1e6, rect.max.y + 4.0 + shown + if t > 0.98 { 40.0 } else { 0.0 }),
             });
             ui.opacity *= ((t - 0.15) / 0.85).clamp(0.0, 1.0);
-            let (_, size) = ui.in_rect_sized("body", body, f);
+            let (_, size) = ui.in_rect_sized(id.with("body"), body, f);
             ui.clip = old_clip;
             ui.opacity = old_op;
             if s.h == 0.0 {
@@ -85,6 +85,42 @@ impl<'a> Collapsing<'a> {
             ui.space(shown);
         }
         ui.ctx.set(id, s);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::Context;
+    use crate::input::Event;
+    use crate::widgets::panel::region;
+
+    #[test]
+    fn sections_next_to_each_other_share_nothing() {
+        let (mut ctx, mut on) = (Context::new(), [false; 2]);
+        ctx.set_accessibility(true);
+        let mut frame = |ctx: &mut Context, ev: &[Event]| {
+            ctx.begin_frame(vec2(400.0, 400.0), 1.0, ctx.time + 1.0 / 60.0, ev);
+            region(ctx, "page", crate::geometry::rect(0.0, 0.0, 400.0, 400.0), |ui| {
+                for (title, on) in ["A", "B"].iter().zip(&mut on) {
+                    Collapsing::new(title).default_open(true).show(ui, |ui| {
+                        ui.checkbox(on, title);
+                    });
+                }
+            });
+            ctx.end_frame();
+            on
+        };
+        for _ in 0..60 {
+            frame(&mut ctx, &[]);
+        }
+        let boxes: Vec<_> = ctx.access_nodes().iter().filter(|n| n.role == Role::CheckBox).map(|n| (n.id, n.rect)).collect();
+        assert_eq!(boxes.len(), 2);
+        assert_ne!(boxes[0].0, boxes[1].0);
+        for ev in [Event::PointerMoved(boxes[1].1.center()), Event::PointerDown] {
+            frame(&mut ctx, &[ev]);
+        }
+        assert_eq!(frame(&mut ctx, &[Event::PointerUp]), [false, true]);
     }
 }
 

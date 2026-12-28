@@ -16,7 +16,13 @@ use std::{
 };
 
 pub const URI: &str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq";
+/// The DJ's playlist id, also when Spotify wraps it in a legacy user URI.
+const ID: &str = "37i9dQZF1EYkqdzj48dyYq";
 pub const UNAVAILABLE: &str = "DJ is unavailable for this account or region.";
+/// Whether `uri` names Spotify's DJ, in any of the link forms Spotify sends.
+pub fn is_uri(uri: &str) -> bool {
+    uri == URI || uri.contains(ID)
+}
 const SESSION: &str = "lexicon-session-provider/context-resolve/v2/session";
 const NEXT: &str = "list-next-page";
 type Result<T> = std::result::Result<T, &'static str>;

@@ -39,7 +39,7 @@ pub fn nav_list(ui: &mut Ui, selected: &mut usize, items: &[(Icon, &str)]) -> bo
     ui.painter().fill(hl, Corner::Capsule, c);
     for (i, (icon, label)) in items.iter().enumerate() {
         let r = ui.allocate_response(vec2(w, h), Sense::Press);
-        ui.ctx.focusable(r.id);
+        ui.focusable(r.id);
         if r.clicked {
             *selected = i;
         }

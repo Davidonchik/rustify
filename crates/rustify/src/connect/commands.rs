@@ -195,13 +195,17 @@ impl Selection {
         } else {
             page.playback()?
         };
+        let asked = !self.uri.is_empty() || !self.uid.is_empty() || self.index.is_some();
         let uid_index = match page {
             Page::List(p) if !self.uid.is_empty() => p.uids.iter().position(|u| u == &self.uid),
             _ => None,
         };
         let requested = uid_index.or(self.index).unwrap_or_default();
         let index =
-            if !self.uri.is_empty() && tracks.get(requested).is_none_or(|t| t.uri != self.uri) {
+            if !asked {
+                // A whole album or playlist starts with the first song that can be played.
+                tracks.iter().position(|t| item(&t.uri) && t.playable)?
+            } else if !self.uri.is_empty() && tracks.get(requested).is_none_or(|t| t.uri != self.uri) {
                 tracks.iter().position(|t| t.uri == self.uri)?
             } else {
                 requested
@@ -233,6 +237,24 @@ impl Selection {
         }
         self.select(&jobs.fetch(&Route::item(&self.uri)).await.ok()?)
     }
+}
+
+/// What a command asks for, without telling what is played: for the log.
+pub(super) fn shape(c: &Value) -> String {
+    let word = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(24).collect::<String>();
+    let keys = |v: &Value| v.as_object().map_or(String::new(), |o| o.keys().map(|k| word(k)).collect::<Vec<_>>().join("+"));
+    let kind = |v: &Value| word(text(v).split(':').nth(1).unwrap_or("none"));
+    let context = &c["context"];
+    format!(
+        "{} context={} pages={} tracks={} skip={} track={} options={}",
+        word(text(&c["endpoint"])),
+        kind(&context["uri"]),
+        context["pages"].as_array().map_or(0, Vec::len),
+        context["pages"][0]["tracks"].as_array().map_or(0, Vec::len),
+        keys(&c["options"]["skip_to"]),
+        kind(&c["options"]["skip_to"]["track_uri"]),
+        keys(&c["options"]),
+    )
 }
 
 fn options(c: &Value, player: &Player) -> bool {
@@ -385,6 +407,26 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_whole_album_starts_with_a_song_that_plays() {
+        let track = |playable| Track { uri: URI.into(), playable, duration_ms: 90000, ..Default::default() };
+        let page = Page::List(PlaylistPage { tracks: vec![track(false), track(true)], ..Default::default() });
+        let album = "spotify:album:3zOYmiNOuyDL0ClxJcEJ0T";
+        let index = |c: Value| match Selection::play(&c).select(&page) {
+            Some(PlayerCommand::Transfer { index, .. }) => Some(index),
+            _ => None,
+        };
+        assert_eq!(index(json!({"context":{"uri":album}})), Some(1));
+        assert_eq!(index(json!({"context":{"uri":album},"options":{"skip_to":{"track_index":0}}})), None, "this one was asked for");
+    }
+
+    #[test]
+    fn the_log_does_not_tell_what_is_played() {
+        let c = json!({"endpoint":"play","context":{"uri":"spotify:album:secret","pages":[{"tracks":[{"uri":URI}]}]},"options":{"skip_to":{"track_uri":URI}}});
+        assert_eq!(shape(&c), "play context=album pages=1 tracks=1 skip=track_uri track=track options=skip_to");
+        assert_eq!(shape(&json!({})), " context=none pages=0 tracks=0 skip= track=none options=");
     }
 
     #[test]

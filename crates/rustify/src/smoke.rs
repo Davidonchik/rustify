@@ -9,21 +9,62 @@ impl App for Demo {
     }
 }
 
-#[test]
-#[ignore = "renders sign-in with a simulated pairing code on a GPU"]
-fn login_screens() {
-    let mut host = Headless::new(760, 540, 1.).unwrap();
-    host.ctx.theme.dark = true;
-    let mut app = Rustify {
+fn signed_out_app(host: &mut Headless) -> Rustify {
+    load_fonts(&mut host.ctx);
+    fonts(&mut host.ctx, Skin::Glass);
+    Rustify {
+        #[cfg(windows)]
+        start_minimized: false,
         window: None,
         auth: Auth::Start("Connect your Spotify account to get started."),
+        auth_device: false,
         rx: mpsc::channel().1,
         task: None,
         desk: None,
         glow: Some(glow(&mut host.ctx)),
         login_since: None,
+        proxy: None,
         css: css::CssWatcher::new(css::default_css_path()),
-    };
+        display: None,
+        stored_zoom: 0,
+        stored_reduce: false,
+        stored_skin: Some(Skin::Glass),
+        mini: mini::MiniWindow::default(),
+    }
+}
+
+#[cfg(feature = "lab")]
+#[test]
+#[ignore = "needs a GPU"]
+fn audit_of_the_sign_in() {
+    for name in ["start", "retry", "waiting", "checking", "proxy"] {
+        crate::lab::walk::audit::screen_in_all_languages(&format!("login-{name}"), || {
+            let mut host = Headless::new(760, 540, 1.).unwrap();
+            host.ctx.theme.dark = true;
+            host.ctx.set_accessibility(true);
+            let mut app = signed_out_app(&mut host);
+            app.auth = match name {
+                "start" => Auth::Start(tr("Connect your Spotify account to get started.")),
+                "retry" => Auth::Start(tr("Your code expired. Request a new one.")),
+                "waiting" => Auth::Waiting { code: "ABCD 1234".into(), url: "https://spotify.com/pair".into(), base: "spotify.com/pair".into(), end: Instant::now() + Duration::from_secs(180) },
+                _ => Auth::Checking,
+            };
+            if name == "proxy" {
+                app.proxy = Some(proxy::Form::default())
+            }
+            host.step(&mut app, 0.02, &[E::Focus(true)]);
+            host.settle(&mut app, 0.8);
+            host
+        })
+    }
+}
+
+#[test]
+#[ignore = "renders sign-in with a simulated pairing code on a GPU"]
+fn login_screens() {
+    let mut host = Headless::new(760, 540, 1.).unwrap();
+    host.ctx.theme.dark = true;
+    let mut app = signed_out_app(&mut host);
     let save = |h: &Headless, name: &str| {
         if let Some(dir) = std::env::var_os("RUSTIFY_SETUP_SHOTS") {
             image::RgbaImage::from_raw(760, 540, h.pixels())
@@ -43,6 +84,56 @@ fn login_screens() {
     save(&host, "pairing.png");
     host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
     assert!(matches!(app.auth, Auth::Start(_)));
+    for (w, h, tag) in [(760, 540, "small"), (1340, 844, "normal")] {
+        for language in [Language::English, Language::German, Language::Russian] {
+            i18n::set(language);
+            let mut host = Headless::new(w, h, 1.).unwrap();
+            host.ctx.theme.dark = true;
+            host.ctx.set_accessibility(true);
+            app.glow = Some(glow(&mut host.ctx));
+            app.auth = Auth::Checking;
+            app.login_since = None;
+            let save = |host: &Headless, name: &str| {
+                if let Some(dir) = std::env::var_os("RUSTIFY_SETUP_SHOTS") {
+                    image::RgbaImage::from_raw(w, h, host.pixels())
+                        .unwrap().save(PathBuf::from(dir).join(format!("proxy-{tag}-{language:?}-{name}.png"))).unwrap();
+                }
+            };
+            let press = |host: &mut Headless, app: &mut Rustify, label: &str| {
+                let at = host.ctx.access_nodes().iter().rev().find(|n| n.label == label).unwrap_or_else(|| panic!("no widget named {label:?}")).rect.center();
+                for e in [E::PointerMoved(at), E::PointerDown, E::PointerUp] {
+                    host.step(app, 0.04, &[e]);
+                }
+                host.settle(app, 0.8);
+            };
+            host.step(&mut app, 0.02, &[E::Focus(true)]);
+            host.settle(&mut app, 0.6);
+            save(&host, "checking");
+            press(&mut host, &mut app, tr("Proxy settings"));
+            save(&host, "auto");
+            press(&mut host, &mut app, tr("Auto"));
+            save(&host, "types");
+            // The first Escape closes the menu, not the form.
+            host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
+            host.settle(&mut app, 0.8);
+            assert!(app.proxy.is_some());
+            press(&mut host, &mut app, tr("Auto"));
+            press(&mut host, &mut app, "SOCKS5");
+            save(&host, "empty");
+            for (label, text) in [("Host", "proxy.example.com"), ("Port", "1080"), ("Username", "listener"), ("Password", "secret")] {
+                assert!(host.ctx.access_nodes().iter().any(|n| n.label == tr("Apply and reconnect") && n.disabled) == matches!(label, "Host" | "Port"));
+                press(&mut host, &mut app, tr(label));
+                host.step(&mut app, 0.04, &[E::Text(text.into())]);
+            }
+            host.settle(&mut app, 0.5);
+            save(&host, "filled");
+            host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
+            assert!(app.proxy.is_some(), "it only leaves the field");
+            host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
+            assert!(app.proxy.is_none() && matches!(app.auth, Auth::Checking));
+        }
+    }
+    i18n::set(Language::English);
 }
 
 /// The backdrop alone, with a few widgets to judge how readable they stay.
@@ -56,7 +147,7 @@ struct Stage {
 impl App for Stage {
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
         let (art, movie) = (Some(&self.cover), &mut self.movie);
-        self.art.wallpaper(ctx, art, self.glow, 0x9a60ac, self.scene, movie);
+        self.art.wallpaper(ctx, art, self.glow, 0x9a60ac, Look::of(Skin::Glass).light, self.scene, movie);
         let area = ctx.screen;
         let layer = ctx.layer(Id::new("page"), Order::Window);
         let mut ui = Ui::new(ctx, layer, Id::new("page"), area);
@@ -113,7 +204,7 @@ fn animated_backdrop() {
             }
             px.push(255)
         }
-        app.art.insert(&mut host.ctx, name.into(), Some((1, 1, vec![255; 4], 0, px)));
+        app.art.insert(&mut host.ctx, name.into(), Ok((1, 1, vec![255; 4], 0, px)));
     }
     // Mean change per channel between two frames, in the part without widgets.
     let run = |h: &mut Headless, app: &mut Stage, seconds: f64| {
@@ -214,8 +305,6 @@ fn animated_backdrop() {
 async fn live_home_news() {
     let mut host = Headless::new(1100, 760, 1.).unwrap();
     host.ctx.theme.dark = true;
-    host.ctx.theme.glass_tint = 0.22;
-    host.ctx.theme.thick.blur = 32.;
     let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
     desk.v.restore = None;
     desk.news = Some(updater::News::default());
@@ -233,7 +322,7 @@ async fn live_home_news() {
         image::imageops::crop_imm(&frame, 260, 145, 580, 470)
             .to_image().save(PathBuf::from(dir).join("home-news.png")).unwrap();
     }
-    host.step(&mut app, 0.04, &[E::Key(Key::F11)]);
+    host.step(&mut app, 0.04, &[E::Key(Key::F(11))]);
     assert!(!app.0.v.fullscreen);
     host.step(&mut app, 0.04, &[E::PointerMoved(vec2(550., 535.))]);
     host.step(&mut app, 0.04, &[E::PointerDown]);
@@ -248,9 +337,6 @@ async fn live_home_news() {
 async fn live_profile_and_sign_out_dialog() {
     let mut host = Headless::new(1100, 760, 1.).unwrap();
     host.ctx.theme.dark = true;
-    host.ctx.theme.focus_ring = false;
-    host.ctx.theme.glass_tint = 0.22;
-    host.ctx.theme.thick.blur = 32.;
     let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
     desk.v.restore = None;
     desk.extra.reduce = false;
@@ -288,7 +374,7 @@ async fn live_profile_and_sign_out_dialog() {
     };
     let finish_cancel = |host: &mut Headless, app: &mut Demo| {
         assert!(app.0.v.menu_exit.is_some());
-        host.step(app, 0.06, &[E::Key(Key::F11)]);
+        host.step(app, 0.06, &[E::Key(Key::F(11))]);
         assert!(app.0.v.menu.is_some() && !app.0.v.fullscreen);
         host.settle(app, 0.2);
         assert!(app.0.v.menu.is_none() && !app.0.v.logout);
@@ -302,7 +388,7 @@ async fn live_profile_and_sign_out_dialog() {
         image::imageops::crop_imm(&frame, dj.x as u32 - 60, dj.y as u32 - 48, 120, 96)
             .to_image().save(PathBuf::from(dir).join("sign-out-dj.png")).unwrap();
     }
-    host.step(&mut app, 0.03, &[E::Key(Key::F11)]);
+    host.step(&mut app, 0.03, &[E::Key(Key::F(11))]);
     assert!(!app.0.v.fullscreen);
     click(&mut host, &mut app, vec2(430., 425.));
     assert!(app.0.v.menu_exit.is_some());
@@ -366,7 +452,7 @@ async fn live_memory_navigation() {
     let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
     desk.v.restore = None;
     desk.extra.canvas = true;
-    desk.extra.backdrop = Backdrop::Cover;
+    desk.extra.set_theme_setting("backdrop", Some("Cover".into()));
     desk.player.set_auto_advance(false);
     desk.player.set_volume(0.);
     let mut app = Demo(desk, glow(&mut host.ctx));
@@ -514,7 +600,7 @@ fn memory_playback() {
                 self.0.insert(
                     ctx,
                     self.1.to_string(),
-                    Some((
+                    Ok((
                         600,
                         600,
                         vec![160; 600 * 600 * 4],
@@ -584,6 +670,7 @@ fn memory_playback() {
 async fn live_ui_dj() {
     let mut host = Headless::new(1100, 760, 1.).unwrap();
     host.ctx.theme.dark = true;
+    host.ctx.set_accessibility(true);
     let mut desk = Desk::new(AuthSession::from_default().await.ok().expect("session"));
     desk.v.restore = None;
     desk.player.set_volume(0.);
@@ -603,6 +690,18 @@ async fn live_ui_dj() {
         h.step(app, 0.04, &[E::PointerMoved(vec2(x, y))]);
         h.step(app, 0.04, &[E::PointerDown]);
         h.step(app, 0.04, &[E::PointerUp]);
+    }
+    /// Presses the DJ button, wherever the layout has put it.
+    fn button(h: &mut Headless, app: &mut Demo) {
+        let p = app.0.dj.anchor.center();
+        click(h, app, p.x, p.y);
+    }
+    /// Presses a control of the open DJ panel.
+    fn panel(h: &mut Headless, app: &mut Demo, label: &str) {
+        let inside = app.0.dj.bounds;
+        let p = h.ctx.access_nodes().iter().rev().find(|n| n.label == tr(label) && inside.contains(n.rect.center()));
+        let p = p.unwrap_or_else(|| panic!("no {label:?} in the panel")).rect.center();
+        click(h, app, p.x, p.y);
     }
     fn advance(h: &mut Headless, app: &mut Demo, secs: f64) {
         for _ in 0..(secs * 60.).round() as usize {
@@ -634,13 +733,13 @@ async fn live_ui_dj() {
     host.step(&mut app, 0.03, &[E::Focus(true)]);
     // Rapid toggles while the liquid is still moving must not drop a click.
     for i in 0..4 {
-        click(&mut host, &mut app, 773., 699.);
+        button(&mut host, &mut app);
         host.step(&mut app, 0.05, &[]);
         assert_eq!(app.0.dj.open, i % 2 == 0, "rapid DJ click {i}");
     }
     host.settle(&mut app, 0.5);
     assert!(!app.0.dj.open);
-    click(&mut host, &mut app, 773., 699.);
+    button(&mut host, &mut app);
     advance(&mut host, &mut app, 0.12);
     preview(&host, "opening.png");
     advance(&mut host, &mut app, 0.14);
@@ -652,10 +751,10 @@ async fn live_ui_dj() {
     preview(&host, "idle.png");
     click(&mut host, &mut app, 1092., 740.);
     assert!(!app.0.dj.open, "outside click should close DJ");
-    click(&mut host, &mut app, 773., 699.);
+    button(&mut host, &mut app);
     host.settle(&mut app, 0.55);
     assert!(app.0.dj.open);
-    click(&mut host, &mut app, 616., 521.);
+    panel(&mut host, &mut app, "Let DJ pick");
     advance(&mut host, &mut app, 0.27);
     assert!(app.0.dj.waiting());
     preview(&host, "thinking.png");
@@ -664,27 +763,27 @@ async fn live_ui_dj() {
     playing(&mut host, &mut app, true).await;
     host.settle(&mut app, 0.4);
     preview(&host, "speech.png");
-    click(&mut host, &mut app, 616., 521.);
+    panel(&mut host, &mut app, "Skip speech");
     playing(&mut host, &mut app, false).await;
-    click(&mut host, &mut app, 953., 264.);
+    panel(&mut host, &mut app, "Collapse DJ");
     assert!(!app.0.dj.open);
     advance(&mut host, &mut app, 0.12);
     preview(&host, "closing.png");
     host.settle(&mut app, 0.55);
-    click(&mut host, &mut app, 773., 699.);
+    button(&mut host, &mut app);
     host.settle(&mut app, 0.55);
-    click(&mut host, &mut app, 689., 598.);
+    panel(&mut host, &mut app, "Ask DJ for music…");
     assert!(app.0.dj.editing);
     host.step(&mut app, 0.04, &[E::Text("Late night synthwave".into())]);
     host.settle(&mut app, 0.2);
-    click(&mut host, &mut app, 960., 598.);
+    panel(&mut host, &mut app, "Send request");
     assert!(app.0.dj.waiting());
     advance(&mut host, &mut app, 0.27);
     preview(&host, "sending.png");
     playing(&mut host, &mut app, true).await;
     host.settle(&mut app, 0.4);
     preview(&host, "reply.png");
-    click(&mut host, &mut app, 905., 265.);
+    panel(&mut host, &mut app, "Auto-skip voice");
     assert!(app.0.extra.skip_dj_speech);
     playing(&mut host, &mut app, false).await;
     assert!(app
@@ -696,17 +795,17 @@ async fn live_ui_dj() {
     host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
     assert!(!app.0.dj.open && app.0.audio.is_playing());
     host.settle(&mut app, 0.5);
-    click(&mut host, &mut app, 60., 699.);
+    app.0.expand_player();
     host.settle(&mut app, 0.6);
-    click(&mut host, &mut app, 773., 699.);
+    button(&mut host, &mut app);
     host.settle(&mut app, 0.55);
     assert!(app.0.dj.open);
-    click(&mut host, &mut app, 689., 598.);
+    panel(&mut host, &mut app, "Ask DJ for music…");
     assert!(app.0.dj.editing);
     preview(&host, "over-player.png");
-    click(&mut host, &mut app, 960., 598.);
+    panel(&mut host, &mut app, "Send request");
     assert!(!app.0.dj.waiting(), "an empty request must not be sent");
-    click(&mut host, &mut app, 689., 598.);
+    panel(&mut host, &mut app, "Ask DJ for music…");
     host.step(&mut app, 0.04, &[E::Text("Chill jazz for cooking".into())]);
     host.step(&mut app, 0.04, &[E::Key(Key::Enter)]);
     assert!(app.0.dj.waiting(), "Enter should submit the request");
@@ -773,13 +872,17 @@ async fn live_search_scroll() {
                 .unwrap().save(PathBuf::from(dir).join(name)).unwrap();
         }
     };
-    let cards = |app: &Demo| match app.0.pages.get(&route).map(AsRef::as_ref) {
-        Some(Page::Search(s, _)) => s.playlists.iter().map(|c| c.uri.clone()).collect(),
-        _ => Vec::new(),
+    let cards = |app: &Demo| -> Vec<String> {
+        match app.0.pages.get(&route).map(AsRef::as_ref) {
+            Some(Page::Search(s)) => s.playlists.iter().map(|c| c.uri.clone()).collect(),
+            _ => Vec::new(),
+        }
     };
     let more = |app: &Demo| {
-        matches!(app.0.pages.get(&route).map(AsRef::as_ref),
-            Some(Page::Search(s, _)) if s.next.contains_key(&SearchGroup::Playlists))
+        matches!(
+            app.0.pages.get(&route).map(AsRef::as_ref),
+            Some(Page::Search(s)) if s.next.contains_key(&SearchGroup::Playlists)
+        )
     };
     let offset = |app: &Demo| {
         let key = (route.clone(), app.0.v.search_filter);

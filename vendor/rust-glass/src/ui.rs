@@ -209,11 +209,19 @@ impl<'a> Ui<'a> {
     /// Senses input on `rect` without taking space.
     pub fn interact(&mut self, id: Id, rect: Rect, sense: Sense) -> Response {
         if !self.enabled {
-            let mut res = self.ctx.interact(id, rect, self.clip, self.layer, Sense::Hover);
-            res.hovered = false;
-            return res;
+            // It still covers what is below it.
+            let res = self.ctx.interact(id, rect, self.clip, self.layer, Sense::Hover);
+            return Response::idle(id, rect, res.pointer);
         }
         self.ctx.interact(id, rect, self.clip, self.layer, sense)
+    }
+
+    /// Lets `id` take keyboard focus with Tab while this `Ui` is enabled. Call it every frame the
+    /// widget is visible.
+    pub fn focusable(&mut self, id: Id) {
+        if self.enabled {
+            self.ctx.focusable(id);
+        }
     }
 
     /// Registers `rect` as a scroll area for the wheel on the axes `x` and `y`
@@ -260,7 +268,8 @@ impl<'a> Ui<'a> {
     /// Returns a painter on this `Ui`'s layer, with its clip, mask and opacity.
     pub fn painter(&mut self) -> Painter<'_> {
         let (l, c, m, o) = (self.layer, self.clip, self.mask, self.opacity);
-        let o = if self.enabled { o } else { o * 0.4 };
+        // More than all of it would add light to the picture.
+        let o = (if self.enabled { o } else { o * 0.4 }).min(1.0);
         let mut p = self.ctx.painter(l, c);
         p.mask = m;
         p.opacity = o;
@@ -642,7 +651,7 @@ impl<'a> Ui<'a> {
     /// Draws the keyboard focus ring around `rect` while `id` has focus from the
     /// keyboard.
     pub fn focus_ring(&mut self, id: Id, rect: Rect, corner: impl Into<Corner>) {
-        if self.ctx.shows_focus(id) {
+        if self.ctx.theme.focus_ring && self.ctx.shows_focus(id) {
             let c = self.ctx.theme.accent;
             self.painter().stroke(rect.expand(3.5), corner, 2.5, c.alpha(0.85));
         }

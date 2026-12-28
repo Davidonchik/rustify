@@ -14,22 +14,31 @@ use crate::widgets::press::PressEffect;
 pub struct Checkbox<'a> {
     on: &'a mut bool,
     label: &'a str,
+    width: Option<f32>,
 }
 
 impl<'a> Checkbox<'a> {
     /// Creates a checkbox for `on`.
     pub fn new(on: &'a mut bool, label: &'a str) -> Self {
-        Self { on, label }
+        Self { on, label, width: None }
+    }
+    /// Sets how wide the box with its label may get. A longer label wraps.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
     }
 }
 
 impl Widget for Checkbox<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let b = 22.0;
-        let st = TextStyle::new(ui.ctx.theme.body_size);
+        let mut st = TextStyle::new(ui.ctx.theme.body_size);
+        if let Some(w) = self.width {
+            st = st.wrap((w - b - 9.0).max(40.0));
+        }
         let l = ui.layout_text(self.label, &st);
-        let mut r = ui.allocate_response(vec2(b + 9.0 + l.size.x, 28.0), Sense::Click);
-        ui.ctx.focusable(r.id);
+        let mut r = ui.allocate_response(vec2(b + 9.0 + l.size.x, l.size.y.max(28.0)), Sense::Click);
+        ui.focusable(r.id);
         if r.clicked {
             *self.on = !*self.on;
             r.changed = true;
@@ -113,7 +122,7 @@ impl Widget for Radio<'_> {
         let st = TextStyle::new(ui.ctx.theme.body_size);
         let l = ui.layout_text(self.label, &st);
         let r = ui.allocate_response(vec2(b + 9.0 + l.size.x, 28.0), Sense::Click);
-        ui.ctx.focusable(r.id);
+        ui.focusable(r.id);
         if let Some(n) = ui.access(r.id, Role::RadioButton, r.rect) {
             n.label(self.label).toggled(self.selected);
         }

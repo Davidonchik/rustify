@@ -28,9 +28,15 @@ pub struct ScrollArea {
     inset_top: f32,
     inset_bottom: f32,
     bar_inset: f32,
+    bars: bool,
     follow: Option<(f32, bool)>,
+    speed: f32,
     id: &'static str,
 }
+
+/// How fast content pulled past an end returns, as the rate of its decay per
+/// second.
+const RETURN: f32 = 47.0;
 
 #[derive(Clone, Copy, Default)]
 struct Axis {
@@ -45,6 +51,7 @@ struct State {
     axes: [Axis; 2],
     bar: Spring,
     last_move: f64,
+    last_pointer: Option<Vec2>,
     view_height: f32,
     /// The offset was set for a layout that is yet to be measured.
     restored: bool,
@@ -68,8 +75,10 @@ impl ScrollArea {
             fade: Feather::default(),
             inset_top: 0.0,
             inset_bottom: 0.0,
-            bar_inset: 4.0,
+            bar_inset: 0.0,
+            bars: true,
             follow: None,
+            speed: 1.0,
             id: "scroll",
         }
     }
@@ -116,9 +125,19 @@ impl ScrollArea {
         self
     }
     /// Distance of the scroll bars from the edges of the area, in points.
-    /// The default is 4.
+    /// The default is 0. Below that they lie outside of it, as far as the clip of the `Ui` goes.
     pub fn bar_inset(mut self, inset: f32) -> Self {
-        self.bar_inset = inset.max(0.0);
+        self.bar_inset = inset;
+        self
+    }
+    /// How many times as fast as usual it goes to where it was scrolled.
+    pub fn speed(mut self, speed: f32) -> Self {
+        self.speed = speed;
+        self
+    }
+    /// Whether the area has scroll bars at all.
+    pub fn bars(mut self, on: bool) -> Self {
+        self.bars = on;
         self
     }
     /// Dissolve content over this distance at the top and bottom.
@@ -170,8 +189,9 @@ impl ScrollArea {
         self.show_inner(ui, |ui, visible| {
             let stride = row_height + ui.spacing;
             let top = (visible.min.y - inset).max(0.0);
-            let first = ((top / stride).floor() as usize).min(count);
-            let n = (visible.height() / stride).ceil() as usize + 2;
+            // One more on each side, so that Tab finds the row it scrolls to.
+            let first = ((top / stride).floor() as usize).saturating_sub(1).min(count);
+            let n = (visible.height() / stride).ceil() as usize + 3;
             let last = (first + n).min(count);
             ui.space(first as f32 * stride);
             let out = f(ui, first..last);
@@ -211,8 +231,9 @@ impl ScrollArea {
             let max = (s.axes[a].content - size[a]).max(0.0);
             if restored { max.max(s.axes[a].target) } else { max }
         });
-        let wheel = ui.ctx.scroll_area_axes(id, view.intersect(ui.clip), ui.layer, self.x, self.y);
+        let wheel = ui.scroll_wheel(id, view, self.x, self.y);
         let wheel = [wheel.x, wheel.y];
+        let precise = ui.ctx.input.scroll_precise;
         let limit = if ui.ctx.theme.reduce_motion { 0.5 } else { 46.0 };
         let mut shown = [0.0; 2];
         for a in 0..2 {
@@ -222,20 +243,48 @@ impl ScrollArea {
                 continue;
             }
             if wheel[a] != 0.0 {
-                ax.target -= wheel[a];
+                if precise {
+                    // It carries the smoothing and inertia of the system, so the page follows it 1:1
+                    // from the visible offset, with smooth resistance at the edges.
+                    let cur = ax.offset.value;
+                    let step = -wheel[a];
+                    let next = cur + step;
+                    let edge = next.clamp(0.0, max[a]);
+                    if next == edge {
+                        ax.target = next;
+                    } else {
+                        let prev_over = cur - cur.clamp(0.0, max[a]);
+                        if prev_over != 0.0 && prev_over.signum() != step.signum() {
+                            ax.target = next;
+                        } else {
+                            let past = if prev_over != 0.0 { step } else { next - edge };
+                            let resist = (1.0 - (prev_over.abs() / limit).min(1.0)).powi(2);
+                            let over = (prev_over + past * resist * 0.5).clamp(-limit, limit);
+                            ax.target = edge + over;
+                        }
+                    }
+                } else {
+                    ax.target -= wheel[a];
+                }
                 s.last_move = ui.ctx.time;
                 ui.ctx.add_scroll_energy(wheel[a] * 0.004);
             }
-            // Past the ends the target is pulled back, so it gives and returns.
-            let over = ax.target - ax.target.clamp(0.0, max[a]);
+            // Past the ends the target gives like rubber while the wheel
+            // turns, and returns at the same speed at any frame rate.
+            let end = ax.target.clamp(0.0, max[a]);
+            let over = ax.target - end;
             if over != 0.0 {
-                ax.target = ax.target.clamp(0.0, max[a]) + rubber_band(over, limit);
-                let back = (-dt * 11.0).exp();
-                let o = ax.target - ax.target.clamp(0.0, max[a]);
-                ax.target = ax.target.clamp(0.0, max[a]) + if o.abs() < 0.4 { 0.0 } else { o * back };
+                let over = if wheel[a] != 0.0 {
+                    if precise { over } else { rubber_band(over, limit) }
+                } else {
+                    over * (-dt * RETURN * self.speed).exp()
+                };
+                ax.target = end + if over.abs() < 0.4 { 0.0 } else { over };
                 ui.ctx.request_repaint();
             }
-            if ax.offset.step_within(ax.target, Tuning::new(0.17, 1.0), dt, POINTS) {
+            if precise && wheel[a] != 0.0 {
+                ax.offset.set(ax.target);
+            } else if ax.offset.step_within(ax.target, Tuning::new(0.17, 1.0).paced(self.speed), dt, POINTS) {
                 s.last_move = ui.ctx.time;
                 ui.ctx.request_repaint();
             }
@@ -264,7 +313,9 @@ impl ScrollArea {
             Some(cw) if !self.x => cw.min(view.width()),
             _ => view.width(),
         };
-        let indent = ((view.width() - column) * 0.5).max(0.0);
+        // Whole pixels, a hair up: rounding must not send it another way for every width.
+        let ppp = ui.ctx.pixels_per_point;
+        let indent = (((view.width() - column) * 0.5).max(0.0) * ppp + 0.01).round() / ppp;
         let min = vec2(view.min.x - shown[0] + indent, view.min.y - shown[1] + self.inset_top);
         let visible = Rect::from_min_size(vec2(off[0], off[1]), view.size());
         let revealing = ui.ctx.reveal.is_some() && ui.ctx.reveal_rect.is_none();
@@ -312,11 +363,20 @@ impl ScrollArea {
         }
 
         // Scroll bars.
-        let recent = ui.ctx.time - s.last_move < 0.9;
+        let shown = ui.ctx.theme.scroll_bars && self.y && self.bars;
+        let pointer = ui.ctx.input.pointer;
+        if pointer != s.last_pointer {
+            s.last_pointer = pointer;
+            if shown && !ui.ctx.theme.quiet_scroll_bars && pointer.is_some_and(|p| view.intersect(ui.clip).contains(p)) {
+                s.last_move = ui.ctx.time;
+                ui.ctx.request_repaint();
+            }
+        }
+        let recent = shown && ui.ctx.time - s.last_move < 0.9;
         let mut engaged = false;
         let mut bars = Vec::new();
         for a in 0..2 {
-            if !on[a] || max[a] <= 1.0 {
+            if !shown || !on[a] || max[a] <= 1.0 {
                 continue;
             }
             let (t0, t1) = if a == 1 {
@@ -335,10 +395,11 @@ impl ScrollArea {
             let len = (len - over * 0.6).max(12.0);
             let start = t0 + (track - len) * (off[a] / max[a]).clamp(0.0, 1.0);
             let reach = 10.0 + self.bar_inset;
+            let edge = view.max - Vec2::splat(self.bar_inset.min(0.0));
             let hit = if a == 1 {
-                Rect { min: vec2(view.max.x - reach, start), max: vec2(view.max.x, start + len) }
+                Rect { min: vec2(view.max.x - reach, start), max: vec2(edge.x, start + len) }
             } else {
-                Rect { min: vec2(start, view.max.y - reach), max: vec2(start + len, view.max.y) }
+                Rect { min: vec2(start, view.max.y - reach), max: vec2(start + len, edge.y) }
             };
             let r = ui.interact(id.with(("bar", a)), hit, Sense::Drag);
             let p0 = if a == 1 { ui.ctx.input.press_origin.y } else { ui.ctx.input.press_origin.x };
@@ -362,18 +423,20 @@ impl ScrollArea {
             let left = 0.9 - (ui.ctx.time - s.last_move);
             ui.ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.001)));
         }
-        let c = Color::black(0.38).lerp(Color::white(0.45), ui.surface.darkness());
+        let dark = ui.surface.darkness();
+        let base = Color::black(0.38).lerp(Color::white(0.30), dark);
+        let lit = Color::black(0.55).lerp(Color::white(0.52), dark);
         let alpha = s.bar.value;
         for (a, bar_id, hot, start, len) in bars {
-            let wide = ui.ctx.animate_bool(bar_id.with("wide"), hot, Tuning::SNAP);
-            let bw = 4.0 + 3.0 * wide;
+            let glow = ui.ctx.animate_bool(bar_id.with("glow"), hot, Tuning::SNAP);
+            let bw = 7.2;
             let i = self.bar_inset;
             let r = if a == 1 {
                 Rect { min: vec2(view.max.x - i - bw, start), max: vec2(view.max.x - i, start + len) }
             } else {
                 Rect { min: vec2(start, view.max.y - i - bw), max: vec2(start + len, view.max.y - i) }
             };
-            ui.painter().fill(r, Corner::Capsule, c.fade(alpha));
+            ui.painter().fill(r, Corner::Capsule, base.lerp(lit, glow).fade(alpha));
         }
         ui.ctx.set(id, s);
         out
@@ -435,6 +498,7 @@ mod tests {
     use super::*;
     use crate::context::Context;
     use crate::geometry::rect;
+    use crate::input::Event;
     use crate::widgets::panel::region;
 
     #[test]
@@ -450,6 +514,47 @@ mod tests {
                 });
             });
             ctx.end_frame();
+        }
+    }
+
+    #[test]
+    fn content_pulled_past_its_end_returns_as_fast_at_any_frame_rate() {
+        let gives = [60.0, 540.0].map(|rate: f64| {
+            let mut ctx = Context::new();
+            let mut most: f32 = 0.0;
+            let mut at = [0.0; 2];
+            for t in 0..(rate as usize / 2) {
+                let pull = [Event::PointerMoved(vec2(50.0, 50.0)), Event::Scroll(vec2(0.0, 80.0))];
+                ctx.begin_frame(vec2(400.0, 300.0), 1.0, t as f64 / rate, if t == 2 { &pull } else { &[] });
+                region(&mut ctx, "page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                    ScrollArea::new().show(ui, |ui| ui.space(2000.0));
+                    at[0] = scroll_position(ui, "scroll").y;
+                });
+                ctx.end_frame();
+                most = most.max(-at[0]);
+            }
+            assert_eq!(at[0], 0.0, "it is back");
+            most
+        });
+        assert!(gives[0] > 2.0 && (gives[0] - gives[1]).abs() < gives[0] * 0.35, "{gives:?}");
+    }
+
+    #[test]
+    fn only_an_enabled_area_takes_the_wheel() {
+        for enabled in [true, false] {
+            let mut ctx = Context::new();
+            let mut offset = 0.0;
+            for t in 0..30 {
+                let ev = [Event::PointerMoved(vec2(50.0, 50.0)), Event::Scroll(vec2(0.0, -20.0))];
+                ctx.begin_frame(vec2(400.0, 300.0), 1.0, t as f64 / 60.0, &ev);
+                region(&mut ctx, "page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                    ui.enabled = enabled;
+                    ScrollArea::new().show(ui, |ui| ui.space(2000.0));
+                    offset = scroll_offset(ui, "scroll").y;
+                });
+                ctx.end_frame();
+            }
+            assert_eq!(offset > 0.0, enabled, "{offset}");
         }
     }
 
@@ -490,6 +595,38 @@ mod tests {
             ctx.end_frame();
         }
         assert_eq!(at.min.x, 300.0);
+    }
+
+    #[test]
+    fn precise_scroll_tracks_without_spring_lag_and_rebounds_at_ends() {
+        let mut ctx = Context::new();
+        let step = |ctx: &mut Context, t: f64, ev: &[Event]| -> f32 {
+            let mut y = 0.0;
+            ctx.begin_frame(vec2(400.0, 300.0), 1.0, t, ev);
+            region(ctx, "page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                ScrollArea::new().show(ui, |ui| ui.space(2000.0));
+                y = scroll_position(ui, "scroll").y;
+            });
+            ctx.end_frame();
+            y
+        };
+        // Prime hit targets and content height.
+        step(&mut ctx, 0.0, &[Event::PointerMoved(vec2(50.0, 50.0))]);
+        step(&mut ctx, 0.016, &[Event::PointerMoved(vec2(50.0, 50.0))]);
+        // Continuous trackpad delta applies 1:1 on the very same frame.
+        let mut pos = step(&mut ctx, 0.032, &[Event::ScrollPrecise(vec2(0.0, -42.0))]);
+        assert!((pos - 42.0).abs() < 0.01, "expected immediate 42.0, got {pos}");
+        pos = step(&mut ctx, 0.048, &[Event::ScrollPrecise(vec2(0.0, -18.0))]);
+        assert!((pos - 60.0).abs() < 0.01, "expected immediate 60.0, got {pos}");
+        // Pulling past the top resists monotonically and springs back once released.
+        pos = step(&mut ctx, 0.064, &[Event::ScrollPrecise(vec2(0.0, 90.0))]);
+        assert!(pos < 0.0, "pulled past top: {pos}");
+        let further = step(&mut ctx, 0.080, &[Event::ScrollPrecise(vec2(0.0, 10.0))]);
+        assert!(further < pos, "pulling further must not jump backward: {pos} -> {further}");
+        for i in 1..40 {
+            pos = step(&mut ctx, 0.080 + i as f64 / 60.0, &[]);
+        }
+        assert_eq!(pos, 0.0, "rebounded cleanly to top");
     }
 
     #[test]

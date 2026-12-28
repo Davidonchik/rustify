@@ -11,42 +11,45 @@ pub enum Change {
     Edit(String, String, String),
     Public(String, bool),
     Delete(String),
-    Add(String, Track),
+    Add(String, Arc<[Track]>),
     Remove(String, String),
     Move(String, String, Position),
     Place(String, Root),
 }
 use Change::*;
+/// Spotify takes no more songs for a playlist in one request.
+const ADD_AT_ONCE: usize = 100;
 pub struct Undo {
     pages: Pages,
     keys: Vec<Route>,
     delete: Option<String>,
     message: &'static str,
     membership: Option<(String, bool)>,
+    liked: Option<(String, bool)>,
 }
 impl Change {
     fn message(&self) -> &'static str {
         match self {
-            Like(_, true) => "Added to Liked Songs",
-            Like(_, false) => "Removed from Liked Songs",
-            Save(i, true) if i.kind == LibraryKind::Artist => "Following",
-            Save(i, false) if i.kind == LibraryKind::Artist => "Unfollowed",
-            Save(_, true) => "Saved to Your Library",
-            Save(_, false) => "Removed from Your Library",
-            Follow(_, true) => "Following",
-            Follow(_, false) => "Unfollowed",
-            Pin(_, true) => "Pinned",
-            Pin(_, false) => "Unpinned",
-            Create(_, true) => "Folder created",
-            Create(_, false) => "Playlist created",
-            Edit(..) => "Changes saved",
-            Public(_, true) => "Made public",
-            Public(_, false) => "Made private",
-            Delete(_) => "Removed from library",
-            Add(..) => "Added to playlist",
-            Remove(..) => "Removed from playlist",
-            Move(..) => "Track moved",
-            Place(..) => "Playlist moved",
+            Like(_, true) => tr("Added to Liked Songs"),
+            Like(_, false) => tr("Removed from Liked Songs"),
+            Save(i, true) if i.kind == LibraryKind::Artist => tr("Following|done"),
+            Save(i, false) if i.kind == LibraryKind::Artist => tr("Unfollowed"),
+            Save(_, true) => tr("Saved to Your Library"),
+            Save(_, false) => tr("Removed from Your Library"),
+            Follow(_, true) => tr("Following|done"),
+            Follow(_, false) => tr("Unfollowed"),
+            Pin(_, true) => tr("Pinned"),
+            Pin(_, false) => tr("Unpinned"),
+            Create(_, true) => tr("Folder created"),
+            Create(_, false) => tr("Playlist created"),
+            Edit(..) => tr("Changes saved"),
+            Public(_, true) => tr("Made public"),
+            Public(_, false) => tr("Made private"),
+            Delete(_) => tr("Removed from library"),
+            Add(..) => tr("Added to playlist"),
+            Remove(..) => tr("Removed from playlist"),
+            Move(..) => tr("Track moved"),
+            Place(..) => tr("Playlist moved"),
         }
     }
     async fn apply(self, j: &Jobs) -> Result<Option<String>, SpotifyError> {
@@ -95,7 +98,12 @@ impl Change {
             Public(u, on) => actions::set_playlist_public(a, user, &u, on).await?,
             Delete(u) if u.contains(":folder:") => actions::delete_folder(a, user, &u).await?,
             Delete(u) => actions::delete_playlist(a, user, &u).await?,
-            Add(u, t) => actions::add_to_playlist(a, &u, &[t.uri], Position::Bottom, None).await?,
+            Add(u, ts) => {
+                let uris: Vec<String> = ts.iter().map(|t| t.uri.clone()).collect();
+                for part in uris.chunks(ADD_AT_ONCE) {
+                    actions::add_to_playlist(a, &u, part, Position::Bottom, None).await?
+                }
+            }
             Remove(u, id) => actions::remove_from_playlist(a, &u, &[id]).await?,
             Move(u, id, pos) => actions::move_playlist_items(a, &u, &[id], pos).await?,
             Place(u, pos) => actions::move_in_rootlist(a, user, &[u], pos).await?,
@@ -124,7 +132,7 @@ impl Change {
             Page::Library(lib) => {
                 let items = &mut lib.items;
                 match self {
-                    Save(i, true) if root => items.insert(0, i.clone()),
+                    Save(i, true) if root => items.insert(0, LibraryItem { added_at: session::iso(session::now_ms()), ..i.clone() }),
                     Save(i, false) => items.retain(|x| x.uri != i.uri),
                     Delete(u) => items.retain(|x| x.uri != *u),
                     Create(n, f) if root => items.insert(
@@ -136,7 +144,8 @@ impl Change {
                             } else {
                                 LibraryKind::Playlist
                             },
-                            subtitle: "Saving…".into(),
+                            subtitle: tr("Saving…").into(),
+                            added_at: session::iso(session::now_ms()),
                             ..Default::default()
                         },
                     ),
@@ -182,9 +191,11 @@ impl Change {
                         l.title = n.clone();
                         l.description = d.clone()
                     }
-                    Add(_, t) => {
-                        l.tracks.push(t.clone());
-                        l.uids.push(String::new())
+                    Add(_, ts) => {
+                        for t in ts.iter() {
+                            l.tracks.push(t.clone());
+                            l.uids.push(String::new())
+                        }
                     }
                     Remove(_, id) | Move(_, id, _)
                         if !id.is_empty() && l.uids.len() == l.tracks.len() =>
@@ -220,7 +231,7 @@ impl Change {
 impl Desk {
     pub fn change(&mut self, ctx: &mut Context, c: Change) {
         if self.pending.is_some() {
-            ctx.toast(Some(Icon::Clock), "Wait for the current edit to finish");
+            ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"));
             return;
         }
         let mut keys = c.keys();
@@ -240,6 +251,11 @@ impl Desk {
                 c.preview(Arc::make_mut(p), r == &Route::library())
             }
         }
+        let liked = if let Like(t, _) = &c {
+            Some((t.uri.clone(), self.likes.contains(&t.uri)))
+        } else {
+            None
+        };
         if let Like(t, val) = &c {
             if *val {
                 self.likes.insert(t.uri.clone());
@@ -269,13 +285,14 @@ impl Desk {
             },
             message: c.message(),
             membership,
+            liked,
         });
         let j = self.jobs.clone();
         tokio::spawn(async move {
-            let result = c
-                .apply(&j)
-                .await
-                .map_err(|_| "Couldn’t save changes. Refreshing from Spotify.");
+            let result = match tokio::time::timeout(Duration::from_secs(40), c.apply(&j)).await {
+                Ok(Ok(new)) => Ok(new),
+                _ => Err(tr("Couldn’t save changes. Refreshing from Spotify.")),
+            };
             j.send(Event::Changed(result));
         });
     }
@@ -283,12 +300,19 @@ impl Desk {
         let Some(undo) = self.pending.take() else {
             return;
         };
-        let mut add_after: Option<(String, Track)> = None;
+        let mut add_after: Option<(String, Arc<[Track]>)> = None;
         match res {
             Err(msg) => {
                 self.v.create_add_track = None;
                 if let Some((u, value)) = undo.membership {
                     self.v.membership.insert(u, value);
+                }
+                if let Some((u, was)) = undo.liked {
+                    if was {
+                        self.likes.insert(u);
+                    } else {
+                        self.likes.remove(&u);
+                    }
                 }
                 self.pages.extend(undo.pages);
                 if let Some(Page::List(l)) = self.pages.get(&Route::item(LIKED)).map(AsRef::as_ref)
@@ -307,8 +331,8 @@ impl Desk {
                     }
                 }
                 if let Some(u) = new {
-                    if let Some(track) = self.v.create_add_track.take() {
-                        add_after = Some((u, track));
+                    if let Some(tracks) = self.v.create_add_track.take() {
+                        add_after = Some((u, tracks));
                     } else {
                         self.go(Route::item(&u))
                     }
@@ -320,8 +344,8 @@ impl Desk {
                 self.reload(k)
             }
         }
-        if let Some((u, track)) = add_after {
-            self.change(ctx, Change::Add(u, track));
+        if let Some((u, tracks)) = add_after {
+            self.change(ctx, Change::Add(u, tracks));
         }
     }
     pub fn like(&mut self, ctx: &mut Context, t: &Track) {
@@ -341,7 +365,7 @@ impl Desk {
         } else if t.uri.starts_with("spotify:track:") {
             if !self.pages.contains_key(&Route::item(LIKED)) {
                 self.reload(Route::item(LIKED));
-                ctx.toast(Some(Icon::Clock), "Refreshing Liked Songs");
+                ctx.toast(Some(Icon::Clock), tr("Refreshing Liked Songs"));
                 return;
             }
             self.change(ctx, Like(t.clone(), !self.saved(&t.uri)))

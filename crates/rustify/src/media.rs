@@ -10,6 +10,8 @@ use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(windows)]
 use std::sync::atomic::{AtomicI8, Ordering};
 #[cfg(windows)]
+use std::sync::mpsc;
+#[cfg(windows)]
 use windows::{
     core::{factory, Result, HSTRING},
     Foundation::{TimeSpan, TypedEventHandler},
@@ -20,8 +22,29 @@ use windows::{
         SystemMediaTransportControlsButtonPressedEventArgs as Press,
         SystemMediaTransportControlsTimelineProperties as Timeline,
     },
+    Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference},
     Win32::{Foundation::HWND, System::WinRT::ISystemMediaTransportControlsInterop},
 };
+
+/// A playback status/tempo transition happened between samples at an unknown
+/// instant. Only motion outside the possible range is a discontinuity.
+#[cfg(any(target_os = "linux", test))]
+fn mpris_jump(delta_ms: i64, elapsed_ms: i64, previous_rate: f32, current_rate: f32) -> bool {
+    let a = (elapsed_ms as f64 * previous_rate as f64) as i64;
+    let b = (elapsed_ms as f64 * current_rate as f64) as i64;
+    delta_ms < a.min(b).saturating_sub(1500) || delta_ms > a.max(b).saturating_add(1500)
+}
+
+#[test]
+fn mpris_does_not_infer_a_seek_when_transport_state_changes() {
+    assert!(!mpris_jump(5000, 5000, 1., 0.), "pause after playing");
+    assert!(!mpris_jump(0, 5000, 0., 1.), "resume after pause");
+    assert!(!mpris_jump(2500, 5000, 1., 0.), "coalesced pause");
+    assert!(!mpris_jump(6500, 5000, 1., 1.5), "tempo change");
+    assert!(!mpris_jump(5000, 5000, 1., 1.), "normal playback");
+    assert!(mpris_jump(-2000, 5000, 1., 0.), "backwards seek");
+    assert!(mpris_jump(30_000, 5000, 1., 1.), "forwards seek");
+}
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -43,13 +66,16 @@ mod linux {
 
     #[interface(name = "org.mpris.MediaPlayer2")]
     impl MprisRoot {
+        fn raise(&self) {
+            crate::tray::show();
+        }
         #[zbus(property)]
         fn can_quit(&self) -> bool {
             false
         }
         #[zbus(property)]
         fn can_raise(&self) -> bool {
-            false
+            true
         }
         #[zbus(property)]
         fn has_track_list(&self) -> bool {
@@ -83,7 +109,7 @@ mod linux {
         duration_ms: u64,
         shuffle: bool,
         loop_status: &'static str,
-        pending_seek: Option<i64>,
+        volume: f64,
     }
 
     impl Default for MprisState {
@@ -98,7 +124,7 @@ mod linux {
                 duration_ms: 0,
                 shuffle: false,
                 loop_status: "None",
-                pending_seek: None,
+                volume: 0.0,
             }
         }
     }
@@ -204,7 +230,16 @@ mod linux {
         }
         #[zbus(property)]
         fn volume(&self) -> f64 {
-            f64::from(self.player.snapshot().volume.clamp(0.0, 1.0))
+            self.with_state(|s| s.volume)
+        }
+        #[zbus(property)]
+        fn set_volume(&self, value: f64) {
+            if !value.is_finite() {
+                return;
+            }
+            let volume = value.clamp(0.0, 1.0);
+            self.lock_state().volume = volume;
+            self.player.set_volume(volume as f32);
         }
         #[zbus(property)]
         fn position(&self) -> i64 {
@@ -251,7 +286,7 @@ mod linux {
         }
         fn play(&self) {
             let a = self.player.snapshot();
-            if a.paused && a.now_playing.is_some() {
+            if !a.is_playing() && !a.audio_loading && a.now_playing.is_some() {
                 self.player.toggle_pause();
             }
         }
@@ -272,7 +307,6 @@ mod linux {
                 .saturating_add(offset / 1000)
                 .clamp(0, maximum.max(0));
             self.player.seek_ms(target as u64);
-            self.lock_state().pending_seek = Some(target.saturating_mul(1000));
         }
         fn set_position(&self, track_id: ObjectPath<'_>, position: i64) {
             let duration_ms = {
@@ -285,7 +319,6 @@ mod linux {
             let maximum = duration_ms.saturating_mul(1000) as i64;
             let target = position.clamp(0, maximum.max(0));
             self.player.seek_ms((target / 1000) as u64);
-            self.lock_state().pending_seek = Some(target);
         }
     }
 
@@ -295,6 +328,9 @@ mod linux {
         last_uri: Option<String>,
         last_pos_ms: u64,
         last_at: Instant,
+        last_rate: f32,
+        last_seek_serial: Option<u64>,
+        last_clock_serial: Option<u64>,
         pub direction: Arc<AtomicI8>,
     }
 
@@ -305,7 +341,9 @@ mod linux {
 
         fn attach(player: &Player) -> Option<Self> {
             let direction = Arc::new(AtomicI8::new(0));
-            let state = Arc::new(Mutex::new(MprisState::default()));
+            let mut initial = MprisState::default();
+            initial.volume = f64::from(player.snapshot().volume.clamp(0.0, 1.0));
+            let state = Arc::new(Mutex::new(initial));
             let iface = MprisPlayer {
                 state: state.clone(),
                 player: player.clone(),
@@ -327,6 +365,9 @@ mod linux {
                 last_uri: None,
                 last_pos_ms: 0,
                 last_at: Instant::now(),
+                last_rate: 0.,
+                last_seek_serial: None,
+                last_clock_serial: None,
                 direction,
             })
         }
@@ -350,6 +391,7 @@ mod linux {
                         zbus::block_on(iface.loop_status_changed(iface_ref.signal_emitter()))
                     }
                     "Shuffle" => zbus::block_on(iface.shuffle_changed(iface_ref.signal_emitter())),
+                    "Volume" => zbus::block_on(iface.volume_changed(iface_ref.signal_emitter())),
                     _ => Ok(()),
                 };
                 result.map_err(|_| ())?;
@@ -392,6 +434,11 @@ mod linux {
                     state.shuffle = a.shuffle;
                     changed.push("Shuffle");
                 }
+                let volume = f64::from(a.volume.clamp(0.0, 1.0));
+                if (state.volume - volume).abs() > 1e-6 {
+                    state.volume = volume;
+                    changed.push("Volume");
+                }
                 if track_changed {
                     state.track_id = uri.as_deref().map(track_id).unwrap_or_default();
                     if let Some(song) = &a.now_playing {
@@ -422,20 +469,29 @@ mod linux {
                         changed.push("Metadata");
                     }
                 }
-                if let Some(pos) = state.pending_seek.take() {
-                    seek_signal = Some(pos);
-                }
             }
-            if seek_signal.is_none() && !track_changed {
+            let rate = if a.is_playing() { a.speed() } else { 0. };
+            // A synthesized Connect state has no local playback generation or
+            // seek serial. Changing devices by itself is not an explicit seek.
+            let seek_serial = (a.playback_generation != 0).then_some(a.seek_serial);
+            let explicit_seek = matches!((self.last_seek_serial, seek_serial), (Some(old), Some(new)) if old != new);
+            let clock_serial = (a.playback_generation != 0).then_some(a.clock_serial);
+            // Multiple coalesced play/pause/tempo changes leave the elapsed
+            // motion unknown, even when both endpoint rates are the same.
+            let missed_clock_changes = matches!((self.last_clock_serial, clock_serial),
+                (Some(old), Some(new)) if new.wrapping_sub(old) > 1);
+            if !track_changed && uri.is_some() {
                 let actual = a.position_ms as i64 - self.last_pos_ms as i64;
-                let expected = if a.is_playing() { elapsed_ms } else { 0 };
-                if (actual - expected).abs() > 1500 {
+                if explicit_seek || !missed_clock_changes && super::mpris_jump(actual, elapsed_ms, self.last_rate, rate) {
                     seek_signal = Some(a.position_ms.saturating_mul(1000) as i64);
                 }
             }
             self.last_uri = uri;
             self.last_pos_ms = a.position_ms;
             self.last_at = now;
+            self.last_rate = rate;
+            self.last_seek_serial = seek_serial;
+            self.last_clock_serial = clock_serial;
             if !changed.is_empty() {
                 self.notify(&changed)?;
             }
@@ -526,6 +582,7 @@ mod linux {
             });
             song.duration_ms = 123_000;
             state.now_playing = Some(song);
+            state.playback_generation = 1;
             state.playing = true;
             state.duration_ms = 123_000;
             state.position_ms = 5_000;
@@ -607,6 +664,74 @@ mod linux {
                 .unwrap();
             let status: OwnedValue = reply.body().deserialize().unwrap();
             assert_eq!(String::try_from(status).unwrap(), "Paused");
+
+            conn.call_method(
+                Some(BUS_NAME),
+                OBJECT_PATH,
+                Some("org.freedesktop.DBus.Properties"),
+                "Set",
+                &(PLAYER_IFACE, "Volume", Value::from(0.25_f64)),
+            )
+            .unwrap();
+            let reply = conn
+                .call_method(
+                    Some(BUS_NAME),
+                    OBJECT_PATH,
+                    Some("org.freedesktop.DBus.Properties"),
+                    "Get",
+                    &(PLAYER_IFACE, "Volume"),
+                )
+                .unwrap();
+            let volume: OwnedValue = reply.body().deserialize().unwrap();
+            let volume = f64::try_from(volume).unwrap();
+            assert!((volume - 0.25).abs() < 1e-6);
+            // The D-Bus property updates synchronously, but the engine handles its
+            // command on another thread. Wait for the acknowledged snapshot.
+            let deadline = Instant::now() + std::time::Duration::from_secs(2);
+            while (player.snapshot().volume - 0.25).abs() >= 1e-4 {
+                assert!(Instant::now() < deadline, "player did not apply the volume");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+
+            // Simulate the long gaps between syncs when Wayland gives a covered
+            // window no frames. Observe the actual D-Bus signal, not only the
+            // bookkeeping in Media.
+            use futures_util::StreamExt;
+            use std::time::Duration;
+            let bus = rt.block_on(zbus::Connection::session()).unwrap();
+            let proxy = rt.block_on(zbus::Proxy::new(&bus, BUS_NAME, OBJECT_PATH, PLAYER_IFACE)).unwrap();
+            let mut seeks = rt.block_on(proxy.receive_signal("Seeked")).unwrap();
+            for playing in [true, false] {
+                media.last_at = Instant::now() - Duration::from_secs(5);
+                state.playing = playing;
+                state.paused = !playing;
+                if !playing { state.position_ms += 5000 }
+                media.sync(&state).unwrap();
+                let reply = conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(PLAYER_IFACE, "PlaybackStatus")).unwrap();
+                let status: OwnedValue = reply.body().deserialize().unwrap();
+                assert_eq!(String::try_from(status).unwrap(), if playing { "Playing" } else { "Paused" });
+                assert!(rt.block_on(async { tokio::time::timeout(Duration::from_millis(150), seeks.next()).await }).is_err(),
+                    "pause/resume sent a false Seeked");
+            }
+            state.seek_serial += 1;
+            state.position_ms += 200;
+            media.sync(&state).unwrap();
+            let signal = rt.block_on(async { tokio::time::timeout(Duration::from_secs(2), seeks.next()).await })
+                .expect("short seek did not send Seeked").expect("signal stream closed");
+            let pos: i64 = signal.body().deserialize().unwrap();
+            assert_eq!(pos, state.position_ms as i64 * 1000);
+            state.playing = true;
+            state.paused = false;
+            state.clock_serial += 1;
+            media.sync(&state).unwrap();
+            assert!(rt.block_on(async { tokio::time::timeout(Duration::from_millis(150), seeks.next()).await }).is_err());
+            media.last_at = Instant::now() - Duration::from_secs(5);
+            state.position_ms += 1000;
+            state.clock_serial += 2; // Played briefly, paused, and resumed before a wake was handled.
+            media.sync(&state).unwrap();
+            assert!(rt.block_on(async { tokio::time::timeout(Duration::from_millis(150), seeks.next()).await }).is_err(),
+                "coalesced pause/resume sent a false Seeked");
+
             let _ = std::fs::remove_dir_all(&data);
         }
     }
@@ -620,35 +745,183 @@ mod macos {
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2_foundation::{NSDictionary, NSNumber, NSString};
+    use objc2::AnyThread;
+    use objc2_app_kit::NSImage;
+    use objc2_foundation::{NSData, NSDictionary, NSNumber, NSSize, NSString};
     use objc2_media_player::{
-        MPChangePlaybackPositionCommandEvent, MPMediaItemPropertyAlbumTitle,
-        MPMediaItemPropertyArtist, MPMediaItemPropertyPlaybackDuration, MPMediaItemPropertyTitle,
-        MPNowPlayingInfoCenter, MPNowPlayingInfoPropertyElapsedPlaybackTime,
-        MPNowPlayingInfoPropertyPlaybackRate, MPNowPlayingPlaybackState, MPRemoteCommand,
-        MPRemoteCommandCenter, MPRemoteCommandEvent, MPRemoteCommandHandlerStatus,
+        MPChangePlaybackPositionCommandEvent, MPMediaItemArtwork, MPMediaItemPropertyAlbumTitle,
+        MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork, MPMediaItemPropertyPlaybackDuration,
+        MPMediaItemPropertyTitle, MPNowPlayingInfoCenter,
+        MPNowPlayingInfoPropertyElapsedPlaybackTime, MPNowPlayingInfoPropertyPlaybackRate,
+        MPNowPlayingPlaybackState, MPRemoteCommand, MPRemoteCommandCenter, MPRemoteCommandEvent,
+        MPRemoteCommandHandlerStatus,
     };
     use rust_glass::winit::window::Window;
     use rustify_player::{Player, PlayerState};
+    use std::io::Read;
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicI8, Ordering};
-    use std::sync::Arc;
+    use std::sync::{mpsc, Arc};
+    use std::time::Instant;
 
     type Event = NonNull<MPRemoteCommandEvent>;
     type Status = MPRemoteCommandHandlerStatus;
+
+    const MAX_ART_BYTES: usize = 8 * 1024 * 1024;
+    const SEEK_DRIFT_MS: i64 = 1500;
 
     struct CommandTarget {
         command: Retained<MPRemoteCommand>,
         target: Retained<AnyObject>,
     }
 
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    struct PublishedState {
+        uri: Option<String>,
+        title: String,
+        artist: String,
+        album: String,
+        duration_ms: u64,
+        status: u8,
+        pos_ms: u64,
+        speed: u32,
+        at: Option<Instant>,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct TrackSnapshot<'a> {
+        uri: &'a str,
+        title: &'a str,
+        artist: &'a str,
+        album: &'a str,
+        duration_ms: u64,
+        status: u8,
+        position_ms: u64,
+        /// In hundredths.
+        speed: u32,
+    }
+
+    fn playback_status(a: &PlayerState) -> u8 {
+        if a.is_playing() && !a.audio_loading {
+            1
+        } else if a.paused || a.audio_loading {
+            2
+        } else {
+            0
+        }
+    }
+
+    fn should_push_update(
+        prev: &PublishedState,
+        next: &TrackSnapshot<'_>,
+        now: Instant,
+        artwork_changed: bool,
+    ) -> bool {
+        let metadata_changed = prev.uri.as_deref() != Some(next.uri)
+            || prev.title != next.title
+            || prev.artist != next.artist
+            || prev.album != next.album
+            || prev.duration_ms != next.duration_ms;
+        if metadata_changed || prev.status != next.status || prev.speed != next.speed || artwork_changed {
+            return true;
+        }
+        let elapsed_ms = prev
+            .at
+            .map_or(0, |t| now.saturating_duration_since(t).as_millis() as i64);
+        let expected_delta = if prev.status == 1 { elapsed_ms * prev.speed as i64 / 100 } else { 0 };
+        let actual_delta = next.position_ms as i64 - prev.pos_ms as i64;
+        (actual_delta - expected_delta).abs() > SEEK_DRIFT_MS
+    }
+
+    fn normalize_art_url(raw: &str) -> Option<String> {
+        let raw = raw.trim();
+        if let Some(id) = raw.strip_prefix("spotify:image:") {
+            if !id.is_empty() {
+                return Some(format!("https://i.scdn.co/image/{id}"));
+            }
+            return None;
+        }
+        if raw.starts_with("https://") || raw.starts_with("http://") {
+            return Some(raw.to_string());
+        }
+        if raw.len() >= 32 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(format!("https://i.scdn.co/image/{raw}"));
+        }
+        None
+    }
+
+    fn spawn_art_worker() -> (Option<mpsc::Sender<String>>, mpsc::Receiver<(String, Vec<u8>)>) {
+        let (req_tx, req_rx) = mpsc::channel::<String>();
+        let (res_tx, res_rx) = mpsc::channel::<(String, Vec<u8>)>();
+        let spawned = std::thread::Builder::new()
+            .name("macos-now-playing-art".into())
+            .spawn(move || {
+                let Some(client) = super::art_client() else {
+                    return;
+                };
+                while let Ok(mut url) = req_rx.recv() {
+                    // Rapid skips only need the latest track's artwork.
+                    while let Ok(newer) = req_rx.try_recv() {
+                        url = newer;
+                    }
+                    let Ok(resp) = client.get(&url).send() else {
+                        continue;
+                    };
+                    if !resp.status().is_success() {
+                        continue;
+                    }
+                    if resp
+                        .content_length()
+                        .is_some_and(|len| len > MAX_ART_BYTES as u64)
+                    {
+                        continue;
+                    }
+                    let mut bytes = Vec::new();
+                    if resp
+                        .take((MAX_ART_BYTES + 1) as u64)
+                        .read_to_end(&mut bytes)
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    if bytes.is_empty() || bytes.len() > MAX_ART_BYTES {
+                        continue;
+                    }
+                    if res_tx.send((url, bytes)).is_err() {
+                        break;
+                    }
+                }
+            });
+        (spawned.ok().map(|_| req_tx), res_rx)
+    }
+
+    fn build_artwork(bytes: &[u8]) -> Option<Retained<MPMediaItemArtwork>> {
+        let data = NSData::with_bytes(bytes);
+        let image = NSImage::initWithData(NSImage::alloc(), &data)?;
+        let size = image.size();
+        if size.width <= 0.0 || size.height <= 0.0 {
+            return None;
+        }
+        let block: RcBlock<dyn Fn(NSSize) -> NonNull<NSImage>> =
+            RcBlock::new(move |_requested: NSSize| NonNull::from(&*image));
+        Some(unsafe {
+            MPMediaItemArtwork::initWithBoundsSize_requestHandler(
+                MPMediaItemArtwork::alloc(),
+                size,
+                &block,
+            )
+        })
+    }
+
     pub struct Media {
         center: Retained<MPNowPlayingInfoCenter>,
         targets: Vec<CommandTarget>,
-        last_uri: Option<String>,
-        last_status: u8,
-        last_duration_ms: u64,
-        at: u64,
+        published: PublishedState,
+        art_tx: Option<mpsc::Sender<String>>,
+        art_rx: mpsc::Receiver<(String, Vec<u8>)>,
+        art_requested: Option<String>,
+        art_ready_url: Option<String>,
+        artwork: Option<Retained<MPMediaItemArtwork>>,
         pub direction: Arc<AtomicI8>,
     }
 
@@ -681,23 +954,40 @@ mod macos {
             }
         }
 
+        fn clear(&mut self) {
+            if self.published.status != 0 {
+                unsafe {
+                    self.center.setNowPlayingInfo(None);
+                    self.center
+                        .setPlaybackState(MPNowPlayingPlaybackState::Stopped);
+                }
+                self.published = PublishedState::default();
+            }
+            self.art_requested = None;
+            self.art_ready_url = None;
+            self.artwork = None;
+        }
+
         pub fn start(_w: &Window, player: &Player) -> Option<Self> {
             let center = unsafe { MPRemoteCommandCenter::sharedCommandCenter() };
             let info = unsafe { MPNowPlayingInfoCenter::defaultCenter() };
+            let (art_tx, art_rx) = spawn_art_worker();
             let mut media = Self {
                 center: info,
                 targets: Vec::new(),
-                last_uri: None,
-                last_status: 0,
-                last_duration_ms: 0,
-                at: 0,
+                published: PublishedState::default(),
+                art_tx,
+                art_rx,
+                art_requested: None,
+                art_ready_url: None,
+                artwork: None,
                 direction: Arc::new(AtomicI8::new(0)),
             };
 
             let p = player.clone();
             media.attach(unsafe { center.playCommand() }, move |_| {
                 let a = p.snapshot();
-                if a.paused && a.now_playing.is_some() {
+                if !a.is_playing() && !a.audio_loading && a.now_playing.is_some() {
                     p.toggle_pause();
                 }
                 Status::Success
@@ -758,52 +1048,67 @@ mod macos {
 
         pub fn sync(&mut self, a: &PlayerState) -> Result<(), ()> {
             let Some(song) = &a.now_playing else {
-                if self.last_status != 0 {
-                    unsafe {
-                        self.center.setNowPlayingInfo(None);
-                        self.center
-                            .setPlaybackState(MPNowPlayingPlaybackState::Stopped);
-                    }
-                    self.last_uri = None;
-                    self.last_status = 0;
-                    self.last_duration_ms = 0;
-                    self.at = 0;
-                }
+                self.clear();
                 return Ok(());
             };
-            let status = if a.is_playing() || a.audio_loading {
-                1u8
-            } else if a.paused {
-                2u8
-            } else {
-                0u8
-            };
+            let status = playback_status(a);
             if status == 0 {
-                if self.last_status != 0 {
-                    unsafe {
-                        self.center.setNowPlayingInfo(None);
-                        self.center
-                            .setPlaybackState(MPNowPlayingPlaybackState::Stopped);
-                    }
-                    self.last_uri = None;
-                    self.last_status = 0;
-                    self.last_duration_ms = 0;
-                    self.at = 0;
-                }
+                self.clear();
                 return Ok(());
             }
-            let changed_track = self.last_uri.as_deref() != Some(song.uri.as_str())
-                || self.last_duration_ms != song.duration_ms;
-            let changed_status = self.last_status != status;
-            let position_drift = self.at.abs_diff(a.position_ms) >= 1000;
-            if changed_track || changed_status || position_drift {
+
+            let mut artwork_changed = false;
+            let art_url = song.art.pick(640).and_then(|raw| normalize_art_url(&raw));
+            if self.art_requested != art_url {
+                self.art_requested = art_url.clone();
+                if self.art_ready_url != art_url {
+                    // Going back to the last song has to load its cover again.
+                    self.art_ready_url = None;
+                    artwork_changed = self.artwork.take().is_some();
+                    if let (Some(url), Some(tx)) = (art_url, &self.art_tx) {
+                        let _ = tx.send(url);
+                    }
+                }
+            }
+            let mut latest_art = None;
+            while let Ok(item) = self.art_rx.try_recv() {
+                latest_art = Some(item);
+            }
+            if let Some((url, bytes)) = latest_art {
+                if self.art_requested.as_deref() == Some(url.as_str()) {
+                    if let Some(artwork) = build_artwork(&bytes) {
+                        self.art_ready_url = Some(url);
+                        self.artwork = Some(artwork);
+                        artwork_changed = true;
+                    }
+                }
+            }
+
+            let album = song
+                .album
+                .as_ref()
+                .map(|x| x.name.as_str())
+                .unwrap_or("");
+            let next = TrackSnapshot {
+                uri: &song.uri,
+                title: &song.title,
+                artist: &song.artist_names,
+                album,
+                duration_ms: a.duration_ms.max(song.duration_ms),
+                status,
+                position_ms: a.position_ms,
+                speed: (a.speed() * 100.).round() as u32,
+            };
+            let now = Instant::now();
+            if should_push_update(&self.published, &next, now, artwork_changed) {
                 let playing = status == 1;
-                let title = NSString::from_str(&song.title);
-                let artist = NSString::from_str(&song.artist_names);
-                let duration = NSNumber::numberWithDouble(a.duration_ms as f64 / 1000.0);
-                let elapsed =
-                    NSNumber::numberWithDouble(a.position_ms.min(a.duration_ms) as f64 / 1000.0);
-                let rate = NSNumber::numberWithDouble(if playing { 1.0 } else { 0.0 });
+                let title = NSString::from_str(next.title);
+                let artist = NSString::from_str(next.artist);
+                let duration = NSNumber::numberWithDouble(next.duration_ms as f64 / 1000.0);
+                let elapsed = NSNumber::numberWithDouble(
+                    next.position_ms.min(next.duration_ms) as f64 / 1000.0,
+                );
+                let rate = NSNumber::numberWithDouble(if playing { next.speed as f64 / 100. } else { 0.0 });
                 let mut keys: Vec<&NSString> = unsafe {
                     vec![
                         &*MPMediaItemPropertyTitle,
@@ -820,11 +1125,13 @@ mod macos {
                     elapsed.into(),
                     rate.into(),
                 ];
-                if let Some(album) = &song.album {
-                    if !album.name.is_empty() {
-                        keys.push(unsafe { &*MPMediaItemPropertyAlbumTitle });
-                        values.push(NSString::from_str(&album.name).into());
-                    }
+                if !next.album.is_empty() {
+                    keys.push(unsafe { &*MPMediaItemPropertyAlbumTitle });
+                    values.push(NSString::from_str(next.album).into());
+                }
+                if let Some(artwork) = &self.artwork {
+                    keys.push(unsafe { &*MPMediaItemPropertyArtwork });
+                    values.push(artwork.clone().into());
                 }
                 let info: Retained<NSDictionary<NSString, AnyObject>> =
                     NSDictionary::from_retained_objects(&keys, &values);
@@ -836,12 +1143,143 @@ mod macos {
                         MPNowPlayingPlaybackState::Paused
                     });
                 }
-                self.last_uri = Some(song.uri.clone());
-                self.last_status = status;
-                self.last_duration_ms = song.duration_ms;
-                self.at = a.position_ms;
+                self.published = PublishedState {
+                    uri: Some(next.uri.to_string()),
+                    title: next.title.to_string(),
+                    artist: next.artist.to_string(),
+                    album: next.album.to_string(),
+                    duration_ms: next.duration_ms,
+                    status,
+                    pos_ms: next.position_ms,
+                    speed: next.speed,
+                    at: Some(now),
+                };
             }
             Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::time::Duration;
+
+        fn sample_state(at: Instant) -> PublishedState {
+            PublishedState {
+                uri: Some("spotify:track:abc".into()),
+                title: "Song".into(),
+                artist: "Artist".into(),
+                album: "Album".into(),
+                duration_ms: 180_000,
+                status: 1,
+                pos_ms: 10_000,
+                speed: 100,
+                at: Some(at),
+            }
+        }
+
+        fn sample_next<'a>(status: u8, position_ms: u64) -> TrackSnapshot<'a> {
+            TrackSnapshot {
+                uri: "spotify:track:abc",
+                title: "Song",
+                artist: "Artist",
+                album: "Album",
+                duration_ms: 180_000,
+                status,
+                position_ms,
+                speed: 100,
+            }
+        }
+
+        #[test]
+        fn normal_playback_does_not_spam_updates() {
+            let t0 = Instant::now();
+            let prev = sample_state(t0);
+            let t1 = t0 + Duration::from_secs(1);
+            assert!(!should_push_update(&prev, &sample_next(1, 11_000), t1, false));
+            let t2 = t0 + Duration::from_secs(45);
+            assert!(!should_push_update(&prev, &sample_next(1, 55_200), t2, false));
+        }
+
+        #[test]
+        fn seek_or_drift_triggers_update() {
+            let t0 = Instant::now();
+            let prev = sample_state(t0);
+            let t1 = t0 + Duration::from_secs(1);
+            assert!(should_push_update(&prev, &sample_next(1, 30_000), t1, false));
+            let paused = PublishedState {
+                status: 2,
+                ..sample_state(t0)
+            };
+            assert!(!should_push_update(&paused, &sample_next(2, 10_000), t1, false));
+            assert!(should_push_update(&paused, &sample_next(2, 12_000), t1, false));
+        }
+
+        #[test]
+        fn metadata_change_on_same_uri_triggers_update() {
+            let t0 = Instant::now();
+            let prev = sample_state(t0);
+            let next = TrackSnapshot {
+                title: "Updated Song",
+                ..sample_next(1, 10_500)
+            };
+            assert!(should_push_update(
+                &prev,
+                &next,
+                t0 + Duration::from_millis(500),
+                false
+            ));
+        }
+
+        #[test]
+        fn artwork_arrival_triggers_update() {
+            let t0 = Instant::now();
+            let prev = sample_state(t0);
+            assert!(should_push_update(
+                &prev,
+                &sample_next(1, 10_500),
+                t0 + Duration::from_millis(500),
+                true
+            ));
+        }
+
+        #[test]
+        fn buffering_uses_paused_rate_until_playing() {
+            let mut state = PlayerState {
+                now_playing: Some(rustify_core::catalog::Track {
+                    uri: "spotify:track:abc".into(),
+                    ..Default::default()
+                }),
+                playing: true,
+                audio_loading: true,
+                ..PlayerState::default()
+            };
+            assert_eq!(playback_status(&state), 2);
+            state.audio_loading = false;
+            assert_eq!(playback_status(&state), 1);
+            state.playing = false;
+            state.paused = true;
+            assert_eq!(playback_status(&state), 2);
+            state.paused = false;
+            assert_eq!(playback_status(&state), 0);
+        }
+
+        #[test]
+        fn normalize_art_url_handles_spotify_uris_and_https() {
+            assert_eq!(
+                normalize_art_url("spotify:image:ab67616d0000b273"),
+                Some("https://i.scdn.co/image/ab67616d0000b273".into())
+            );
+            assert_eq!(
+                normalize_art_url("https://i.scdn.co/image/test"),
+                Some("https://i.scdn.co/image/test".into())
+            );
+            assert_eq!(
+                normalize_art_url("0123456789abcdef0123456789abcdef"),
+                Some("https://i.scdn.co/image/0123456789abcdef0123456789abcdef".into())
+            );
+            assert_eq!(normalize_art_url("spotify:image:"), None);
+            assert_eq!(normalize_art_url("not-a-url"), None);
         }
     }
 }
@@ -865,12 +1303,80 @@ impl Media {
 }
 
 #[cfg(windows)]
+fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
+    use std::path::Component;
+    let raw = url.strip_prefix("rustify-cover:")?;
+    let path = std::path::PathBuf::from(raw);
+    let covers = rustify_core::user_data::data_dir().join("covers");
+    if !path.is_absolute()
+        || !path.starts_with(&covers)
+        || path.components().any(|c| c == Component::ParentDir)
+    {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    std::fs::read(&path).ok()
+}
+
+/// Loads covers for the media controls of the system, through the proxy like everything else.
+#[cfg(any(windows, target_os = "macos"))]
+fn art_client() -> Option<reqwest::blocking::Client> {
+    reqwest::blocking::ClientBuilder::from(rustify_core::proxy::client_builder())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .ok()
+}
+
+#[cfg(windows)]
+fn fetch_art_bytes(client: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {
+    if let Some(bytes) = local_cover_bytes(url) {
+        return Some(bytes);
+    }
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return None;
+    }
+    let resp = client
+        .get(url)
+        .header("User-Agent", "Spotify/1.3.14.3042")
+        .send()
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().ok()?;
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    Some(bytes.to_vec())
+}
+
+#[cfg(windows)]
+fn thumbnail_from_bytes(bytes: &[u8]) -> Result<RandomAccessStreamReference> {
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(bytes)?;
+    writer.StoreAsync()?.join()?;
+    writer.FlushAsync()?.join()?;
+    writer.DetachStream()?;
+    stream.Seek(0)?;
+    RandomAccessStreamReference::CreateFromStream(&stream)
+}
+
+#[cfg(windows)]
 pub struct Media {
     controls: Controls,
     keys: i64,
     seek: Option<i64>,
     last: Option<(String, Status)>,
     at: u64,
+    art_req: mpsc::Sender<(String, String)>,
+    art_res: mpsc::Receiver<(String, String, Option<Vec<u8>>)>,
+    art_requested: Option<String>,
+    art_applied: Option<String>,
+    art_cache: Option<(String, Vec<u8>)>,
     pub direction: Arc<AtomicI8>,
 }
 #[cfg(windows)]
@@ -936,18 +1442,47 @@ impl Media {
                 },
             ))
             .ok();
+        let (art_req, req_rx) = mpsc::channel::<(String, String)>();
+        let (res_tx, art_res) = mpsc::channel::<(String, String, Option<Vec<u8>>)>();
+        std::thread::Builder::new()
+            .name("smtc-art".into())
+            .spawn(move || {
+                let Some(client) = art_client() else {
+                    return;
+                };
+                while let Ok(mut job) = req_rx.recv() {
+                    // Coalesce rapid skips so we only fetch the latest track's cover.
+                    while let Ok(newer) = req_rx.try_recv() {
+                        job = newer;
+                    }
+                    let (uri, url) = job;
+                    let bytes = fetch_art_bytes(&client, &url);
+                    if res_tx.send((uri, url, bytes)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok();
         Ok(Self {
             controls,
             keys,
             seek,
             last: None,
             at: 0,
+            art_req,
+            art_res,
+            art_requested: None,
+            art_applied: None,
+            art_cache: None,
             direction,
         })
     }
     pub fn sync(&mut self, a: &PlayerState) -> Result<()> {
         let Some(song) = &a.now_playing else {
             if self.last.take().is_some() {
+                self.art_requested = None;
+                self.art_applied = None;
+                while self.art_res.try_recv().is_ok() {}
                 self.controls.SetPlaybackStatus(Status::Stopped)?;
                 self.controls.SetIsEnabled(false)?
             }
@@ -958,6 +1493,7 @@ impl Media {
         } else {
             Status::Paused
         };
+        let art_url = song.art.pick(640).filter(|u| !u.is_empty());
         let changed = self.last.as_ref().is_none_or(|(u, _)| u != &song.uri);
         if changed {
             let d = self.controls.DisplayUpdater()?;
@@ -969,8 +1505,57 @@ impl Media {
             if let Some(album) = &song.album {
                 m.SetAlbumTitle(&HSTRING::from(&album.name))?
             }
+            self.art_requested = None;
+            self.art_applied = None;
+            if let Some(url) = &art_url {
+                if let Some((cached_url, cached_bytes)) = &self.art_cache {
+                    if cached_url == url {
+                        if let Ok(thumb) = thumbnail_from_bytes(cached_bytes) {
+                            let _ = d.SetThumbnail(&thumb);
+                            self.art_applied = Some(url.clone());
+                            self.art_requested = Some(url.clone());
+                        }
+                    }
+                }
+                if self.art_requested.is_none() {
+                    let _ = self.art_req.send((song.uri.clone(), url.clone()));
+                    self.art_requested = Some(url.clone());
+                }
+            }
             d.Update()?;
             self.controls.SetIsEnabled(true)?;
+        } else if let Some(url) = &art_url {
+            if self.art_requested.as_deref() != Some(url.as_str()) {
+                let mut applied_from_cache = false;
+                if let Some((cached_url, cached_bytes)) = &self.art_cache {
+                    if cached_url == url {
+                        if let Ok(thumb) = thumbnail_from_bytes(cached_bytes) {
+                            let d = self.controls.DisplayUpdater()?;
+                            let _ = d.SetThumbnail(&thumb);
+                            d.Update()?;
+                            self.art_applied = Some(url.clone());
+                            applied_from_cache = true;
+                        }
+                    }
+                }
+                if !applied_from_cache {
+                    let _ = self.art_req.send((song.uri.clone(), url.clone()));
+                }
+                self.art_requested = Some(url.clone());
+            }
+        }
+        while let Ok((uri, url, bytes)) = self.art_res.try_recv() {
+            if let Some(bytes) = bytes {
+                self.art_cache = Some((url.clone(), bytes.clone()));
+                if uri == song.uri && self.art_applied.as_deref() != Some(url.as_str()) {
+                    if let Ok(thumb) = thumbnail_from_bytes(&bytes) {
+                        let d = self.controls.DisplayUpdater()?;
+                        d.SetThumbnail(&thumb)?;
+                        d.Update()?;
+                        self.art_applied = Some(url);
+                    }
+                }
+            }
         }
         if changed || self.last.as_ref().is_none_or(|(_, s)| *s != status) {
             self.controls.SetPlaybackStatus(status)?;
@@ -1013,4 +1598,22 @@ fn transport_commands_are_idempotent() {
     assert!(matches!(command(Button::Next, true), Some(Next)));
     assert!(matches!(command(Button::Previous, true), Some(Previous)));
     assert!(matches!(command(Button::Stop, true), Some(Stop)));
+}
+
+#[cfg(windows)]
+#[test]
+fn smtc_thumbnail_stream_is_readable_multiple_times() {
+    use windows::Storage::Streams::DataReader;
+    let payload = b"\x89PNG\r\n\x1a\nfake-cover-bytes";
+    let thumb = thumbnail_from_bytes(payload).expect("create thumbnail");
+    for _ in 0..2 {
+        let stream = thumb.OpenReadAsync().unwrap().join().unwrap();
+        let size = stream.Size().unwrap() as u32;
+        assert_eq!(size as usize, payload.len());
+        let reader = DataReader::CreateDataReader(&stream).unwrap();
+        reader.LoadAsync(size).unwrap().join().unwrap();
+        let mut buf = vec![0u8; size as usize];
+        reader.ReadBytes(&mut buf).unwrap();
+        assert_eq!(buf.as_slice(), payload);
+    }
 }

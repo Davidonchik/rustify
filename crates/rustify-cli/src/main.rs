@@ -5,7 +5,7 @@ use rustify_proto::graphql;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  rustify-cli login-device [scope]\n  rustify-cli login-status\n  rustify-cli logout\n  rustify-cli whoami\n  rustify-cli profile\n  rustify-cli lyrics <track-uri>\n  rustify-cli canvas <track-uri> [out.mp4]\n  rustify-cli recents [limit]\n  rustify-cli playlist <id|spotify:playlist:...>\n  rustify-cli playlist-full <playlist-uri>\n  rustify-cli liked\n  rustify-cli track <spotify:track:...>\n  rustify-cli episode <spotify:episode:...>\n  rustify-cli show <spotify:show:...> [limit]\n  rustify-cli search <query>\n  rustify-cli home [facet]\n  rustify-cli browse\n  rustify-cli album <spotify:album:...>\n  rustify-cli artist <spotify:artist:...>\n  rustify-cli library\n  rustify-cli like <uri>...\n  rustify-cli unlike <uri>...\n  rustify-cli in-library <uri>...\n  rustify-cli follow <username>...\n  rustify-cli unfollow <username>...\n  rustify-cli following <user-uri>...\n  rustify-cli library-full\n  rustify-cli playlist-create <name>\n  rustify-cli playlist-delete <playlist-uri>\n  rustify-cli playlist-rename <playlist-uri> <name>\n  rustify-cli playlist-add <playlist-uri> <item-uri>... [--top]\n  rustify-cli playlist-remove <playlist-uri> <track-uri>\n  rustify-cli playlist-move <playlist-uri> <uid> <top|bottom>\n  rustify-cli playlist-public <playlist-uri> <true|false>\n  rustify-cli folder-create <name>\n  rustify-cli folder-rename <folder-uri> <name>\n  rustify-cli folder-delete <folder-uri>\n  rustify-cli discord-test <details> <state> [seconds]\n  rustify-cli stream-test <track-or-episode-uri> [seconds] [seek_ms]\n  rustify-cli local-scan <folder>...\n  rustify-cli local-list\n  rustify-cli decode-any <audio-file>\n  rustify-cli player-test <track-or-playlist-uri> [seconds] [seek_ms]\n  rustify-cli query <operationName> [variables-json]\n  rustify-cli queries [filter]\n  rustify-cli audio <track-uri> [out.ogg]\n  rustify-cli play <track-uri> [seconds]\n  rustify-cli play-file <in.ogg> [seconds]\n  rustify-cli decrypt-file <encrypted> <license-response> <out>\n  rustify-cli decode-ogg <in.ogg> [out.wav]"
+        "usage:\n  rustify-cli login-device [scope]\n  rustify-cli login-status\n  rustify-cli logout\n  rustify-cli whoami\n  rustify-cli profile\n  rustify-cli mix <spotify:track:id>\n  rustify-cli lyrics <track-uri>\n  rustify-cli canvas <track-uri> [out.mp4]\n  rustify-cli recents [limit]\n  rustify-cli playlist <id|spotify:playlist:...>\n  rustify-cli playlist-full <playlist-uri>\n  rustify-cli liked\n  rustify-cli track <spotify:track:...>\n  rustify-cli episode <spotify:episode:...>\n  rustify-cli show <spotify:show:...> [limit]\n  rustify-cli search <query>\n  rustify-cli home [facet]\n  rustify-cli browse\n  rustify-cli album <spotify:album:...>\n  rustify-cli artist <spotify:artist:...>\n  rustify-cli library\n  rustify-cli like <uri>...\n  rustify-cli unlike <uri>...\n  rustify-cli in-library <uri>...\n  rustify-cli follow <username>...\n  rustify-cli unfollow <username>...\n  rustify-cli following <user-uri>...\n  rustify-cli library-full\n  rustify-cli playlist-create <name>\n  rustify-cli playlist-delete <playlist-uri>\n  rustify-cli playlist-rename <playlist-uri> <name>\n  rustify-cli playlist-add <playlist-uri> <item-uri>... [--top]\n  rustify-cli playlist-remove <playlist-uri> <track-uri>\n  rustify-cli playlist-move <playlist-uri> <uid> <top|bottom>\n  rustify-cli playlist-public <playlist-uri> <true|false>\n  rustify-cli folder-create <name>\n  rustify-cli folder-rename <folder-uri> <name>\n  rustify-cli folder-delete <folder-uri>\n  rustify-cli discord-test <details> <state> [seconds]\n  rustify-cli stream-test <track-or-episode-uri> [seconds] [seek_ms]\n  rustify-cli local-scan <folder>...\n  rustify-cli local-list\n  rustify-cli decode-any <audio-file>\n  rustify-cli player-test <track-or-playlist-uri> [seconds] [seek_ms]\n  rustify-cli query <operationName> [variables-json]\n  rustify-cli queries [filter]\n  rustify-cli audio <track-uri> [out.ogg]\n  rustify-cli play <track-uri> [seconds]\n  rustify-cli play-file <in.ogg> [seconds]\n  rustify-cli decrypt-file <encrypted> <license-response> <out>\n  rustify-cli decode-ogg <in.ogg> [out.wav]"
     );
     std::process::exit(2);
 }
@@ -314,16 +314,32 @@ async fn main() {
             let result: Result<(), rustify_core::SpotifyError> = async {
                 let l = rustify_core::lyrics::load_lyrics(&api, uri).await?;
                 println!(
-                    "lyrics: sync_type={} lines={} provider={:?} language={:?} rtl={}",
+                    "lyrics: sync_type={} lines={} from={:?} provider={:?} language={:?} rtl={}",
                     l.sync_type,
                     l.lines.len(),
+                    l.provider_display_name,
                     l.provider,
                     l.language,
                     l.is_rtl
                 );
-                for line in l.lines.iter().take(2) {
-                    println!("  {}ms: {}", line.start_ms, line.words);
+                for line in &l.lines {
+                    let last = line.syllables.last().map_or(String::new(), |s| format!(" ({} words, last at {}ms)", line.syllables.len(), s.start_ms));
+                    println!("  {}ms: {}{last}", line.start_ms, line.words);
                 }
+                Ok(())
+            }
+            .await;
+            result
+        }
+        "mix" => {
+            let uri = args.get(1).cloned().unwrap_or_else(|| usage());
+            let sp = SpClient::new(api.clone());
+            let result: Result<(), rustify_core::SpotifyError> = async {
+                println!("tempo: {:?}", sp.tempos(std::slice::from_ref(&uri)).await?.get(&uri));
+                let grid = sp.grid(&uri).await?;
+                let bars: Vec<_> = grid.beats.iter().filter(|b| b.1).map(|b| b.0).collect();
+                println!("beats: {} in {} bars, which begin at {:?} ms ... {:?} ms", grid.beats.len(), bars.len(), &bars[..bars.len().min(4)], bars.last());
+                println!("waveform: {} steps, loudest {:?}", grid.wave.len(), grid.wave.iter().flatten().max());
                 Ok(())
             }
             .await;
@@ -426,20 +442,32 @@ async fn main() {
             result
         }
         "local-scan" => {
-            let folders: Vec<std::path::PathBuf> = args[1..].iter().map(std::path::PathBuf::from).collect();
+            // They are saved, so they have to mean the same from any other folder.
+            let folders: Vec<std::path::PathBuf> = args[1..]
+                .iter()
+                .map(|path| {
+                    let full = std::path::absolute(path).unwrap_or_else(|_| path.into());
+                    let up = full.components().any(|c| c == std::path::Component::ParentDir);
+                    if up { full.canonicalize().unwrap_or(full) } else { full }
+                })
+                .collect();
             if folders.is_empty() {
                 usage();
             }
             let result: Result<(), rustify_core::SpotifyError> = (|| {
-                let files = rustify_core::local_files::scan_and_register(&folders)?;
+                let (files, missed) = rustify_core::local_files::scan_and_register(&folders)?;
+                if let Some(e) = missed {
+                    eprintln!("local-scan: not every folder could be read: {e}");
+                }
                 let mut prefs = rustify_core::user_data::load_preferences();
                 for f in &folders {
-                    let s = f.to_string_lossy().to_string();
-                    if !prefs.local_folders.contains(&s) {
-                        prefs.local_folders.push(s);
+                    if rustify_core::local_files::is_audio_file(f) && !f.is_dir() {
+                        prefs.add_local_file(f);
+                    } else {
+                        prefs.add_local_folder(f.to_string_lossy().into_owned());
                     }
                 }
-                rustify_core::user_data::save_preferences(&prefs);
+                rustify_core::user_data::save_preferences(&prefs)?;
                 println!("local-scan: registered {} file(s) total", files.len());
                 for f in files.iter().take(5) {
                     println!(
@@ -879,7 +907,7 @@ async fn main() {
             let sp = SpClient::new(api);
             let result: Result<(), rustify_core::SpotifyError> = async {
                 let (format, data) = fetch_decrypted_ogg(&sp, uri).await?;
-                std::fs::write(out, &data)?;
+                std::fs::write(out, rustify_core::downloads::playable_ogg(&data))?;
                 println!(
                     "decrypted format={} bytes={} -> {} (magic {:02x?})",
                     format,
