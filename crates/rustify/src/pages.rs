@@ -217,6 +217,37 @@ fn playing_now(items: &[RecentItem], song: &str, list: &str) -> Option<usize> {
 pub const PADDLE: Vec2 = vec2(26., 48.);
 pub const PADDLE_EDGE: f32 = 20.;
 
+/// Keep the bar inside the window and clear of panel resize handles. Only search in the
+/// Spotify layout has a margin outside its view.
+fn scroll_page(ui: &mut Ui, scroll: ScrollArea, skin: Skin, search: bool, draw: impl FnOnce(&mut Ui)) {
+    let outside = match skin {
+        Skin::Glass => SCROLL_GUTTER,
+        Skin::Apple => apple::PAD - 3.,
+        Skin::Spotify if search => spotify::SIDE,
+        Skin::Spotify => 0.,
+    };
+    let outer = ui.clip;
+    let edge = ui.max_rect.right() + outside - SCROLL_GUTTER;
+    scroll.bar_inset(-outside).show(ui, |ui| {
+        if skin == Skin::Apple {
+            ui.clip.min.x = outer.left();
+            ui.clip.max.x = outer.right();
+        }
+        // Shelves run up to the clip, including partial covers. On glass they stop at the
+        // column itself, leaving a little room for focus rings and selected theme outlines.
+        ui.clip.max.x = ui.clip.right().min(if skin == Skin::Glass { edge + 4. } else { edge });
+        draw(ui)
+    })
+}
+
+fn shelf_bleed(ui: &Ui, skin: Skin) -> (f32, f32) {
+    if skin == Skin::Glass {
+        return (0., 0.);
+    }
+    let x = ui.next_pos().x;
+    (x - ui.clip.left(), ui.clip.right() - x - ui.available_width())
+}
+
 /// How the tile of a genre is laid out in the Music version, in the proportions of Spotify. `k` is 1 except
 /// on the narrowest pages, see [`Desk::genre_cells`].
 #[derive(Clone, Copy)]
@@ -290,7 +321,8 @@ impl Desk {
                 _ => (),
             },
         };
-        if *route == Route::Settings {
+        // Settings, Themes and the editor share a column, including their headings and tabs.
+        if route.is_local() {
             return ui.with_max_width(TEXT, draw);
         }
         let most = if covers { f32::MAX } else if matches!(p, Some(Page::Episode(_))) { TEXT } else { PAGE };
@@ -413,7 +445,7 @@ impl Desk {
         let search = matches!(route, Route::Search(q) if !q.is_empty());
         let key = (route.clone(), if search { self.v.search_filter } else { 0 });
         let column = if css::spotify() && !search {
-            if *route == Route::Settings {
+            if route.is_local() {
                 area.width() - 48.
             } else {
                 spotify::page_column(area.width())
@@ -444,17 +476,8 @@ impl Desk {
             if column > 0. {
                 scroll = scroll.content_width(column);
             }
-            if css::apple() {
-                // At the edge of the window, not on the covers.
-                scroll = scroll.bar_inset(3. - apple::PAD);
-            }
-            let outer = ui.clip;
-            scroll.show(ui, |ui| {
+            scroll_page(ui, scroll, self.extra.skin.unwrap_or_default(), search, |ui| {
                 ui.spacing = 10.;
-                if css::apple() {
-                    // The scroll area ends a little before the edges that the shelves reach.
-                    (ui.clip.min.x, ui.clip.max.x) = (outer.left(), outer.right())
-                }
                 self.page(ui, route, p)
             });
             position = scroll_position(ui, "page").y;
@@ -2196,10 +2219,7 @@ impl Desk {
             return false;
         }
         ui.space(if css::apple() { 22. } else { 17. });
-        // Up to the glass on both sides, where the scroll area of the page ends.
-        let (x, clip) = (ui.next_pos().x, ui.clip);
-        let rest = if css::spotify() || css::apple() { 0. } else { 6. };
-        let bleed = (x - clip.left() - rest, clip.right() - x - ui.available_width() - rest);
+        let bleed = shelf_bleed(ui, self.extra.skin.unwrap_or_default());
         ui.spacing = 8.;
         let near = self.strip(ui, title, subtitle, cards, w, bleed, all);
         ui.spacing = 0.;
@@ -2959,6 +2979,41 @@ fn a_day_reads_like_one() {
     assert_eq!(day("2024-01-31", true), "January 31, 2024");
     assert_eq!(day("2026-13-02", false), "");
     assert_eq!(day("", true), "");
+}
+#[test]
+fn page_bars_drag_beside_tracks_and_partial_covers() {
+    use rust_glass::input::Event::{PointerDown, PointerMoved, PointerUp};
+    for (skin, search, margin, bar) in [
+        (Skin::Glass, false, 0., 12.),
+        (Skin::Spotify, false, 48., 0.),
+        (Skin::Spotify, true, 0., 24.),
+        (Skin::Apple, false, 0., 32.),
+    ] {
+        let mut ctx = Context::new();
+        let area = rect(100., 0., 420., 300.);
+        let right = area.right() + bar;
+        let mut y = 0.;
+        let mut first = None;
+        let events = [None, Some(PointerMoved(vec2(right - 4., 25.))), Some(PointerDown),
+            Some(PointerMoved(vec2(right - 4., 140.))), Some(PointerUp)];
+        for (frame, event) in events.iter().enumerate() {
+            ctx.theme.scroll_bars = frame != 0;
+            ctx.begin_frame(vec2(640., 300.), 1.25, frame as f64 / 60., event.as_slice());
+            region(&mut ctx, "content", area, |ui| {
+                ui.clip = area.expand2(vec2(bar, 0.));
+                let scroll = ScrollArea::new().content_width(area.width() - 2. * margin);
+                scroll_page(ui, scroll, skin, search, |ui| {
+                    let bleed = shelf_bleed(ui, skin);
+                    let track = row(ui, 1200.);
+                    assert!(track.right() + bleed.1 <= right - 10., "{skin:?} {search}");
+                    assert_eq!(*first.get_or_insert(track.width()), track.width());
+                });
+                y = scroll_offset(ui, "scroll").y;
+            });
+            ctx.end_frame();
+        }
+        assert!(y > 100., "{skin:?} {search}: {y}");
+    }
 }
 #[test]
 fn the_flying_cover_lands_where_the_head_draws_it() {

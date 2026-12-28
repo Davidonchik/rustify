@@ -442,7 +442,7 @@ impl Desk {
             ScrollArea::new()
                 .id("mix-scroll")
                 .height(body.height())
-                .bar_inset(1.)
+                .bar_inset(-SCROLL_GUTTER)
                 .show(ui, |ui| {
                     ui.spacing = 0.;
                     let (h, gap, label, divider, preset, space) = if compact {

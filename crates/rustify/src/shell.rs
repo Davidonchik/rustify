@@ -13,7 +13,7 @@ pub const INSPECTOR_MAX: f32 = 420.;
 /// The page next to the library keeps this, however far the edge between them is dragged.
 pub const PAGE_MIN: f32 = 420.;
 /// Between a panel and the page next to it, on top of the margin.
-const GUTTER: f32 = 12.;
+const GUTTER: f32 = SCROLL_GUTTER;
 /// Narrower windows fold the library by themselves, and with the inspector open already these.
 const NARROW: f32 = 940.;
 const NARROW_WITH_PANE: f32 = 1100.;
@@ -572,7 +572,8 @@ impl Desk {
     /// The gap between the library and the page. It shows a line while it can be dragged.
     pub fn library_edge(&mut self, ctx: &mut Context, shelf: Rect, r: Option<Response>, room: f32) {
         let gap = self.look.gap;
-        let a = rect(shelf.right() - 4., shelf.top(), gap + 4., shelf.height());
+        // The scroll thumb ends at the edge of the shelf. Its drag must not resize the library.
+        let a = rect(shelf.right(), shelf.top(), gap.max(8.), shelf.height());
         self.v.library_edge = if r.is_some() { a } else { Rect::default() };
         let Some(r) = r else { return };
         let layer = ctx.layer(r.id, Order::Bar);
@@ -1233,7 +1234,7 @@ impl Desk {
                 ui.painter().text(a.min + vec2(8., 5.), &l, MUTED)
             } else {
                 let h = ui.available_height() - 44.;
-                ScrollArea::new().id("recent").height(h).fade(4., 14.).show_rows(ui, LINE, items.len(), |ui, range| {
+                panel_scroll(ui).id("recent").height(h).fade(4., 14.).show_rows(ui, LINE, items.len(), |ui, range| {
                     for i in range {
                         let item = &items[i];
                         let b = row(ui, LINE);

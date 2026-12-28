@@ -751,10 +751,10 @@ impl Desk {
             self.uncover(&r)
         }
     }
-    /// Closes the lyrics where they lie over the page that opens. In the Apple Music version the settings
-    /// have their switches at the edge that the sheet takes, so they close whatever lies there.
+    /// Closes the lyrics where they lie over the page that opens. In Music the controls of Settings
+    /// and Themes reach the edge that the sheet takes, so both close whatever lies there.
     fn uncover(&mut self, r: &Route) {
-        let settings = css::apple() && *r == Route::Settings;
+        let settings = css::apple() && r.is_local();
         if self.v.pane == Pane::Lyrics && css::spotify() || settings {
             self.v.pane = Pane::None;
             // Not sliding away over the settings.
@@ -847,7 +847,7 @@ impl Desk {
             // The page that is left stays until the next one is there. One that never came does not
             // take the place of what is still seen.
             if old_page.is_some()
-                || old_route == Route::Settings
+                || old_route.is_local()
                 || apple::Place::of(&old_route).is_some()
                 || self.v.prev_route.is_none()
             {

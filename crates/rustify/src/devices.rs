@@ -97,7 +97,7 @@ impl Desk {
             para(ui, tr("Output unavailable. Choose a connected device."))
         }
         let mut change = None;
-        ScrollArea::new().id("outputs").fade(6., 20.).show(ui, |ui| {
+        panel_scroll(ui).id("outputs").fade(6., 20.).show(ui, |ui| {
             let g = lines(ui, "outputs", devices.len() + 1, 54., 18.);
             let all = std::iter::once((None, tr("System default"))).chain(devices.iter().map(|(d, name)| (Some(d), name.as_str())));
             for (n, (id, name)) in all.enumerate() {
@@ -163,7 +163,7 @@ impl Desk {
         let opacity = ui.opacity;
         let mut target = None;
         ui.in_rect("connect-body", list, |ui| {
-            ScrollArea::new().id("connect-scroll").height(list.height()).fade(6., 18.).show(ui, |ui| {
+            panel_scroll(ui).id("connect-scroll").height(list.height()).fade(6., 18.).show(ui, |ui| {
                 ui.spacing = if css::apple() { 8. } else { 10. };
                 let top = css::apple().then(|| row(ui, apple_devices::DEVICE));
                 if top.is_none() {

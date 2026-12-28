@@ -194,7 +194,7 @@ impl Desk {
                     return;
                 }
                 let list_h = (ui.available_height() - 28.).max(120.);
-                ScrollArea::new()
+                panel_scroll(ui)
                     .id("credits-list")
                     .height(list_h)
                     .fade(8., 20.)

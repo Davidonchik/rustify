@@ -275,7 +275,7 @@ impl Desk {
         if let Some(r) = &lead {
             self.ensure(r)
         }
-        ScrollArea::new().id("about").fade(8., 22.).show(ui, |ui| {
+        panel_scroll(ui).id("about").fade(8., 22.).show(ui, |ui| {
             ui.spacing = 0.;
             let w = ui.available_width();
             let a = row(ui, w);

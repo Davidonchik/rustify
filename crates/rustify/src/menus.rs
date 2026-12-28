@@ -461,6 +461,8 @@ pub fn opened_from(ctx: &mut Context, a: Rect) -> bool {
 
 const ROW_H: f32 = 38.;
 const MENU_PAD: f32 = 10.;
+// Bubble clips one point inside its border. Leave the full width of every menu item to its label.
+const MENU_BAR: f32 = 1. - MENU_PAD;
 const DIVIDER_H: f32 = 9.;
 const MENU_TEXT: f32 = 14.5;
 /// From the edge of a row to its label, past the icon or the mark.
@@ -1856,7 +1858,7 @@ impl Desk {
                             para(ui, tr("No editable playlists. Create one in Your Library."));
                         }
                         let indent = if entries.iter().any(|e| e.marked || e.icon.is_some()) { MENU_INDENT } else { PLAIN_INDENT };
-                        ScrollArea::new().show(ui, |ui| {
+                        ScrollArea::new().bar_inset(MENU_BAR).show(ui, |ui| {
                             ui.spacing = 0.;
                             for (n, entry) in entries.into_iter().enumerate() {
                                 if n > 0 && entry.divider {
@@ -2346,7 +2348,7 @@ impl Desk {
                     submenu_label_row(ui, tr("No artists listed"));
                     return None;
                 }
-                ScrollArea::new().id("artists").show(ui, |ui| {
+                ScrollArea::new().id("artists").bar_inset(MENU_BAR).show(ui, |ui| {
                     ui.spacing = 0.;
                     let mut open = None;
                     for (n, ar) in artists.iter().enumerate() {
@@ -2494,6 +2496,7 @@ impl Desk {
                 let mut action = None;
                 ScrollArea::new()
                     .id("pick-list")
+                    .bar_inset(MENU_BAR)
                     .height(list_h)
                     .fade(6., 14.)
                     .show(ui, |ui| {

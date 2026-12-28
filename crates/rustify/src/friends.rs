@@ -100,13 +100,12 @@ impl Desk {
         let list = self.friends.list.clone();
         match (list, self.friends.error) {
             (Some(list), _) if !list.is_empty() => {
-                let w = body.width();
                 ui.in_rect("friends-list", body, |ui| {
-                    ScrollArea::new().id("friends").content_width(w).fade(4., 12.).show(ui, |ui| {
+                    panel_scroll(ui).id("friends").fade(4., 12.).show(ui, |ui| {
                         ui.spacing = 0.;
                         ui.space(4.);
                         for (n, friend) in list.iter().enumerate() {
-                            self.friend_row(ui, n, friend, w);
+                            self.friend_row(ui, n, friend);
                         }
                         ui.space(12.);
                     });
@@ -140,7 +139,7 @@ impl Desk {
             }
         }
     }
-    fn friend_row(&mut self, ui: &mut Ui, n: usize, f: &FriendActivity, _w: f32) {
+    fn friend_row(&mut self, ui: &mut Ui, n: usize, f: &FriendActivity) {
         let b = row(ui, ROW);
         let green = Color::hex(0x1ed760);
         let avatar = Rect::from_center_size(vec2(b.left() + 14. + AVATAR * 0.5, b.center().y), Vec2::splat(AVATAR));

@@ -223,6 +223,33 @@ pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bo
     center_snug(ui, sub(a, 0., 105., w, 24.), subtitle, 14., Weight::Medium, MUTED);
 }
 
+/// The thumb takes 7.2 points and dragging it takes 10. Keep the space even as it fades away.
+pub const SCROLL_GUTTER: f32 = 12.;
+
+/// A list in a panel. Use its padding first. Where a panel clips the list at its edges, move
+/// the rows in by the remaining distance on both sides so the column stays centered.
+pub fn panel_scroll(ui: &Ui) -> ScrollArea {
+    let outside = (ui.clip.right() - ui.max_rect.right()).clamp(0., SCROLL_GUTTER);
+    let width = (ui.available_width() - 2. * (SCROLL_GUTTER - outside)).max(0.);
+    ScrollArea::new().bar_inset(-outside).content_width(width)
+}
+
+#[test]
+fn panel_rows_keep_the_bar_clear_without_doubling_the_padding() {
+    let mut ctx = Context::new();
+    let view = rect(20., 0., 276., 300.);
+    for (frame, pad) in [0., 6., 12., 16.].into_iter().enumerate() {
+        ctx.begin_frame(vec2(340., 300.), 1., frame as f64 / 60., &[]);
+        region(&mut ctx, "panel", view, |ui| {
+            ui.clip = view.expand2(vec2(pad, 0.));
+            let item = panel_scroll(ui).show(ui, |ui| row(ui, 600.));
+            assert_eq!(item.center().x, view.center().x);
+            assert_eq!(item.right(), view.right().min(ui.clip.right() - SCROLL_GUTTER));
+        });
+        ctx.end_frame();
+    }
+}
+
 pub fn row(ui: &mut Ui, h: f32) -> Rect {
     ui.allocate(vec2(ui.available_width(), h))
 }

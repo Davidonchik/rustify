@@ -665,7 +665,7 @@ impl Desk {
             _ if rail => (Shape::Cover(rail_item - if css::spotify() { 16. } else { 8. }), rail_item, 1),
             LibraryView::CompactList => (Shape::Line, LINE, 1),
             LibraryView::CompactGrid => {
-                let w = a.width() - 24.;
+                let w = a.width() - 2. * SCROLL_GUTTER;
                 let cols = (w / (SMALL_COVER + 8.)).round().max(2.) as usize;
                 (Shape::Cover(w / cols as f32 - 8.), w / cols as f32, cols)
             }
@@ -691,7 +691,7 @@ impl Desk {
                 for line in range {
                     let b = row(ui, h);
                     for n in line * cols..((line + 1) * cols).min(items.len()) {
-                        let c = if cols > 1 { sub(b, 12. + (n % cols) as f32 * h, 0., h, h) } else { b.shrink2(vec2(8., 0.)) };
+                        let c = if cols > 1 { sub(b, SCROLL_GUTTER + (n % cols) as f32 * h, 0., h, h) } else { b.shrink2(vec2(SCROLL_GUTTER, 0.)) };
                         if let Some(step) = self.item(ui, c, &items[n], n, shape, cols) {
                             let next = n.saturating_add_signed(step).min(items.len() - 1);
                             self.v.shelf_row = next;
@@ -733,7 +733,7 @@ impl Desk {
         let line = item_line(i);
         match shape {
             Shape::Cover(z) => {
-                let art = Rect::from_center_size(c.center(), Vec2::splat(z));
+                let art = Rect::from_center_size(c.center(), Vec2::splat(z.min(c.width())));
                 self.item_art(ui, art, i);
                 if plays {
                     let m = Rect::from_center_size(art.max - vec2(9., 9.), vec2(20., 20.));
@@ -1519,9 +1519,11 @@ impl Desk {
         }
         if !searching {
             ui.space(8.);
-            let a = row(ui, 94.);
+            let exit = button_width(ui, tr("Sign out"), 14., 32., 118.).min(ui.available_width() - 38.);
+            let below = ui.available_width() - exit - 137. < 112.;
+            let a = row(ui, if below { 140. } else { 94. });
             surface(ui, a, 23., 0.);
-            let exit = button_width(ui, tr("Sign out"), 14., 32., 118.);
+            let end = a.width() - 19. - if below { 0. } else { exit + 20. };
             if let Some(p) = self.pages.get(&Route::Profile).cloned() {
                 if let Page::Profile(user) = p.as_ref() {
                     self.cover(
@@ -1533,7 +1535,7 @@ impl Desk {
                     );
                     text(
                         ui,
-                        sub(a, 98., 14., a.width() - exit - 137., 36.),
+                        sub(a, 98., 14., end - 98., 36.),
                         &user.display_name,
                         22.,
                         Weight::Bold,
@@ -1546,7 +1548,7 @@ impl Desk {
                     };
                     text(
                         ui,
-                        sub(a, 98., 49., a.width() - exit - 137., 25.),
+                        sub(a, 98., 49., end - 98., 25.),
                         &status,
                         14.,
                         Weight::Regular,
@@ -1556,7 +1558,7 @@ impl Desk {
             } else {
                 text(
                     ui,
-                    a.shrink(18.),
+                    sub(a, 18., 18., end - 18., 58.),
                     tr("Spotify account"),
                     19.,
                     Weight::Semibold,
@@ -1566,7 +1568,7 @@ impl Desk {
             if pill(
                 ui,
                 "exit",
-                sub(a, a.width() - 19. - exit, 28., exit, 38.),
+                sub(a, a.width() - 19. - exit, if below { 88. } else { 28. }, exit, 38.),
                 tr("Sign out"),
                 None,
                 false,
@@ -2433,19 +2435,31 @@ pub fn choice_width(ui: &mut Ui, words: &[&str]) -> f32 {
     let all: f32 = words.iter().map(|s| ui.ctx.measure(s, 12.8, Weight::Semibold).x + 16.).sum();
     all.ceil().clamp(usual, (ui.available_width() * 0.62).max(usual))
 }
-/// A settings line with a control of `size` points at its end.
+/// A settings line with a control of `size` points at its end. On a narrow page give the label
+/// its own line before a long translation has to wrap a few letters at a time.
 pub fn setting_row(ui: &mut Ui, label: &str, size: f32) -> Rect {
     let w = ui.available_width();
-    let l = ui.layout_text(label, &TextStyle::new(15.).weight(Weight::Medium).wrap(w - size - 35.));
-    let a = row(ui, (l.size.y + 24.).max(48.).round());
+    let inner = (w - 28.).max(1.);
+    let size = size.min(inner);
+    let room = inner - size - 12.;
+    let style = TextStyle::new(15.).weight(Weight::Medium);
+    let mut l = ui.layout_text(label, &style.wrap(room.max(96.)));
+    let below = room < 96. || size > 52. && l.size.y > 46.;
+    if below {
+        l = ui.layout_text(label, &style.wrap(inner))
+    }
+    let h = if below { l.size.y + 60. } else { (l.size.y + 24.).max(48.) };
+    let a = row(ui, h.round());
     let mut p = ui.painter();
     let theme = css::active();
     let bg = theme.surface_bg.unwrap_or_else(|| Color::white(0.044));
     let fg = theme.text.unwrap_or(WHITE);
     p.fill(a, 13., bg.fade(theme.surface_opacity.unwrap_or(1.0)));
-    p.text(vec2(a.left() + 15., (a.center().y - l.size.y * 0.5).round()), &l, fg);
+    let y = if below { a.top() + 10. } else { a.center().y - l.size.y * 0.5 };
+    p.text(vec2(a.left() + 14., y.round()), &l, fg);
     drop(p);
-    sub(a, w - size - 14., (a.height() * 0.5 - 17.).round(), size, 34.)
+    let y = if below { a.height() - 43. } else { (a.height() * 0.5 - 17.).round() };
+    sub(a, w - size - 14., y, size, 34.)
 }
 
 /// A switch in the place [`setting_row`] leaves for it. Returns whether it was pressed.
@@ -2475,6 +2489,7 @@ pub fn slider_in(ui: &mut Ui, b: Rect, key: &'static str, label: &str, now: f32,
 pub fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option<u32>, fallback: Color) -> bool {
     let words = (ui.ctx.measure(tr("Default"), 12., Weight::Medium).x + 12.).ceil().clamp(68., 120.);
     let control = setting_row(ui, label, words + 100.);
+    let words = (control.width() - 100.).max(4.);
     let mut swatch = value.map(Color::hex).unwrap_or(fallback);
     let before = *value;
     let hex = value.map(|v| format!("#{v:06X}")).unwrap_or_else(|| tr("Default").to_string());
@@ -2527,6 +2542,26 @@ fn group(ui: &mut Ui, s: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn narrow_settings_keep_the_control_inside_its_row_below_the_label() {
+        let mut ctx = Context::new();
+        ctx.begin_frame(vec2(960., 400.), 1., 0., &[]);
+        for w in [240., 360., pages::TEXT] {
+            let a = rect(20., 24., w, 300.);
+            region(&mut ctx, "settings", a, |ui| {
+                let b = setting_row(ui, "Theme settings, zoom and performance", 266.);
+                assert!(b.left() >= a.left() + 14. && b.right() == a.right() - 14.);
+                assert!(b.bottom() < ui.used().bottom());
+                if w == pages::TEXT {
+                    assert_eq!(b.center().y, ui.used().center().y);
+                } else {
+                    assert!(b.top() > a.top() + 24., "width {w}: {b:?}");
+                }
+            });
+        }
+        ctx.end_frame()
+    }
+
     #[test]
     fn library_lines_say_each_thing_once_and_hide_generated_names() {
         let line = |kind, subtitle: &str| item_line(&LibraryItem { kind, subtitle: subtitle.into(), ..Default::default() });

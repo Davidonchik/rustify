@@ -905,8 +905,8 @@ impl Desk {
             self.v.expanded = true;
             return;
         }
-        // Over the settings there is no room for the sheet in Music. They open on the main page then.
-        if css::apple() && self.route == Route::Settings && !self.v.expanded && matches!(pane, Pane::Lyrics | Pane::Queue) {
+        // No room for a sheet over Settings or Themes in Music. Open it on the main page instead.
+        if css::apple() && self.route.is_local() && !self.v.expanded && matches!(pane, Pane::Lyrics | Pane::Queue) {
             self.go(Route::home());
             self.v.pane = Pane::None
         }
@@ -1309,7 +1309,7 @@ impl Desk {
             state(ui, Icon::Queue, tr("Nothing up next"), tr("Right-click a song to queue it"), None);
             return;
         }
-        ScrollArea::new().id("next").fade(6., 28.).show(ui, |ui| {
+        panel_scroll(ui).id("next").fade(6., 28.).show(ui, |ui| {
             ui.spacing = 2.;
             self.queue_groups(ui)
         })

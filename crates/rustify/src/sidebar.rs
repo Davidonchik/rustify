@@ -290,8 +290,7 @@ impl Desk {
         self.side_views(ui, body, [old, Some((tab, t))], draw)
     }
     fn up_next(&mut self, ui: &mut Ui) {
-        let w = ui.available_width() - 2. * ROW_PAD;
-        ScrollArea::new().id("next").content_width(w).fade(4., 12.).show(ui, |ui| {
+        panel_scroll(ui).id("next").fade(4., 12.).show(ui, |ui| {
             ui.spacing = 0.;
             if let Some(song) = self.audio.now_playing.clone() {
                 side_title(ui, tr("Now playing"), 42.);
@@ -357,8 +356,7 @@ impl Desk {
     }
     fn played_view(&mut self, ui: &mut Ui) {
         let items = self.played_items();
-        let w = ui.available_width() - 2. * ROW_PAD;
-        ScrollArea::new().id("played").content_width(w).fade(4., 12.).show(ui, |ui| {
+        panel_scroll(ui).id("played").fade(4., 12.).show(ui, |ui| {
             ui.spacing = 0.;
             if items.is_empty() {
                 side_title(ui, tr("Nothing played yet"), 42.);
