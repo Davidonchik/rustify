@@ -3,6 +3,7 @@
 //! see its `AGENTS.md`, and the listener's own ones in a folder on the computer.
 
 mod editor;
+mod device;
 
 use super::*;
 use crate::{css::CustomTheme, pages::TEXT};
@@ -12,6 +13,12 @@ use std::{io::Read, path::Path, rc::Rc, time::SystemTime};
 /// The branch that the Themes workflow fills: all shared themes in one file, and their pictures.
 const BRANCH: &str = "https://raw.githubusercontent.com/Davidonchik/rustify/theme-gallery/";
 const GALLERY: &str = "themes.json";
+/// Outside the gallery's ID alphabet and not a possible Windows file name.
+pub const WINDOWS: &str = ":windows";
+#[cfg(all(test, feature = "lab", windows))]
+thread_local! {
+    pub(crate) static TEST_COLORS: std::cell::Cell<Option<(bool, u32)>> = const { std::cell::Cell::new(None) };
+}
 const AVATARS: &str = "https://avatars.githubusercontent.com/";
 /// Where GitHub lets anybody propose a new file.
 const SHARE: &str = "https://github.com/Davidonchik/rustify/new/main/themes";
@@ -144,7 +151,11 @@ impl Theme {
         }
     }
     fn title(&self) -> &str {
-        if self.id.is_empty() { tr("Default") } else { &self.name }
+        match self.id.as_str() {
+            "" => tr("Default"),
+            WINDOWS => tr("Windows"),
+            _ => &self.name,
+        }
     }
     /// Whether it changes the colors, which a theme does not have to.
     fn has_colors(&self) -> bool {
@@ -394,6 +405,12 @@ fn shelf_of_the_repository() -> Vec<u8> {
 
 /// Shows what was chosen before there is a [`Desk`].
 pub fn start(e: &Extras) {
+    if e.windows_colors() {
+        if let Some(device) = device::Device::read() {
+            return css::set_windows_theme(device.palette().over(shape(e)), device.light);
+        }
+        return css::set_theme(shape(e), false);
+    }
     css::set_theme(outfit(e, e.color_theme().and_then(open)), false)
 }
 
@@ -410,6 +427,8 @@ pub struct Themes {
     shared: Vec<Rc<Theme>>,
     /// Stands for the colors of the theme in use.
     usual: Rc<Theme>,
+    device: Option<device::Device>,
+    system: Option<Rc<Theme>>,
     /// What [`files`] said when `mine` was read, and when that was asked.
     files: Vec<(String, Stamp)>,
     looked: f64,
@@ -436,6 +455,7 @@ pub struct Themes {
 impl Default for Themes {
     fn default() -> Self {
         let never = f64::NEG_INFINITY;
+        let device = device::Device::read();
         Self {
             official: OFFICIAL
                 .iter()
@@ -451,6 +471,8 @@ impl Default for Themes {
             mine: Vec::new(),
             shared: Vec::new(),
             usual: Rc::default(),
+            device,
+            system: device.map(device::Device::card),
             files: Vec::new(),
             looked: never,
             load: Load::Not,
@@ -469,6 +491,9 @@ impl Default for Themes {
     }
 }
 impl Themes {
+    fn windows_light(&self) -> bool {
+        self.device.is_some_and(|d| d.light)
+    }
     /// Looks at the folder once a second, and at the gallery now and then.
     fn refresh(&mut self, now: f64) {
         if now - self.looked > 1. {
@@ -540,7 +565,7 @@ impl Themes {
     fn listed(&self) -> Vec<Rc<Theme>> {
         let own = self.mine.iter().filter(|t| self.shared(&t.id).is_none());
         let shared = self.shared.iter().filter_map(|t| self.find(&t.id)).filter(|t| !self.only_mine || self.mine(&t.id).is_some());
-        std::iter::once(&self.usual).chain(own.chain(shared)).cloned().collect()
+        std::iter::once(&self.usual).chain(&self.system).chain(own.chain(shared)).cloned().collect()
     }
     /// All colors of a color theme.
     fn colors(&self, theme: &Theme) -> CustomTheme {
@@ -548,7 +573,7 @@ impl Themes {
         theme.colors.over(named.map_or_else(Default::default, |t| t.colors.colors_only()))
     }
     fn state(&self, theme: &Theme, chosen: &str) -> State {
-        let (fixed, shared) = (theme.id.is_empty() || is_official(&theme.id), self.shared(&theme.id));
+        let (fixed, shared) = (theme.id.is_empty() || theme.id == WINDOWS || is_official(&theme.id), self.shared(&theme.id));
         let here = fixed || self.mine(&theme.id).is_some();
         State {
             on: chosen == theme.id,
@@ -759,6 +784,21 @@ impl Desk {
             return;
         }
         self.themes.checked = ctx.time;
+        if self.extra.windows_colors() || self.route == Route::Themes {
+            // Reuse the theme check, without waking an idle window. Keep the last good
+            // colors if Windows cannot report them while switching sessions.
+            if let Some(device) = device::Device::read().filter(|d| self.themes.device != Some(*d)) {
+                self.themes.device = Some(device);
+                self.themes.system = Some(device.card());
+                self.themes.shown = None;
+            }
+        }
+        if self.extra.windows_colors() {
+            if self.themes.shown.is_none() {
+                self.dress(ctx);
+            }
+            return;
+        }
         let now = self.extra.color_theme().map(|id| stamp(&file(id)));
         if now == Some(None) {
             // Some editors take the file away for a moment when they save it.
@@ -778,6 +818,17 @@ impl Desk {
     /// another program writes it, everything stays as it is until [`Self::themes_tick`] tries again.
     pub fn dress(&mut self, ctx: &mut Context) -> bool {
         (self.themes.shown, self.themes.missing) = (None, 0);
+        if self.extra.windows_colors() {
+            let sizes = shape(&self.extra);
+            if let Some(card) = &self.themes.system {
+                css::set_windows_theme(card.colors.over(sizes), self.themes.windows_light());
+            } else {
+                css::set_theme(sizes, false);
+            }
+            self.themes.shown = Some(None);
+            ctx.request_repaint();
+            return true;
+        }
         let id = self.extra.color_theme();
         let draft = self.themes.draft.as_ref().map(|d| (*d.0).clone());
         let slowly = draft.is_none();
@@ -865,11 +916,15 @@ impl Desk {
     /// Starts a color theme with the colors that are shown, and goes to its page, where they can be
     /// changed. One that was started like this before and is still the same is taken again.
     fn new_colors(&mut self, ctx: &mut Context) {
-        let chosen = self.extra.color_theme().and_then(open);
-        let colors = chosen.as_ref().map_or(String::new(), |t| match self.themes.find(&t.palette) {
-            Some(below) => format!("{}\n{}", rules(&below.css), colors_of(&t.css)),
-            None => colors_of(&t.css),
-        });
+        let colors = if self.extra.windows_colors() {
+            // Editable CSS palettes use the dark painter, even on a light desktop.
+            self.themes.device.map_or_else(String::new, |d| editor::snapshot(d.for_editor()))
+        } else {
+            self.extra.color_theme().and_then(open).map_or_else(String::new, |t| match self.themes.find(&t.palette) {
+                Some(below) => format!("{}\n{}", rules(&below.css), colors_of(&t.css)),
+                None => colors_of(&t.css),
+            })
+        };
         let id = free("my-colors");
         let name = match id.strip_prefix("my-colors-") {
             Some(n) => format!("{} {n}", tr("My colors")),
@@ -1130,9 +1185,10 @@ impl Desk {
         let play = t.play_bg.unwrap_or(words);
         let ground = top.lerp(bottom, 0.5);
         let panel = t.panel.or(t.surface_bg).unwrap_or(Color::white(0.12));
-        // Only the usual colors have a light side.
+        // A preview follows its own mode even while a different palette is selected.
         let negative = ui.ctx.negative();
-        ui.ctx.set_negative(negative && usual);
+        let light = if theme.id == WINDOWS { self.themes.windows_light() } else { negative && usual && css::apple() };
+        ui.ctx.set_negative(light);
         let mut p = ui.painter();
         p.gradient(a, 12., top, bottom, vec2(0.25, 1.));
         p.stroke(a, 12., 1., Color::white(0.1 + 0.06 * h));
@@ -1145,11 +1201,14 @@ impl Desk {
         if on > 0.01 {
             let b = Rect::from_center_size(vec2(a.right() - 18., a.top() + 18.), Vec2::splat(18. * on));
             p.fill(b, Corner::Capsule, accent);
-            p.icon(b.center(), 11. * on, Icon::Check, if luminance(accent) > 0.3 { Color::BLACK } else { Color::WHITE })
+            let tick = if theme.id == WINDOWS || luminance(accent) > 0.3 { Color::BLACK } else { Color::WHITE };
+            p.icon(b.center(), 11. * on, Icon::Check, tick)
         }
         drop(p);
         let below = if usual {
             worn.title().to_owned()
+        } else if theme.id == WINDOWS {
+            tr("System").to_owned()
         } else if state.ahead {
             tf("Needs Rustify {version}", &[("version", &theme.needs)])
         } else if theme.is_unsigned() {
@@ -1161,7 +1220,7 @@ impl Desk {
         let size = snug(ui, theme.title(), TextStyle::new(14.5).weight(Weight::Semibold), room).size;
         draw_text(ui, sub(a, 13., 10., room, 20.), theme.title(), size, Weight::Semibold, words, false);
         draw_text(ui, sub(a, 13., 30., room, 17.), &below, 12., Weight::Regular, t.muted.unwrap_or(MUTED), false);
-        if !usual {
+        if !state.fixed {
             let near = self.over(ui, a) || [r.id, ui.make_id(("more", &theme.id))].iter().any(|id| ui.ctx.shows_focus(*id));
             let near = ui.ctx.animate_bool(r.id.with("near"), near || state.old || state.own, Tuning::SNAP).clamp(0., 1.);
             if near > 0.01 {
@@ -1756,7 +1815,7 @@ mod tests {
         all.fill(themes);
         let spotify = all.find("spotify").unwrap();
         assert_eq!((spotify.facts.pictures.len(), spotify.colors.radius), (1, Some(8.)));
-        assert_eq!((all.official.len(), all.listed().len(), all.shared.len()), (OFFICIAL.len(), 3, 2));
+        assert_eq!((all.official.len(), all.listed().len(), all.shared.len()), (OFFICIAL.len(), 3 + usize::from(all.system.is_some()), 2));
     }
     #[test]
     fn a_theme_is_proposed_with_its_text() {

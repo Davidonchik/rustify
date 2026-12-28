@@ -207,6 +207,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 
 - **Themes** are whole looks: where things are, how they are drawn and how they move. They are written in Rust and part of the app. Spotify and Liquid Glass are ours, and Apple Music by [Glongq](https://github.com/Glongq) looks and works like the app on a Mac, light or dark. A press on a card opens its page with pictures, and **Use theme** on the picture puts it on. Every theme has settings of its own on the **Appearance** tab, such as its glass, corners and sizes, next to the zoom level and the performance.
 - **Color themes** only change colors. Each theme keeps the colors chosen for it; **Default** goes back to the colors of the theme. In Liquid Glass the background comes from the music, or from the color theme if you like that better.
+- On Windows, select **Themes → Colors → Windows** to follow the system app mode and accent color. Rustify adjusts the accent for contrast when needed. Covers stay visible on cards while the window background stays independent of the current song. Choose **Default** or another palette to restore your previous background settings.
 
 <table>
   <tr>

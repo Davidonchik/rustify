@@ -279,7 +279,9 @@ thread_local! {
     /// Whether the picture of the theme cannot be read.
     static PICTURE_MISSING: Cell<bool> = const { Cell::new(false) };
     static SKIN: Cell<Skin> = const { Cell::new(Skin::Glass) };
-    /// Whether the window is light, which only the Apple Music version can be.
+    /// The built-in Windows palette and its light/dark mode, also used before login.
+    static WINDOWS_MODE: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Apple Music can also choose a light window independently.
     static LIGHT: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -333,7 +335,7 @@ pub const USUAL_BG: [Color; 2] = [Color::hex(0x4a3a82), Color::hex(0x161430)];
 fn over_theme(own: CustomTheme, palette: CustomTheme) -> CustomTheme {
     let theme = THEME.get();
     let all = own.over(theme).over(palette);
-    if spotify() || apple() || own.has_custom_bg() || BACKDROP.get() && theme.has_custom_bg() {
+    if spotify() || apple() || windows_mode().is_some() || own.has_custom_bg() || BACKDROP.get() && theme.has_custom_bg() {
         return all;
     }
     if BACKDROP.get() {
@@ -363,10 +365,24 @@ fn refresh_active() {
 
 /// Sets the colors of a theme. With `fade` they come in slowly.
 pub fn set_theme(theme: CustomTheme, fade: bool) {
-    if THEME.replace(theme) != theme {
-        FADE.set(fade.then(|| (active(), 0.)));
+    let system = WINDOWS_MODE.take().is_some();
+    if THEME.replace(theme) != theme || system {
+        FADE.set((fade && !system).then(|| (active(), 0.)));
         refresh_active()
     }
+}
+
+pub fn windows_mode() -> Option<bool> {
+    WINDOWS_MODE.get()
+}
+
+/// Change the palette and the painter together. Fading through the opposite mode
+/// would briefly draw dark text on a dark background.
+pub fn set_windows_theme(theme: CustomTheme, light: bool) {
+    WINDOWS_MODE.set(Some(light));
+    THEME.set(theme);
+    FADE.set(None);
+    refresh_active()
 }
 
 /// Whether the theme has a background of its own.
@@ -440,6 +456,7 @@ pub fn set_light(on: bool) {
 }
 
 pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
+    ctx.set_negative(windows_mode() == Some(true));
     let t = active();
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
     ctx.theme.control_corner = t.button_radius.map_or(Corner::Capsule, Corner::Radius);

@@ -294,7 +294,7 @@ impl Desk {
             self.apple_layout(ctx)
         } else {
             self.backdrop(ctx, g);
-            if self.extra.theme_choice("background") == "From the theme" {
+            if self.extra.theme_choice("background") == "From the theme" || self.extra.windows_colors() {
                 self.theme_picture(ctx)
             }
             self.layout(ctx)

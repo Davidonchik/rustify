@@ -795,6 +795,9 @@ pub fn explicit(ui: &mut Ui, x: f32, mid: f32) -> f32 {
 impl Desk {
     /// Whether what has no color of its own is light.
     fn light(&mut self, now: f64) -> bool {
+        if let Some(light) = css::windows_mode() {
+            return light;
+        }
         // Themes with colors are made for a dark window.
         if css::theme_has_bg() {
             return false;
@@ -813,7 +816,9 @@ impl Desk {
         let content = self.pages.get(&self.route).cloned();
         let light = self.light(ctx.time);
         // While a page loads the color of the one before stays. Settings and themes have nothing to wait for.
-        if content.is_some() || !self.loading.contains_key(&self.route) {
+        if self.extra.windows_colors() {
+            self.v.apple.tint = None
+        } else if content.is_some() || !self.loading.contains_key(&self.route) {
             self.v.apple.tint = self.tint_of(content.as_deref(), light)
         }
         // A page in the color of its cover has white text, whatever the others are like.
@@ -904,7 +909,11 @@ impl Desk {
         // The page of radio has a card for the DJ. Its panel grows from there, or from the entry of
         // that page where another one is open.
         self.dj.anchor = rect(24., TOP + 3.5 * LINE - 14., 28., 28.);
-        let plain = if light { Color::WHITE } else { css::active().bg_top.unwrap_or(PAGE) };
+        let plain = match (light, css::windows_mode()) {
+            (true, Some(_)) => css::active().bg_top.unwrap_or(PAGE).in_negative(),
+            (true, None) => Color::WHITE,
+            _ => css::active().bg_top.unwrap_or(PAGE),
+        };
         // The big player comes up over all of this, which stays as it is until it is covered.
         let covered = expand >= 0.999;
         let seen = if covered { 0. } else { 1. };
@@ -946,9 +955,10 @@ impl Desk {
             Panel::new("player", bar).padding(0.).corner(Corner::Capsule).material(glass).presence(1.).show(ctx, |ui| self.bar_apple(ui, bar));
         }
         if expand > 0.001 {
-            let was = ctx.set_negative(false);
+            let system_light = css::windows_mode() == Some(true);
+            let was = ctx.set_negative(system_light);
             self.stage_apple(ctx, expand);
-            ctx.set_negative(was && !self.v.expanded);
+            ctx.set_negative(was && (!self.v.expanded || system_light));
         }
         if pane > 0.001 {
             self.sheet_apple(ctx, sheet, tint, seen)
@@ -2420,7 +2430,7 @@ impl Desk {
         // On to where the window is not seen any more, which the glass blurs as well.
         let face = Rect { min: vec2(far.left(), if t < 1. { s.top() } else { far.top() }), max: far.max };
         ctx.painter(layer, far).gradient(face, 0., color.lerp(Color::BLACK, 0.3), color.lerp(Color::BLACK, 0.72), vec2(0.3, 1.));
-        if let Some(song) = &song {
+        if let Some(song) = song.as_ref().filter(|_| !self.extra.windows_colors()) {
             self.haze_on(ctx, layer, face, &song.art, 1., self.audio.is_playing())
         }
         Ui::new(ctx, layer, id, s).in_rect("all", s, |ui| {

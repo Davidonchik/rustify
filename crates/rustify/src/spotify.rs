@@ -233,6 +233,9 @@ impl Desk {
     }
     /// The color Spotify picked for a cover, or its average, dark enough for white text.
     pub fn cover_color(&self, art: Option<(&ImageSet, Option<u32>)>) -> Color {
+        if self.extra.windows_colors() {
+            return css::active().surface_bg.unwrap_or_else(|| Color::gray(0.1));
+        }
         let hex = art.and_then(|(art, color)| color.or_else(|| self.art.color(art))).unwrap_or(0x535353);
         let (hue, sat, value) = Color::hex(hex).to_hsv();
         Color::from_hsv(hue, sat, value.clamp(0.25, 0.62))
@@ -288,7 +291,7 @@ impl Desk {
     }
     /// The panel under the page, tinted by the page down to where its songs begin.
     fn page_panel(&mut self, ctx: &mut Context, a: Rect, shown: f32) {
-        if css::see_through() {
+        if css::see_through() || self.extra.windows_colors() {
             let mut p = ctx.background();
             p.fill(a, corner(), panel_color().fade(shown));
             return p.stroke(a, corner(), 1., css::active().surface_border.unwrap_or(Color::white(0.2)).fade(shown));

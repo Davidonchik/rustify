@@ -194,6 +194,15 @@ pub(crate) struct Paint {
     pub negative: bool,
 }
 
+impl Color {
+    /// The color drawn by a painter in negative mode. On opaque colors this also
+    /// converts a desired screen color back to the value to give the painter.
+    pub fn in_negative(self) -> Self {
+        let [r, g, b, a] = opposite(self.to_array());
+        Self::rgba(r, g, b, a)
+    }
+}
+
 /// A grey as bright as the other was dark. Colors stay what they are.
 fn opposite(c: [f32; 4]) -> [f32; 4] {
     let [r, g, b, a] = c;
