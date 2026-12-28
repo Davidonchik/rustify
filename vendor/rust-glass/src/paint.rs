@@ -352,6 +352,70 @@ impl Sung {
     }
 }
 
+#[allow(missing_docs)]
+#[derive(Default)]
+pub struct Picture {
+    shapes: Vec<(ShapeInst, ImageId)>,
+    ppp: f32,
+}
+
+#[allow(missing_docs)]
+#[derive(Clone, Debug)]
+pub struct Shred {
+    pub rect: Rect,
+    pub column: i32,
+    pub row: i32,
+    shapes: Vec<u32>,
+}
+
+#[allow(missing_docs)]
+impl Picture {
+    pub fn clear(&mut self) {
+        self.shapes.clear()
+    }
+
+    pub fn cut(&self, area: Rect, side: f32) -> Vec<Shred> {
+        let s = self.ppp;
+        let side = (side * s).round().max(1.0);
+        let (x, y) = ((area.min.x * s).floor(), (area.min.y * s).floor());
+        let columns = ((area.max.x * s - x) / side).ceil().max(0.0) as i32;
+        let rows = ((area.max.y * s - y) / side).ceil().max(0.0) as i32;
+        let mut found = vec![vec![]; (columns * rows) as usize];
+        for (n, (shape, _)) in self.shapes.iter().enumerate() {
+            let (r, c) = (shape.reach(), shape.clip);
+            let first = |a: f32, b: f32, from: f32| (((a.max(b) - from) / side).floor() as i32).max(0);
+            let last = |a: f32, b: f32, from: f32, most: i32| (((a.min(b) - from) / side).ceil() as i32).min(most);
+            for row in first(r[1], c[1], y)..last(r[3], c[3], y, rows) {
+                for column in first(r[0], c[0], x)..last(r[2], c[2], x, columns) {
+                    found[(row * columns + column) as usize].push(n as u32)
+                }
+            }
+        }
+        let place = |n: i32| {
+            let min = vec2(x + (n % columns) as f32 * side, y + (n / columns) as f32 * side);
+            Rect { min: min * (1.0 / s), max: (min + Vec2::splat(side)) * (1.0 / s) }
+        };
+        found
+            .into_iter()
+            .enumerate()
+            .filter(|(_, shapes)| !shapes.is_empty())
+            .map(|(n, shapes)| Shred { rect: place(n as i32), column: n as i32 % columns, row: n as i32 / columns, shapes })
+            .collect()
+    }
+}
+
+impl ShapeInst {
+    fn reach(&self) -> [f32; 4] {
+        let r = self.rect;
+        let e = if self.kind == RRECT { self.soft * 2.5 } else { 0.0 } + self.stroke;
+        // The near side of a leaning one is larger.
+        let e = if self.kind == LEANING { e + 0.25 * (r[2] - r[0]).max(r[3] - r[1]) } else { e };
+        // The corners of a turned one reach further.
+        let e = if self.turn != 0.0 { e * 1.5 + 0.5 * (r[2] - r[0]).max(r[3] - r[1]) } else { e };
+        [r[0].min(r[2]) - e, r[1].min(r[3]) - e, r[0].max(r[2]) + e, r[1].max(r[3]) + e]
+    }
+}
+
 /// How far the edges of a mask fade out, in points. 0 is a hard edge.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Feather {
@@ -366,6 +430,57 @@ pub struct Feather {
 }
 
 impl Painter<'_> {
+    #[allow(missing_docs)]
+    pub fn painted(&self) -> usize {
+        self.paint.layers[self.layer].order.len()
+    }
+
+    #[allow(missing_docs)]
+    pub fn copy_since(&self, from: usize, to: &mut Picture) {
+        let l = &self.paint.layers[self.layer];
+        to.ppp = self.paint.ppp;
+        to.shapes.extend(l.order[from..].iter().filter(|o| !o.0).map(|o| (l.shapes[o.1 as usize], o.2)))
+    }
+
+    #[allow(missing_docs)]
+    pub fn move_since(&mut self, from: usize, to: &mut Picture) {
+        self.copy_since(from, to);
+        self.paint.layers[self.layer].order.truncate(from)
+    }
+
+    #[allow(missing_docs)]
+    pub fn shred(&mut self, picture: &Picture, shred: &Shred, by: Vec2, size: f32, seen: f32) {
+        if self.hidden || seen <= 0.0 || picture.ppp != self.paint.ppp {
+            return;
+        }
+        let whole = self.px(self.clip);
+        let cell = self.px(shred.rect);
+        let (dx, dy) = (by.x * picture.ppp, by.y * picture.ppp);
+        let less = (cell[2] - cell[0]) * 0.5 * (1.0 - size);
+        for n in &shred.shapes {
+            let (mut s, image) = picture.shapes[*n as usize];
+            let c = s.clip;
+            s.clip = [
+                (c[0].max(cell[0] + less) + dx).max(whole[0]),
+                (c[1].max(cell[1] + less) + dy).max(whole[1]),
+                (c[2].min(cell[2] - less) + dx).min(whole[2]),
+                (c[3].min(cell[3] - less) + dy).min(whole[3]),
+            ];
+            if s.clip[0] >= s.clip[2] || s.clip[1] >= s.clip[3] {
+                continue;
+            }
+            for (at, by) in s.rect.iter_mut().zip([dx, dy, dx, dy]) {
+                *at += by
+            }
+            s.mask = self.mask;
+            s.color[3] *= seen * self.opacity;
+            s.color2[3] *= seen * self.opacity;
+            let l = &mut self.paint.layers[self.layer];
+            l.order.push((false, l.shapes.len() as u32, image));
+            l.shapes.push(s)
+        }
+    }
+
     fn px(&self, r: Rect) -> [f32; 4] {
         let s = self.paint.ppp;
         [r.min.x * s, r.min.y * s, r.max.x * s, r.max.y * s]
@@ -406,18 +521,11 @@ impl Painter<'_> {
         if self.paint.negative && s.soft == 0.0 && matches!(s.kind, RRECT | GLYPH | ARC | LINE) {
             (s.color, s.color2) = (opposite(s.color), opposite(s.color2));
         }
-        let e = if s.kind == RRECT { s.soft * 2.5 } else { 0.0 } + s.stroke;
         if matches!(s.kind, RRECT | IMAGE) {
             s.turn = self.turn
         }
-        // The near side of a leaning one is larger.
-        let e = if s.kind == LEANING { e + 0.25 * (s.rect[2] - s.rect[0]).max(s.rect[3] - s.rect[1]) } else { e };
-        // The corners of a turned one reach further.
-        let e = if s.turn != 0.0 { e * 1.5 + 0.5 * (s.rect[2] - s.rect[0]).max(s.rect[3] - s.rect[1]) } else { e };
-        let c = s.clip;
-        let (x0, x1) = (s.rect[0].min(s.rect[2]) - e, s.rect[0].max(s.rect[2]) + e);
-        let (y0, y1) = (s.rect[1].min(s.rect[3]) - e, s.rect[1].max(s.rect[3]) + e);
-        if x1 < c[0] || y1 < c[1] || x0 > c[2] || y0 > c[3] {
+        let (r, c) = (s.reach(), s.clip);
+        if r[2] < c[0] || r[3] < c[1] || r[0] > c[2] || r[1] > c[3] {
             return;
         }
         let l = &mut self.paint.layers[self.layer];

@@ -1576,6 +1576,28 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_is_cut_into_shreds_that_move() {
+        let mut c = Context::new();
+        frame(&mut c, &[], |c| {
+            let mut picture = crate::paint::Picture::default();
+            let layer = c.layer(Id::new("a"), Order::Content);
+            let mut p = c.painter(layer, rect(0.0, 0.0, 50.0, 200.0));
+            let from = p.painted();
+            p.fill(rect(10.0, 10.0, 100.0, 20.0), 0.0, Color::WHITE);
+            p.move_since(from, &mut picture);
+            assert_eq!(p.painted(), from);
+            let shreds = picture.cut(rect(0.0, 0.0, 100.0, 100.0), 10.0);
+            let places: Vec<_> = shreds.iter().map(|s| (s.column, s.row)).collect();
+            assert_eq!(places, [(1, 1), (2, 1), (3, 1), (4, 1), (1, 2), (2, 2), (3, 2), (4, 2)]);
+            let mut p = c.painter(layer, Rect::EVERYTHING);
+            p.shred(&picture, &shreds[0], vec2(5.0, -5.0), 0.5, 0.5);
+            assert_eq!(p.painted(), from + 1);
+            let s = p.paint.layers[layer].shapes.last().unwrap();
+            assert_eq!((s.clip, s.rect, s.color[3]), ([17.5, 7.5, 22.5, 12.5], [15.0, 5.0, 115.0, 25.0], 0.5));
+        });
+    }
+
+    #[test]
     fn topmost_layer_gets_the_click() {
         let mut c = Context::new();
         let (low, high) = (Id::new("low"), Id::new("high"));

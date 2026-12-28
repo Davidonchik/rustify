@@ -82,6 +82,7 @@ pub enum Event {
     Ignored(Option<Vec<String>>),
     /// A song, whether it was to be ignored, and whether that was saved.
     IgnoreChanged(String, bool, bool),
+    JamInvited(crate::model::JamFriend, String, bool),
     PickedDownloadFolder(Option<String>),
     PickedCover(String, Option<String>),
 }
@@ -157,6 +158,25 @@ impl Jobs {
             }
             let done = in_time(SpClient::new(j.api.clone()).ignore_song(&j.user, &uri, ignore)).await;
             j.send(Event::IgnoreChanged(uri, ignore, done.is_some()));
+        });
+    }
+    pub fn invite_to_jam(&self, friend: crate::model::JamFriend, link: String) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                let works = friend.name != "Rasmus";
+                return j.send(Event::JamInvited(friend, link, works));
+            }
+            let sent = tokio::time::timeout(Duration::from_secs(20), rustify_core::messages::send(&j.api, &friend.user, &link)).await;
+            let (event, detail) = match &sent {
+                Ok(Ok(())) => ("Jam invitation sent", 0),
+                Ok(Err(rustify_core::error::SpotifyError::Status { status, .. })) => ("Jam invitation refused", *status as u64),
+                Ok(Err(_)) => ("Jam invitation failed", 0),
+                Err(_) => ("Jam invitation timed out", 0),
+            };
+            crate::connect::diagnostic(event, detail);
+            j.send(Event::JamInvited(friend, link, matches!(sent, Ok(Ok(())))))
         });
     }
     pub fn change_person(&self, username: String, name: String, change: PersonChange) {

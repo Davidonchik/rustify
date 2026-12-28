@@ -1147,6 +1147,8 @@ impl Desk {
         clear: bool,
     ) {
         let flat = css::spotify();
+        let shared = self.shares_queue();
+        let clear = clear && !shared;
         if flat {
             let b = sidebar::side_title(ui, label, 52.);
             let more = tr("Clear");
@@ -1207,13 +1209,21 @@ impl Desk {
             let h = ui
                 .ctx
                 .animate_bool(ui.make_id((id, &entry.key, "hover")), hovered, Tuning::SNAP);
+            let adder = if matches!(entry.item.source, UpcomingSource::UserQueue(_)) { self.jam_adder(&t.uri) } else { None };
             if flat {
-                return self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
+                self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
+                if let Some(person) = &adder {
+                    jam_card::adder_badge(self, ui, sidebar::row_cover(b), person)
+                }
+                return;
             }
             let picked = picks && self.v.apple.line.as_ref().is_some_and(|l| l.0 == id && l.1 == entry.key);
             let by = ui.make_id((id, &entry.key, "by"));
             let from = self.v.right_targets.len();
             self.queue_row(ui, by, b, &recent_item_from_track(t), t.explicit, &format_ms(t.duration_ms), h, (picked, false));
+            if let Some(person) = &adder {
+                jam_card::adder_badge(self, ui, queue_cover(b), person)
+            }
             names.extend(self.v.right_targets[from..].iter().filter_map(|(a, menu)| match menu {
                 Menu::Artist { uri, name } => Some((entry.key.clone(), *a, ArtistRef { uri: uri.clone(), name: name.clone() })),
                 _ => None,
@@ -1246,7 +1256,7 @@ impl Desk {
                 }
             }
             if best > 0 {
-                if self.remote_target().is_some() {
+                if shared || self.remote_target().is_some() {
                     ui.ctx.toast(
                         Some(Icon::Info),
                         tr("Queue is controlled on the active device."),
@@ -1350,8 +1360,12 @@ impl Desk {
             }
         }
         let flat = css::spotify();
+        if self.shares_queue() && !user.is_empty() {
+            context.clear();
+            autoplay.clear()
+        }
         if !user.is_empty() {
-            let label = if flat { tr("Next in queue") } else { tr("Added by you") };
+            let label = if flat || self.in_company() { tr("Next in queue") } else { tr("Added by you") };
             self.queue_group(ui, "queue-user", label, &mut user, true);
         }
         if !context.is_empty() {

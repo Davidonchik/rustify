@@ -184,6 +184,10 @@ fn connect_toast(message: &str) -> String {
         "Connect request timed out" | "Connect unavailable" => {
             tr("Couldn't reach Spotify Connect. Check your connection.").into()
         }
+        "This is not a link to a Jam." => tr("This is not a link to a Jam.").into(),
+        "This Jam has ended." => tr("This Jam has ended.").into(),
+        "Spotify didn’t let you into this Jam." => tr("Spotify didn’t let you into this Jam.").into(),
+        "Spotify didn’t let you start a Jam." => tr("Spotify didn’t let you start a Jam.").into(),
         _ => tr("Spotify Connect request failed.").into(),
     }
 }
@@ -344,6 +348,7 @@ impl Desk {
         let search_history_migrated = !extra.search_history_v2;
         if search_history_migrated {
             extra.local_recent.clear();
+            extra.jam_people.clear();
             extra.search_history_v2 = true;
         }
         if !extra.quality_split {
@@ -1292,7 +1297,9 @@ impl Desk {
         self.set_repeat_active(mode);
     }
     pub fn queue_track_active(&mut self, track: &Track, next: bool) {
-        if let Some(id) = self.remote_target().map(str::to_owned) {
+        if self.v.connect.jam.as_ref().is_some_and(|jam| !jam.is_host) {
+            self.connect.queue_in_jam(&track.uri, next)
+        } else if let Some(id) = self.remote_target().map(str::to_owned) {
             self.connect.queue(&id, &track.uri, next);
         } else if next {
             self.player.play_next(track.clone());
@@ -1977,6 +1984,7 @@ impl Desk {
             self.v.loading_since = Some(ctx.time);
         }
         self.sync_connect(ctx);
+        self.pump_jam(ctx);
         let local = self.player.snapshot();
         self.local = local.clone();
         self.mix_tick();
@@ -2413,6 +2421,7 @@ impl Desk {
                 }
                 // The next menu asks again.
                 Event::Ignored(None) => self.v.ignored = None,
+                Event::JamInvited(friend, link, sent) => self.jam_invited(ctx, friend, link, sent),
                 Event::IgnoreChanged(uri, ignore, done) => {
                     let songs = self.v.ignored.get_or_insert_default();
                     if ignore == done {

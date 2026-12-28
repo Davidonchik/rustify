@@ -239,6 +239,29 @@ impl Selection {
     }
 }
 
+pub(super) fn song(c: &Value) -> String {
+    match text(&c["endpoint"]) {
+        "transfer" => Selection::transfer(c, timestamp()).map(|s| s.uri).unwrap_or_default(),
+        "play" => Selection::play(c).uri,
+        _ => String::new(),
+    }
+}
+
+pub(super) fn keep_step(c: &Value, player: &Player) {
+    const APART: u64 = 1500;
+    if text(&c["endpoint"]) != "transfer" {
+        return;
+    }
+    let Some(sel) = Selection::transfer(c, timestamp()) else { return };
+    let s = player.snapshot();
+    if s.position_ms.abs_diff(sel.position) > APART {
+        player.seek_ms(sel.position)
+    }
+    if s.paused != sel.paused {
+        player.send(PlayerCommand::SetPaused(sel.paused))
+    }
+}
+
 /// What a command asks for, without telling what is played: for the log.
 pub(super) fn shape(c: &Value) -> String {
     let word = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(24).collect::<String>();

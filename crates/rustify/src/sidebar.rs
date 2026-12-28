@@ -108,6 +108,9 @@ fn sliding_text(ui: &mut Ui, key: &str, a: Rect, s: &str, size: f32) {
     ui.painter().gradient(edge(a.left()), 0., panel.fade(left), panel.fade(0.), vec2(1., 0.));
     ui.clip = clip
 }
+pub fn row_cover(b: Rect) -> Rect {
+    Rect::from_center_size(vec2(b.left() + ROW_PAD + COVER * 0.5, b.center().y), Vec2::splat(COVER))
+}
 /// Where the menu button of a row is.
 fn row_menu(b: Rect) -> Rect {
     Rect::from_center_size(vec2(b.right() - 22.8, b.center().y), Vec2::splat(30.))
@@ -383,7 +386,7 @@ impl Desk {
     /// Cover, title and artists of a song. The pointer brings its play and menu buttons.
     pub fn side_row(&mut self, ui: &mut Ui, b: Rect, i: &RecentItem, explicit: bool, h: f32, on: bool) {
         ui.painter().fill(b, 3.6, Color::white(0.1 * h));
-        let art = Rect::from_center_size(vec2(b.left() + ROW_PAD + COVER * 0.5, b.center().y), Vec2::splat(COVER));
+        let art = row_cover(b);
         self.cover(ui, art, &i.art, false, Icon::Music);
         if h > 0.01 {
             let glyph = if on && self.audio.is_on() { Icon::Pause } else { Icon::Play };

@@ -3668,6 +3668,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/qrcodegen/qrcodegen-1.8.0.crate",
+        "sha256": "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142",
+        "dest": "cargo/vendor/qrcodegen-1.8.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142\", \"files\": {}}",
+        "dest": "cargo/vendor/qrcodegen-1.8.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/quick-error/quick-error-2.0.1.crate",
         "sha256": "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3",
         "dest": "cargo/vendor/quick-error-2.0.1"
