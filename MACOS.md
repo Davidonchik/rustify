@@ -77,6 +77,7 @@ expected and protects your Spotify tokens from being read by other apps.
 - audio: `cpal` CoreAudio;
 - data: `~/Library/Application Support/rustify` (with `session.json` encrypted using a key stored in the macOS login Keychain);
 - local-files folder picker: `osascript` (NSOpenPanel via AppleScript);
+- Canvas loops: built-in H.264 decoder, in Now Playing and behind the app;
 - opening links: `open` (Report, login, and profile links);
 - Discord Rich Presence: Unix sockets (`$TMPDIR/discord-ipc-*` and
   `~/Library/Application Support/discord*`);
@@ -93,6 +94,4 @@ expected and protects your Spotify tokens from being read by other apps.
 
 ## Limitations (same as Linux)
 
-- Canvas video (MP4) is not decoded on macOS yet (stub instead of Windows
-  Media Foundation);
 - Widevine / MP4 video tracks are not supported.

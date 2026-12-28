@@ -6,6 +6,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting::own("glass", "Glass", Desk::glass_settings),
     Setting::choice("background", "Background of the window", &["From the music", "From the theme"]),
     Setting::switch("blurred-artwork", "Blurred artwork", true),
+    Setting::choice("backdrop", "Background", &["Canvas", "Gradient", "Cover"]).note("Canvas falls back to the gradient when a track has none."),
 ];
 const MOST_BLUR: f32 = 56.;
 

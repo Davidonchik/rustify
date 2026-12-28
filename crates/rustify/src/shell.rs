@@ -258,6 +258,12 @@ impl Desk {
             g,
             hint.or(color).unwrap_or(0x9a60ac),
             self.look.light,
+            backdrop::Scene {
+                mode: backdrop::mode(&self.extra),
+                playing: self.audio.is_playing(),
+                eco: self.extra.eco,
+            },
+            &mut self.movie,
         );
     }
     /// The look of the version, and what the listener's own style changes about it. The first part

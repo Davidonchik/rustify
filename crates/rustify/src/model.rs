@@ -482,6 +482,14 @@ pub enum CloseBehavior {
     MinimizeToTray,
     Quit,
 }
+/// What moves behind the app. Canvas falls back to the gradient.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backdrop {
+    Cover,
+    Gradient,
+    #[default]
+    Canvas,
+}
 /// Whose activity Discord shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DiscordSource {

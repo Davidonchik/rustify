@@ -83,7 +83,11 @@ pub fn pick_folder() -> Option<String> {
 #[cfg(not(windows))]
 pub fn decode_canvas(bytes: Vec<u8>) -> Option<Vec<Arc<Vec<u8>>>> {
     use super::worker::{FPS, VH, VW};
-    super::canvas_codec::decode(&bytes, VW as usize, VH as usize, FPS)
+    let frames = super::canvas_codec::decode(&bytes, VW as usize, VH as usize, FPS);
+    drop(bytes);
+    // Decoding frees well over 100 MB across several threads, which the heap would keep.
+    super::memory::give_back();
+    frames
 }
 
 /// IANA name of the time zone set in Windows.

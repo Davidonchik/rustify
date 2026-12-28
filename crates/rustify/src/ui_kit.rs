@@ -1,6 +1,7 @@
 use super::*;
 use rust_glass::{paint::Painter, widgets::press::PressEffect};
 use std::{borrow::Cow, hash::Hash, rc::Rc};
+pub mod backdrop;
 pub const WHITE: Color = Color::hex(0xfaf9ff);
 pub const MUTED: Color = Color::hex(0xb9b7cb);
 pub const FAINT: Color = Color::hex(0x9896af);
@@ -1674,6 +1675,7 @@ struct ImageEntry {
     seen: u64,
     aspect: f32,
     blur: ImageId,
+    palette: backdrop::Palette,
     light: f32,
     /// Loaded for another artwork quality, and not asked for since.
     old: bool,
@@ -1732,6 +1734,7 @@ pub struct Art {
     wall: Option<ImageId>,
     previous: Option<ImageId>,
     since: f64,
+    flow: backdrop::Flow,
 }
 fn url_hash(url: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
@@ -1977,6 +1980,7 @@ impl Art {
             u,
             ImageEntry {
                 bytes: size,
+                palette: backdrop::palette(&backdrop),
                 blur: ctx.add_image(edge, edge, backdrop),
                 id: ctx.add_image(w, h, bytes),
                 before: None,
@@ -1993,19 +1997,29 @@ impl Art {
         ctx.request_repaint()
     }
     /// `light` is the brightest the picture may get behind text, from 0 to 255.
-    pub fn wallpaper(&mut self, ctx: &mut Context, art: Option<&ImageSet>, g: ImageId, color: u32, light: f32) {
-        let id = art.and_then(|art| {
+    #[allow(clippy::too_many_arguments)]
+    pub fn wallpaper(
+        &mut self,
+        ctx: &mut Context,
+        art: Option<&ImageSet>,
+        g: ImageId,
+        color: u32,
+        light: f32,
+        scene: backdrop::Scene,
+        movie: &mut playback::Movie,
+    ) {
+        let found = art.and_then(|art| {
             urls(art).find_map(|u| {
                 self.images.get_mut(&*u).map(|e| {
                     e.seen = ctx.frame;
-                    e.blur
+                    (e.blur, e.palette)
                 })
             })
         });
         let next = if art.is_none() {
             None
         } else {
-            id.or(self.wall)
+            found.map(|f| f.0).or(self.wall)
         };
         if next != self.wall {
             self.previous = self.wall;
@@ -2040,6 +2054,19 @@ impl Art {
         }
         let theme = css::active();
         let wall_alpha = theme.wallpaper_alpha();
+        let moving = wall_alpha > 0.001 && art.is_some();
+        let film = moving && scene.mode == Backdrop::Canvas && !ctx.theme.reduce_motion;
+        let clips = movie.backdrop(ctx, film, scene.playing, scene.eco);
+        // The gradient rests while a clip covers it, so only the clip sets the pace.
+        let covered = clips[1].is_some_and(|c| c.1 >= 1.);
+        let flow = self.flow.step(
+            ctx,
+            found.map(|f| f.1),
+            backdrop::Scene {
+                playing: scene.playing && moving && !covered,
+                ..scene
+            },
+        );
         if theme.has_custom_bg()
             || self.wall.is_none()
             || (self.previous.is_none() && t < 1.)
@@ -2051,7 +2078,7 @@ impl Art {
         let mut p = ctx.background();
         let uv = rect(0.03, 0.06, 0.94, 0.88);
         if wall_alpha > 0.001 {
-            if let Some(old) = self.previous {
+            if let Some(old) = self.previous.filter(|_| flow < 1.) {
                 p.image(
                     s,
                     0.,
@@ -2060,7 +2087,7 @@ impl Art {
                     Color::white((if self.wall.is_none() { 1. - t } else { 1. }) * wall_alpha),
                 )
             }
-            if let Some(new) = self.wall {
+            if let Some(new) = self.wall.filter(|_| flow < 1.) {
                 p.image(
                     s,
                     0.,
@@ -2069,22 +2096,36 @@ impl Art {
                     Color::white(t * t * (3. - 2. * t) * wall_alpha),
                 )
             }
+            let shown = match (self.wall, self.previous) {
+                (None, None) => 0.,
+                (None, _) => 1. - t,
+                (_, None) => t * t * (3. - 2. * t),
+                _ => 1.,
+            } * wall_alpha;
+            let overlay = theme.bg_overlay_opacity.unwrap_or(1.);
+            if !covered {
+                self.flow.draw(&mut p, s, g, scene, flow * shown)
+            }
+            for (id, alpha) in clips.into_iter().flatten() {
+                backdrop::clip(&mut p, s, id, alpha * shown, 0.3 * overlay)
+            }
             if self.wall.is_some() || self.previous.is_some() {
-                let ov = theme.bg_overlay_opacity.unwrap_or(1.);
                 p.gradient(
                     s,
                     0.,
-                    Color::hex(0x080714).fade(0.48 * wall_alpha * ov),
-                    Color::hex(0x080714).fade(0.75 * wall_alpha * ov),
+                    Color::hex(0x080714).fade(0.48 * wall_alpha * overlay),
+                    Color::hex(0x080714).fade(0.75 * wall_alpha * overlay),
                     vec2(-0.14, 1.),
                 );
                 drop(p);
                 // Bright covers get a second veil, as strong as grey text needs, that moves with the crossfade.
                 let bright = self.images.values().filter(|e| Some(e.blur) == self.wall).map(|e| e.light).fold(0., f32::max);
+                // The gradient is never as bright as a pale cover.
+                let bright = bright + (bright.min(backdrop::BRIGHTEST * 255.) - bright) * flow;
                 let bright = ctx.animate(Id::new("wall-light"), bright, Tuning::SMOOTH);
                 let veil = |kept: f32| {
                     Color::hex(0x080714)
-                        .fade((1. - light / (bright * kept).max(1.)).clamp(0., 1.) * wall_alpha * ov)
+                        .fade((1. - light / (bright * kept).max(1.)).clamp(0., 1.) * wall_alpha * overlay)
                 };
                 ctx.background().gradient(s, 0., veil(0.52), veil(0.25), vec2(-0.14, 1.))
             }

@@ -554,7 +554,7 @@ impl App for Rustify {
     }
     fn rest(&mut self, ctx: &mut Context) {
         if let Some(d) = &mut self.desk {
-            d.movie.release_video(ctx);
+            d.movie.drop_video(ctx);
             d.art.rest(ctx);
         }
     }
@@ -562,7 +562,7 @@ impl App for Rustify {
         self.glow = None;
         if let Some(d) = &mut self.desk {
             d.v.app_icons = None;
-            d.movie.release_video(ctx);
+            d.movie.drop_video(ctx);
             d.v.mini_artwork.clear(ctx);
             d.art.sleep();
         }
