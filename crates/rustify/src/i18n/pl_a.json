@@ -1,4 +1,7 @@
 {
+ "Limiter reduction": "Redukcja limitera",
+ "Effect amount": "Intensywność efektu",
+ "Audio signal path": "Ścieżka sygnału audio",
  "## What’s new": "## Co nowego",
  ", selected": ", wybrano",
  "0 dB": "0 dB",
@@ -94,6 +97,8 @@
  "Canvas in Now Playing": "Canvas w sekcji Teraz odtwarzane",
  "Can’t save the session. Check disk permissions.": "Nie można zapisać sesji. Sprawdź uprawnienia dysku.",
  "Car": "Samochód",
+ "Warmth": "Ciepło",
+ "Gentle saturation for a fuller sound": "Delikatne nasycenie dla pełniejszego brzmienia",
  "Cavernous reverb tail": "Jaskiniowy pogłos z długim ogonem",
  "Changes saved": "Zapisano zmiany",
  "Chapter": "Rozdział",

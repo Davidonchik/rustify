@@ -201,6 +201,8 @@ pub struct Profile {
         deserialize_with = "deserialize_effect_index"
     )]
     effect: u8,
+    #[serde(default)]
+    effect_amount: Option<u8>,
 }
 impl Extras {
     fn profile(&self) -> Profile {
@@ -215,6 +217,7 @@ impl Extras {
             preset: self.eq_preset,
             name: self.eq_name.clone(),
             effect: self.eq_effect,
+            effect_amount: self.eq_effect_amount,
         }
     }
     fn set_curve(&mut self, c: Curve) {
@@ -230,6 +233,7 @@ impl Extras {
         self.eq_enabled = p.enabled;
         self.eq_preset = p.preset.min(EQ_CUSTOM);
         self.eq_effect = EqEffect::from_index(p.effect as usize).index() as u8;
+        self.eq_effect_amount = p.effect_amount.map(|amount| amount.min(100));
         self.eq_name = p.name.filter(|n| {
             self.eq_saved
                 .iter()
@@ -239,6 +243,7 @@ impl Extras {
     pub fn eq_config(&self) -> EqConfig {
         let mut cfg = self.profile().curve.config(self.eq_enabled);
         cfg.effect = EqEffect::from_index(self.eq_effect as usize);
+        cfg.effect_amount = self.eq_effect_amount.unwrap_or(100).min(100) as f32 / 100.;
         cfg.room = self.normalized().map_or(0., |level| level.room());
         cfg
     }
@@ -288,6 +293,8 @@ pub struct Editor {
     spectrum: Option<Spectrum>,
     pub levels: Vec<f32>,
     sampled: f64,
+    edges: Vec<f32>,
+    edges_response: bool,
     undo: Option<Profile>,
     dragging: bool,
     naming: bool,
@@ -310,6 +317,7 @@ fn effect_hint(e: EqEffect) -> &'static str {
         EqEffect::Telephone => tr("Narrow band and saturation like a phone call"),
         EqEffect::Echo => tr("Slapback echo with soft feedback"),
         EqEffect::Chorus => tr("Shimmering modulated stereo delay"),
+        EqEffect::Warmth => tr("Gentle saturation for a fuller sound"),
         EqEffect::Reverb => tr("Cavernous reverb tail"),
     }
 }
@@ -335,7 +343,10 @@ impl Desk {
         let top = low + if name_row { 48. } else { 0. };
         let view = top + if tiny && remote { 24. } else { 0. };
         let trim = if narrow && manual { 38. } else { 0. };
-        let card = ui.allocate(vec2(width, 446. + view + trim));
+        let hint_height = if narrow { 24. } else { 0. };
+        let show_amount = self.extra.eq_enabled && EqEffect::from_index(self.extra.eq_effect as usize) != EqEffect::None;
+        let amount_height = if show_amount { 38. } else { 0. };
+        let card = ui.allocate(vec2(width, 446. + view + trim + hint_height + amount_height));
         if !card.intersects(&ui.clip) {
             return;
         }
@@ -542,16 +553,38 @@ impl Desk {
         let words = (ui.ctx.measure(tr("Effect"), 14., Weight::Semibold).x + 16.).ceil().max(60.);
         text(ui, sub(b, 0., 0., words, 36.), tr("Effect"), 14., Weight::Semibold, WHITE);
         let mut effect = EqEffect::from_index(self.extra.eq_effect as usize).index();
-        let effect_names: Vec<&str> = EqEffect::ALL.iter().map(|e| tr(e.label())).collect();
-        if picker(ui, "eq-effect", sub(b, words, 0., 172., 36.), &mut effect, &effect_names) {
+        let effect_names = EqEffect::ALL.map(|e| tr(e.label()));
+        let picker_width = (w - words).clamp(0., 172.);
+        if picker(ui, "eq-effect", sub(b, words, 0., picker_width, 36.), &mut effect, &effect_names) {
             self.extra.eq_effect = effect as u8;
         }
         let fx = EqEffect::ALL.get(effect).copied().unwrap_or(EqEffect::None);
         let fx_color = if fx != EqEffect::None && self.extra.eq_enabled { accent_color() } else { muted_color() };
-        let room = w - words - 184.;
-        if room > 90. {
-            let l = clamp(ui, effect_hint(fx), 12.5, Weight::Regular, room, 2);
-            ui.painter().text(vec2(b.left() + words + 184., (b.center().y - l.size.y * 0.5).round()), &l, fx_color)
+        let hint = if narrow {
+            line(428. + view + trim, hint_height)
+        } else {
+            let x = words + picker_width + 12.;
+            sub(b, x, 0., (w - x).max(0.), 36.)
+        };
+        let layout = clamp(ui, effect_hint(fx), 12.5, Weight::Regular, hint.width(), if narrow { 1 } else { 2 });
+        ui.painter().text(vec2(hint.left(), (hint.center().y - layout.size.y * 0.5).round()), &layout, fx_color);
+
+        if show_amount {
+            let row = line(430. + view + trim + hint_height, amount_height);
+            let label = tr("Effect amount");
+            let label_width = ui.ctx.measure(label, 13., Weight::Medium).x.min(w * 0.45);
+            text(ui, sub(row, 0., 0., label_width, amount_height), label, 13., Weight::Medium, WHITE);
+            let mut value = self.extra.eq_effect_amount.unwrap_or(100).min(100) as f32;
+            let slider = sub(row, label_width + 8., 0., (w - label_width - 58.).max(0.), 32.);
+            let result = ui.in_rect("eq-effect-amount", slider, |ui| {
+                ui.add(Slider::new(&mut value, 0.0..=100.).width(slider.width()).scale(0.59).step(1.))
+            });
+            ui.ctx.access_label(result.id, label);
+            held |= result.held;
+            if result.changed() {
+                self.extra.eq_effect_amount = Some(value as u8);
+            }
+            right(ui, sub(row, w - 44., 0., 44., amount_height), &format!("{value:.0}%"), 13., Weight::Medium, WHITE);
         }
 
         if before != self.extra.profile() {
@@ -796,16 +829,20 @@ impl Desk {
             let period = if self.extra.eco || self.extra.reduce { 0.085 } else { 0.033 };
             let t = ui.ctx.time;
             if t - self.v.eq.sampled >= period || fresh {
-                let edges: Vec<_> = (0..=bars)
-                    .map(|k| {
-                        if self.v.eq.response {
+                let editor = &mut self.v.eq;
+                if editor.edges.len() != bars + 1 || editor.edges_response != editor.response {
+                    editor.edges_response = editor.response;
+                    editor.edges.clear();
+                    editor.edges.extend((0..=bars).map(|k| {
+                        if editor.response {
                             log_hz(k as f32 / bars as f32)
                         } else {
                             frequency(indices, k as f32 / 5. - 0.5)
                         }
-                    })
-                    .collect();
-                self.v.eq.spectrum.get_or_insert_with(Default::default).read(self.player.equalizer(), &edges, &mut self.v.eq.levels);
+                    }));
+                }
+                editor.spectrum.get_or_insert_with(Default::default)
+                    .read(self.player.equalizer(), &editor.edges, &mut editor.levels);
                 self.v.eq.sampled = t;
             }
             ui.ctx.request_repaint_after(Duration::from_secs_f64((period - (t - self.v.eq.sampled)).max(0.001)));

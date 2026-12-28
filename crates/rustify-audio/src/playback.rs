@@ -440,15 +440,18 @@ impl Mix {
             _ => &self.song,
         }
     }
+    #[cfg(test)]
     fn position(&self) -> u64 {
-        self.shown().queue.lock().map_or(0, |q| q.tempo.position(q.played) as u64)
+        self.status().0
     }
-    /// How much of the song goes by in a frame of the output.
-    fn speed(&self) -> f64 {
-        self.shown().queue.lock().map_or(1., |q| q.tempo.speed(q.played))
-    }
-    fn is_over(&self) -> bool {
-        !self.is_mixing() && self.song.queue.lock().is_ok_and(|q| q.eof && q.samples.is_empty())
+
+    fn status(&self) -> (u64, f64, bool) {
+        self.shown().queue.lock().map_or((0, 1., false), |q| {
+            let position = q.tempo.position(q.played) as u64;
+            let speed = q.tempo.speed(q.played);
+            let finished = !self.is_mixing() && q.eof && q.samples.is_empty();
+            (position, speed, finished)
+        })
     }
     /// Writes what comes next. Returns less than asked when a decoder is late or the music is over.
     fn fill(&mut self, out: &mut [f32], blender: &mut Blender) -> usize {
@@ -715,6 +718,7 @@ fn run_stream_producer(
     let max_chunk = (out_rate as usize / 10).max(1) * dst_ch;
     // Fractions of a source frame are counted this finely, so the speed can change a little at a time.
     let one = dst_rate << 16;
+    let mut sinc = None;
     let mut generation = 0;
     let (mut tempo, shift) = {
         let q = song.queue.lock().unwrap();
@@ -768,9 +772,16 @@ fn run_stream_producer(
         // Slower speech gets longer than it was, and has to fit all the same.
         let space = if stretch.is_some() { space.min((space as f64 * tempo.speed(0) * 0.9) as usize).max(dst_ch) } else { space };
         let hungry = start.pitch.as_ref().is_none_or(|p| p.ready() * dst_ch < space);
-        // Carry the last source frame and fractional phase across packet boundaries.
-        // Decode and resample outside the callback's queue lock.
-        if hungry && matches!(start.packet, Ok(true)) && phase / one + 1 >= (buf.len() / src_ch) as u64 {
+        let fixed_rate = tempo.is_steady() && tempo.bend(0) == 1.;
+        let filter = (src_rate != dst_rate && fixed_rate).then(|| {
+            sinc.get_or_insert_with(|| crate::resample::Sinc::new(src_rate, dst_rate))
+        });
+        let history = if filter.is_some() { crate::resample::RADIUS } else { 0 };
+        let lookahead = history.max(1);
+        // Keep filter history across packets and decode outside the queue lock.
+        while hungry && matches!(start.packet, Ok(true))
+            && phase / one + lookahead as u64 >= (buf.len() / src_ch) as u64
+        {
             buf.extend_from_slice(reader.samples());
             start.packet = reader.advance();
         }
@@ -781,15 +792,27 @@ fn run_stream_producer(
         let long = if stretch.is_some() { 1. } else { 1. / tempo.pace(made as u64) };
         while hungry && chunk.len() < space {
             let i = (phase / one) as usize;
-            if i >= frames || (ready && i + 1 == frames) {
+            if i >= frames || (ready && i + lookahead >= frames) {
                 break;
             }
             let frac = (phase % one) as f32 / one as f32;
             for c in 0..dst_ch {
                 let sc = c % src_ch;
-                let a = buf[i * src_ch + sc];
-                let b = buf[(i + 1).min(frames - 1) * src_ch + sc];
-                chunk.push(a + (b - a) * frac);
+                let read = |index: usize| {
+                    let base = index.min(frames - 1) * src_ch;
+                    if src_ch == 2 && dst_ch == 1 {
+                        0.5 * (buf[base] + buf[base + 1])
+                    } else {
+                        buf[base + sc]
+                    }
+                };
+                let sample = if let Some(filter) = &filter {
+                    filter.sample(i, frac, read)
+                } else {
+                    let a = read(i);
+                    a + (read(i + 1) - a) * frac
+                };
+                chunk.push(sample);
             }
             phase += ((src_rate << 16) as f64 * tempo.bend(made as u64)) as u64;
             if start.lead > 0 {
@@ -798,10 +821,11 @@ fn run_stream_producer(
                 made += long
             }
         }
-        let used = (phase / one).min(frames as u64);
+        let consumed = (phase / one).min(frames as u64);
+        let mut ended = !ready && consumed == frames as u64;
+        let used = if ended { consumed } else { consumed.saturating_sub(history as u64) };
         phase -= used * one;
         buf.drain(..used as usize * src_ch);
-        let mut ended = !ready && buf.is_empty();
         if let Some(pitch) = &mut start.pitch {
             pitch.write(&chunk, dst_ch);
             if ended {
@@ -1222,8 +1246,16 @@ impl Player {
                 level += (volume - level).clamp(-fade_step, fade_step);
                 for c in 0..out_ch {
                     let sc = c % src_channels;
-                    let s0 = *source.get(base0 + sc).unwrap_or(&0.0);
-                    let s1 = *source.get(base1 + sc).unwrap_or(&s0);
+                    let read = |base: usize| {
+                        let first = *source.get(base + sc).unwrap_or(&0.);
+                        if src_channels == 2 && out_ch == 1 {
+                            0.5 * (first + source.get(base + 1).copied().unwrap_or(0.))
+                        } else {
+                            first
+                        }
+                    };
+                    let s0 = read(base0);
+                    let s1 = read(base1);
                     output[i * out_ch + c] = s0 + (s1 - s0) * frac;
                 }
                 let out = &mut output[i * out_ch..(i + 1) * out_ch];
@@ -1386,11 +1418,11 @@ impl Player {
             let count = mix.fill(&mut output[..wanted * out_ch], &mut blender);
             let mut join = std::mem::replace(&mut edits, mix.edits) != mix.edits;
             // A handover publishes the incoming position and overlap together.
+            let (end, speed, finished) = mix.status();
             if let Ok(mut heard) = sh.heard.try_lock() {
-                let end = mix.position();
                 if count > 0 || end != heard.end {
                     heard.took(end, count / out_ch, now, delay, out_rate);
-                    heard.faster = mix.speed() - 1.
+                    heard.faster = speed - 1.
                 }
                 if std::mem::replace(&mut handovers, mix.handovers) != mix.handovers {
                     heard.from = end
@@ -1398,7 +1430,7 @@ impl Player {
             }
             sh.mixing.store(mix.is_mixing(), Ordering::Release);
             sh.handovers.store(mix.handovers, Ordering::Release);
-            if playing_now && mix.is_over() {
+            if playing_now && finished {
                 sh.finished.store(true, Ordering::Relaxed);
             }
             drop(mix);
@@ -1636,6 +1668,14 @@ impl Player {
         match &self.inner {
             PlayerInner::Full(f) => f.eq.set(enabled, gains),
             PlayerInner::Stream(s) => s.shared.eq.set(enabled, gains),
+        }
+    }
+
+    /// Sample rate sent to the output backend, before any system mixing.
+    pub fn output_sample_rate(&self) -> u32 {
+        match &self.inner {
+            PlayerInner::Full(full) => full.out_rate,
+            PlayerInner::Stream(stream) => stream.out_rate,
         }
     }
 
@@ -2258,6 +2298,22 @@ mod blends {
         wait("the decoder", || ours.queue.lock().unwrap().is_ready());
         ours
     }
+    #[test]
+    fn fixed_rate_stream_preserves_duration_and_filters_foldback() {
+        let rate = 96_000;
+        let frames = rate / 2;
+        let tone = (0..frames).map(|n| {
+            (std::f64::consts::TAU * 30_000. * f64::from(n) / f64::from(rate)).sin() as f32 * 0.5
+        });
+        let song = start(wav(rate, 1, tone), None);
+        let mut mix = Mix::new(song.clone(), 1);
+        let mut blender = Blender::new(RATE, 1);
+        let out = play(&mut mix, &mut blender, RATE as usize / 2);
+        wait("the end", || song.queue.lock().unwrap().eof);
+        assert!(song.queue.lock().unwrap().samples.is_empty());
+        assert!(out[512..out.len() - 512].iter().all(|sample| sample.abs() < 0.001));
+    }
+
     #[test]
     fn speech_goes_faster_from_where_it_is() {
         let tone = || (0..RATE * 20).map(|n| (n as f32 * std::f32::consts::TAU * 220. / RATE as f32).sin() * 0.5);

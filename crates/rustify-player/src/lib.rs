@@ -179,6 +179,8 @@ pub struct PlayerState {
     pub stream_format: Option<u32>,
     /// Sample rate in Hz of the stream that is playing, or 0 when unknown.
     pub sample_rate: u32,
+    /// Audio rate submitted to the local backend, or 0 without an output.
+    pub output_sample_rate: u32,
     /// What the last track was played through. Empty before the first one.
     pub audio_backend: &'static str,
     pub dj_level: f32,
@@ -225,6 +227,7 @@ impl Default for PlayerState {
             format_label: String::new(),
             stream_format: None,
             sample_rate: 0,
+            output_sample_rate: 0,
             audio_backend: "",
             dj_level: 0.,
             upcoming: Arc::new(Vec::new()),
@@ -1736,11 +1739,14 @@ impl Engine {
         let song_pace = self.state.now_playing.as_ref().map_or(1., |t| self.paces.pace(t));
         let mut next = PlayerState { song_pace, ..self.state.clone() };
         let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        next.output_sample_rate = self.player.as_ref().map_or(0, AudioOutput::output_sample_rate);
         next.clock_serial = g.clock_serial.wrapping_add(u64::from(clock_rate(&g) != clock_rate(&next)));
         let wake = self.playback_wake.callback.get().is_some() && transport_changed(&g, &next);
         *g = Arc::new(next);
         drop(g);
-        if wake { self.playback_wake.notify() }
+        if wake {
+            self.playback_wake.notify()
+        }
     }
 
     /// Replace a pending position and its provenance together. A play/next/reload

@@ -78,6 +78,33 @@ impl Desk {
         self.save()
     }
     pub fn devices(&mut self, ui: &mut Ui) {
+        if self.remote_target().is_none()
+            && !self.audio.audio_loading
+            && (self.audio.playing || self.audio.paused)
+            && self.audio.sample_rate > 0
+            && self.audio.output_sample_rate > 0
+        {
+            let heading = row(ui, 28.);
+            text(ui, heading, tr("Audio signal path"), 15., Weight::Semibold, WHITE);
+            para(ui, &self.audio.format_label);
+            let rate = self.audio.output_sample_rate;
+            para(ui, &format!("{} · {:.1} kHz · {}", tr("Audio output"), rate as f64 / 1000., self.audio.audio_backend));
+            if self.extra.eq_enabled {
+                let eq = self.extra.eq_config();
+                let preamp = self.player.equalizer().preamp_db();
+                para(ui, &format!("{} · {preamp:+.1} dB", tr("Equalizer")));
+                if eq.effect != rustify_player::EqEffect::None {
+                    para(ui, &format!("{} · {:.0}%", tr(eq.effect.label()), eq.effect_amount * 100.));
+                }
+            }
+            if self.audio.playing {
+                let (peaks, gain) = self.player.equalizer().output_levels();
+                let db = |linear: f32| 20. * linear.max(0.0001).log10();
+                para(ui, &format!("L {:.1} dBFS   ·   R {:.1} dBFS", db(peaks[0]), db(peaks[1])));
+                para(ui, &format!("{} · {:.1} dB", tr("Limiter reduction"), -db(gain)));
+                ui.ctx.request_repaint_after(std::time::Duration::from_millis(65));
+            }
+        }
         if css::apple() {
             return self.outputs_apple(ui);
         }

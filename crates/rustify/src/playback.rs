@@ -735,6 +735,10 @@ impl Desk {
         ui.clip = clip.intersect(a);
         let menu = self.artist_line(ui, ui.make_id("by"), low, &t, by_size);
         if let (Some((line, lossless)), Some(fr)) = (format_line.as_ref(), format_rect) {
+            let (quality, _) = hit(ui, "audio-signal-path", fr, tr("Audio signal path"));
+            if quality.clicked() {
+                self.flip(Pane::AudioOutput);
+            }
             text(
                 ui,
                 fr,

@@ -23,11 +23,12 @@ pub enum EqEffect {
     Echo,
     Chorus,
     Reverb,
+    Warmth,
 }
 
 impl EqEffect {
     /// Stable order used by the UI and persisted settings.
-    pub const ALL: [EqEffect; 8] = [
+    pub const ALL: [EqEffect; 9] = [
         EqEffect::None,
         EqEffect::Underwater,
         EqEffect::UnderwaterWave,
@@ -36,6 +37,7 @@ impl EqEffect {
         EqEffect::Echo,
         EqEffect::Chorus,
         EqEffect::Reverb,
+        EqEffect::Warmth,
     ];
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(EqEffect::None)
@@ -53,11 +55,12 @@ impl EqEffect {
             EqEffect::Echo => "Echo",
             EqEffect::Chorus => "Chorus",
             EqEffect::Reverb => "Reverb",
+            EqEffect::Warmth => "Warmth",
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EqConfig {
     pub enabled: bool,
     pub gains: [f32; 12],
@@ -67,6 +70,20 @@ pub struct EqConfig {
     /// is missing beyond that, and the limiter the few peaks of songs with less room.
     pub room: f32,
     pub effect: EqEffect,
+    pub effect_amount: f32,
+}
+
+impl Default for EqConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            gains: [0.; 12],
+            preamp: None,
+            room: 0.,
+            effect: EqEffect::None,
+            effect_amount: 1.,
+        }
+    }
 }
 
 fn finite(v: f32) -> f32 {
@@ -93,6 +110,7 @@ impl EqConfig {
         self.gains = self.gains.map(|v| finite(v).clamp(-EQ_MAX_DB, EQ_MAX_DB));
         self.preamp = self.preamp.map(|v| finite(v).clamp(-18., 6.));
         self.room = finite(self.room).clamp(0., 18.);
+        self.effect_amount = finite(self.effect_amount).clamp(0., 1.);
         self
     }
     // Squared magnitude of the same cascade used for playback. Compute off
@@ -159,6 +177,9 @@ pub struct EqShared {
     rate: AtomicU32,
     version: AtomicU64,
     pub(crate) tap: Tap,
+    meter_lease: AtomicU32,
+    meter_peaks: AtomicU64,
+    meter_gain: AtomicU32,
 }
 impl Default for EqShared {
     fn default() -> Self {
@@ -172,6 +193,9 @@ impl EqShared {
             rate: AtomicU32::new(48000),
             version: AtomicU64::new(1),
             tap: Tap::default(),
+            meter_lease: AtomicU32::new(0),
+            meter_peaks: AtomicU64::new(0),
+            meter_gain: AtomicU32::new(1f32.to_bits()),
         }
     }
     pub fn set(&self, enabled: bool, gains: &[f32; EQ_BANDS]) {
@@ -186,6 +210,15 @@ impl EqShared {
     pub fn preamp_db(&self) -> f32 {
         self.settings.lock().unwrap_or_else(|e| e.into_inner()).1
     }
+    /// Requests post-limiter sample peaks for the following output buffers.
+    /// Returns the most recently published stereo peaks and linear limiter gain.
+    pub fn output_levels(&self) -> ([f32; 2], f32) {
+        self.meter_lease.store(64, Ordering::Relaxed);
+        let peaks = self.meter_peaks.load(Ordering::Relaxed);
+        let gain = f32::from_bits(self.meter_gain.load(Ordering::Relaxed));
+        ([f32::from_bits(peaks as u32), f32::from_bits((peaks >> 32) as u32)], gain)
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.rate.load(Ordering::Relaxed)
     }
@@ -294,17 +327,19 @@ const WATER_Q2: f32 = 0.72;
 struct DelayLine {
     buf: Vec<f32>,
     pos: usize,
+    written: usize,
 }
 impl DelayLine {
     fn new(max: usize) -> Self {
         Self {
             buf: vec![0.; max.max(4)],
             pos: 0,
+            written: 0,
         }
     }
     fn clear(&mut self) {
-        self.buf.fill(0.);
         self.pos = 0;
+        self.written = 0;
     }
     /// Returns the sample written `delay` samples ago (1 = the last one).
     #[inline]
@@ -318,11 +353,14 @@ impl DelayLine {
         let i0 = (p.floor() as usize) % len;
         let i1 = (i0 + 1) % len;
         let frac = p - p.floor();
-        self.buf[i0] + (self.buf[i1] - self.buf[i0]) * frac
+        let a = if i0 < self.written { self.buf[i0] } else { 0. };
+        let b = if i1 < self.written { self.buf[i1] } else { 0. };
+        a + (b - a) * frac
     }
     #[inline]
     fn write(&mut self, x: f32) {
         self.buf[self.pos] = x;
+        self.written = (self.written + 1).min(self.buf.len());
         self.pos = (self.pos + 1) % self.buf.len();
     }
 }
@@ -355,6 +393,7 @@ pub(crate) struct EqRuntime {
     wanted_effect: EqEffect,
     active_effect: EqEffect,
     effect_mix: f32,
+    target_effect_amount: f32,
     effect_ramp: f32,
     fx_phase: f64,
     fx_coeffs: [Biquad; 4],
@@ -362,7 +401,11 @@ pub(crate) struct EqRuntime {
     lofi_period: u32,
     limit: f32,
     release: f32,
+    bypass: bool,
     capture: bool,
+    meter: bool,
+    meter_peaks: [f32; 2],
+    meter_gain: f32,
 }
 fn make_fx_channels(fs: f32, channels: usize) -> Vec<EffectChannel> {
     let echo_len = (fs * 0.30).ceil() as usize + 4;
@@ -409,7 +452,7 @@ impl EqRuntime {
             EqEffect::None
         };
         let active_effect = wanted_effect;
-        let effect_mix = if active_effect == EqEffect::None { 0. } else { 1. };
+        let effect_mix = if active_effect == EqEffect::None { 0. } else { cfg.effect_amount };
         let mut rt = Self {
             shared,
             version,
@@ -429,6 +472,7 @@ impl EqRuntime {
             wanted_effect,
             active_effect,
             effect_mix,
+            target_effect_amount: cfg.effect_amount,
             effect_ramp: 1. - (-1. / (0.045 * fs)).exp(),
             fx_phase: 0.,
             fx_coeffs: [Biquad::default(); 4],
@@ -436,7 +480,11 @@ impl EqRuntime {
             lofi_period: ((fs / 11025.).round() as u32).max(1),
             limit: 1.,
             release: 1. - (-1. / (0.100 * fs)).exp(),
+            bypass: !cfg.enabled,
             capture: false,
+            meter: false,
+            meter_peaks: [0.; 2],
+            meter_gain: 1.,
         };
         rt.update();
         rt.update_fx_coeffs();
@@ -444,6 +492,21 @@ impl EqRuntime {
     }
     pub(crate) fn begin_buffer(&mut self) {
         self.capture = self.shared.tap.requested();
+        if self.meter {
+            let [left, right] = self.meter_peaks.map(|peak| u64::from(peak.to_bits()));
+            self.shared.meter_peaks.store(left | right << 32, Ordering::Relaxed);
+            self.shared.meter_gain.store(self.meter_gain.to_bits(), Ordering::Relaxed);
+            self.meter_peaks = [0.; 2];
+            self.meter_gain = 1.;
+        }
+        let lease = self.shared.meter_lease.load(Ordering::Relaxed);
+        self.meter = lease > 0;
+        if self.meter {
+            // A fresh request from the UI wins over this decrement.
+            let _ = self.shared.meter_lease.compare_exchange(
+                lease, lease - 1, Ordering::Relaxed, Ordering::Relaxed,
+            );
+        }
         let ver = self.shared.version.load(Ordering::Acquire);
         if ver != self.version {
             // A concurrent UI edit can wait for the next buffer. Audio never waits.
@@ -461,9 +524,15 @@ impl EqRuntime {
                 } else {
                     EqEffect::None
                 };
+                self.target_effect_amount = cfg.effect_amount;
                 self.version = ver;
             }
         }
+        // Wait until all ramps have settled before skipping the filter bank.
+        self.bypass = !self.enabled
+            && self.current == self.target
+            && self.preamp == 1.
+            && self.active_effect == EqEffect::None;
     }
     fn update_fx_coeffs(&mut self) {
         let hi = self.fs * 0.45;
@@ -494,7 +563,7 @@ impl EqRuntime {
             EqEffect::LoFi => {
                 self.fx_coeffs[0] = Biquad::lowpass(self.fs, 3400., 0.70);
             }
-            EqEffect::None | EqEffect::Echo | EqEffect::Chorus | EqEffect::Reverb => {}
+            EqEffect::Warmth | EqEffect::None | EqEffect::Echo | EqEffect::Chorus | EqEffect::Reverb => {}
         }
     }
     fn reset_fx_states(&mut self) {
@@ -553,7 +622,7 @@ impl EqRuntime {
                 let target = if self.active_effect == EqEffect::None {
                     0.
                 } else {
-                    1.
+                    self.target_effect_amount
                 };
                 let de = target - self.effect_mix;
                 self.effect_mix = if de.abs() < 0.0005 {
@@ -600,6 +669,8 @@ impl EqRuntime {
                 let ch = &mut self.fx_channels[channel];
                 match effect {
                     EqEffect::None => dry,
+                    // Parallel soft saturation keeps some of the original transient.
+                    EqEffect::Warmth => 0.65 * dry + 0.35 * (1.6 * dry).tanh(),
                     EqEffect::Underwater | EqEffect::UnderwaterWave => {
                         let a = ch.states[0].run(coeffs[0], dry as f64);
                         ch.states[1].run(coeffs[1], a) as f32
@@ -651,8 +722,14 @@ impl EqRuntime {
     #[inline]
     pub(crate) fn frame(&mut self, frame: &mut [f32], volume: f32) {
         let mut peak = 0f32;
-        for (c, x) in frame.iter_mut().enumerate() {
-            *x = self.process(c, *x);
+        if self.bypass {
+            for x in frame.iter_mut() {
+                *x = finite(*x).clamp(-16., 16.);
+            }
+        } else {
+            for (c, x) in frame.iter_mut().enumerate() {
+                *x = self.process(c, *x);
+            }
         }
         if self.capture {
             self.shared.tap.push(frame);
@@ -682,6 +759,13 @@ impl EqRuntime {
                     *s = (*s * self.limit).clamp(-1., 1.);
                 }
             }
+        }
+        if self.meter {
+            let left = frame.first().copied().unwrap_or(0.);
+            let right = frame.get(1).copied().unwrap_or(left);
+            self.meter_peaks[0] = self.meter_peaks[0].max(left.abs());
+            self.meter_peaks[1] = self.meter_peaks[1].max(right.abs());
+            self.meter_gain = self.meter_gain.min(self.limit);
         }
     }
 }
@@ -753,6 +837,7 @@ mod tests {
                     preamp: Some(6.),
                     room: 0.,
                     effect: EqEffect::None,
+                    effect_amount: 1.,
                 });
             }
             if n == 30000 {
@@ -800,6 +885,81 @@ mod tests {
             }
         }
         (sum / count.max(1) as f64).sqrt() as f32
+    }
+
+    #[test]
+    fn bypass_retains_peak_protection_and_waits_for_warmth_to_fade() {
+        let shared = Arc::new(EqShared::new());
+        let mut rt = EqRuntime::new(shared.clone(), 48000., 2);
+        rt.begin_buffer();
+        assert!(rt.bypass);
+        let mut frame = [f32::NAN, 2.];
+        rt.frame(&mut frame, 1.);
+        assert_eq!(frame, [0., 1.]);
+
+        let mut cfg = EqConfig::basic(true, [0.; 6]);
+        cfg.effect = EqEffect::Warmth;
+        shared.configure(cfg);
+        rt.begin_buffer();
+        assert!(!rt.bypass);
+        for _ in 0..24000 {
+            rt.frame(&mut [0.2, -0.2], 1.);
+        }
+        shared.configure(EqConfig::default());
+        rt.begin_buffer();
+        assert!(!rt.bypass);
+        for _ in 0..24000 {
+            rt.frame(&mut [0.2, -0.2], 1.);
+        }
+        rt.begin_buffer();
+        assert!(rt.bypass);
+    }
+
+    #[test]
+    fn meters_report_output_after_volume_and_limiting() {
+        let eq = Arc::new(EqShared::new());
+        let mut rt = EqRuntime::new(eq.clone(), 48000., 2);
+        eq.output_levels();
+        rt.begin_buffer();
+        rt.frame(&mut [0.5, 0.25], 0.5);
+        rt.begin_buffer();
+        assert_eq!(eq.output_levels(), ([0.25, 0.125], 1.));
+        rt.frame(&mut [1., 0.5], 1.5);
+        rt.begin_buffer();
+        assert_eq!(eq.output_levels(), ([1., 0.5], 1. / 1.5));
+    }
+
+    #[test]
+    fn reset_delay_hides_old_samples_even_during_interpolation() {
+        let mut line = DelayLine::new(8);
+        for _ in 0..16 {
+            line.write(4.);
+        }
+        line.clear();
+        assert_eq!(line.read(1.5), 0.);
+        line.write(2.);
+        assert_eq!(line.read(1.), 2.);
+        assert_eq!(line.read(1.5), 1.);
+        assert_eq!(line.read(2.), 0.);
+    }
+
+    #[test]
+    fn warmth_amount_zero_is_dry_and_half_blends_linearly() {
+        let render = |amount| {
+            let eq = Arc::new(EqShared::new());
+            eq.configure(EqConfig {
+                enabled: true,
+                effect: EqEffect::Warmth,
+                effect_amount: amount,
+                ..Default::default()
+            });
+            let mut rt = EqRuntime::new(eq, 48000., 2);
+            let mut frame = [0.25, -0.25];
+            rt.frame(&mut frame, 1.);
+            frame[0]
+        };
+        assert_eq!(render(0.), 0.25);
+        assert!((render(0.5) - (render(1.) + 0.25) * 0.5).abs() < 1e-6);
     }
 
     #[test]
