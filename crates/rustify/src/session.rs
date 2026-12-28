@@ -755,7 +755,7 @@ impl Desk {
     /// have their switches at the edge that the sheet takes, so they close whatever lies there.
     fn uncover(&mut self, r: &Route) {
         let settings = css::apple() && *r == Route::Settings;
-        if self.v.pane == Pane::Lyrics && css::spotify() || settings {
+        if self.v.pane == Pane::Lyrics && css::flat() || settings {
             self.v.pane = Pane::None;
             // Not sliding away over the settings.
             self.v.pane_at_once = settings
@@ -764,7 +764,7 @@ impl Desk {
     pub fn switch(&mut self, r: Route) {
         // The page that is left lies under the lyrics or the big player. It does not show up again
         // only to go.
-        let covered = self.v.expanded || css::spotify() && self.v.pane == Pane::Lyrics;
+        let covered = self.v.expanded || css::flat() && self.v.pane == Pane::Lyrics;
         self.v.menu = None;
         self.v.cover_view = None;
         self.v.selecting = false;

@@ -12,6 +12,7 @@ mod cover_view;
 mod credits;
 mod css;
 mod debug_info;
+mod deezer;
 mod device_names;
 mod devices;
 mod dj;
@@ -487,7 +488,7 @@ impl App for Rustify {
         }
         // Spotify's 100 % is about a step smaller than the glass layout's usual size.
         let usual = match self.skin() {
-            Some(Skin::Spotify) => USUAL * 0.9,
+            Some(Skin::Spotify | Skin::Deezer) => USUAL * 0.9,
             // As large as everything else on a Mac.
             Some(Skin::Apple) => 1.,
             _ => USUAL,

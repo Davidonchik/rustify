@@ -110,7 +110,7 @@ impl Desk {
                 self.v.fullscreen = false
             }
             // The bar that has it otherwise is gone by now.
-            if t > 0.5 && !css::spotify() && !self.v.fullscreen {
+            if t > 0.5 && !css::flat() && !self.v.fullscreen {
                 self.dj_button(ui, sub(a, a.width() - 40., 0., 40., 40.))
             }
             let (label, uri) = (self.audio.context_label.clone(), self.audio.context_uri.clone());
@@ -368,7 +368,7 @@ impl Desk {
     }
     pub fn people(&mut self, ui: &mut Ui, song: &Track) {
         let a = row(ui, 32.);
-        text(ui, a, tr("Credits"), if css::spotify() { 16. } else { section_size() }, Weight::Bold, WHITE);
+        text(ui, a, tr("Credits"), if css::flat() { 16. } else { section_size() }, Weight::Bold, WHITE);
         for (n, a) in song.artists.iter().enumerate() {
             let b = row(ui, 44.);
             let name = sub(b, 0., 4., b.width(), 20.);

@@ -201,7 +201,7 @@ impl Desk {
         let laid_width = ui.ctx.try_get::<f32>(wide_id).filter(|w| (w - width).abs() < 1.).unwrap_or(width);
         ui.ctx.set(wide_id, laid_width);
         // Left aligned on the color of the cover, and what is sung stays white.
-        let flat = big && css::spotify();
+        let flat = big && css::flat();
         // Large and on the left, everything but the line that is sung faint.
         let music = big && css::apple();
         // Black text needs a cover that is bright enough, and the big player is dark at the bottom.

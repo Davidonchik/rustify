@@ -79,6 +79,7 @@ impl Look {
             Skin::Glass => Self::default(),
             Skin::Spotify => Self { radius: 8., gap: 8., side: 320., row: 50., space: 20., ..Self::default() },
             Skin::Apple => Self { radius: 18., gap: 10., side: 276., row: 52., card: 184., space: 21., blur: 32., ..Self::default() },
+            Skin::Deezer => Self { radius: 8., gap: 8., side: 300., row: 50., card: 176., space: 24., ..Self::default() },
         }
     }
     /// With the sizes that the listener changed.
@@ -99,7 +100,7 @@ impl Look {
         ctx.theme.thick.blur = self.blur;
         ctx.theme.regular.blur = self.blur * 0.75;
         ctx.theme.glass_tint = self.tint;
-        ctx.theme.flat = (css::spotify() && !css::see_through()).then_some(Color::hex(0x282828));
+        ctx.theme.flat = (css::flat() && !css::see_through()).then_some(Color::hex(0x282828));
     }
 }
 /// Adds the typefaces that come with the app. [`fonts`] takes them by name.
@@ -213,8 +214,8 @@ pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bo
         p.gradient(
             bar,
             Corner::Capsule,
-            if css::spotify() { accent_color() } else { Color::hex(0xffdbff) }.fade(alpha),
-            if css::spotify() { accent_color() } else { Color::hex(0x9670ff) }.fade(alpha),
+            if css::flat() { accent_color() } else { Color::hex(0xffdbff) }.fade(alpha),
+            if css::flat() { accent_color() } else { Color::hex(0x9670ff) }.fade(alpha),
             vec2(0.2, 1.),
         );
     }
@@ -735,7 +736,7 @@ pub fn surface(ui: &mut Ui, a: Rect, r: f32, t: f32) {
 /// A card on a panel. It is a piece of glass of its own that bends the panel under it, `on` with the
 /// accent color in it, or a plain surface where the theme wants one.
 pub fn card(ui: &mut Ui, key: impl Hash, a: Rect, r: f32, on: f32) {
-    if css::spotify() || css::active().surface_bg.is_some() {
+    if css::flat() || css::active().surface_bg.is_some() {
         surface(ui, a, r, 0.18 * on);
         let mut p = ui.painter();
         p.fill(a, r, accent_color().fade(0.10 * on));
@@ -878,7 +879,7 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
     let c = if i == Icon::Heart { pink() } else { acc };
     let mode = matches!(i, Icon::Shuffle | Icon::SmartShuffle | Icon::Repeat | Icon::RepeatOne);
     let mut p = ui.painter();
-    if css::spotify() {
+    if css::flat() {
         if mode {
             let dot = Rect::from_center_size(vec2(a.center().x, a.bottom() - 2.), vec2(4., 4.));
             p.fill(dot, Corner::Capsule, acc.fade(t))
@@ -1114,7 +1115,7 @@ pub fn follow_button(ui: &mut Ui, key: impl Hash, at: Vec2, ends: bool, on: bool
     let w = no + (yes - no) * t;
     let a = rect(if ends { at.x - w } else { at.x }, at.y - FOLLOW.0 * 0.5, w, FOLLOW.0);
     let (r, h) = hit(ui, key, a, if on { tr("Following|done") } else { tr("Follow") });
-    let (gel, color) = if css::spotify() {
+    let (gel, color) = if css::flat() {
         let gel = PressEffect::update(ui.ctx, &r, 1.);
         ui.painter().stroke(gel.rect, button_corner(gel.rect.height()), 1., muted_color().fade(0.66).lerp(text_color(), h));
         (gel, text_color())
@@ -1133,7 +1134,7 @@ pub fn follow_button(ui: &mut Ui, key: impl Hash, at: Vec2, ends: bool, on: bool
 }
 /// A button that is only an outline.
 pub fn outline(ui: &mut Ui, key: impl Hash, a: Rect, s: &str) -> bool {
-    if !css::spotify() {
+    if !css::flat() {
         return pill(ui, key, a, s, None, false);
     }
     let (r, h) = hit(ui, key, a, s);
@@ -1365,7 +1366,7 @@ pub fn page_title(ui: &mut Ui, s: &str) {
     }
     let a = row(ui, 40.);
     mark_heading(ui, a, s);
-    let size = if css::spotify() { 27. } else { 30. };
+    let size = if css::flat() { 27. } else { 30. };
     text(ui, a, s, size, Weight::Bold, WHITE)
 }
 
@@ -1374,7 +1375,7 @@ pub fn section_size() -> f32 {
     if css::apple() {
         return 16.;
     }
-    if css::spotify() { 21.5 } else { 20. }
+    if css::flat() { 21.5 } else { 20. }
 }
 pub fn section_title(ui: &mut Ui, s: &str) {
     let a = row(ui, 32.);
@@ -1588,7 +1589,7 @@ pub fn cover_radius(width: f32) -> f32 {
     if css::see_through() {
         return if width > 180. { 14. } else if width > 90. { 10. } else { 7. };
     }
-    if css::spotify() {
+    if css::flat() {
         return if width > 90. { 6. } else { 4. };
     }
     (width * 0.08).clamp(8., 16.)
@@ -1597,7 +1598,7 @@ pub fn cover_radius(width: f32) -> f32 {
 fn placeholder(fallback: Icon) -> (u32, u32) {
     match fallback {
         Icon::Heart => (0x6439ed, 0xe7beff),
-        _ if css::spotify() => (0x333333, 0x282828),
+        _ if css::flat() => (0x333333, 0x282828),
         _ if css::apple() => (0x3a3a3c, 0x2c2c2e),
         _ => (0x50496d, 0x211e32),
     }
@@ -1942,7 +1943,7 @@ impl Art {
             }
         };
         // Nothing there is blurred, and one pixel stands in for the backdrop.
-        let backdrop = if css::spotify() { vec![0; 4] } else { backdrop };
+        let backdrop = if css::flat() { vec![0; 4] } else { backdrop };
         let size = bytes.len() + backdrop.len();
         self.failed.remove(&u);
         if let Some(e) = self.images.get_mut(&u) {
@@ -2351,7 +2352,7 @@ impl Desk {
         if shade > 0.001 {
             p.fill(a, corner, Color::black(shade));
         }
-        if !css::spotify() {
+        if !css::flat() {
             p.stroke(a, corner, 1., Color::white(0.12))
         }
     }
@@ -2417,7 +2418,7 @@ impl Desk {
                 WHITE,
             );
         }
-        if !css::spotify() {
+        if !css::flat() {
             p.stroke(a, corner, 1., Color::white(0.12));
         }
         loaded.map(|l| l.0)

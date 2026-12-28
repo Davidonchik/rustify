@@ -1,0 +1,17 @@
+/**
+ * @name Deezer
+ * @author Rustify
+ * @description Looks like the desktop app of Deezer: a sidebar of charcoal next to black pages, violet where something is on, and the player along the bottom. Lightest on the graphics card.
+ * @version 1.0.0
+ * @base deezer
+ */
+:root {
+  --radius: 8px;
+  --button-radius: 24px;
+  --cover-radius: 8px;
+  --gap: 8px;
+  --library-width: 300px;
+  --row-height: 50px;
+  --cover-size: 176px;
+  --cover-space: 24px;
+}

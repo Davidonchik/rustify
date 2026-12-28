@@ -133,6 +133,10 @@ impl Desk {
             if skin == Skin::Apple && !matches!(var, "--button-radius" | "--cover-radius" | "--cover-size" | "--cover-space") {
                 continue;
             }
+            // The light at the edges is only in the glass.
+            if skin == Skin::Deezer && matches!(var, "--refraction" | "--edge-light") {
+                continue;
+            }
             let usual = usual[n].unwrap_or(least);
             let now = own[n].unwrap_or(usual);
             let Some(b) = self.setting(ui, tr(name)) else { continue };

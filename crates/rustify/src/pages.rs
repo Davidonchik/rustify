@@ -174,7 +174,7 @@ fn fallback(c: &Card) -> Icon {
 }
 /// How a card rises below the pointer in Liquid Glass. The other themes only light it up or darken it.
 fn raised(ui: &Ui, h: f32) -> Vec2 {
-    let still = css::spotify() || css::apple() || ui.ctx.theme.reduce_motion;
+    let still = css::flat() || css::apple() || ui.ctx.theme.reduce_motion;
     vec2(0., if still { 0. } else { -4. * h })
 }
 
@@ -412,7 +412,7 @@ impl Desk {
     ) -> f32 {
         let search = matches!(route, Route::Search(q) if !q.is_empty());
         let key = (route.clone(), if search { self.v.search_filter } else { 0 });
-        let column = if css::spotify() && !search {
+        let column = if css::flat() && !search {
             if *route == Route::Settings {
                 area.width() - 48.
             } else {
@@ -528,7 +528,7 @@ impl Desk {
         self.head(ui, &h, order.as_deref());
         ui.space(if css::apple() { 20. } else { 12. });
         // A playlist has its description in the head there.
-        let told = css::spotify() && matches!(p, Page::List(_));
+        let told = css::flat() && matches!(p, Page::List(_));
         if !h.text.is_empty() && !told {
             if css::apple() {
                 self.about_apple(ui, h.rows.uri, &h.text)
@@ -543,7 +543,7 @@ impl Desk {
                 // In the look of Apple Music a button at the top sorts them.
                 if s.show.is_podcast && !css::apple() {
                     self.episode_sort_control(ui, &s.show.uri);
-                    if !css::spotify() {
+                    if !css::flat() {
                         ui.space(8.)
                     }
                 }
@@ -596,7 +596,7 @@ impl Desk {
                 // Next to Play in the Apple Music version, see `actions_apple`.
                 if !css::apple() {
                     self.mix_tools(ui, l, own, above);
-                    if !css::spotify() {
+                    if !css::flat() {
                         ui.space(8.)
                     }
                 }
@@ -631,7 +631,7 @@ impl Desk {
     /// What a list showed before another order or mood was chosen, how far that has left, and how far
     /// the next has come. Only Liquid Glass has a transition there.
     fn list_turns(&mut self, ctx: &mut Context, sort: PlaylistSortSetting) -> Option<(ListLook, f32, f32)> {
-        if css::apple() || css::spotify() || self.v.rendering_old {
+        if css::apple() || css::flat() || self.v.rendering_old {
             return None;
         }
         let now = (sort, self.v.moods.on.clone());
@@ -746,7 +746,7 @@ impl Desk {
         if css::apple() {
             return apple::hero_slot(body, inset);
         }
-        Self::hero_slot_in(body, inset, css::spotify())
+        Self::hero_slot_in(body, inset, css::flat())
     }
     fn hero_slot_in(body: Rect, inset: f32, spotify_skin: bool) -> Rect {
         if spotify_skin {
@@ -782,7 +782,7 @@ impl Desk {
     }
     /// Cover, name, facts and actions within the height of the cover.
     fn head(&mut self, ui: &mut Ui, h: &Head, order: Option<&[usize]>) {
-        if css::spotify() {
+        if css::flat() {
             return self.spotify_head(ui, h, order);
         }
         if css::apple() {
@@ -820,7 +820,7 @@ impl Desk {
     /// The head of a page without songs: a cover and a name, in one of two `sizes`. Returns what is
     /// next to the cover, its height, and where the lines under the name begin.
     fn small_head(&mut self, ui: &mut Ui, cover: (&ImageSet, bool, Icon), kind: &str, title: &str, sizes: (f32, f32)) -> (Rect, f32, f32) {
-        if css::spotify() {
+        if css::flat() {
             let below = 92.;
             return (self.poster(ui, cover, kind, title, None, below), below, 0.);
         }
@@ -859,7 +859,7 @@ impl Desk {
             raw
         };
         let on = self.audio.is_context_active(uri);
-        let (flat, z) = (css::spotify(), a.height());
+        let (flat, z) = (css::flat(), a.height());
         let mid = |x: f32, w: f32, h: f32| sub(a, x, (z - h) * 0.5, w, h);
         // Buttons without words, and the step from one to the next.
         let (side, step) = if flat { (48., 52.) } else { (40., 44.) };
@@ -966,7 +966,7 @@ impl Desk {
     /// [`ComboBox`] gets wider for it, and would lie on what is behind it.
     fn order_place(&mut self, ui: &mut Ui, spare: f32, label: &str) -> Rect {
         let need = (ui.ctx.measure(label, ui.ctx.theme.body_size, Weight::Semibold).x + 48.).ceil();
-        let (flat, free) = (css::spotify(), self.v.head_actions);
+        let (flat, free) = (css::flat(), self.v.head_actions);
         let w = need.max(176.);
         if flat && free.width() >= w + spare {
             return sub(free, free.width() - w - spare, 11., w, 34.);
@@ -1117,7 +1117,7 @@ impl Desk {
         let title = if e.name.is_empty() { tr("Untitled") } else { &e.name };
         let (b, z, line) = self.small_head(ui, (&e.art, false, Icon::Mic), tr("Episode"), title, (26., 20.));
         let w = b.width();
-        let quiet = if css::spotify() { WHITE } else { MUTED };
+        let quiet = if css::flat() { WHITE } else { MUTED };
         if link_text_ex(ui, "show", sub(b, 0., line, w, 20.), &e.show_name, 14., Weight::Regular, quiet).0 {
             self.open(ui.ctx, &e.show_uri)
         }
@@ -1333,7 +1333,7 @@ impl Desk {
             return;
         }
         // In Liquid Glass they are glass as the order above them, and stand apart from it.
-        let glass = !css::apple() && !css::spotify();
+        let glass = !css::apple() && !css::flat();
         let (above, below) = if glass { (12., 8.) } else { (0., 14.) };
         let line = row(ui, (above + HIGH + below) * here);
         let a = sub(line, 0., above * here, line.width(), HIGH);
@@ -1453,7 +1453,7 @@ impl Desk {
         self.paging(ui, r.next_offset, 50)
     }
     fn user(&mut self, ui: &mut Ui, route: &Route, p: &UserProfileView) {
-        if css::spotify() {
+        if css::flat() {
             return self.spotify_user(ui, route, p);
         }
         ui.spacing = 0.;
@@ -1748,7 +1748,7 @@ impl Desk {
             let title = i18n::label(&c.title);
             let (r, h) = hit(ui, (&c.uri, &c.title), b, title);
             let col = Color::hex(c.color);
-            let flat = css::spotify();
+            let flat = css::flat();
             let to = if flat { col } else { col.lerp(INK, 0.6) };
             ui.painter().gradient(b, if flat { 8. } else { 18. }, col.lerp(WHITE, 0.10 * h), to, vec2(0.6, 1.));
             self.cover(ui, sub(b, b.width() - 80., 16., 64., 64.), &c.art, false, Icon::Music);
@@ -2006,7 +2006,7 @@ impl Desk {
             let whole = ui.available_width();
             let (left, gap) = if css::apple() { self.search_columns(whole) } else { (296., 24.) };
             // `rows` shows its column names above this width. The card ends where four rows end.
-            let names = if css::spotify() { 36. } else if css::apple() { 28. } else if ui.available_width() - left - 24. > 640. { 26. } else { 0. };
+            let names = if css::flat() { 36. } else if css::apple() { 28. } else if ui.available_width() - left - 24. > 640. { 26. } else { 0. };
             let tall = names + 4. * row_h - 2.;
             let a = row(ui, 40. + (names + n as f32 * row_h).max(tall));
             text(ui, sub(a, 0., 0., left, 32.), tr("Best match"), section_size(), Weight::Bold, WHITE);
@@ -2109,7 +2109,7 @@ impl Desk {
         let w = b.width();
         let art = sub(b, 0., 0., w, w);
         self.card(ui, key, b, c, menu, (art, c.round), |d, ui, r, h| {
-            let (down, flat) = (press(ui, r), css::spotify());
+            let (down, flat) = (press(ui, r), css::flat());
             if css::apple() {
                 d.cover(ui, art, &c.art, c.round, fallback(c));
                 let corner = if c.round { Corner::Capsule } else { Corner::Radius(cover_radius(w)) };
@@ -2146,7 +2146,7 @@ impl Desk {
     /// A compact card: cover, name, one grey line. It is the `n`-th on its page, where the same
     /// one may come again, and `on` marks what is playing.
     fn entry(&mut self, ui: &mut Ui, n: usize, b: Rect, c: &Card, on: bool) {
-        let flat = css::spotify();
+        let flat = css::flat();
         let art = if flat { sub(b, 0., 0., b.height(), b.height()) } else { sub(b, 4., 4., ENTRY - 8., ENTRY - 8.) };
         self.card(ui, ("entry", n, &c.uri), b, c, self.card_target(c), (art, false), |d, ui, r, h| {
             let (b, art) = (b.translate(raised(ui, h)), art.translate(raised(ui, h)));
@@ -2198,7 +2198,7 @@ impl Desk {
         ui.space(if css::apple() { 22. } else { 17. });
         // Up to the glass on both sides, where the scroll area of the page ends.
         let (x, clip) = (ui.next_pos().x, ui.clip);
-        let rest = if css::spotify() || css::apple() { 0. } else { 6. };
+        let rest = if css::flat() || css::apple() { 0. } else { 6. };
         let bleed = (x - clip.left() - rest, clip.right() - x - ui.available_width() - rest);
         ui.spacing = 8.;
         let near = self.strip(ui, title, subtitle, cards, w, bleed, all);
@@ -2363,7 +2363,7 @@ impl Desk {
     #[allow(clippy::too_many_arguments)]
     fn strip(&mut self, ui: &mut Ui, title: &str, subtitle: Option<&str>, cards: &[Card], w: f32, bleed: (f32, f32), all: Option<(Route, usize)>) -> bool {
         let gap = self.look.space;
-        let pad = if css::spotify() { 9. } else { 0. };
+        let pad = if css::flat() { 9. } else { 0. };
         let head_h = if subtitle.is_some() { 48. } else { 34. };
         let head = row(ui, head_h);
         let a = row(ui, w + 50. + pad * 2.);
@@ -2409,7 +2409,7 @@ impl Desk {
         let gap = self.look.space;
         let away = self.flies(title);
         // Tiles there light up a little past their edge.
-        let pad = if css::spotify() { 9. } else { 0. };
+        let pad = if css::flat() { 9. } else { 0. };
         let content = cards.len() as f32 * (w + gap) - gap;
         let mut near = false;
         let view = rect(a.left() - bleed.0, a.top(), a.width() + bleed.0 + bleed.1, a.height());

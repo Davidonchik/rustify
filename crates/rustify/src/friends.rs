@@ -89,7 +89,7 @@ impl Desk {
     }
     /// The panel: a title, a close button, and the friends.
     pub fn friends_panel(&mut self, ui: &mut Ui, head: Rect, body: Rect) {
-        let flat = css::spotify();
+        let flat = css::flat();
         // The Spotify panel already insets its head by the panel padding; the glass one does not.
         let pad = if flat { 0. } else { 4. };
         text(ui, sub(head, pad, 0., head.width() - pad - 36., head.height()), tr("Listening activity"), if flat { 14.4 } else { 17. }, Weight::Bold, text_color());
@@ -156,7 +156,7 @@ impl Desk {
         let mut badge_played = false;
         if !f.cover.sources.is_empty() {
             let badge = rect(avatar.right() - BADGE + 3., avatar.bottom() - BADGE + 3., BADGE, BADGE);
-            let back = if css::spotify() { spotify::panel_color() } else { Color::hex(0x1a1a1a) };
+            let back = if css::flat() { spotify::panel_color() } else { Color::hex(0x1a1a1a) };
             ui.painter().fill(badge.expand(2.), 5., back);
             self.cover(ui, badge, &f.cover, false, Icon::Music);
             if !f.track_uri.is_empty() {

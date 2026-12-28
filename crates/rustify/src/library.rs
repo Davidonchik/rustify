@@ -107,7 +107,7 @@ pub fn item_line(i: &LibraryItem) -> String {
     let more = count.as_deref().unwrap_or(&i.subtitle);
     // Spotify repeats the kind for artists, in English whichever language Rustify speaks.
     let more = if more == kind || more == raw_kind || !readable(more) { "" } else { i18n::label(more) };
-    [kind, more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(if css::spotify() { " • " } else { ", " })
+    [kind, more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(if css::flat() { " • " } else { ", " })
 }
 /// Owners who never chose a name come as a generated id, which tells a reader nothing.
 pub fn readable(name: &str) -> bool {
@@ -378,7 +378,7 @@ impl Desk {
         let over = self.v.library_drop_over;
         let layer = ctx.layer(Id::new("library-drag-preview"), Order::Tooltip);
         let mut ui = Ui::new(ctx, layer, Id::new("library-drag-preview"), a);
-        if css::spotify() {
+        if css::flat() {
             let edge = if over { accent_color().fade(0.85) } else { Color::white(0.18) };
             ui.painter().fill(a, 10., spotify::card_color());
             ui.painter().stroke(a, 10., 1.2, edge);
@@ -660,9 +660,9 @@ impl Desk {
             return;
         }
         let (sort, view) = (self.extra.library_sort, self.extra.library_view);
-        let (item, rail_item) = if css::spotify() { (64., 64.) } else { (ITEM, RAIL_ITEM) };
+        let (item, rail_item) = if css::flat() { (64., 64.) } else { (ITEM, RAIL_ITEM) };
         let (shape, h, cols) = match view {
-            _ if rail => (Shape::Cover(rail_item - if css::spotify() { 16. } else { 8. }), rail_item, 1),
+            _ if rail => (Shape::Cover(rail_item - if css::flat() { 16. } else { 8. }), rail_item, 1),
             LibraryView::CompactList => (Shape::Line, LINE, 1),
             LibraryView::CompactGrid => {
                 let w = a.width() - 24.;
@@ -726,7 +726,7 @@ impl Desk {
         let open = route.as_ref().is_some_and(|x| x.uri() == self.route.uri());
         let t = ui.ctx.animate_bool(id.with("on"), open, Tuning::SNAP);
         let plays = self.audio.is_context_active(route.as_ref().map_or(&i.uri, |r| r.uri()));
-        let flat = css::spotify();
+        let flat = css::flat();
         let round = if flat { 6. } else { self.nested(8., PLACE) };
         ui.painter().fill(c, round, Color::white(0.14 * t + 0.07 * h * (1. - t)));
         let color = if plays { accent_color() } else { WHITE };
@@ -769,7 +769,7 @@ impl Desk {
                     text(ui, sub(c, 8. + name, 0.5, w - name, c.height()), &line, 12.5, Weight::Regular, MUTED)
                 }
                 if i.pinned && !plays {
-                    ui.painter().icon(vec2(c.right() - 16., c.center().y), 13., if css::spotify() { Icon::Pinned } else { Icon::Pin }, accent_color())
+                    ui.painter().icon(vec2(c.right() - 16., c.center().y), 13., if css::flat() { Icon::Pinned } else { Icon::Pin }, accent_color())
                 }
             }
         }
@@ -846,7 +846,11 @@ impl Desk {
             (Route::Library(_), Page::Library(l)) => l.items.iter().find(|i| i.uri == route.uri()),
             _ => None,
         });
-        let name = folder.map_or_else(|| tr("Library").to_string(), |i| item_title(&i.uri, &i.name).to_string());
+        let name = if css::deezer() && root {
+            self.v.kind.and_then(|k| KINDS.get(k)).map_or_else(|| tr("Library").to_string(), |name| tr(name).to_string())
+        } else {
+            folder.map_or_else(|| tr("Library").to_string(), |i| item_title(&i.uri, &i.name).to_string())
+        };
         page_title(ui, &name);
         ui.space(12.);
         if root && self.v.rail {
@@ -1064,7 +1068,7 @@ impl Desk {
         // Tempo and key take the place of how often a song was played.
         let tempo_w = if mix && w > 520. { 76. + (ui.ctx.measure(tr("Key"), 12.5, Weight::Medium).x + 16.).clamp(74., 110.) } else { 0. };
         let plays = !mix && w > 860. && ts.iter().take(30).any(|t| t.playcount.is_some());
-        let flat = css::spotify();
+        let flat = css::flat();
         if self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri {
             self.track_selection_bar(ui, &list);
         }
@@ -2487,7 +2491,7 @@ pub fn color_row(ui: &mut Ui, key: &'static str, label: &str, value: &mut Option
     let pick = rect(control.left() + words, control.top() + 2., 46., 30.);
     let r = ui.in_rect(("color-pick", key), pick, |ui| ui.add(ColorPicker::new(&mut swatch)));
     ui.ctx.access_label(r.id, label);
-    if css::spotify() {
+    if css::flat() {
         // Flat, a color like that of the line could not be seen.
         ui.painter().stroke(r.rect, Corner::Capsule, 1., text_color().fade(0.2))
     }
