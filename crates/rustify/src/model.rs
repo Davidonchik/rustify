@@ -824,8 +824,11 @@ pub struct Extras {
     /// What the listener changed about the shape of the themes, by the names in [`css::SIZES`].
     #[serde(default)]
     pub shapes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f32>>,
-    /// The file name of the chosen color theme. Without one the theme has its own colors.
+    /// The color theme chosen for each theme, by the name of the theme.
     #[serde(default)]
+    pub theme_colors: std::collections::BTreeMap<String, String>,
+    /// The color theme chosen before every theme kept its own. [`themes::convert`] moves it.
+    #[serde(default, skip_serializing)]
     pub theme: Option<String>,
     #[serde(skip_serializing)]
     pub theme_background: bool,
@@ -1274,6 +1277,8 @@ pub struct View {
     pub connect_prefetched: String,
     pub connect_pending: Option<(String, f64)>,
     pub connect_volume: Option<RemoteVolume>,
+    /// The last message about Spotify Connect, and when it was shown.
+    pub connect_said: Option<(String, f64)>,
     pub connect_active: Option<connect::DeviceView>,
     pub renaming: Option<crate::device_names::Renaming>,
     pub connect_prev_active: Option<connect::DeviceView>,
@@ -1377,7 +1382,8 @@ pub struct RemoteVolume {
     pub target: String,
     pub value: f32,
     pub changed_at: f64,
-    pub sent_at: f64,
+    /// What was sent last. The same value is not sent again.
+    pub sent: Option<f32>,
 }
 pub enum SleepTimer {
     Minutes {

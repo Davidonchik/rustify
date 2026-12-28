@@ -12,6 +12,7 @@ use rustify_proto::endpoints::*;
 use rustify_proto::{DESKTOP_VERSION, USER_AGENT as DESKTOP_USER_AGENT};
 use rustify_audio::GrowingAudio;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -189,11 +190,102 @@ fn shared_format_access() -> &'static Mutex<FormatAccess> {
     CACHE.get_or_init(|| Mutex::new(FormatAccess::default()))
 }
 
+/// Where the learned formats are kept across restarts, for this account only.
+fn format_store() -> &'static Mutex<Option<PathBuf>> {
+    static STORE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(None))
+}
+
 /// Forgets which formats the account may play. Needed when the account changes.
 pub fn reset_format_access() {
     if let Ok(mut access) = shared_format_access().lock() {
         *access = FormatAccess::default();
     }
+    if let Ok(mut path) = format_store().lock() {
+        *path = None;
+    }
+}
+
+/// A short, stable name for an account, so its remembered formats stay apart.
+fn account_key(account: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in account.trim().to_lowercase().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct SavedFormatAccess {
+    #[serde(default)]
+    granted: Vec<u32>,
+    /// Format and the UNIX second after which the refusal no longer holds.
+    #[serde(default)]
+    refused: Vec<(u32, u64)>,
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Restores what the account could play last time. The first track then skips
+/// formats Spotify already refused and starts its download next to the license
+/// request instead of after it: fewer refused requests and a faster start.
+pub fn restore_format_access(dir: &Path, account: &str) {
+    reset_format_access();
+    if account.trim().is_empty() {
+        return;
+    }
+    let path = dir.join(format!("format-access-{:016x}.json", account_key(account)));
+    let now = unix_seconds();
+    if let Ok(bytes) = std::fs::read(&path) {
+        if let Ok(saved) = serde_json::from_slice::<SavedFormatAccess>(&bytes) {
+            if let Ok(mut access) = shared_format_access().lock() {
+                access.granted = saved.granted.into_iter().filter(|f| *f <= 32).collect();
+                for (format, until) in saved.refused {
+                    if format <= 32 && until > now {
+                        access.refused.insert(format, Instant::now() + Duration::from_secs(until - now));
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(mut kept) = format_store().lock() {
+        *kept = Some(path);
+    }
+}
+
+fn remember_format_access() {
+    let saved = {
+        let Ok(access) = shared_format_access().lock() else { return };
+        let now = unix_seconds();
+        let refused = access
+            .refused
+            .iter()
+            .filter_map(|(&format, &at)| {
+                let left = REFUSAL_TTL.saturating_sub(at.elapsed());
+                (!left.is_zero()).then(|| (format, now + left.as_secs()))
+            })
+            .collect();
+        SavedFormatAccess {
+            granted: access.granted.iter().copied().collect(),
+            refused,
+        }
+    };
+    let Some(path) = format_store().lock().ok().and_then(|p| p.clone()) else { return };
+    let Ok(bytes) = serde_json::to_vec(&saved) else { return };
+    if std::fs::read(&path).ok().as_deref() == Some(bytes.as_slice()) {
+        return;
+    }
+    let _ = crate::user_data::write_settings(&path, &bytes);
+}
+
+fn learn_format_access(granted: u32, refused: &[u32]) {
+    if let Ok(mut access) = shared_format_access().lock() {
+        access.learn(granted, refused);
+    }
+    remember_format_access();
 }
 
 /// How long a format the account was refused is tried last. Short enough to
@@ -869,6 +961,17 @@ impl SpClient {
         parse_alternatives(extension_value(&raw)?)
     }
 
+    /// Whether `other` is the song `uri` under another address. Spotify also answers
+    /// with songs that only stand in for one that is gone. When nothing can be asked
+    /// right now the answer is yes, as playing the song would fail just the same.
+    async fn is_same_song(&self, uri: &str, other: &str) -> bool {
+        let (uri, other) = ([uri], [other]);
+        let (a, b) = tokio::join!(self.extended_metadata(&uri, 10), self.extended_metadata(&other, 10));
+        let (Ok(a), Ok(b)) = (a, b) else { return true };
+        let song = |raw: &[u8]| extension_value(raw).ok().and_then(Identity::parse);
+        matches!((song(&a), song(&b)), (Some(a), Some(b)) if a.is(&b))
+    }
+
     /// Fetch extended-metadata audio file entries (Ogg/FLAC/AAC formats), and how loud the song is.
     pub async fn audio_files_for_track(
         &self,
@@ -1070,6 +1173,7 @@ impl SpClient {
         if let Ok(mut access) = shared_format_access().lock() {
             access.learn(chosen.format, &refused);
         }
+        remember_format_access();
         let mut enc = self
             .download_audio_interactive(chosen.format, &chosen.file_id)
             .await?;
@@ -1126,6 +1230,20 @@ impl SpClient {
         cache: Option<&AudioCache>,
         ready: R,
     ) -> Result<(u32, Arc<GrowingAudio>), SpotifyError> {
+        self.stream_audio_under_with(track_uri, cache_uri, cache, ready, None)
+            .await
+    }
+
+    /// The same with audio files that were already asked for while the track
+    /// was being relinked, so the first request does not wait for the second.
+    pub async fn stream_audio_under_with<R: FnOnce(u32, Arc<GrowingAudio>)>(
+        &self,
+        track_uri: &str,
+        cache_uri: &str,
+        cache: Option<&AudioCache>,
+        ready: R,
+        files: Option<Result<(Vec<AudioFileEntry>, Option<SongLoudness>), SpotifyError>>,
+    ) -> Result<(u32, Arc<GrowingAudio>), SpotifyError> {
         // A track fetched for one quality is not the one asked for in another.
         let quality = self.chosen_quality();
         let memory_key = format!("{}|{cache_uri}", quality.cache_tag());
@@ -1135,15 +1253,18 @@ impl SpClient {
         }
         let mut ready = Some(ready);
         let refused = match self
-            .stream_release(track_uri, cache_uri, cache, &mut ready, quality)
+            .stream_release(track_uri, cache_uri, cache, &mut ready, quality, files)
             .await
         {
             Err(e) if is_forbidden(&e) && ready.is_some() => e,
             result => return result,
         };
         for uri in self.alternative_tracks(track_uri).await.unwrap_or_default() {
+            if !self.is_same_song(track_uri, &uri).await {
+                continue;
+            }
             match self
-                .stream_release(&uri, cache_uri, cache, &mut ready, quality)
+                .stream_release(&uri, cache_uri, cache, &mut ready, quality, None)
                 .await
             {
                 Ok(audio) => return Ok(audio),
@@ -1161,6 +1282,7 @@ impl SpClient {
         cache: Option<&AudioCache>,
         ready: &mut Option<R>,
         quality: AudioQuality,
+        files: Option<Result<(Vec<AudioFileEntry>, Option<SongLoudness>), SpotifyError>>,
     ) -> Result<(u32, Arc<GrowingAudio>), SpotifyError> {
         if let Some(remaining) = self.license_cooldown_remaining() {
             return Err(SpotifyError::Status {
@@ -1175,15 +1297,22 @@ impl SpClient {
         // Unpacking the decryption engine takes about as long as a request, so
         // it runs next to them.
         let engine = tokio::task::spawn_blocking(PlayPlayEngine::new);
-        let (files, token) = tokio::join!(
-            self.audio_files_for_track(track_uri),
-            self.client_token_cached()
-        );
-        let (files, loudness) = files?;
+        let (files, loudness, token) = match files {
+            Some(Ok((files, loudness))) => (files, loudness, self.client_token_cached().await?),
+            Some(Err(e)) => return Err(e),
+            None => {
+                let (files, token) = tokio::join!(
+                    self.audio_files_for_track(track_uri),
+                    self.client_token_cached()
+                );
+                let (files, loudness) = files?;
+                (files, loudness, token?)
+            }
+        };
         if let (Some(cache), Some(loudness)) = (cache, loudness) {
             cache.levels().note(cache_uri, loudness)
         }
-        let mut token = token?;
+        let mut token = token;
         let candidates = shared_format_access()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1223,9 +1352,7 @@ impl SpClient {
                 match license {
                     Ok(license) => {
                         let format = file.format;
-                        if let Ok(mut access) = shared_format_access().lock() {
-                            access.learn(format, &refused);
-                        }
+                        learn_format_access(format, &refused);
                         let engine = engine.await.map_err(engine_error)?.map_err(engine_error)?;
                         let entry = cache.and_then(|c| c.begin_tagged(cache_uri, format, quality.cache_tag()).ok());
                         let audio = match entry.as_ref().and_then(|e| e.file().ok()) {
@@ -1332,7 +1459,51 @@ impl SpClient {
             encode_segment(uri)
         );
         let v = self.api.get_json(&url).await.ok()?;
-        playback_audio_uri(&v, uri)
+        let other = playback_audio_uri(&v, uri)?;
+        self.is_same_song(uri, &other).await.then_some(other)
+    }
+}
+
+/// What tells one song from another in Spotify's metadata of a track.
+#[derive(Debug, Default)]
+struct Identity {
+    title: String,
+    artists: Vec<String>,
+    /// The code of the recording, the same on every release of it.
+    isrc: Option<String>,
+    duration_ms: u64,
+}
+
+impl Identity {
+    fn parse(track: &[u8]) -> Option<Self> {
+        let fields = parse_fields(track).ok()?;
+        let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_lowercase();
+        let all = |num| fields.iter().filter(move |f| f.num == num && f.wire == 2).filter_map(|f| parse_fields(f.bytes).ok());
+        let title = text(first_bytes(&fields, 2)?);
+        let zigzag = first_varint(&fields, 7).unwrap_or(0);
+        (!title.is_empty()).then(|| Self {
+            title,
+            artists: all(4).filter_map(|a| first_bytes(&a, 2).map(text)).collect(),
+            isrc: all(10).find(|id| first_bytes(id, 1) == Some(b"isrc"))
+                .and_then(|id| first_bytes(&id, 2).map(text)),
+            duration_ms: zigzag >> 1,
+        })
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        if self.isrc.is_some() && self.isrc == other.isrc {
+            return true;
+        }
+        // "Song (feat. X)" and "Song - Remastered" are "Song".
+        let base = |t: &str| {
+            let end = [" - ", " (", " ["].iter().filter_map(|s| t.find(s)).min().unwrap_or(t.len());
+            t[..end].trim().to_string()
+        };
+        // A music video is the song with something before or after it.
+        let video = self.title.contains("video") || other.title.contains("video");
+        self.artists.iter().any(|a| other.artists.contains(a))
+            && base(&self.title) == base(&other.title)
+            && (video || self.title == other.title || self.duration_ms.abs_diff(other.duration_ms) <= 10_000)
     }
 }
 
@@ -1660,6 +1831,32 @@ mod tests {
     }
 
     #[test]
+    fn only_the_same_song_can_stand_in_for_another() {
+        let song = |title: &str, artist: &str, isrc: &str, ms: u64| {
+            let (mut a, mut id, mut t) = (Vec::new(), Vec::new(), Vec::new());
+            field_string(&mut a, 2, artist);
+            field_string(&mut id, 1, "isrc");
+            field_string(&mut id, 2, isrc);
+            field_string(&mut t, 2, title);
+            field_bytes(&mut t, 4, &a);
+            field_varint(&mut t, 7, ms * 2);
+            field_bytes(&mut t, 10, &id);
+            Identity::parse(&t).unwrap()
+        };
+        let asked = song("Coffee", "Pipo", "AA1", 150_000);
+        assert_eq!(asked.duration_ms, 150_000);
+        // Another release, a clean version and the song next to its video.
+        assert!(asked.is(&song("Kaffee", "Somebody", "aa1", 150_000)));
+        assert!(asked.is(&song("Coffee (Clean)", "pipo", "AA2", 151_000)));
+        assert!(asked.is(&song("Coffee - Official Video", "Pipo", "AA3", 190_000)));
+        // Another song of the artist, a cover and a remix.
+        assert!(!asked.is(&song("Tea", "Pipo", "AA4", 150_000)));
+        assert!(!asked.is(&song("Coffee", "Somebody", "AA5", 150_000)));
+        assert!(!asked.is(&song("Coffee - Club Remix", "Pipo", "AA6", 300_000)));
+        assert!(Identity::parse(&[]).is_none());
+    }
+
+    #[test]
     fn reads_alternative_releases_from_track_metadata() {
         let gid = |id: &str| {
             let digits = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -1710,6 +1907,25 @@ mod tests {
             assert_eq!(audio_quality(), quality);
         }
         set_audio_quality(AudioQuality::Auto);
+    }
+
+    #[test]
+    fn remembered_formats_survive_a_restart_for_the_same_account() {
+        let dir = std::env::temp_dir().join(format!("rustify-format-access-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        restore_format_access(&dir, "Night");
+        learn_format_access(1, &[2]);
+        reset_format_access();
+        restore_format_access(&dir, "SomeoneElse");
+        assert!(!shared_format_access().lock().unwrap().granted.contains(&1));
+        restore_format_access(&dir, "night");
+        {
+            let access = shared_format_access().lock().unwrap();
+            assert!(access.granted.contains(&1));
+            assert!(access.is_refused(2));
+        }
+        reset_format_access();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

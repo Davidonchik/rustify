@@ -21,7 +21,7 @@ const NARROWEST: f32 = 296.;
 
 /// A line with a choice. In glass the artwork behind it shows through.
 fn field_color(hover: f32) -> Color {
-    if css::spotify() {
+    if css::spotify() && !css::see_through() {
         Color::hex(CARD_BG).lerp(Color::hex(0x2a2a2a), hover)
     } else {
         Color::white(0.07 + 0.06 * hover)
@@ -45,7 +45,7 @@ fn wave_bezel(ui: &mut Ui, r: &Response, a: Rect, hover: f32) -> (Rect, f32, Col
 }
 /// Corners are rounder in glass.
 fn corner(r: f32) -> f32 {
-    if css::spotify() { r } else { r + 4. }
+    if css::spotify() && !css::see_through() { r } else { r + 4. }
 }
 
 /// Where the editor is.
@@ -63,6 +63,8 @@ fn green_button(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, enabled: bool
         accent_color().lerp(WHITE, 0.2 * h).fade(if enabled { 1. } else { 0.3 })
     } else if enabled {
         accent_color().lerp(Color::hex(0x3be478), h)
+    } else if css::see_through() {
+        Color::white(0.14)
     } else {
         Color::hex(0x174c2c)
     };
@@ -423,6 +425,9 @@ impl Desk {
             content.width(),
             if compact { 52. } else { 64. },
         );
+        if css::see_through() {
+            picture::plate(ui, "mix-plate", head.expand2(vec2(8., -6.)), 12.)
+        }
         let action = self.mix_header(ui, head, &mut e, wide);
         let body = Rect {
             min: vec2(content.left(), head.bottom()),

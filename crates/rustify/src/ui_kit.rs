@@ -99,7 +99,7 @@ impl Look {
         ctx.theme.thick.blur = self.blur;
         ctx.theme.regular.blur = self.blur * 0.75;
         ctx.theme.glass_tint = self.tint;
-        ctx.theme.flat = css::spotify().then_some(Color::hex(0x282828));
+        ctx.theme.flat = (css::spotify() && !css::see_through()).then_some(Color::hex(0x282828));
     }
 }
 /// Adds the typefaces that come with the app. [`fonts`] takes them by name.
@@ -952,11 +952,19 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
         .unwrap_or_else(ink_color)
         .fade(op);
     let (top, bottom, fg) = if plain && css::spotify() { (text_color(), text_color(), ink_color()) } else { (top, bottom, fg) };
+    let clear = css::see_through();
+    let corner = if clear { Corner::Radius(b.height() * 0.24) } else { Corner::Capsule };
+    // Over a picture the player has only the sign.
+    let bare = clear && plain;
+    let fg = if bare { text_color() } else { fg };
     let mut p = ui.painter();
-    p.shadow(b, Corner::Capsule, 12., Color::black(0.28 * op));
-    p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
+    if !bare {
+        p.shadow(b, corner, 12., Color::black(0.28 * op));
+        p.gradient(b, corner, top, bottom, vec2(0.25, 1.));
+        picture::rim(&mut p, b, corner)
+    }
     if !loading {
-        let icon = a.width().min(a.height()) * 0.55 * gel.scale;
+        let icon = a.width().min(a.height()) * if bare { 0.8 } else { 0.55 } * gel.scale;
         for (i, k) in [(Icon::Pause, t), (Icon::Play, 1. - t)] {
             if k > 0.01 {
                 p.icon(
@@ -1376,12 +1384,18 @@ pub fn section_title(ui: &mut Ui, s: &str) {
 
 /// A small choice in a line of choices. The chosen one is filled.
 pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) -> bool {
+    chip_on(ui, key, a, s, size, on, None)
+}
+/// [`chip`] on a color of its own.
+pub fn chip_on(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool, ground: Option<Color>) -> bool {
     let (r, h) = hit(ui, key, a, s);
     let gel = PressEffect::update(ui.ctx, &r, ui.enabled as u8 as f32);
     let t = turned(ui, r.id.with("sel"), on);
     let corner = button_corner(gel.rect.height());
     let mut p = ui.painter();
-    p.fill(gel.rect, corner, Color::white(0.1 + 0.07 * h).lerp(text_color(), t));
+    let rest = ground.map_or(Color::white(0.1 + 0.07 * h), |c| c.lerp(WHITE, 0.12 * h));
+    p.fill(gel.rect, corner, rest.lerp(text_color(), t));
+    picture::rim(&mut p, gel.rect, corner);
     touch_light(&mut p, &gel, corner, 0.2 * (1. - t));
     button_words(ui, a.expand2(vec2(4., 0.)), &gel, s, None, size, Weight::Semibold, text_color().lerp(ink_color(), t));
     r.clicked()
@@ -1498,6 +1512,9 @@ pub fn choose(ui: &mut Ui, look: Choices, items: &[(Rect, &str)], size: f32, on:
             if let Some(line) = theme.button_border.filter(|c| c.a > 0. && !chips) {
                 p.stroke(gel.rect, corner, 1., line.fade(op * free))
             }
+            if chips && free > 0.5 {
+                picture::rim(&mut p, gel.rect, corner)
+            }
             touch_light(&mut p, gel, corner, 0.2 * free)
         }
     }
@@ -1567,6 +1584,9 @@ pub fn cover_radius(width: f32) -> f32 {
     }
     if css::apple() {
         return if width > 250. { 10. } else if width > 90. { 8. } else if width > 44. { 6. } else { 4. };
+    }
+    if css::see_through() {
+        return if width > 180. { 14. } else if width > 90. { 10. } else { 7. };
     }
     if css::spotify() {
         return if width > 90. { 6. } else { 4. };

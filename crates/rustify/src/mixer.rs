@@ -279,6 +279,9 @@ fn mix_button(ui: &mut Ui, a: Rect, on: bool) -> bool {
     let b = PressEffect::update(ui.ctx, &r, 1.).rect;
     let mut p = ui.painter();
     p.fill(b, Corner::Capsule, Color::white(0.1 + 0.08 * h));
+    if !on {
+        picture::rim(&mut p, b, Corner::Capsule)
+    }
     if on {
         p.stroke(b.expand(1.), Corner::Capsule, 3., Color::white(0.14));
         p.stroke(b.shrink(2.), Corner::Capsule, 2., Color::white(0.68));

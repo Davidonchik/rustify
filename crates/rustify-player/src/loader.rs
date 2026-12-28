@@ -159,16 +159,21 @@ impl Loader {
             }
             // Relinked tracks keep the requested URI as the cache key, so a
             // prefetch and playback of the same track share one download.
-            let resolved = crate::resolve_track_uri(&sp, &cache_uri).await;
+            // The relink lookup and the audio files are asked for together;
+            // for a track that needs no relink the files are used as they are.
+            let files = sp.audio_files_for_track(&cache_uri);
+            let resolved = crate::resolve_track_uri(&sp, &cache_uri);
+            let (resolved, files) = tokio::join!(resolved, files);
             if cache.open(&cache_uri).is_some() {
                 load.set(Progress::Cached(cache_uri));
                 return Ok(());
             }
+            let files = if resolved == cache_uri { Some(files) } else { None };
             let ready = {
                 let load = load.clone();
                 move |format, audio| load.set(Progress::Ready(format, audio))
             };
-            sp.stream_audio_under(&resolved, &cache_uri, Some(&cache), ready)
+            sp.stream_audio_under_with(&resolved, &cache_uri, Some(&cache), ready, files)
                 .await
                 .map(|_| ())
         })

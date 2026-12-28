@@ -3,6 +3,7 @@ mod ab_repeat;
 pub(crate) use ab_repeat::{AbKey, RemoteAbRepeat};
 mod commands;
 mod event_sender;
+mod pace;
 mod state;
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -551,6 +552,8 @@ struct Client {
     session: AuthSession,
     http: reqwest::Client,
     sender: event_sender::Sender,
+    /// Seconds that Spotify asked to wait with the last refusal, or 0.
+    wait: Arc<std::sync::atomic::AtomicU64>,
 }
 
 struct Link {
@@ -593,6 +596,7 @@ impl Link {
                 session: session.clone(),
                 sender: event_sender::Sender::new(session, http.clone(), id),
                 http,
+                wait: Default::default(),
             },
         })
     }
@@ -719,6 +723,10 @@ impl Client {
                 "Command HTTP"
             };
             diagnostic(kind, status as u64);
+        }
+        if status == 429 {
+            let after = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()?.trim().parse().ok());
+            self.wait.store(after.unwrap_or(0), Ordering::Relaxed)
         }
         match status {
             200..=299 => resp
@@ -1213,14 +1221,9 @@ impl Link {
             &id,
             Some(tr("Ready · Select Rustify in Spotify on your phone")),
         );
-        let (wire_tx, mut wire_rx) = tokio::sync::mpsc::unbounded_channel::<Request>();
+        let (wire_tx, wire_rx) = tokio::sync::mpsc::unbounded_channel::<Request>();
         let worker = self.client.clone();
-        let worker_view = view.clone();
-        tokio::spawn(async move {
-            while let Some(req) = wire_rx.recv().await {
-                handle_request(req, &worker, &worker_view).await;
-            }
-        });
+        tokio::spawn(work(wire_rx, worker, view.clone()));
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
@@ -1398,6 +1401,71 @@ impl Link {
     }
 }
 
+/// Who the requests go to. The tests have one of their own.
+trait Wire: Send + Sync {
+    fn volume(&self, target: &str, raw: u32) -> impl Future<Output = Result<()>> + Send;
+    /// How long Spotify asked to wait with the last refusal.
+    fn wait(&self) -> Option<Duration>;
+    fn other(&self, req: Request, view: &watch::Sender<ConnectState>) -> impl Future<Output = ()> + Send;
+}
+impl Wire for Client {
+    fn volume(&self, target: &str, raw: u32) -> impl Future<Output = Result<()>> + Send {
+        self.set_volume(target, raw)
+    }
+    fn wait(&self) -> Option<Duration> {
+        Some(self.wait.swap(0, Ordering::Relaxed)).filter(|s| *s > 0).map(Duration::from_secs)
+    }
+    fn other(&self, req: Request, view: &watch::Sender<ConnectState>) -> impl Future<Output = ()> + Send {
+        handle_request(req, self, view)
+    }
+}
+
+/// Sends what is asked for, one after the other. A volume waits until nothing else does, so of many
+/// only the last one is sent.
+async fn work(mut asked: tokio::sync::mpsc::UnboundedReceiver<Request>, wire: impl Wire, view: watch::Sender<ConnectState>) {
+    let mut pace = pace::Pace::new();
+    loop {
+        let req = match pace.due() {
+            Some(at) => tokio::select! {
+                biased;
+                req = asked.recv() => req,
+                _ = tokio::time::sleep_until(at) => {
+                    if let Some(value) = pace.take() {
+                        send_volume(value, &mut pace, &wire, &view).await
+                    }
+                    continue;
+                }
+            },
+            None => asked.recv().await,
+        };
+        match req {
+            Some(Request::Volume { target, raw }) => {
+                optimistic_volume(&view, &target, raw);
+                pace.set(target, raw)
+            }
+            Some(req) => wire.other(req, &view).await,
+            None => break,
+        }
+    }
+}
+
+async fn send_volume(value: (String, u32), pace: &mut pace::Pace, wire: &impl Wire, view: &watch::Sender<ConnectState>) {
+    match wire.volume(&value.0, value.1).await {
+        Err("Rate limited") => {
+            if pace.refused(tokio::time::Instant::now(), value, wire.wait()) {
+                set_error(view, "Rate limited")
+            }
+        }
+        result => {
+            pace.sent(tokio::time::Instant::now());
+            match result {
+                Ok(()) | Err("Volume is controlled on the device") => {}
+                Err(e) => set_error(view, e),
+            }
+        }
+    }
+}
+
 async fn handle_request(req: Request, client: &Client, view: &watch::Sender<ConnectState>) {
     match req {
         Request::Refresh => match client.cluster().await {
@@ -1440,11 +1508,8 @@ async fn handle_request(req: Request, client: &Client, view: &watch::Sender<Conn
             }
             Err(e) => set_error(view, e),
         },
-        Request::Volume { target, raw } => match client.set_volume(&target, raw).await {
-            Ok(()) => optimistic_volume(view, &target, raw),
-            Err("Volume is controlled on the device") => {}
-            Err(e) => set_error(view, e),
-        },
+        // Has a pace of its own.
+        Request::Volume { .. } => {}
     }
 }
 
@@ -1454,6 +1519,61 @@ mod tests {
     use rustify_core::proxy::{ProxyMode, ProxySettings};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
+
+    /// Refuses the first volumes, as Spotify does after too many of them.
+    #[derive(Default)]
+    struct Speaker {
+        refuses: std::sync::atomic::AtomicU64,
+        heard: std::sync::Mutex<Vec<String>>,
+    }
+    impl Wire for Arc<Speaker> {
+        async fn volume(&self, _: &str, raw: u32) -> Result<()> {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let left = self.refuses.load(Ordering::Relaxed);
+            self.refuses.store(left.saturating_sub(1), Ordering::Relaxed);
+            self.heard.lock().unwrap().push(format!("{raw}{}", if left > 0 { " refused" } else { "" }));
+            if left > 0 { Err("Rate limited") } else { Ok(()) }
+        }
+        fn wait(&self) -> Option<Duration> {
+            Some(Duration::from_secs(1))
+        }
+        async fn other(&self, _: Request, _: &watch::Sender<ConnectState>) {
+            self.heard.lock().unwrap().push("other".into())
+        }
+    }
+    #[tokio::test(start_paused = true)]
+    async fn turning_the_volume_of_a_speaker_is_a_few_requests() {
+        let speaker = Arc::new(Speaker::default());
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (view, seen) = watch::channel(ConnectState::default());
+        let job = tokio::spawn(work(rx, speaker.clone(), view));
+        let turn = |raw| tx.send(Request::Volume { target: "speaker".into(), raw }).ok().unwrap();
+        for raw in 0..100 {
+            turn(raw);
+            tokio::time::sleep(Duration::from_millis(5)).await
+        }
+        tx.send(Request::Refresh).ok().unwrap();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let heard = std::mem::take(&mut *speaker.heard.lock().unwrap());
+        assert!(heard.len() <= 5 && heard.last().unwrap() == "99" && heard.contains(&"other".into()), "{heard:?}");
+        // It is refused twice. Nobody is told, and the newest value arrives.
+        speaker.refuses.store(2, Ordering::Relaxed);
+        for raw in 230..260 {
+            turn(raw);
+            tokio::time::sleep(Duration::from_millis(5)).await
+        }
+        tokio::time::sleep(Duration::from_millis(2600)).await;
+        let heard = std::mem::take(&mut *speaker.heard.lock().unwrap());
+        assert!(heard.len() == 3 && heard[1] == "259 refused" && heard[2] == "259", "{heard:?}");
+        assert_eq!(seen.borrow().error_seq, 0);
+        // Only when it goes on being refused there is a message, and it is one.
+        speaker.refuses.store(50, Ordering::Relaxed);
+        turn(300);
+        tokio::time::sleep(Duration::from_millis(4600)).await;
+        assert_eq!((seen.borrow().error_seq, speaker.heard.lock().unwrap().len()), (1, 4));
+        drop(tx);
+        job.await.unwrap()
+    }
 
     #[test]
     fn dealer_gzip_and_invalid_request() {

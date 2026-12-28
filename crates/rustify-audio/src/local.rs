@@ -306,6 +306,11 @@ impl StreamDecoder {
         self.rate
     }
 
+    /// 0 when the file does not say.
+    pub fn duration_ms(&self) -> u64 {
+        self.duration_ms
+    }
+
     pub(crate) fn open(source: Box<dyn MediaSource>, ext: &str) -> Result<Self, String> {
         Self::probe(MediaSourceStream::new(source, Default::default()), ext)
     }

@@ -603,8 +603,8 @@ fn column_cuts(saved: [f32; 2], kind: Columns, free: f32, words: f32) -> [f32; 2
     [a, b.clamp((a + least).min(end), end)]
 }
 /// The least a column with names gets, and what the title keeps before the next one is there.
-const COLUMN: f32 = 110.;
-const TITLE_COLUMN: f32 = 140.;
+const COLUMN: f32 = 96.;
+const TITLE_COLUMN: f32 = 104.;
 /// Tracks whether a loading state has lasted at least `limit` seconds.
 /// Returns `(stalled, remaining_until_limit)` so callers can schedule one deadline wake-up.
 fn stall_after(loading: bool, since: &mut Option<f64>, now: f64, limit: f64) -> (bool, Option<f64>) {
@@ -3252,13 +3252,15 @@ impl Desk {
     /// The name of the column `n` of a list in `a`, which sorts the list. The arrow tells that it does by
     /// this one, and `desc` which way. Returns whether it was pressed.
     fn column_name(&mut self, ui: &mut Ui, n: usize, a: Rect, label: &str, desc: Option<bool>) -> bool {
-        let w = ui.ctx.measure(label, 11., Weight::Semibold).x.min(a.width());
+        let caret = if desc.is_some() { 18. } else { 0. };
+        let room = (a.width() - caret).max(0.);
+        let w = ui.ctx.measure(label, 11., Weight::Semibold).x.min(room);
         let (r, h) = hit(ui, ("sort", n), Rect { max: vec2(a.max.x.min(a.left() + w + 24.), a.max.y), ..a }, label);
         let on = ui.ctx.animate_bool(r.id.with("on"), desc.is_some(), Tuning::SNAP).clamp(0., 1.);
-        text(ui, sub(a, 0., 0., w + 1., a.height()), label, 11., Weight::Semibold, muted_color().lerp(text_color(), on.max(h)));
+        text(ui, sub(a, 0., 0., (w + 1.).min(room), a.height()), label, 11., Weight::Semibold, muted_color().lerp(text_color(), on.max(h)));
         if let Some(desc) = desc {
             let i = if desc { Icon::CaretDown } else { Icon::CaretUp };
-            ui.painter().icon(vec2(a.left() + w + 12., a.center().y), 12., i, accent_color().fade(on))
+            ui.painter().icon(vec2((a.left() + w + 10.).min(a.right() - 6.), a.center().y), 12., i, accent_color().fade(on))
         }
         r.clicked()
     }
@@ -3305,19 +3307,20 @@ impl Desk {
         // And how much of them the listener wants, which a right click on their names asks for.
         let hidden = self.extra.song_hidden[record as usize];
         let wanted = [0, 1].map(|n| ui.ctx.animate_bool(Id::new(("song-column", record, n)), !hidden[n], SHEET).clamp(0., 1.));
-        // The third one needs what its longest words take, with the gaps on both sides.
+        // The third one needs what its longest values take, with the gaps on both sides.
+        // Long translated headers truncate with an ellipsis instead of hiding the column early.
         let words = match kind {
             Columns::Plays => {
                 let most = ts.iter().filter_map(|t| t.playcount).max().unwrap_or(0);
-                ui.ctx.measure(&format_count(most), 13., Weight::Regular).x.max(ui.ctx.measure(tr("Plays"), 11., Weight::Semibold).x)
+                ui.ctx.measure(&format_count(most), 13., Weight::Regular).x.max(52.)
             }
             Columns::Dated => {
                 let days = ["2020-09-28T00:00:00Z"].into_iter().chain(ts.iter().take(30).map(|t| t.added_at.as_str()));
                 let widest = days.map(|d| ui.ctx.measure(&format_added_at(d), 13., Weight::Regular).x).fold(0., f32::max);
-                widest.max(ui.ctx.measure(tr("Date added"), 11., Weight::Semibold).x)
+                widest.max(64.)
             }
             _ => 0.,
-        } + 36.;
+        } + 34.;
         let shown = has(TITLE_COLUMN + COLUMN) * wanted[0];
         let last = !kind.two();
         let behind = if last { has(TITLE_COLUMN + if hidden[0] { 0. } else { COLUMN } + words) * wanted[1] } else { 0. };
@@ -3496,7 +3499,7 @@ impl Desk {
             let count = t.playcount.map(format_count).filter(|_| plays && !named);
             let lines = if below || kept { 1. } else if count.is_some() { down } else { 0. };
             let top = rect(b.left() + lead, mid - lerp(10., 18., lines), wide + 1., 20.);
-            text(ui, top, name, 13., Weight::Medium, if t.is_playable() || !record { WHITE } else { FAINT });
+            text(ui, top, name, 13., Weight::Medium, if t.playable || !record { WHITE } else { FAINT });
             if t.explicit {
                 explicit(ui, top.right(), top.center().y);
             }
@@ -4488,6 +4491,9 @@ mod tests {
                 }
             }
         }
+        // At a compact 3-column width, title and album compress cleanly to keep the third column visible.
+        let [a, b] = column_cuts([0.; 2], Columns::Dated, 320., 118.);
+        assert!(a * 320. >= 95. && (b - a) * 320. >= 95. && (1. - b) * 320. >= 117., "{a} {b}");
     }
     #[test]
     fn covers_without_room_move_down_and_the_others_fill_the_page() {

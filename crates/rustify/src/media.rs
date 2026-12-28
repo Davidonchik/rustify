@@ -26,6 +26,26 @@ use windows::{
     Win32::{Foundation::HWND, System::WinRT::ISystemMediaTransportControlsInterop},
 };
 
+/// A playback status/tempo transition happened between samples at an unknown
+/// instant. Only motion outside the possible range is a discontinuity.
+#[cfg(any(target_os = "linux", test))]
+fn mpris_jump(delta_ms: i64, elapsed_ms: i64, previous_rate: f32, current_rate: f32) -> bool {
+    let a = (elapsed_ms as f64 * previous_rate as f64) as i64;
+    let b = (elapsed_ms as f64 * current_rate as f64) as i64;
+    delta_ms < a.min(b).saturating_sub(1500) || delta_ms > a.max(b).saturating_add(1500)
+}
+
+#[test]
+fn mpris_does_not_infer_a_seek_when_transport_state_changes() {
+    assert!(!mpris_jump(5000, 5000, 1., 0.), "pause after playing");
+    assert!(!mpris_jump(0, 5000, 0., 1.), "resume after pause");
+    assert!(!mpris_jump(2500, 5000, 1., 0.), "coalesced pause");
+    assert!(!mpris_jump(6500, 5000, 1., 1.5), "tempo change");
+    assert!(!mpris_jump(5000, 5000, 1., 1.), "normal playback");
+    assert!(mpris_jump(-2000, 5000, 1., 0.), "backwards seek");
+    assert!(mpris_jump(30_000, 5000, 1., 1.), "forwards seek");
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use rust_glass::winit::window::Window;
@@ -90,7 +110,6 @@ mod linux {
         shuffle: bool,
         loop_status: &'static str,
         volume: f64,
-        pending_seek: Option<i64>,
     }
 
     impl Default for MprisState {
@@ -106,7 +125,6 @@ mod linux {
                 shuffle: false,
                 loop_status: "None",
                 volume: 0.0,
-                pending_seek: None,
             }
         }
     }
@@ -289,7 +307,6 @@ mod linux {
                 .saturating_add(offset / 1000)
                 .clamp(0, maximum.max(0));
             self.player.seek_ms(target as u64);
-            self.lock_state().pending_seek = Some(target.saturating_mul(1000));
         }
         fn set_position(&self, track_id: ObjectPath<'_>, position: i64) {
             let duration_ms = {
@@ -302,7 +319,6 @@ mod linux {
             let maximum = duration_ms.saturating_mul(1000) as i64;
             let target = position.clamp(0, maximum.max(0));
             self.player.seek_ms((target / 1000) as u64);
-            self.lock_state().pending_seek = Some(target);
         }
     }
 
@@ -312,6 +328,9 @@ mod linux {
         last_uri: Option<String>,
         last_pos_ms: u64,
         last_at: Instant,
+        last_rate: f32,
+        last_seek_serial: Option<u64>,
+        last_clock_serial: Option<u64>,
         pub direction: Arc<AtomicI8>,
     }
 
@@ -346,6 +365,9 @@ mod linux {
                 last_uri: None,
                 last_pos_ms: 0,
                 last_at: Instant::now(),
+                last_rate: 0.,
+                last_seek_serial: None,
+                last_clock_serial: None,
                 direction,
             })
         }
@@ -447,20 +469,29 @@ mod linux {
                         changed.push("Metadata");
                     }
                 }
-                if let Some(pos) = state.pending_seek.take() {
-                    seek_signal = Some(pos);
-                }
             }
-            if seek_signal.is_none() && !track_changed {
+            let rate = if a.is_playing() { a.speed() } else { 0. };
+            // A synthesized Connect state has no local playback generation or
+            // seek serial. Changing devices by itself is not an explicit seek.
+            let seek_serial = (a.playback_generation != 0).then_some(a.seek_serial);
+            let explicit_seek = matches!((self.last_seek_serial, seek_serial), (Some(old), Some(new)) if old != new);
+            let clock_serial = (a.playback_generation != 0).then_some(a.clock_serial);
+            // Multiple coalesced play/pause/tempo changes leave the elapsed
+            // motion unknown, even when both endpoint rates are the same.
+            let missed_clock_changes = matches!((self.last_clock_serial, clock_serial),
+                (Some(old), Some(new)) if new.wrapping_sub(old) > 1);
+            if !track_changed && uri.is_some() {
                 let actual = a.position_ms as i64 - self.last_pos_ms as i64;
-                let expected = if a.is_playing() { (elapsed_ms as f32 * a.speed()) as i64 } else { 0 };
-                if (actual - expected).abs() > 1500 {
+                if explicit_seek || !missed_clock_changes && super::mpris_jump(actual, elapsed_ms, self.last_rate, rate) {
                     seek_signal = Some(a.position_ms.saturating_mul(1000) as i64);
                 }
             }
             self.last_uri = uri;
             self.last_pos_ms = a.position_ms;
             self.last_at = now;
+            self.last_rate = rate;
+            self.last_seek_serial = seek_serial;
+            self.last_clock_serial = clock_serial;
             if !changed.is_empty() {
                 self.notify(&changed)?;
             }
@@ -551,6 +582,7 @@ mod linux {
             });
             song.duration_ms = 123_000;
             state.now_playing = Some(song);
+            state.playback_generation = 1;
             state.playing = true;
             state.duration_ms = 123_000;
             state.position_ms = 5_000;
@@ -653,7 +685,52 @@ mod linux {
             let volume: OwnedValue = reply.body().deserialize().unwrap();
             let volume = f64::try_from(volume).unwrap();
             assert!((volume - 0.25).abs() < 1e-6);
-            assert!((player.snapshot().volume - 0.25).abs() < 1e-4);
+            // The D-Bus property updates synchronously, but the engine handles its
+            // command on another thread. Wait for the acknowledged snapshot.
+            let deadline = Instant::now() + std::time::Duration::from_secs(2);
+            while (player.snapshot().volume - 0.25).abs() >= 1e-4 {
+                assert!(Instant::now() < deadline, "player did not apply the volume");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+
+            // Simulate the long gaps between syncs when Wayland gives a covered
+            // window no frames. Observe the actual D-Bus signal, not only the
+            // bookkeeping in Media.
+            use futures_util::StreamExt;
+            use std::time::Duration;
+            let bus = rt.block_on(zbus::Connection::session()).unwrap();
+            let proxy = rt.block_on(zbus::Proxy::new(&bus, BUS_NAME, OBJECT_PATH, PLAYER_IFACE)).unwrap();
+            let mut seeks = rt.block_on(proxy.receive_signal("Seeked")).unwrap();
+            for playing in [true, false] {
+                media.last_at = Instant::now() - Duration::from_secs(5);
+                state.playing = playing;
+                state.paused = !playing;
+                if !playing { state.position_ms += 5000 }
+                media.sync(&state).unwrap();
+                let reply = conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(PLAYER_IFACE, "PlaybackStatus")).unwrap();
+                let status: OwnedValue = reply.body().deserialize().unwrap();
+                assert_eq!(String::try_from(status).unwrap(), if playing { "Playing" } else { "Paused" });
+                assert!(rt.block_on(async { tokio::time::timeout(Duration::from_millis(150), seeks.next()).await }).is_err(),
+                    "pause/resume sent a false Seeked");
+            }
+            state.seek_serial += 1;
+            state.position_ms += 200;
+            media.sync(&state).unwrap();
+            let signal = rt.block_on(async { tokio::time::timeout(Duration::from_secs(2), seeks.next()).await })
+                .expect("short seek did not send Seeked").expect("signal stream closed");
+            let pos: i64 = signal.body().deserialize().unwrap();
+            assert_eq!(pos, state.position_ms as i64 * 1000);
+            state.playing = true;
+            state.paused = false;
+            state.clock_serial += 1;
+            media.sync(&state).unwrap();
+            assert!(rt.block_on(async { tokio::time::timeout(Duration::from_millis(150), seeks.next()).await }).is_err());
+            media.last_at = Instant::now() - Duration::from_secs(5);
+            state.position_ms += 1000;
+            state.clock_serial += 2; // Played briefly, paused, and resumed before a wake was handled.
+            media.sync(&state).unwrap();
+            assert!(rt.block_on(async { tokio::time::timeout(Duration::from_millis(150), seeks.next()).await }).is_err(),
+                "coalesced pause/resume sent a false Seeked");
 
             let _ = std::fs::remove_dir_all(&data);
         }
@@ -685,7 +762,7 @@ mod macos {
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicI8, Ordering};
     use std::sync::{mpsc, Arc};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     type Event = NonNull<MPRemoteCommandEvent>;
     type Status = MPRemoteCommandHandlerStatus;
@@ -779,10 +856,7 @@ mod macos {
         let spawned = std::thread::Builder::new()
             .name("macos-now-playing-art".into())
             .spawn(move || {
-                let Ok(client) = reqwest::blocking::Client::builder()
-                    .timeout(Duration::from_secs(10))
-                    .build()
-                else {
+                let Some(client) = super::art_client() else {
                     return;
                 };
                 while let Ok(mut url) = req_rx.recv() {
@@ -1088,6 +1162,7 @@ mod macos {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::time::Duration;
 
         fn sample_state(at: Instant) -> PublishedState {
             PublishedState {
@@ -1246,6 +1321,15 @@ fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
     std::fs::read(&path).ok()
 }
 
+/// Loads covers for the media controls of the system, through the proxy like everything else.
+#[cfg(any(windows, target_os = "macos"))]
+fn art_client() -> Option<reqwest::blocking::Client> {
+    reqwest::blocking::ClientBuilder::from(rustify_core::proxy::client_builder())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .ok()
+}
+
 #[cfg(windows)]
 fn fetch_art_bytes(client: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {
     if let Some(bytes) = local_cover_bytes(url) {
@@ -1363,10 +1447,9 @@ impl Media {
         std::thread::Builder::new()
             .name("smtc-art".into())
             .spawn(move || {
-                let client = reqwest::blocking::Client::builder()
-                    .timeout(std::time::Duration::from_secs(10))
-                    .build()
-                    .unwrap_or_else(|_| reqwest::blocking::Client::new());
+                let Some(client) = art_client() else {
+                    return;
+                };
                 while let Ok(mut job) = req_rx.recv() {
                     // Coalesce rapid skips so we only fetch the latest track's cover.
                     while let Ok(newer) = req_rx.try_recv() {

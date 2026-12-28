@@ -473,13 +473,12 @@ impl Desk {
             return;
         }
         if let Some(target) = remote {
-            if let Some(rv) = self.v.connect_volume.as_mut() {
-                rv.target = target;
+            if let Some(rv) = self.v.connect_volume.as_mut().filter(|rv| rv.target == target) {
                 rv.value = v;
                 rv.changed_at = now;
             } else {
                 self.v.connect_volume = Some(RemoteVolume {
-                    target, value: v, changed_at: now, sent_at: f64::NEG_INFINITY,
+                    target, value: v, changed_at: now, sent: None,
                 });
             }
         } else {
@@ -795,8 +794,8 @@ impl Desk {
             (104., repeat, repeats, !dj && a.repeat != RepeatMode::Off, !dj || speaks),
         ] {
             let drawn = match i {
-                Icon::Backward if flat => Icon::SkipBack,
-                Icon::Forward if flat => Icon::SkipForward,
+                Icon::Backward if flat && !css::see_through() => Icon::SkipBack,
+                Icon::Forward if flat && !css::see_through() => Icon::SkipForward,
                 i => i,
             };
             if shown && icon(ui, dx as i32, Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k)), drawn, label, on) {

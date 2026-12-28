@@ -1,0 +1,25 @@
+/**
+ * @name Synthwave 84
+ * @author JCicconi-31
+ * @description Neon pink and cyan on deep purple, after the SynthWave '84 palette by Robb Owen.
+ * @version 1.0.0
+ */
+:root {
+  --bg-top: #262335;
+  --bg-bottom: #171520;
+  --bg-glow: rgba(255, 126, 219, 0.22);
+
+  --accent: #ff7edb;
+  --text: #ffffff;
+  --muted: #b6b1d6;
+  --faint: #848bbd;
+  --ink: #171520;
+
+  --surface-bg: rgba(70, 52, 101, 0.42);
+  --surface-border: rgba(73, 84, 149, 0.55);
+
+  --button-active-bg: #ff7edb;
+  --button-active-color: #171520;
+  --play-bg: #36f9f6;
+  --play-color: #171520;
+}

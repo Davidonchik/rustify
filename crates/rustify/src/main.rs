@@ -44,6 +44,7 @@ mod native;
 mod offline;
 mod pace;
 mod pages;
+mod picture;
 mod playback;
 mod proxy;
 mod session;
@@ -590,8 +591,7 @@ impl App for Rustify {
         self.pump_tray(ctx);
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {
-            d.local = d.player.snapshot();
-            d.mix_tick()
+            d.transport_woken()
         }
     }
     fn closed(&mut self) {
@@ -957,6 +957,7 @@ struct Desk {
     movie: playback::Movie,
     mixer: mixer::Mixer,
     themes: themes::Themes,
+    picture: picture::Picture,
     updater: updater::Updater,
     news: Option<updater::News>,
     v: View,

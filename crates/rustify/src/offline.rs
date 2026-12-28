@@ -47,6 +47,13 @@ pub struct ActiveExport {
     pub cancel: Arc<AtomicBool>,
 }
 
+impl Drop for ActiveExport {
+    /// It would go on with the old login and the old proxy after signing out or choosing another proxy.
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed)
+    }
+}
+
 pub fn default_download_dir() -> PathBuf {
     #[cfg(windows)]
     if let Some(dir) = crate::setup::downloads_dir() {
@@ -606,4 +613,12 @@ impl Desk {
         }
         shift
     }
+}
+
+#[test]
+fn an_export_ends_with_the_session_it_belongs_to() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let export = ActiveExport { id: 1, current: String::new(), done: 0, total: 2, source: String::new(), canceling: false, cancel: cancel.clone() };
+    drop(Some(export));
+    assert!(cancel.load(Ordering::Relaxed));
 }

@@ -3,7 +3,7 @@
 | | What it is | Who gets it |
 | --- | --- | --- |
 | **A theme** | A whole look, like Spotify, Liquid Glass and Apple Music. Written in Rust, a part of the app | Everyone, with the next version of Rustify |
-| **A color theme** | One CSS file in this folder that only names colors. Goes with every theme | Everyone, in the gallery of the app |
+| **A color theme** | One CSS file in this folder that only names colors. It changes the colors of the theme it is used with; every theme keeps the one chosen for it. | Everyone, in the gallery of the app |
 | **A change for yourself** | The settings of the theme in use, and Custom CSS over every theme | Only you |
 
 CSS does not make a theme. A file that gives Liquid Glass other corners and colors stays with you, and a pull

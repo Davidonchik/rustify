@@ -391,7 +391,7 @@ impl Desk {
         }
         ui.opacity = opacity;
         let mut on = !self.extra.no_connect;
-        let (size, y) = if css::spotify() { (36., 16.5) } else { (52., 15.5) };
+        let (size, y) = if css::spotify() && !css::see_through() { (36., 16.5) } else { (52., 15.5) };
         let r = ui.in_rect("sync-switch", sub(a, a.width() - 16. - size, y, size, 32.), |ui| ui.add(Toggle::new(&mut on).scale(0.86).tint(accent_color())));
         ui.ctx.access_label(r.id, label);
         if r.changed() {

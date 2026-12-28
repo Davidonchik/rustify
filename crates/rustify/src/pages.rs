@@ -865,7 +865,7 @@ impl Desk {
         let (side, step) = if flat { (48., 52.) } else { (40., 44.) };
         let mut x = 0.;
         if !ts.is_empty() {
-            let pressed = if flat && self.mixes(uri) {
+            let pressed = if flat && self.mixes(uri) && !css::see_through() {
                 mixer::mix_play(ui, mid(0., z, z), on && self.audio.is_playing(), on && self.audio.audio_loading)
             } else {
                 play(ui, "context", mid(0., z, z), on && self.audio.is_playing(), on && self.audio.audio_loading)
@@ -1373,7 +1373,7 @@ impl Desk {
                 }
                 for (n, (c, w)) in self.v.moods.chips.iter().zip(&widths).enumerate() {
                     let b = sub(area, at, 0., *w, HIGH);
-                    if b.intersects(&ui.clip) && chip(ui, ("mood", n), b, &c.title, 13.5, self.v.moods.on.as_ref() == Some(&c.query)) {
+                    if b.intersects(&ui.clip) && chip_on(ui, ("mood", n), b, &c.title, 13.5, self.v.moods.on.as_ref() == Some(&c.query), css::active().tag_bg) {
                         pressed = Some(c.query.clone())
                     }
                     at += w + GAP

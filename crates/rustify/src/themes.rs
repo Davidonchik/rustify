@@ -203,7 +203,7 @@ fn contrast(a: Color, b: Color) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-fn folder() -> PathBuf {
+pub fn folder() -> PathBuf {
     user_data::data_dir().join("themes")
 }
 fn file(id: &str) -> PathBuf {
@@ -318,6 +318,11 @@ pub fn convert(e: &mut Extras) {
     if let Some(old) = e.custom.take().as_deref().and_then(open) {
         take_apart(e, old)
     }
+    if let Some(old) = e.theme.take() {
+        if !old.is_empty() {
+            e.theme_colors.entry(e.worn().into()).or_insert(old);
+        }
+    }
 }
 fn take_apart(e: &mut Extras, old: Theme) {
     let base = said(&old.css, "base", 16).to_lowercase();
@@ -334,9 +339,10 @@ fn take_apart(e: &mut Extras, old: Theme) {
     if skin == Skin::Glass {
         e.glass_mut().take(&old.colors, &usual)
     }
-    if e.theme.is_none() && old.has_colors() {
+    if e.theme.is_none() && e.color_theme().is_none() && old.has_colors() {
         let own = Theme { palette: String::new(), ..old.clone() }.has_colors();
-        e.theme = Some(if own || !file(&old.palette).exists() { old.id } else { old.palette })
+        let chosen = if own || !file(&old.palette).exists() { old.id } else { old.palette };
+        e.set_color_theme(Some(&chosen))
     }
 }
 fn fetch() -> Option<Vec<u8>> {
@@ -380,7 +386,7 @@ fn shelf_of_the_repository() -> Vec<u8> {
 
 /// Shows what was chosen before there is a [`Desk`].
 pub fn start(e: &Extras) {
-    css::set_theme(outfit(e, e.theme.as_deref().and_then(open)), false)
+    css::set_theme(outfit(e, e.color_theme().and_then(open)), false)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -745,7 +751,7 @@ impl Desk {
             return;
         }
         self.themes.checked = ctx.time;
-        let now = self.extra.theme.as_deref().map(|id| stamp(&file(id)));
+        let now = self.extra.color_theme().map(|id| stamp(&file(id)));
         if now == Some(None) {
             // Some editors take the file away for a moment when they save it.
             self.themes.missing += 1;
@@ -764,7 +770,7 @@ impl Desk {
     /// another program writes it, everything stays as it is until [`Self::themes_tick`] tries again.
     pub fn dress(&mut self, ctx: &mut Context) -> bool {
         (self.themes.shown, self.themes.missing) = (None, 0);
-        let id = self.extra.theme.as_deref();
+        let id = self.extra.color_theme();
         let draft = self.themes.draft.as_ref().map(|d| (*d.0).clone());
         let slowly = draft.is_none();
         let colors = id.and_then(|id| draft.filter(|t| t.id == id).or_else(|| open(id)));
@@ -776,7 +782,7 @@ impl Desk {
         true
     }
     fn in_use(&self, theme: &Theme) -> &str {
-        if theme.base.is_some() { self.extra.worn() } else { self.extra.theme.as_deref().unwrap_or("") }
+        if theme.base.is_some() { self.extra.worn() } else { self.extra.color_theme().unwrap_or("") }
     }
     /// Puts on a theme, or a color theme that is in the folder. Neither changes the other one.
     fn use_theme(&mut self, ctx: &mut Context, theme: &Theme) {
@@ -785,7 +791,7 @@ impl Desk {
                 return self.request_mix_action(mixer::MixAction::UseTheme(theme.id.clone()), ctx)
             }
             Some(base) => self.show_skin(ctx, base),
-            None => self.extra.theme = Some(theme.id.clone()).filter(|id| !id.is_empty()),
+            None => self.extra.set_color_theme(Some(theme.id.as_str())),
         }
         self.dress(ctx);
         self.save()
@@ -797,7 +803,7 @@ impl Desk {
     }
     /// Goes back to the colors of the theme.
     pub fn leave_colors(&mut self, ctx: &mut Context) {
-        self.extra.theme = None;
+        self.extra.set_color_theme(None);
         self.dress(ctx);
         self.save()
     }
@@ -851,7 +857,7 @@ impl Desk {
     /// Starts a color theme with the colors that are shown, and goes to its page, where they can be
     /// changed. One that was started like this before and is still the same is taken again.
     fn new_colors(&mut self, ctx: &mut Context) {
-        let chosen = self.extra.theme.as_deref().and_then(open);
+        let chosen = self.extra.color_theme().and_then(open);
         let colors = chosen.as_ref().map_or(String::new(), |t| match self.themes.find(&t.palette) {
             Some(below) => format!("{}\n{}", rules(&below.css), colors_of(&t.css)),
             None => colors_of(&t.css),
@@ -863,7 +869,7 @@ impl Desk {
         };
         let mut theme = Theme::read(&id, &beginning(&name, &colors));
         let as_new = |t: &Theme| rules(&t.css) == rules(&theme.css);
-        let untouched = |t: &Theme| self.extra.theme.as_deref() != Some(&t.id) || !t.has_colors() || self.themes.shared.iter().any(|s| as_new(s));
+        let untouched = |t: &Theme| self.extra.color_theme() != Some(t.id.as_str()) || !t.has_colors() || self.themes.shared.iter().any(|s| as_new(s));
         let begun = self.themes.mine.iter().find(|t| t.id.starts_with("my-colors") && as_new(t) && untouched(t)).cloned();
         if let Some(begun) = &begun {
             theme = (**begun).clone()
@@ -908,7 +914,6 @@ impl Desk {
         let w = ui.available_width().min(TEXT);
         ui.vertical(w, |ui| {
             ui.spacing = 10.;
-            para(ui, tr("They only change the colors and go with every theme. The first one is what the theme brings along."));
             self.theme_setting(ui, "background")
         });
         ui.space(16.);
@@ -941,7 +946,7 @@ impl Desk {
     }
     /// The title of the color themes, and at its end whether the gallery is shown too.
     fn color_filter(&mut self, ui: &mut Ui) {
-        section_title(ui, tr("Color themes"));
+        section_title(ui, tr("Colors|theme"));
         let a = ui.available();
         let a = rect(a.left(), a.top() - 32., a.width(), 32.);
         let (all, mine) = (tr("All"), tr("Installed"));
@@ -971,12 +976,11 @@ impl Desk {
         let cols = ((ui.available_width() + 12.) / (TILE.0 + 12.)).floor().max(2.) as usize;
         let mut act = None;
         for (n, a) in cells(ui, themes.len() + 1, cols, vec2(12., 12.), TILE.1) {
-            // Behind the usual colors is the place for a new one.
-            if n == 1 {
+            if n == themes.len() {
                 self.new_card(ui, a);
                 continue;
             }
-            let theme = &themes[n.saturating_sub(1)];
+            let theme = &themes[n];
             if let Some(what) = self.color_card(ui, a, theme) {
                 act = Some((theme.clone(), what))
             }
@@ -1547,22 +1551,23 @@ mod tests {
         // The shape goes to the settings of the theme, as far as it differs, and the colors to the color themes.
         let mut e = Extras { skin: Some(Skin::Glass), ..Default::default() };
         take_apart(&mut e, of(" * @base spotify", "--radius: 4px; --gap: 8px; --row-height: 60px; --blur: 3px; --accent: #ff0000"));
-        assert_eq!((e.skin, e.theme.as_deref(), e.glass()), (Some(Skin::Spotify), Some("mine"), Default::default()));
+        assert_eq!((e.skin, e.color_theme(), e.glass()), (Some(Skin::Spotify), Some("mine"), Default::default()));
         assert_eq!(sizes(&e, "spotify"), [("--radius".to_owned(), 4.), ("--row-height".to_owned(), 60.)]);
         let own = shape(&e);
         assert_eq!((own.radius, own.gap, own.row_height), (Some(4.), None, Some(60.)));
         assert_eq!(shape(&Extras { skin: Some(Skin::Glass), ..e.clone() }), CustomTheme::default(), "the other theme stays as it was");
         // A color theme that was chosen beside it stays. The glass has settings already.
-        let mut e = Extras { theme: Some("nord".into()), ..Default::default() };
+        let mut e = Extras::default();
+        e.set_color_theme(Some("nord"));
         take_apart(&mut e, of(" * @base glass", "--accent: #ff0000; --blur: 14px; --glass-tint: 0.5; --refraction: 1; --edge-light: 1.5"));
-        assert_eq!((e.theme.as_deref(), sizes(&e, "liquid-glass").len()), (Some("nord"), 0));
+        assert_eq!((e.color_theme(), sizes(&e, "liquid-glass").len()), (Some("nord"), 0));
         let glass = e.glass();
         assert_eq!((glass.blur, glass.clear, glass.bend, glass.shine), (Some(25), Some(50), None, Some(75)));
         // Colors that it only named come along, and one without any chooses nothing.
         for (head, there) in [(" * @base glass\n * @colors no-such-theme", Some("mine")), (" * @base glass", None)] {
             let mut e = Extras::default();
             take_apart(&mut e, of(head, "--gap: 12px"));
-            assert_eq!(e.theme.as_deref(), there)
+            assert_eq!(e.color_theme(), there)
         }
         let all = shelf();
         let nord = all.iter().find(|t| t.id == "nord").unwrap().colors;
@@ -1572,6 +1577,23 @@ mod tests {
         // It is not written again.
         let old: Extras = serde_json::from_str(r#"{ "custom": "no-such-theme" }"#).unwrap();
         assert!(old.custom.is_some() && !serde_json::to_string(&old).unwrap().contains("no-such-theme"));
+    }
+    #[test]
+    fn colors_belong_to_the_theme_that_was_chosen() {
+        let mut e = Extras { skin: Some(Skin::Glass), theme: Some("nord".into()), ..Default::default() };
+        convert(&mut e);
+        assert_eq!((e.color_theme(), e.theme.is_none()), (Some("nord"), true));
+        e.skin = Some(Skin::Spotify);
+        assert_eq!(e.color_theme(), None);
+        e.set_color_theme(Some("dracula"));
+        assert_eq!((e.color_theme(), e.theme_colors.len()), (Some("dracula"), 2));
+        e.skin = Some(Skin::Glass);
+        assert_eq!(e.color_theme(), Some("nord"));
+        // The old single choice moves to the theme it was made beside, and others stay as they were.
+        assert_eq!(serde_json::to_string(&e).unwrap().contains("\"theme\""), false);
+        let saved = serde_json::to_string(&e).unwrap();
+        let back: Extras = serde_json::from_str(&saved).unwrap();
+        assert_eq!((back.color_theme(), back.theme_colors.len()), (Some("nord"), 2));
     }
     #[test]
     fn what_was_changed_before_themes_had_settings_stays() {
@@ -1623,7 +1645,7 @@ mod tests {
             assert!(text.contains(&format!("| `{name}` | {least} to {most}")), "the guide says something else about {name}")
         }
         for name in known.iter().filter(|n| *n != "--pink") {
-            let works = ["#123456", "0.5", "12px", "40px", "250px"].iter().any(|v| css::parse_css_with_stats(&format!(":root {{ {name}: {v} }}")).1 > 0);
+            let works = ["#123456", "0.5", "12px", "40px", "250px", "wall.jpg"].iter().any(|v| css::parse_css_with_stats(&format!(":root {{ {name}: {v} }}")).1 > 0);
             assert!(works, "{name} is in the guide and has no effect")
         }
         let theme = Theme::read("neon-rain", example(GUIDE));

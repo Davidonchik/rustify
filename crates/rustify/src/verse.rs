@@ -28,6 +28,12 @@ fn clock(ui: &mut Ui, pos: u64, playing: bool) -> u64 {
     ui.ctx.set(id, (ms, time));
     ms as u64
 }
+/// A covered surface can miss all frames, so a frame number alone does not
+/// tell whether the lyrics have just come into view.
+fn lyrics_reappeared(last: Option<(u64, f64)>, frame: u64, time: f64, playing: bool) -> bool {
+    last.is_none_or(|(f, at)| f.saturating_add(1) < frame || playing && time - at > 0.75)
+}
+
 fn steady(shown: f64, passed: f64, told: f64) -> f64 {
     let off = told - shown - passed;
     // After a seek the player waits at one place until that is heard, and so does this.
@@ -199,7 +205,7 @@ impl Desk {
         // Large and on the left, everything but the line that is sung faint.
         let music = big && css::apple();
         // Black text needs a cover that is bright enough, and the big player is dark at the bottom.
-        let dark = self.v.expanded || self.cover_color(Some((&song.art, song.color))).luma() < 0.36;
+        let dark = self.v.expanded || css::see_through() || self.cover_color(Some((&song.art, song.color))).luma() < 0.36;
         let size = if flat {
             (laid_width * 0.034).clamp(24., 48.)
         } else if music {
@@ -236,8 +242,11 @@ impl Desk {
             let frame = ui.ctx.frame;
             // The song went on while the lines were not shown. They come at their place, instead of going there
             // while the panel or the player around them still moves.
-            let fresh = ui.ctx.try_get::<u64>(id.with("frame")).is_none_or(|f| f + 1 < frame);
-            ui.ctx.set(id.with("frame"), frame);
+            let time = ui.ctx.time;
+            let previous: Option<(u64, f64)> = ui.ctx.try_get(id.with("last-drawn"));
+            let new_view = previous.is_none_or(|(f, _)| f.saturating_add(1) < frame);
+            let fresh = lyrics_reappeared(previous, frame, time, playing);
+            ui.ctx.set(id.with("last-drawn"), (frame, time));
             let pad = size * 0.78;
             let voice_gap = size * 0.24;
             let reading = |i: usize| found.as_ref().and_then(|r| r.get(i));
@@ -275,7 +284,11 @@ impl Desk {
             // Lyrics that come into sight are at their line already and have it lit. Only one that
             // comes next rolls and lights up.
             if fresh {
-                ui.ctx.set(manual, 0f64);
+                // A slow frame while the user is scrolling is not proof the
+                // view was hidden. Keep their short manual-scroll grace period.
+                if new_view || ui.ctx.try_get::<f64>(manual).is_none_or(|at| at <= time) {
+                    ui.ctx.set(manual, 0f64);
+                }
                 for n in 0..laid.len() {
                     ui.ctx.set(id.with(("focus", n)), Spring::new((active == Some(n)) as u8 as f32))
                 }
@@ -325,8 +338,8 @@ impl Desk {
                             Color::white((0.36 - distance * 0.34).clamp(0.12, 0.36) + 0.2 * h)
                         } else if flat {
                             match (sung, dark) {
-                                (true, _) => Color::white(0.7),
-                                (_, true) => Color::white(0.42),
+                                (true, _) => Color::white(if css::see_through() { 0.8 } else { 0.7 }),
+                                (_, true) => Color::white(if css::see_through() { 0.5 } else { 0.42 }),
                                 _ => Color::black(0.62),
                             }
                             .lerp(WHITE, h)
@@ -385,8 +398,8 @@ impl Desk {
                                 Color::white((0.36 - distance * 0.34).clamp(0.12, 0.36) + 0.2 * h)
                             } else if flat {
                                 match (sung, dark) {
-                                    (true, _) => Color::white(0.7),
-                                    (_, true) => Color::white(0.42),
+                                    (true, _) => Color::white(if css::see_through() { 0.8 } else { 0.7 }),
+                                    (_, true) => Color::white(if css::see_through() { 0.5 } else { 0.42 }),
                                     _ => Color::black(0.62),
                                 }
                                 .lerp(WHITE, h)
@@ -449,6 +462,28 @@ impl Desk {
             return;
         }
         self.verse_foot(ui, rect(b.left(), a.top() + full + 6., width, 26.), l, flat || css::apple())
+    }
+}
+
+#[test]
+fn lyrics_catch_up_after_a_compositor_stops_drawing() {
+    assert!(lyrics_reappeared(None, 1, 0., true));
+    assert!(!lyrics_reappeared(Some((2, 1.)), 3, 1.13, true));
+    assert!(lyrics_reappeared(Some((2, 1.)), 3, 6., true));
+    assert!(lyrics_reappeared(Some((2, 1.)), 4, 1.13, true));
+    assert!(!lyrics_reappeared(Some((2, 1.)), 3, 6., false));
+}
+
+#[test]
+fn visible_unfocused_lyrics_still_request_the_next_frame() {
+    use rust_glass::input::Event;
+    let mut ctx = Context::new();
+    for (time, focused) in [(1., true), (2., false)] {
+        ctx.begin_frame(vec2(100., 100.), 1., time, &[Event::Focus(focused)]);
+        next_light(&mut ctx, 35, Duration::from_millis(16));
+        let at = ctx.repaint_deadline().expect("lyrics ask for a frame");
+        assert!(((at - time) * 1000. - 35.).abs() < 0.1);
+        ctx.end_frame();
     }
 }
 

@@ -55,6 +55,21 @@ impl Extras {
     pub fn worn(&self) -> &'static str {
         themes::official(self.skin.unwrap_or_default())
     }
+    /// The color theme chosen for the theme in use, by its file name.
+    pub fn color_theme(&self) -> Option<&str> {
+        self.theme_colors.get(self.worn()).map(String::as_str)
+    }
+    /// Picks the color theme of the theme in use. Without one the theme has its own colors.
+    pub fn set_color_theme(&mut self, id: Option<&str>) {
+        match id.filter(|id| !id.is_empty()) {
+            Some(id) => {
+                self.theme_colors.insert(self.worn().into(), id.into());
+            }
+            None => {
+                self.theme_colors.remove(self.worn());
+            }
+        }
+    }
     fn theme_setting(&self, key: &str) -> Option<(&'static Kind, Option<&Value>)> {
         let setting = settings_of(self.skin.unwrap_or_default()).iter().find(|s| s.key == key)?;
         Some((&setting.kind, self.theme_settings.get(self.worn()).and_then(|all| all.get(key))))
