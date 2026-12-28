@@ -551,9 +551,21 @@ struct Client {
     id: String,
     session: AuthSession,
     http: reqwest::Client,
-    sender: event_sender::Sender,
     /// Seconds that Spotify asked to wait with the last refusal, or 0.
     wait: Arc<std::sync::atomic::AtomicU64>,
+}
+
+fn http_client() -> Result<reqwest::Client> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("app-platform", HeaderValue::from_static("Win32"));
+    rustify_core::proxy::client_builder()
+        .timeout(Duration::from_secs(8))
+        .pool_idle_timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .default_headers(headers)
+        .user_agent(rustify_core::client::SPOTIFY_USER_AGENT)
+        .build()
+        .map_err(|_| "HTTP unavailable")
 }
 
 struct Link {
@@ -578,23 +590,13 @@ impl Link {
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or("Missing connection ID")?;
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert("app-platform", HeaderValue::from_static("Win32"));
-        let http = rustify_core::proxy::client_builder()
-            .timeout(Duration::from_secs(8))
-            .pool_idle_timeout(Duration::from_secs(20))
-            .redirect(reqwest::redirect::Policy::none())
-            .default_headers(headers)
-            .user_agent(rustify_core::client::SPOTIFY_USER_AGENT)
-            .build()
-            .map_err(|_| "HTTP unavailable")?;
+        let http = http_client()?;
         Ok(Self {
             socket,
             client: Client {
                 connection: connection.into(),
                 id: id.into(),
                 session: session.clone(),
-                sender: event_sender::Sender::new(session, http.clone(), id),
                 http,
                 wait: Default::default(),
             },
@@ -842,6 +844,8 @@ pub struct Receiver {
     private: Arc<AtomicBool>,
     commands: tokio::sync::mpsc::UnboundedSender<Request>,
     state: watch::Receiver<ConnectState>,
+    /// Whether the last play is on its way to Spotify.
+    reported: watch::Receiver<bool>,
     seen: bool,
 }
 
@@ -953,6 +957,8 @@ impl Receiver {
         private: bool,
     ) -> Self {
         let (enabled, mut flag) = watch::channel(on);
+        let (idle, reported) = watch::channel(!on);
+        tokio::spawn(event_sender::run(session.clone(), player.clone(), id.clone(), enabled.subscribe(), idle));
         let private = Arc::new(AtomicBool::new(private));
         let shared = private.clone();
         let initial = ConnectState {
@@ -1053,6 +1059,7 @@ impl Receiver {
             private,
             commands,
             state,
+            reported,
             seen: false,
         }
     }
@@ -1073,8 +1080,10 @@ impl Receiver {
         }
         self.enabled.send_replace(false);
         let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(700) {
-            if self.state.borrow().status == "Off" {
+        loop {
+            let (off, reported) = (self.state.borrow().status == "Off", *self.reported.borrow());
+            // The song that played last gets a little longer to be counted.
+            if off && reported || start.elapsed() > Duration::from_millis(if reported { 700 } else { 1500 }) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -1233,7 +1242,6 @@ impl Link {
         let mut ping = None::<Instant>;
         let mut last_state = None;
         let mut last_key = String::new();
-        let mut tracker = event_sender::PlayTracker::new();
         loop {
             let v = tokio::select! {
                 _ = heartbeat.tick() => {
@@ -1251,9 +1259,6 @@ impl Link {
                         return Err("Dealer heartbeat timed out");
                     }
                     let snapshot = player.snapshot();
-                    if let Some(report) = tracker.observe(&snapshot, Instant::now(), timestamp()) {
-                        self.client.sender.report(report);
-                    }
                     if state.update(snapshot) {
                         if state.request.put_state_reason.enum_value_or_default() == PutStateReason::BECAME_INACTIVE {
                             self.client.request(reqwest::Method::PUT, &format!("devices/{}/inactive?notify=false",id), vec![]).await?;
