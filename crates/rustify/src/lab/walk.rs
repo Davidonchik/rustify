@@ -212,7 +212,7 @@ impl Walk {
     }
     /// The edge of the page, where no slider takes the wheel.
     fn margin(&self) -> Vec2 {
-        vec2(if css::spotify() { self.app.0.v.library_edge.right() + 14. } else if css::apple() { apple::SIDE + apple::PAD + 10. } else { self.page().left() + 2. }, 200.)
+        vec2(if css::flat() { self.app.0.v.library_edge.right() + 14. } else if css::apple() { apple::SIDE + apple::PAD + 10. } else { self.page().left() + 2. }, 200.)
     }
     /// Scrolls the page until the control is `y` below the top of the window.
     async fn scroll_to(&mut self, label: &str, y: f32) {
@@ -3979,6 +3979,26 @@ async fn apple_tools_open() {
     w.wait().await;
     assert_ne!(w.desk().audio.shuffle, was)
 }
+/// Capture the shuffle arrows in both themes as playback changes mode.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn shuffle_arrow_motion() {
+    let mut w = Walk::playing(NORMAL).await;
+    for (skin, name) in [(Skin::Apple, "apple"), (Skin::Deezer, "deezer")] {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(Route::home()).await;
+        w.desk().set_shuffle_active(false);
+        w.wait().await;
+        let button = w.node("Shuffle").expect("player shuffle").rect;
+        w.press(button.center());
+        w.at(button.center() - vec2(0., 60.));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let changed = w.strip(&format!("{name}-shuffle"), button, 48, 4);
+        assert!(w.desk().audio.shuffle, "{name}: shuffle should be on");
+        assert!(changed >= 5, "{name}: the arrows should move across several frames");
+    }
+}
+
 /// The button goes from shuffle to Smart Shuffle and off again, and what that brings has a mark.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

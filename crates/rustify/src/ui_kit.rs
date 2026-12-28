@@ -877,7 +877,12 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
         muted = c;
     }
     let c = if i == Icon::Heart { pink() } else { acc };
-    let mode = matches!(i, Icon::Shuffle | Icon::SmartShuffle | Icon::Repeat | Icon::RepeatOne);
+    let shuffle = matches!(i, Icon::Shuffle | Icon::SmartShuffle);
+    let mode = shuffle || matches!(i, Icon::Repeat | Icon::RepeatOne);
+    let animate_shuffle = shuffle && css::deezer();
+    if animate_shuffle {
+        sparks::when_changed(ui.ctx, r.id, i, on);
+    }
     let mut p = ui.painter();
     if css::flat() {
         if mode {
@@ -918,7 +923,11 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
         _ => side * 0.56,
     };
     touch_light(&mut p, &gel, Corner::Capsule, 0.16);
-    p.icon(b.center(), size * gel.scale, i, muted.lerp(txt, h).lerp(c, t));
+    let size = size * gel.scale;
+    let ink = muted.lerp(txt, h).lerp(c, t);
+    if !animate_shuffle || !sparks::draw(ui, r.id, b.center(), size, i, ink, acc) {
+        ui.painter().icon(b.center(), size, i, ink);
+    }
     if r.hovered && !label.is_empty() {
         tooltip(ui.ctx, r.id, r.rect, label)
     }
