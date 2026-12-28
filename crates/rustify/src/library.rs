@@ -1511,6 +1511,7 @@ impl Desk {
                     // Spotify's own titles are in the old language.
                     self.pages.retain(|r, _| matches!(r, Route::Profile | Route::Library(_)));
                     self.loading.clear();
+                    self.v.liked_sync = LikedSync::default();
                     self.errors.clear();
                     self.reload(Route::library());
                     ui.ctx.request_repaint();

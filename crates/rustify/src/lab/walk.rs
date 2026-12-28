@@ -1014,6 +1014,73 @@ async fn apple_artists() {
     w.wait().await;
     assert!((line(&w).right() + 10. - edge.x).abs() < 1., "the usual width again");
 }
+/// Another device changed Liked Songs. The fixture is the current collection, and only the
+/// copy already open in Rustify is out of date. Neither visit asks for a manual reload.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn liked_songs_sync_on_open_and_focus() {
+    let mut w = Walk::new(NORMAL).await;
+    w.go(Route::home()).await;
+    let route = Route::item(LIKED);
+    let page = w.desk_ref().pages[&route].clone();
+    let Page::List(current) = page.as_ref() else { panic!("no Liked Songs") };
+    assert_eq!(current.tracks.len(), 64);
+    let added = &current.tracks[0].uri;
+    let removed = fixture::all_tracks().into_iter().find(|t| !w.desk_ref().saved(&t.uri)).unwrap();
+    for opening in [true, false] {
+        let mut old = current.clone();
+        if opening {
+            // A like and an unlike together leave the number of songs unchanged.
+            old.tracks[0] = removed.clone();
+        } else {
+            w.events(&[E::Focus(false)]);
+            assert!(!w.host.ctx.input.focused);
+            old.tracks.remove(0);
+            old.uids.remove(0);
+        }
+        old.total_tracks = old.tracks.len() as u64;
+        old.total_ms = old.tracks.iter().map(|t| t.duration_ms).sum();
+        let d = w.desk();
+        let Page::Library(lib) = Arc::make_mut(d.pages.get_mut(&Route::library()).unwrap()) else { panic!("no library") };
+        let item = lib.items.iter_mut().find(|i| i.kind == LibraryKind::LikedSongs).unwrap();
+        item.count = Some(old.total_tracks);
+        item.subtitle.clear();
+        d.likes = old.tracks.iter().map(|t| t.uri.clone()).collect();
+        d.pages.insert(route.clone(), Arc::new(Page::List(old)));
+        assert!(!d.saved(added));
+        assert_eq!(d.saved(&removed.uri), opening);
+        // Old enough to check on a visit, too fresh for the periodic check.
+        d.v.liked_sync.checked = Some(Instant::now() - Duration::from_secs(6));
+        if opening {
+            d.go(route.clone());
+        } else {
+            w.events(&[E::Focus(true)]);
+        }
+        w.wait().await;
+        let start = Instant::now();
+        while w.desk_ref().v.liked_sync.in_flight.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(5), "the collection is still loading");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(3);
+        }
+        let d = w.desk_ref();
+        assert_eq!(d.route, route);
+        let Page::List(list) = d.pages[&route].as_ref() else { panic!("lost Liked Songs") };
+        assert!(list.tracks.iter().map(|t| &t.uri).eq(current.tracks.iter().map(|t| &t.uri)));
+        assert!(d.saved(added) && !d.saved(&removed.uri));
+        assert_eq!(d.library().iter().find(|i| i.kind == LibraryKind::LikedSongs).unwrap().count, Some(64));
+    }
+    // Neither a failed request nor a late reply should replace a good collection.
+    let d = w.desk();
+    let good = d.pages[&route].clone();
+    d.v.liked_sync.in_flight = Some(42);
+    d.jobs.send(Event::Likes(41, Ok(Some(Arc::new(Page::List(PlaylistPage::default()))))));
+    d.jobs.send(Event::Likes(42, Err(())));
+    w.frames(3);
+    assert!(Arc::ptr_eq(&good, &w.desk_ref().pages[&route]));
+    assert!(w.desk_ref().saved(added));
+    assert_eq!(w.desk_ref().v.liked_sync.failures, 1);
+}
 /// The chips above the liked songs show only the songs of a mood, and Play takes those.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

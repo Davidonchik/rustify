@@ -37,6 +37,8 @@ pub enum Event {
     Account(String, String),
     Saved(String, u64, bool),
     Page(Route, u64, Result<Arc<Page>, &'static str>),
+    /// An unchanged collection needs no new page. A failed check keeps the last good one.
+    Likes(u64, Result<Option<Arc<Page>>, ()>),
     /// `Err(true)` if the server does not have the picture. The bool is true
     /// when the bytes came from a local/disk cache and should show without a fade.
     Art(String, Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>, bool),
@@ -213,6 +215,26 @@ impl Jobs {
                 .map_err(|_| tr("Request timed out. Try again."))
                 .and_then(|x| x.map(Arc::new).map_err(|e| friendly(&e.to_string())));
             j.send(Event::Page(r, id, data));
+        });
+    }
+    pub fn refresh_likes(&self, id: u64, previous: Arc<Page>, retry: bool) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let Page::List(list) = previous.as_ref() else { return j.send(Event::Likes(id, Err(()))) };
+            #[cfg(feature = "lab")]
+            if let Some(page) = lab::fixture::page(&Route::item(LIKED)).await {
+                return j.send(Event::Likes(id, page.map(|p| Some(Arc::new(p))).map_err(|_| ())));
+            }
+            // On a return after a failure, try the usual playlist fallback too.
+            // Never replace a live collection with an older offline download.
+            if retry {
+                let result = in_time(j.fetch_online(&Route::item(LIKED))).await;
+                return j.send(Event::Likes(id, result.map(|p| Some(Arc::new(p))).ok_or(())));
+            }
+            let pf = Pathfinder::new(j.api.clone());
+            let result = in_time(refresh_liked_songs(&pf, list)).await
+                .ok_or(()).map(|p| p.map(|l| Arc::new(Page::List(l))));
+            j.send(Event::Likes(id, result));
         });
     }
     pub fn search_more(&self, r: Route, query: String, group: SearchGroup, offset: u64) {

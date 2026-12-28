@@ -533,6 +533,8 @@ impl App for Rustify {
         self.sync_tray_visibility();
         let window = self.window.clone();
         if let Some(d) = &mut self.desk {
+            // While minimized the window can lose and regain focus between two frames.
+            d.v.liked_sync.focused = false;
             let a = d.player.snapshot();
             d.poll_remote_ab_minimized(&a);
             d.local = a.clone();

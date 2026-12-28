@@ -1001,6 +1001,14 @@ impl Extras {
 }
 pub type Pages = HashMap<Route, Arc<Page>>;
 #[derive(Default)]
+pub struct LikedSync {
+    pub checked: Option<Instant>,
+    pub in_flight: Option<u64>,
+    pub focused: bool,
+    pub requested: bool,
+    pub failures: u32,
+}
+#[derive(Default)]
 pub struct View {
     pub apple: apple::State,
     pub card_seq: u64,
@@ -1014,6 +1022,7 @@ pub struct View {
     /// Songs that recommendations are not made from. `None` until a menu asked for them.
     pub ignored: Option<HashSet<String>>,
     pub moods: Moods,
+    pub liked_sync: LikedSync,
     pub revision: u64,
     pub radio_seq: u64,
     /// The radio of an artist or a song that was asked for: the playlist by what it is made from.

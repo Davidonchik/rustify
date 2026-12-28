@@ -6,6 +6,39 @@ fn extras_path() -> PathBuf {
 /// How long after a change of the Discord settings another one belongs to the same row of them.
 const DISCORD_SETTLES: Duration = Duration::from_secs(2);
 
+fn shows_likes(r: &Route) -> bool {
+    r.uri() == LIKED || apple::Place::of(r) == Some(apple::Place::Songs)
+}
+
+impl LikedSync {
+    /// Coalesce rapid tab switches. Only the open collection keeps polling.
+    fn due(&mut self, now: Instant, focused: bool, visible: bool) -> bool {
+        // The first frame already has the startup request.
+        self.requested |= focused && !self.focused && self.checked.is_some();
+        self.focused = focused;
+        if !focused || self.in_flight.is_some() || !(visible || self.requested) {
+            return false;
+        }
+        let seconds = if self.requested { 5 } else { 30 };
+        let wait = Duration::from_secs(seconds << self.failures.min(4));
+        self.checked.is_none_or(|at| now.saturating_duration_since(at) >= wait)
+    }
+
+    fn finished(&mut self, success: bool) {
+        self.checked = Some(Instant::now());
+        self.in_flight = None;
+        self.failures = if success { 0 } else { self.failures.saturating_add(1) };
+    }
+
+    fn accept(&mut self, id: u64, success: bool) -> bool {
+        if self.in_flight != Some(id) {
+            return false;
+        }
+        self.finished(success);
+        true
+    }
+}
+
 fn active_remote_id_in(local_id: &str, disabled: bool, state: &connect::ConnectState, local: &PlayerState) -> Option<String> {
     if disabled || !state.enabled || !state.connected || local.is_playing() || local.audio_loading {
         return None;
@@ -695,6 +728,43 @@ impl Desk {
             let _ = user_data::write_settings(&extras_path(), &b);
         }
     }
+    fn check_likes(&mut self, focused: bool) {
+        if !self.v.liked_sync.due(Instant::now(), focused, shows_likes(&self.route)) || self.pending.is_some() {
+            return;
+        }
+        let key = Route::item(LIKED);
+        if self.loading.contains_key(&key) {
+            return;
+        }
+        if let Some(page) = self.pages.get(&key) {
+            self.serial += 1;
+            self.v.liked_sync.in_flight = Some(self.serial);
+            let requested = std::mem::take(&mut self.v.liked_sync.requested);
+            let retry = self.v.liked_sync.failures > 0 && requested;
+            self.jobs.refresh_likes(self.serial, page.clone(), retry);
+        } else {
+            self.reload(key);
+        }
+    }
+    /// The library and Liked Songs can arrive in either order. The count belongs
+    /// to the same snapshot as the rows and the hearts in the player.
+    fn sync_like_count(&mut self) {
+        let Some(Page::List(list)) = self.pages.get(&Route::item(LIKED)).map(AsRef::as_ref) else { return };
+        let count = Some(list.total_tracks);
+        let Some(page) = self.pages.get_mut(&Route::library()) else { return };
+        let Page::Library(lib) = page.as_ref() else { return };
+        let Some(i) = lib.items.iter().position(|i| i.kind == LibraryKind::LikedSongs && i.count != count) else { return };
+        if let Page::Library(lib) = Arc::make_mut(page) {
+            lib.items[i].count = count;
+            self.v.found = Default::default();
+        }
+    }
+    fn accept_likes(&mut self, page: &Page) {
+        if let Page::List(list) = page {
+            self.likes = list.tracks.iter().map(|t| t.uri.clone()).collect();
+            self.v.moods.asked = None;
+        }
+    }
     pub fn reload(&mut self, r: Route) {
         if matches!(r, Route::Themes | Route::Theme(_)) {
             return;
@@ -711,6 +781,10 @@ impl Desk {
             // Made of what is here already, so Spotify is not asked for it.
             self.pages.insert(r, Arc::new(Page::Cards(CardPage::default())));
             return;
+        }
+        if r.uri() == LIKED {
+            self.v.liked_sync.in_flight = None;
+            self.v.liked_sync.requested = false;
         }
         self.serial += 1;
         self.errors.remove(&r);
@@ -748,6 +822,7 @@ impl Desk {
             self.switch(r)
         } else {
             self.v.expanded = false;
+            self.v.liked_sync.requested |= shows_likes(&r);
             self.uncover(&r)
         }
     }
@@ -774,7 +849,8 @@ impl Desk {
         self.v.apple.line = None;
         self.v.apple.mark = None;
         (self.v.list_look, self.v.list_old) = (None, None);
-        if r.uri() == LIKED || apple::Place::of(&r) == Some(apple::Place::Songs) {
+        if shows_likes(&r) {
+            self.v.liked_sync.requested = true;
             // All songs again, and the page that is left keeps its own until it is gone.
             (self.v.moods.on, self.v.moods.asked) = (None, None)
         }
@@ -1862,6 +1938,7 @@ impl Desk {
         self.v.found = Default::default();
         self.pages.clear();
         self.loading.clear();
+        self.v.liked_sync = LikedSync::default();
         self.errors.clear();
         if had_library {
             self.reload(Route::library());
@@ -2132,11 +2209,24 @@ impl Desk {
                     }
                     ctx.request_repaint();
                 }
+                Event::Likes(id, result) => {
+                    if !self.v.liked_sync.accept(id, result.is_ok()) {
+                        continue;
+                    }
+                    if let Ok(Some(page)) = result {
+                        self.accept_likes(&page);
+                        self.pages.insert(Route::item(LIKED), page);
+                        self.sync_like_count();
+                    }
+                }
                 Event::Page(r, id, result) => {
                     if self.loading.get(&r) != Some(&id) {
                         continue;
                     }
                     self.loading.remove(&r);
+                    if r.uri() == LIKED {
+                        self.v.liked_sync.finished(result.is_ok());
+                    }
                     match result {
                         Ok(p) => {
                             if r == self.route && self.pages.contains_key(&r) && matches!(r, Route::Home(_)) {
@@ -2165,9 +2255,7 @@ impl Desk {
                                 }
                             }
                             if r.uri() == LIKED {
-                                if let Page::List(l) = p.as_ref() {
-                                    self.likes = l.tracks.iter().map(|t| t.uri.clone()).collect()
-                                }
+                                self.accept_likes(&p);
                             }
                             if self.pages.len() > 32 {
                                 // The way back is short: those are the last to go.
@@ -2242,7 +2330,11 @@ impl Desk {
                                     c.from = from
                                 }
                             }
+                            let update_count = library || r.uri() == LIKED;
                             self.pages.insert(r, p);
+                            if update_count {
+                                self.sync_like_count();
+                            }
                             if any {
                                 self.v.found = Default::default()
                             }
@@ -2527,6 +2619,7 @@ impl Desk {
                 }
             }
         }
+        self.check_likes(ctx.input.focused);
         self.art.trim(ctx);
         self.sync_canvas(ctx);
         self.resolve(ctx);
@@ -2680,6 +2773,39 @@ fn window_title(track: Option<&Track>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{iso, merge_search_history, restore_for_account, same_folder, seek_target, window_title, RecentItem, Track, tr, user_data};
+
+    #[test]
+    fn likes_refresh_on_return_and_only_poll_in_the_open_collection() {
+        use super::{apple, shows_likes, Duration, Instant, LikedSync, Route, LIKED};
+        assert!(shows_likes(&Route::item(LIKED)));
+        assert!(shows_likes(&apple::Place::Songs.route()));
+        assert!(!shows_likes(&Route::home()));
+        let t = Instant::now();
+        let later = |s| t + Duration::from_secs(s);
+        let mut sync = LikedSync { checked: Some(t), focused: true, ..Default::default() };
+        assert!(!sync.due(later(29), true, true));
+        assert!(!sync.due(later(30), true, false));
+        assert!(sync.due(later(30), true, true));
+        assert!(!sync.due(later(31), false, true));
+        assert!(sync.due(later(32), true, false));
+        sync.checked = Some(later(32));
+        assert!(!sync.due(later(33), true, true));
+        assert!(sync.due(later(37), true, true));
+    }
+
+    #[test]
+    fn likes_ignore_old_replies_and_back_off_on_failure() {
+        use super::{Duration, LikedSync};
+        let mut sync = LikedSync { in_flight: Some(2), focused: true, ..Default::default() };
+        assert!(!sync.accept(1, true));
+        assert_eq!(sync.in_flight, Some(2));
+        assert!(sync.accept(2, false));
+        let at = sync.checked.unwrap();
+        assert!(!sync.due(at + Duration::from_secs(30), true, true));
+        assert!(sync.due(at + Duration::from_secs(60), true, true));
+        assert!(!sync.accept(2, true));
+        assert_eq!(sync.failures, 1);
+    }
 
     #[test]
     fn the_window_title_names_the_song_and_artist_like_spotify() {

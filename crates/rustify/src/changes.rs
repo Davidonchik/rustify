@@ -257,6 +257,8 @@ impl Desk {
             None
         };
         if let Like(t, val) = &c {
+            // A read started before this edit cannot undo its preview.
+            self.v.liked_sync.in_flight = None;
             if *val {
                 self.likes.insert(t.uri.clone());
             } else {
