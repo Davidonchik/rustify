@@ -55,9 +55,12 @@ impl Extras {
     pub fn worn(&self) -> &'static str {
         themes::official(self.skin.unwrap_or_default())
     }
-    /// The color theme chosen for the theme in use, by its file name.
+    /// The color theme chosen for the theme in use. Leave a Windows choice intact on other systems.
     pub fn color_theme(&self) -> Option<&str> {
-        self.theme_colors.get(self.worn()).map(String::as_str)
+        self.theme_colors.get(self.worn()).map(String::as_str).filter(|id| cfg!(windows) || *id != themes::WINDOWS)
+    }
+    pub fn windows_colors(&self) -> bool {
+        self.color_theme() == Some(themes::WINDOWS)
     }
     /// Picks the color theme of the theme in use. Without one the theme has its own colors.
     pub fn set_color_theme(&mut self, id: Option<&str>) {
@@ -191,6 +194,14 @@ impl Desk {
             return;
         }
         let label = tr(s.label);
+        // Keep the gallery still under the pointer. The system palette temporarily
+        // replaces artwork without changing the saved background preferences.
+        if self.extra.windows_colors() && matches!(s.key, "background" | "blurred-artwork" | "cover-color") {
+            let value = if s.key == "background" { tr("Windows") } else { tr("Off") };
+            let b = setting_row(ui, label, library::control_width(ui));
+            right(ui, b, value, 14., Weight::Medium, muted_color());
+            return;
+        }
         let (mut new, mut done) = (None, true);
         match s.kind {
             Kind::Switch(_) => {

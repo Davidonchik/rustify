@@ -7481,6 +7481,67 @@ async fn spotify_library_search_opens_in_its_line() {
         assert!(w.desk().v.library_query.is_empty() && w.host.ctx.key_focus().is_none());
     }
 }
+/// Change the simulated Windows preferences in a running window without changing the host desktop.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn windows_colors_and_page_margins() {
+    assert!(native::windows_colors().is_some(), "Windows UISettings");
+    for (size, tag) in [(WIDE, "wide"), (SMALL, "small")] {
+        let mut w = Walk::new(size).await;
+        w.host.ctx.theme.scroll_bars = true;
+        w.desk().extra.theme_colors.clear();
+        i18n::set(i18n::Language::Russian);
+        for skin in [Skin::Glass, Skin::Spotify, Skin::Apple] {
+            let name = themes::official(skin);
+            themes::TEST_COLORS.set(Some((false, 0x0078d4)));
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.go(Route::Themes).await;
+            w.scroll_up().await;
+            assert!(!w.desk().extra.windows_colors());
+            if size == SMALL {
+                w.save(&format!("{name}-{tag}-gallery"));
+                w.scroll_to(tr("Windows"), 190.).await;
+            }
+            w.click(tr("Windows"));
+            w.wait().await;
+            assert!(w.desk().extra.windows_colors() && !w.host.ctx.negative());
+            assert_eq!(css::active().wallpaper_alpha(), 0.);
+            let accent = css::active().accent;
+            w.save(&format!("{name}-{tag}-windows"));
+            w.go(Route::home()).await;
+            w.at(w.margin());
+            w.events(&[E::Scroll(vec2(0., -85.))]);
+            w.frames(24);
+            w.save(&format!("{name}-{tag}-home"));
+            themes::TEST_COLORS.set(Some((true, 0xa04087)));
+            w.wait().await;
+            assert!(w.host.ctx.negative() && css::active().accent != accent);
+            w.save(&format!("{name}-{tag}-light"));
+            w.go(list("m_rain")).await;
+            w.at(w.margin());
+            w.events(&[E::Scroll(vec2(0., -180.))]);
+            w.frames(24);
+            w.save(&format!("{name}-{tag}-tracks"));
+            w.go(Route::Settings).await;
+            w.save(&format!("{name}-{tag}-settings"));
+            w.go(Route::Themes).await;
+            w.save(&format!("{name}-{tag}-colors"));
+            assert!(w.desk().extra.windows_colors());
+        }
+        w.app.0.set_skin(&mut w.host.ctx, Skin::Glass);
+        w.wait().await;
+        assert!(w.desk().extra.windows_colors() && w.host.ctx.negative());
+        w.scroll_up().await;
+        w.scroll_to(tr("Windows"), 210.).await;
+        w.click(tr("Default"));
+        w.wait().await;
+        assert!(!w.desk().extra.windows_colors() && !w.host.ctx.negative());
+        assert_eq!(w.desk().extra.theme_colors.len(), 2);
+        themes::TEST_COLORS.set(None);
+    }
+}
+
 /// Themes are tried, removed, written and dropped on the window. All of it happens in the folder of
 /// the made-up profile.
 #[tokio::test(flavor = "multi_thread")]

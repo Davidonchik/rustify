@@ -191,7 +191,29 @@ pub fn light_system() -> bool {
     let style = NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str("AppleInterfaceStyle"));
     !style.is_some_and(|s| s.to_string().eq_ignore_ascii_case("dark"))
 }
-#[cfg(not(target_os = "macos"))]
+/// UISettings reports the app mode, which can differ from the taskbar mode.
+#[cfg(windows)]
+pub fn windows_colors() -> Option<(bool, u32)> {
+    use windows::UI::ViewManagement::{UIColorType, UISettings};
+    thread_local! {
+        static SETTINGS: std::cell::OnceCell<UISettings> = const { std::cell::OnceCell::new() };
+    }
+    SETTINGS.with(|cell| {
+        if cell.get().is_none() {
+            cell.set(UISettings::new().ok()?).ok()?;
+        }
+        let settings = cell.get()?;
+        let bg = settings.GetColorValue(UIColorType::Background).ok()?;
+        let accent = settings.GetColorValue(UIColorType::Accent).ok()?;
+        let light = u16::from(bg.R) * 3 + u16::from(bg.G) * 6 + u16::from(bg.B) >= 1280;
+        Some((light, u32::from_be_bytes([0, accent.R, accent.G, accent.B])))
+    })
+}
+#[cfg(windows)]
+pub fn light_system() -> bool {
+    windows_colors().is_some_and(|(light, _)| light)
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn light_system() -> bool {
     false
 }

@@ -94,6 +94,17 @@ fn written(c: Color) -> String {
     if c.a < 0.995 { format!("{hex}{:02x}", (c.a * 255.).round() as u8) } else { hex }
 }
 
+/// A new editable copy of a built-in palette has no CSS file to copy from.
+pub(super) fn snapshot(colors: CustomTheme) -> String {
+    let mut css = String::from(":root {\n");
+    for (_, var, field, _) in COLORS {
+        if let Some(c) = field(&colors) {
+            css.push_str(&format!("  {var}: {};\n", written(c)));
+        }
+    }
+    css + "}"
+}
+
 impl Desk {
     /// Shows a change at once. The file follows when nothing has moved for a moment.
     fn edit_theme(&mut self, ctx: &mut Context, theme: &Theme, css: String) {

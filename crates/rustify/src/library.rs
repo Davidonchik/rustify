@@ -2337,7 +2337,7 @@ impl Desk {
         let Some(b) = self.setting_of(ui, tr("Light or dark"), &labels) else { return };
         // With the colors of a theme the window is dark, so they go when another side is chosen.
         let colored = css::theme_has_bg();
-        let shown = if colored { Appearance::Dark } else { self.extra.appearance };
+        let shown = if self.extra.windows_colors() { Appearance::System } else if colored { Appearance::Dark } else { self.extra.appearance };
         let mut at = Appearance::ALL.iter().position(|a| a.0 == shown).unwrap_or(0);
         if ui.in_rect("appearance", b, |ui| ui.add(Segmented::new(&mut at, &labels).width(b.width()))).changed() {
             self.extra.appearance = Appearance::ALL[at].0;
