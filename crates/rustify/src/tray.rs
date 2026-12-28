@@ -897,6 +897,7 @@ mod imp {
         core::PCWSTR,
         Win32::{
             Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+            System::DataExchange::COPYDATASTRUCT,
             UI::{
                 Shell::{
                     DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
@@ -908,7 +909,7 @@ mod imp {
                     PostMessageW, RegisterWindowMessageW, SendMessageTimeoutW, SendMessageW,
                     SetForegroundWindow, SetTimer, TrackPopupMenu, HICON, ICON_SMALL, IDI_APPLICATION,
                     MF_SEPARATOR, MF_STRING, SMTO_ABORTIFHUNG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
-                    TPM_RIGHTBUTTON, WM_CLOSE, WM_COMMAND, WM_GETICON, WM_LBUTTONDBLCLK,
+                    TPM_RIGHTBUTTON, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_GETICON, WM_LBUTTONDBLCLK,
                     WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_RBUTTONUP, WM_TIMER,
                 },
             },
@@ -1109,6 +1110,13 @@ mod imp {
             if let Some(command) = thumbnail::command(wp) {
                 push(command);
                 return LRESULT(0);
+            }
+        }
+        if msg == WM_COPYDATA {
+            let data = &*(lp.0 as *const COPYDATASTRUCT);
+            if data.dwData == crate::instance::LINK && !data.lpData.is_null() && data.cbData as usize <= crate::links::LONGEST {
+                let link = std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize);
+                return LRESULT(std::str::from_utf8(link).is_ok_and(crate::links::put) as isize);
             }
         }
         let created = BUTTON_CREATED.load(Ordering::Relaxed);

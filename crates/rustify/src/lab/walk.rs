@@ -6380,6 +6380,173 @@ async fn devices_get_names() {
     }
     css::set_skin(Skin::Glass);
 }
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_jam_has_a_code_and_its_people() {
+    use crate::connect::{jam::{Jam, JamMember}, ClusterView, ConnectState, DeviceKind, DeviceView};
+    let label = |w: &Walk, s: &str| w.host.ctx.access_nodes().iter().any(|n| n.label == s);
+    for (skin, size, tag) in [(Skin::Glass, NORMAL, "glass"), (Skin::Spotify, NORMAL, "spotify"), (Skin::Apple, NORMAL, "music"), (Skin::Glass, SMALL, "small")] {
+        let mut w = Walk::new(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.play("water", 1, 74_000, false).await;
+        w.desk().extra.no_connect = false;
+        let me = DeviceView { id: "me".into(), name: "Rustify".into(), kind: DeviceKind::Computer, is_self: true, can_play: true, ..Default::default() };
+        let cluster = ClusterView { active_device_id: "me".into(), devices: vec![me], ..Default::default() };
+        let alone = ConnectState { enabled: true, connected: true, local_id: "me".into(), cluster: Some(cluster), ..Default::default() };
+        w.desk().v.connect = alone.clone();
+        w.desk().v.pane = Pane::Connect;
+        let friend = |n: usize, name: &str| JamFriend { user: format!("friend-{n}"), name: name.into(), image: None };
+        let names = ["Iben", "Tove", "A friend with a very long name", "Rasmus", "Juno", "Vera", "Ansel", "Mio", "Pia", "Odd"];
+        w.desk().v.jam_friends = Some(names.iter().enumerate().map(|(n, name)| friend(n, name)).collect());
+        w.wait().await;
+        if tag == "small" {
+            let at = w.find("Start a Jam").unwrap();
+            w.at(at);
+            w.events(&[E::Scroll(vec2(0., -600.))]);
+            w.wait().await;
+        }
+        let at = w.find("Iben").expect("a friend");
+        w.at(at);
+        w.frames(4);
+        w.save(&format!("28-jam-{tag}-friend-opens"));
+        w.wait().await;
+        w.save(&format!("28-jam-{tag}-friend"));
+        w.at(Vec2::ZERO);
+        w.wait().await;
+        assert!(label(&w, "Start a Jam") && label(&w, "Paste a Jam link") && !label(&w, "Copy link"));
+        w.save(&format!("28-jam-{tag}-none"));
+        w.desk().v.jam_link = "https://open.spotify.com/track/1".into();
+        w.click("Join");
+        w.wait().await;
+        assert!(!w.desk().v.jam_link.is_empty());
+        w.save(&format!("28-jam-{tag}-no-link"));
+        w.desk().v.jam_link.clear();
+        let person = |id: &str, name: &str| JamMember { id: id.into(), user: id.into(), name: name.into(), is_host: id == "a", is_self: id == "b", ..Default::default() };
+        let members = vec![person("a", "Marea"), person("b", "Someone with quite a long name for this column"), person("c", "Oda")];
+        let jam = Jam { id: "00ff".into(), token: "0123456789abcdefABCDEF".into(), is_host: false, paused: None, members };
+        w.desk().v.connect = ConnectState { jam: Some(jam.clone()), ..alone.clone() };
+        for n in 1..=4 {
+            w.frames(6);
+            w.save(&format!("28-jam-{tag}-opens-{n}"));
+        }
+        w.wait().await;
+        assert!(label(&w, "Copy link") && label(&w, "Leave Jam") && !label(&w, "Start a Jam"));
+        w.save(&format!("28-jam-{tag}-guest"));
+        let at = w.find("Copy link").unwrap();
+        w.at(at);
+        w.events(&[E::Scroll(vec2(0., -600.))]);
+        w.wait().await;
+        w.save(&format!("28-jam-{tag}-people"));
+        let last = w.find("Leave Jam").unwrap();
+        w.at(last);
+        w.events(&[E::Scroll(vec2(0., -600.))]);
+        w.wait().await;
+        w.click("Rasmus");
+        w.wait().await;
+        assert!(w.desk().v.jam_invited.is_none() && w.desk().v.jam_sending.is_none());
+        w.save(&format!("28-jam-{tag}-not-sent"));
+        w.click("Tove");
+        let since = Instant::now();
+        while w.desk().v.jam_invited.is_none() && since.elapsed().as_secs() < 10 {
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        w.frames(20);
+        assert_eq!(w.desk().v.jam_invited.as_ref().map(|(id, _)| id.as_str()), Some("friend-1"));
+        w.save(&format!("28-jam-{tag}-invited"));
+        assert!(w.desk().extra.jam_people.iter().any(|p| p.name == "Marea"));
+        w.desk().v.connect = ConnectState { jam: Some(Jam { is_host: true, ..jam }), ..alone.clone() };
+        w.wait().await;
+        assert!(label(&w, "End Jam") && !label(&w, "Leave Jam"));
+        let last = w.find("End Jam").unwrap();
+        w.at(last);
+        w.events(&[E::Scroll(vec2(0., 2000.))]);
+        w.wait().await;
+        w.desk().v.connect = alone;
+        for n in 1..=6 {
+            w.frames(if n == 1 { 2 } else { 16 });
+            w.save(&format!("28-jam-{tag}-ends-{n}"));
+        }
+        w.wait().await;
+        assert!(label(&w, "Start a Jam") && !label(&w, "End Jam"));
+        w.desk().v.pane = Pane::None;
+        let mut state = w.desk().v.connect.clone();
+        state.jam = None;
+        w.desk().v.connect = state.clone();
+        let link = "spotify:socialsession:abc";
+        let d = &mut w.app.0;
+        d.follow_link(&mut w.host.ctx, link.into());
+        w.wait().await;
+        assert!(label(&w, "Cancel") && matches!(w.desk().v.menu, Some(crate::menus::Menu::JoinJam(_))));
+        w.save(&format!("29-invite-{tag}"));
+        state.jam_offer = Some((link.into(), "Marea".into()));
+        w.desk().v.connect = state;
+        w.wait().await;
+        w.save(&format!("29-invite-{tag}-host"));
+        w.click("Cancel");
+        w.wait().await;
+        assert!(w.desk().v.menu.is_none() && w.desk().v.jam_join.is_none());
+        w.app.0.follow_link(&mut w.host.ctx, link.into());
+        w.wait().await;
+        w.click("Join");
+        w.wait().await;
+        assert!(w.desk().v.menu.is_none() && w.desk().v.pane == Pane::Connect);
+    }
+    css::set_skin(Skin::Glass);
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn people_come_and_go_and_share_a_queue() {
+    use crate::connect::{jam::{Jam, JamMember}, ClusterView, ConnectState, DeviceKind, DeviceView};
+    let label = |w: &Walk, s: &str| w.host.ctx.access_nodes().iter().any(|n| n.label == s);
+    for (skin, size, tag) in [(Skin::Glass, NORMAL, "glass"), (Skin::Spotify, NORMAL, "spotify"), (Skin::Apple, NORMAL, "music"), (Skin::Glass, SMALL, "small")] {
+        let mut w = Walk::new(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.play("water", 1, 74_000, false).await;
+        w.desk().extra.no_connect = false;
+        let now = w.desk().audio.now_playing.clone().unwrap();
+        let songs: Vec<_> = w.desk().audio.upcoming.iter().take(3).map(|u| u.track.clone()).collect();
+        assert!(songs.len() > 1);
+        let me = DeviceView { id: "me".into(), name: "Rustify".into(), kind: DeviceKind::Computer, is_self: true, can_play: true, ..Default::default() };
+        let cluster = ClusterView { active_device_id: "me".into(), devices: vec![me], ..Default::default() };
+        let person = |id: &str, name: &str| JamMember { id: id.into(), user: id.into(), name: name.into(), is_host: id == "a", is_self: id == "b", ..Default::default() };
+        let jam = |all: &[(&str, &str)]| Some(Jam { id: "00ff".into(), token: "0123456789abcdefABCDEF".into(), members: all.iter().map(|(id, name)| person(id, name)).collect(), ..Default::default() });
+        let mut state = ConnectState { enabled: true, connected: true, local_id: "me".into(), cluster: Some(cluster), ..Default::default() };
+        state.jam_added = [(now.uri.clone(), "a".into()), (songs[0].uri.clone(), "b".into()), (songs[1].uri.clone(), "a".into())].into();
+        state.jam_queue = Some(Arc::new(songs.clone()));
+        state.jam = jam(&[("a", "Marea"), ("b", "Me"), ("d", "Juno")]);
+        w.desk().v.connect = state.clone();
+        w.desk().v.pane = Pane::Connect;
+        w.wait().await;
+        let at = w.find("Copy link").unwrap();
+        w.at(at);
+        w.events(&[E::Scroll(vec2(0., -600.))]);
+        w.wait().await;
+        state.jam = jam(&[("a", "Marea"), ("c", "Oda"), ("b", "Me"), ("d", "Juno")]);
+        w.desk().v.connect = state.clone();
+        w.frames(20);
+        w.save(&format!("29-jam-{tag}-comes"));
+        w.wait().await;
+        state.jam = jam(&[("a", "Marea"), ("b", "Me"), ("d", "Juno")]);
+        w.desk().v.connect = state.clone();
+        for n in 1..=4 {
+            w.frames(if n == 1 { 6 } else { 22 });
+            w.save(&format!("29-jam-{tag}-leaves-{n}"));
+        }
+        w.wait().await;
+        w.save(&format!("29-jam-{tag}-left"));
+        for song in &songs {
+            w.desk().player.add_to_queue(song.clone());
+        }
+        w.desk().v.pane = Pane::Queue;
+        w.wait().await;
+        w.wait().await;
+        assert!(w.desk().shares_queue() && !label(&w, "Clear"));
+        assert_eq!(w.desk().jam_adder(&songs[1].uri).map(|m| m.name), Some("Marea".into()));
+        w.save(&format!("29-jam-{tag}-queue"));
+    }
+    css::set_skin(Skin::Glass);
+}
 /// The switch below the devices lets Rustify play something else than they do. The song here goes
 /// on, and the settings have the same switch.
 #[tokio::test(flavor = "multi_thread")]

@@ -176,7 +176,9 @@ impl Desk {
                     target = match top {
                         Some(top) => self.others_apple(ui, &snap, &active, top),
                         None => self.other_devices(ui, &snap),
-                    }
+                    };
+                    ui.opacity = opacity * synced;
+                    self.jam_card(ui, &snap)
                 } else {
                     ui.opacity = opacity * alone;
                     ui.space(6.);
