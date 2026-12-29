@@ -340,22 +340,10 @@ impl Desk {
     }
     pub fn new(s: AuthSession) -> Self {
         let mut prefs = user_data::load_preferences();
-        let mut extra: Extras = match user_data::read_settings(&extras_path()) {
-            Some(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(extra) => extra,
-                Err(_) => {
-                    let _ = std::fs::write(extras_path().with_extension("json.bak"), &bytes);
-                    Extras {
-                        lyric_size: 1,
-                        ..Default::default()
-                    }
-                }
-            },
-            None => Extras {
-                lyric_size: 1,
-                ..Default::default()
-            },
-        };
+        let mut extra: Extras = user_data::read_json_settings(&extras_path()).unwrap_or_else(|| Extras {
+            lyric_size: 1,
+            ..Default::default()
+        });
         if user_data::OWN_NAME.is_some() {
             extra.skin.get_or_insert(Skin::Apple);
         }
