@@ -1428,28 +1428,20 @@ pub fn friendly(e: &str) -> &'static str {
 /// Order of the places in the library column. Pages slide in from the side they are on.
 
 fn parse_iso_seconds(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    if b.len() < 19 {
-        return None;
-    }
-    let num = |start: usize, len: usize| -> Option<i64> {
-        std::str::from_utf8(&b[start..start + len]).ok()?.parse().ok()
-    };
-    let (y, m, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
-    let (hh, mm, ss) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
-        return None;
-    }
-    Some(days_from_civil(y, m, d) * 86_400 + hh * 3_600 + mm * 60 + ss)
+    Some(rustify_core::friends::parse_iso_ms(s)?.div_euclid(1000))
 }
 
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = y - i64::from(m <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+#[test]
+fn added_times_use_the_offset_and_calendar_date() {
+    let utc = parse_iso_seconds("2026-01-01T10:00:00Z");
+    assert_eq!(utc, Some(1767261600));
+    assert_eq!(parse_iso_seconds("2026-01-01T12:00:00.250+02:00"), utc);
+    assert_eq!(parse_iso_seconds("2026-01-01T06:30:00-03:30"), utc);
+    assert_eq!(parse_iso_seconds("1969-12-31T23:59:59.500Z"), Some(-1));
+    assert!(parse_iso_seconds("2024-02-29T00:00:00Z").is_some());
+    assert!(parse_iso_seconds("2026-02-29T00:00:00Z").is_none());
+    assert!(parse_iso_seconds("2026-04-31T00:00:00Z").is_none());
+    assert!(parse_iso_seconds("2026-01-01T12:00:00+02:60").is_none());
 }
 
 fn civil_from_days(z: i64) -> (i64, i64, i64) {
