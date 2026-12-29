@@ -109,7 +109,7 @@ fn push_openlyrics_line(lines: &mut Vec<LyricLine>, text: &mut String) {
 /// Parse an OpenLyrics 0.6–0.9 XML song into the plain-line lyrics model.
 /// Chords and comments are presentation metadata and are intentionally omitted.
 pub fn parse_openlyrics(bytes: &[u8]) -> Option<Lyrics> {
-    if bytes.len() > 128 * 1024 || !bytes.windows(5).any(|w| w == b"<song") {
+    if bytes.len() > 128 * 1024 {
         return None;
     }
     let mut reader = Reader::from_reader(bytes);
@@ -127,6 +127,7 @@ pub fn parse_openlyrics(bytes: &[u8]) -> Option<Lyrics> {
             Event::Start(event) => {
                 let qname = event.name();
                 let name = xml_name(qname.as_ref());
+                if !root_seen && name != b"song" { return None }
                 match name {
                     b"song" if !root_seen => {
                         root_seen = true;
@@ -296,10 +297,18 @@ pub fn parse_lrc(timed: bool, bytes: &[u8]) -> Option<Lyrics> {
     if bytes.len() > 128 * 1024 {
         return None;
     }
-    if bytes.windows(5).any(|w| w == b"<song") {
-        return parse_openlyrics(bytes);
-    }
     let text = std::str::from_utf8(bytes).ok()?.trim_start_matches('\u{feff}');
+    if text.trim_start().starts_with('<') {
+        let mut reader = Reader::from_reader(text.as_bytes());
+        loop {
+            match reader.read_event() {
+                Ok(Event::Decl(_) | Event::Comment(_) | Event::PI(_) | Event::DocType(_)) => (),
+                Ok(Event::Text(t)) if t.as_ref().iter().all(u8::is_ascii_whitespace) => (),
+                Ok(Event::Start(e)) if xml_name(e.name().as_ref()) == b"song" => return parse_openlyrics(bytes),
+                _ => break,
+            }
+        }
+    }
     let (mut lines, mut plain) = (Vec::new(), Vec::new());
     let mut offset = 0;
     for raw in text.lines().take(MOST_LINES) {
@@ -671,6 +680,17 @@ mod tests {
 
     fn starts(line: &LyricLine) -> Vec<(usize, u64, Option<u64>)> {
         line.syllables.iter().map(|s| (s.start, s.start_ms, s.end_ms)).collect()
+    }
+
+    #[test]
+    fn only_a_song_root_selects_openlyrics() {
+        let xml = br#"<?xml version="1.0"?>
+            <ol:song xmlns:ol="http://openlyrics.info/namespace/2009/song">
+            <ol:lyrics><ol:verse><ol:lines>ABC</ol:lines></ol:verse></ol:lyrics></ol:song>"#;
+        assert_eq!(parse_lrc(false, xml).unwrap().lines[0].words, "ABC");
+        let line = parse_lrc(true, b"[00:01.00]Test <song> 1").unwrap();
+        assert_eq!(line.lines[0].words, "Test <song> 1");
+        assert_eq!(line.lines[0].start_ms, 1000);
     }
 
     #[test]
