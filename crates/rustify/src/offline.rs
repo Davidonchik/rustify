@@ -401,18 +401,12 @@ impl Desk {
         }
         let cache = AudioCache::default_dir();
         let uri = canonical_uri(uri);
-        let removed = if uri.starts_with("spotify:track:") {
-            self.downloads.remove_track_and_unpin(&uri, &cache)
-        } else {
-            self.downloads
-                .remove_playlist_and_unpin(&uri, &cache)
-                .is_some()
-        };
-        if removed {
-            let _ = self.downloads.save_default();
-            ctx.toast(Some(Icon::Trash), tr("Download removed"));
-            ctx.request_repaint();
+        match self.downloads.remove_and_save(&uri, &cache, &OfflineManifest::default_path()) {
+            Ok(true) => { ctx.toast(Some(Icon::Trash), tr("Download removed")); }
+            Ok(false) => return,
+            Err(_) => { ctx.toast(Some(Icon::Warning), tr("Couldn't save the download.")); }
         }
+        ctx.request_repaint();
     }
 
     pub fn download_progress(

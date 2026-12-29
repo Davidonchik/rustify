@@ -393,6 +393,12 @@ impl OfflineManifest {
 
     /// Removes this track's download, including from any saved playlist or album.
     pub fn remove_track_and_unpin(&mut self, uri: &str, cache: &AudioCache) -> bool {
+        if !self.remove_track(uri) { return false }
+        self.unpin_unused(cache, [uri]);
+        true
+    }
+
+    fn remove_track(&mut self, uri: &str) -> bool {
         let mut removed = self.downloaded_tracks.remove(uri);
         self.track_meta.remove(uri);
         for playlist in self.playlists.values_mut() {
@@ -426,9 +432,6 @@ impl OfflineManifest {
             return false;
         }
         self.playlists.retain(|_, playlist| !playlist.tracks.is_empty());
-        if !self.referenced_pin_keys().contains(&AudioCache::pin_key(uri)) {
-            cache.remove_pin(uri);
-        }
         true
     }
 
@@ -437,21 +440,38 @@ impl OfflineManifest {
         uri: &str,
         cache: &AudioCache,
     ) -> Option<OfflinePlaylist> {
-        let key = canonical_uri(uri);
-        let removed = self
-            .playlists
-            .remove(&key)
-            .or_else(|| self.playlists.remove(uri))?;
+        let removed = self.remove_playlist(uri)?;
+        self.unpin_unused(cache, removed.tracks.iter().map(|t| t.uri.as_str()));
+        Some(removed)
+    }
+
+    fn remove_playlist(&mut self, uri: &str) -> Option<OfflinePlaylist> {
+        self.playlists.remove(&canonical_uri(uri)).or_else(|| self.playlists.remove(uri))
+    }
+
+    fn unpin_unused<'a>(&self, cache: &AudioCache, uris: impl IntoIterator<Item = &'a str>) {
         let keep = self.referenced_pin_keys();
-        for track in &removed.tracks {
-            if track.uri.is_empty() {
-                continue;
-            }
-            if !keep.contains(&AudioCache::pin_key(&track.uri)) {
-                cache.remove_pin(&track.uri);
+        for uri in uris {
+            if !uri.is_empty() && !keep.contains(&AudioCache::pin_key(uri)) {
+                cache.remove_pin(uri);
             }
         }
-        Some(removed)
+    }
+
+    /// Keep the previous manifest and its audio if the change cannot be saved.
+    pub fn remove_and_save(&mut self, uri: &str, cache: &AudioCache, path: &Path) -> Result<bool, SpotifyError> {
+        let mut next = self.clone();
+        let removed = if uri.starts_with("spotify:track:") {
+            if !next.remove_track(uri) { return Ok(false) }
+            vec![uri.to_owned()]
+        } else {
+            let Some(list) = next.remove_playlist(uri) else { return Ok(false) };
+            list.tracks.into_iter().map(|t| t.uri).collect()
+        };
+        next.save(path)?;
+        *self = next;
+        self.unpin_unused(cache, removed.iter().map(String::as_str));
+        Ok(true)
     }
 
     fn referenced_pin_keys(&self) -> HashSet<String> {
@@ -744,6 +764,31 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&path, b"{not json").unwrap();
         assert!(OfflineManifest::load(&path).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removing_a_download_waits_for_the_manifest() {
+        let dir = temp("remove-save");
+        let cache = AudioCache::new(&dir, 1024);
+        let t = track("a", "One");
+        let mut saved = OfflineManifest::default();
+        saved.insert_downloaded_track(&t);
+        let list = "spotify:playlist:p";
+        saved.insert(OfflinePlaylist::from(&page(list, "List", vec![t.clone()])));
+        cache.put_pinned(&t.uri, 1, &[1; 100]).unwrap();
+        let path = dir.join("saved.json");
+        saved.save(&path).unwrap();
+        for uri in [list, t.uri.as_str()] {
+            assert!(saved.remove_and_save(uri, &cache, &path.join("blocked")).is_err());
+            assert!(saved.get(list).is_some() && saved.is_downloaded_track(&t.uri));
+            assert!(cache.is_pinned(&t.uri));
+        }
+        assert!(saved.remove_and_save(list, &cache, &path).unwrap());
+        assert!(cache.is_pinned(&t.uri));
+        assert!(saved.remove_and_save(&t.uri, &cache, &path).unwrap());
+        assert!(!cache.is_pinned(&t.uri));
+        assert!(OfflineManifest::try_load(&path).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
