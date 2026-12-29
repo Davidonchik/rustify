@@ -14,6 +14,14 @@ fn player_file(path: &std::path::Path) -> bool {
         && !name.starts_with("rustify-cli")
 }
 
+/// A player window marked with `MARK` is ours regardless of its title (which
+/// shows the playing song or skin name). Unmarked legacy copies fall back to
+/// matching the default title together with the executable path.
+#[cfg(any(windows, test))]
+fn matches_player_window(marked: bool, title: &str, player_pid: bool) -> bool {
+    marked || (title == "Rustify" && player_pid)
+}
+
 #[cfg(windows)]
 pub use imp::{close_running, mark};
 pub use imp::Guard;
@@ -69,10 +77,10 @@ mod imp {
                 PROCESS_TERMINATE,
             },
             UI::WindowsAndMessaging::{
-                BringWindowToTop, EnumWindows, GetForegroundWindow, GetPropW, GetWindowTextW,
-                GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
-                SetForegroundWindow, SetPropW, ShowWindow, SwitchToThisWindow, SW_RESTORE, SW_SHOW,
-                WM_CLOSE,
+                AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow,
+                GetPropW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+                PostMessageW, SetForegroundWindow, SetPropW, ShowWindow, SwitchToThisWindow,
+                SW_RESTORE, SW_SHOW, WM_CLOSE,
             },
         },
     };
@@ -136,13 +144,20 @@ mod imp {
         if search.visible && !IsWindowVisible(hwnd).as_bool() {
             return BOOL(1);
         }
-        let mut text = [0u16; 64];
-        let len = GetWindowTextW(hwnd, &mut text);
-        if len > 0
-            && String::from_utf16_lossy(&text[..len as usize]) == "Rustify"
-            && (!GetPropW(hwnd, MARK).is_invalid() || is_player(window_pid(hwnd)))
-            && !search.found.contains(&hwnd)
-        {
+        let marked = !GetPropW(hwnd, MARK).is_invalid();
+        let matched = if marked {
+            super::matches_player_window(true, "", false)
+        } else {
+            let mut text = [0u16; 64];
+            let len = GetWindowTextW(hwnd, &mut text);
+            let title = if len > 0 {
+                String::from_utf16_lossy(&text[..len as usize])
+            } else {
+                String::new()
+            };
+            super::matches_player_window(false, &title, is_player(window_pid(hwnd)))
+        };
+        if matched && !search.found.contains(&hwnd) {
             search.found.push(hwnd);
         }
         BOOL(1)
@@ -179,12 +194,27 @@ mod imp {
             // Only the open copy can bring its window back from the tray. If we show
             // it from here, winit still counts it as hidden and hides it again on the
             // next change of the window state.
-            if !IsWindowVisible(hwnd).as_bool() && crate::tray::request_show(hwnd.0 as isize) {
-                // Shown by the open copy.
+            let mut requested = false;
+            if !IsWindowVisible(hwnd).as_bool() {
+                let _ = AllowSetForegroundWindow(window_pid(hwnd));
+                if crate::tray::request_show(hwnd.0 as isize) {
+                    requested = true;
+                    let until = Instant::now() + Duration::from_millis(500);
+                    while !IsWindowVisible(hwnd).as_bool() && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(15));
+                    }
+                } else {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
             } else if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             } else {
                 let _ = ShowWindow(hwnd, SW_SHOW);
+            }
+            if requested && !IsWindowVisible(hwnd).as_bool() {
+                // The open copy accepted SHOW and is still waking up; avoid forcing
+                // SwitchToThisWindow on a hidden window.
+                return true;
             }
             let foreground = GetForegroundWindow();
             let current = GetCurrentThreadId();
@@ -204,7 +234,7 @@ mod imp {
             if !raised {
                 SwitchToThisWindow(hwnd, true);
             }
-            raised || GetForegroundWindow() == hwnd
+            requested || raised || GetForegroundWindow() == hwnd
         }
     }
 
@@ -420,8 +450,20 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::player_file;
+    use super::{matches_player_window, player_file};
     use std::path::Path;
+
+    #[test]
+    fn marked_player_window_matches_even_when_title_shows_song() {
+        assert!(matches_player_window(true, "Song - Artist", false));
+        assert!(matches_player_window(true, "Music", false));
+        assert!(matches_player_window(true, "", false));
+        assert!(matches_player_window(false, "Rustify", true));
+        assert!(!matches_player_window(false, "Rustify", false));
+        assert!(!matches_player_window(false, "Song - Artist", true));
+        assert!(!matches_player_window(false, "Default IME", true));
+        assert!(!matches_player_window(false, "", true));
+    }
 
     #[test]
     fn only_rustify_programs_count_as_the_player() {
