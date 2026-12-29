@@ -2400,6 +2400,7 @@ async fn apple_discography() {
     }
     assert!(loads, "no song was seen while it loads");
     // All of them with their songs.
+    assert!(w.find("All tracks").is_some(), "the artist also offers the flat list");
     w.click("Discography");
     w.wait().await;
     w.wait().await;
@@ -2407,7 +2408,8 @@ async fn apple_discography() {
     w.save("am-disc-page");
     assert!(w.find("Coin Slot").is_some(), "the songs of a record");
     // The same rows as next to the column of the artists: nothing takes the room of the titles.
-    assert!(!w.host.ctx.access_nodes().iter().any(|n| n.label == "Juno Vale" && n.rect.left() > 700.), "no column with the artist");
+    let player = w.desk_ref().v.floating[0];
+    assert!(!w.host.ctx.access_nodes().iter().any(|n| n.label == "Juno Vale" && n.rect.left() > 700. && !player.contains(n.rect.center())), "no column with the artist");
     let records = |w: &Walk| w.host.ctx.access_nodes().iter().filter(|n| n.label == "Glass Arcade" && n.rect.height() > 150.).count();
     assert_eq!(records(&w), 1);
     // Only the menu and the order at the top, and only the menu at each record.
