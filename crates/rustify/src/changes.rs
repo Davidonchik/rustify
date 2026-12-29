@@ -174,6 +174,8 @@ impl Change {
                 }
             }
             Page::List(l) => {
+                // Spotify also counts entries that the track list leaves out.
+                let hidden = l.total_tracks.saturating_sub(l.tracks.len() as u64);
                 match self {
                     Like(t, true) => {
                         l.tracks.insert(0, t.clone());
@@ -221,7 +223,7 @@ impl Change {
                     }
                     _ => (),
                 }
-                l.total_tracks = l.tracks.len() as u64;
+                l.total_tracks = hidden.saturating_add(l.tracks.len() as u64);
                 l.total_ms = l.tracks.iter().map(|t| t.duration_ms).sum()
             }
             _ => (),
@@ -375,6 +377,20 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editing_a_playlist_preserves_unlisted_entries() {
+        let mut p = Page::List(PlaylistPage {
+            tracks: vec![Track::default()],
+            uids: vec!["a".into()],
+            total_tracks: 2,
+            ..Default::default()
+        });
+        Edit("p".into(), "New".into(), String::new()).preview(&mut p, false);
+        assert!(matches!(&p, Page::List(l) if l.total_tracks == 2));
+        Remove("p".into(), "a".into()).preview(&mut p, false);
+        assert!(matches!(&p, Page::List(l) if l.total_tracks == 1));
+    }
+
     #[test]
     fn moving_duplicates_uses_row_ids() {
         let t = Track {
