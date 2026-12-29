@@ -1002,6 +1002,25 @@ impl Extras {
     }
 }
 pub type Pages = HashMap<Route, Arc<Page>>;
+
+impl View {
+    pub fn finish_connect_fetch(&mut self, requested: &[String]) {
+        for uri in requested {
+            self.connect_fetching.remove(uri);
+        }
+    }
+}
+
+#[test]
+fn finishing_one_connect_request_keeps_the_other_pending() {
+    let mut view = View::default();
+    view.connect_fetching.extend(["a".into(), "b".into(), "c".into()]);
+    view.finish_connect_fetch(&["a".into(), "c".into()]);
+    assert_eq!(view.connect_fetching, HashSet::from(["b".into()]));
+    view.finish_connect_fetch(&["b".into()]);
+    assert!(view.connect_fetching.is_empty());
+}
+
 #[derive(Default)]
 pub struct View {
     pub apple: apple::State,
