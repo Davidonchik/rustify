@@ -1167,6 +1167,7 @@ pub struct View {
     pub page_targets: usize,
     pub create_add_track: Option<Arc<[Track]>>,
     pub sleep: Option<SleepTimer>,
+    pub sleep_finished: Option<u64>,
     pub credits: Option<credits::Modal>,
     pub cover_view: Option<cover_view::CoverView>,
     pub logout: bool,

@@ -6,6 +6,22 @@ fn extras_path() -> PathBuf {
 /// How long after a change of the Discord settings another one belongs to the same row of them.
 const DISCORD_SETTLES: Duration = Duration::from_secs(2);
 
+// A local track can finish between two polls, even when repeat starts the same song again.
+fn track_finished_since(previous: &mut Option<u64>, current: Option<u64>) -> bool {
+    let last = std::mem::replace(previous, current);
+    matches!((last, current), (Some(a), Some(b)) if a != b)
+}
+
+#[test]
+fn sleep_timer_follows_local_completions_across_polls() {
+    let mut last = Some(7);
+    assert!(!track_finished_since(&mut last, Some(7)), "a manual skip");
+    assert!(track_finished_since(&mut last, Some(8)), "a natural end");
+    assert!(!track_finished_since(&mut last, None), "switched to Connect");
+    assert!(!track_finished_since(&mut last, Some(10)), "back to local playback");
+    assert!(track_finished_since(&mut last, Some(11)));
+}
+
 fn active_remote_id_in(local_id: &str, disabled: bool, state: &connect::ConnectState, local: &PlayerState) -> Option<String> {
     if disabled || !state.enabled || !state.connected || local.is_playing() || local.audio_loading {
         return None;
@@ -1163,6 +1179,7 @@ impl Desk {
             ctx.toast(Some(Icon::Info), tr("Nothing is playing."));
             return;
         };
+        self.v.sleep_finished = self.v.connect_remote.is_empty().then_some(self.audio.finished_serial);
         self.v.sleep = Some(SleepTimer::EndOfTrack { uri });
         ctx.toast(
             Some(Icon::Sleep),
@@ -1554,7 +1571,11 @@ impl Desk {
             }
             SleepTimer::EndOfTrack { uri } => {
                 let now_uri = self.audio.now_playing.as_ref().map(|t| t.uri.clone());
-                if now_uri.as_deref() == Some(uri.as_str()) {
+                let finished = self.v.connect_remote.is_empty().then_some(self.audio.finished_serial);
+                if track_finished_since(&mut self.v.sleep_finished, finished) {
+                    if self.audio.is_on() { self.pause_active() }
+                    ended = true;
+                } else if now_uri.as_deref() == Some(uri.as_str()) {
                     if self.audio.is_playing()
                         && self.audio.duration_ms > 0
                         && self.audio.position_ms + 900 >= self.audio.duration_ms
