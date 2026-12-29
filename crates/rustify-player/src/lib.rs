@@ -4177,6 +4177,16 @@ mod blends {
     }
 
     #[test]
+    fn the_sleep_timer_can_pause_a_loading_track() {
+        let (mut engine, tx, load) = loading();
+        assert!(engine.state.is_on() && !engine.state.is_playing());
+        tx.send(PlayerCommand::SetPaused(true)).unwrap();
+        assert!(engine.wait_for_load(&load).is_none());
+        assert!(engine.state.paused && !engine.state.is_on());
+        assert!(engine.pending.is_none());
+    }
+
+    #[test]
     fn pausing_a_loading_track_holds_it_and_pausing_again_continues() {
         let (mut engine, tx, load) = loading();
         engine.pending_seek = Some(5000);

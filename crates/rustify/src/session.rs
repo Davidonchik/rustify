@@ -1544,7 +1544,7 @@ impl Desk {
         match timer {
             SleepTimer::Minutes { until, minutes } => {
                 if Instant::now() >= until {
-                    if self.audio.is_playing() {
+                    if self.audio.is_on() {
                         self.pause_active();
                     }
                     ended = true;
