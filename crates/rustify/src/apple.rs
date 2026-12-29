@@ -3389,7 +3389,19 @@ impl Desk {
             for ((n, ((x, w), (label, key))), seen) in names.zip(seen).filter(|n| n.1 > 0.01) {
                 ui.opacity = old * seen;
                 let label = if n == 0 && artists { tr("Artist") } else { tr(label) };
-                let b = sub(a, x, 0., w, 24.);
+                let reserve = if n == 1 && !record { library::year_space(w, self.extra.show_release_year) } else { 0. };
+                let b = sub(a, x, 0., (w - reserve).max(0.), 24.);
+                if reserve > 0. {
+                    let year = sub(a, x + w - reserve, 0., reserve, 24.);
+                    if let Some(sort) = sort {
+                        if self.column_name(ui, 3, year, tr("Year"), (sort.key == By::Year).then_some(sort.desc)) {
+                            self.v.apple.mark = self.v.apple.line.take().filter(|l| l.0 == list.uri).map(|l| (l.0, l.1));
+                            self.sort_by_column(list.uri, liked, By::Year)
+                        }
+                    } else {
+                        right(ui, year, tr("Year"), 11., Weight::Semibold, MUTED);
+                    }
+                }
                 let Some(sort) = sort else {
                     text(ui, b, label, 11., Weight::Semibold, MUTED);
                     continue;
@@ -3554,13 +3566,18 @@ impl Desk {
                 }
                 if let Some(al) = t.album.as_ref().filter(|_| !record) {
                     let at = sub(b, by.0, 0., by.1, h);
-                    let (open, asked) = link_text_ex(ui, id.with("album"), at, &al.name, 13., Weight::Regular, muted);
+                    let reserve = library::year_space(at.width(), self.extra.show_release_year);
+                    let name = sub(at, 0., 0., (at.width() - reserve).max(0.), at.height());
+                    let (open, asked) = link_text_ex(ui, id.with("album"), name, &al.name, 13., Weight::Regular, muted);
+                    if let Some(year) = (reserve > 0.).then(|| self.album_year(al)).flatten() {
+                        right(ui, sub(at, at.width() - reserve, 0., reserve, at.height()), &year.to_string(), 13., Weight::Regular, muted);
+                    }
                     if open && !al.uri.is_empty() {
                         self.open(ui.ctx, &al.uri)
                     }
                     if al.uri.starts_with("spotify:album:") {
                         let menu = || Menu::Record(Box::new(LibraryItem { uri: al.uri.clone(), name: al.name.clone(), subtitle: t.artist_names.clone(), kind: LibraryKind::Album, art: t.art.clone(), ..Default::default() }));
-                        let wide = ui.ctx.measure(&al.name, 13., Weight::Regular).x.min(at.width());
+                        let wide = ui.ctx.measure(&al.name, 13., Weight::Regular).x.min(name.width());
                         self.v.right_targets.push((Rect { max: vec2(at.left() + wide, at.bottom()), ..at }, menu()));
                         if asked {
                             on_name = true;
@@ -3972,8 +3989,16 @@ impl Desk {
         self.want_moods(&l.tracks);
         self.mood_chips(ui);
         let sort = self.playlist_sort_for(&l.uri, true);
-        let sorted = remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort), || playlist_sort_order(&l.tracks, sort));
-        let order = self.in_mood(&l.tracks, sorted.to_vec());
+        self.want_playlist_years(&l.tracks, sort);
+        if self.playlist_years_loading(&l.tracks, sort) {
+            ui.styled_text(tr("Loading…"), TextStyle::new(12.), muted_color());
+        }
+        let sorted = if sort.key == PlaylistSort::Year {
+            self.ordered_songs(&l.tracks, sort)
+        } else {
+            remember(ui.ctx, Id::new("songs-sorted"), (Same(page.clone()), sort), || playlist_sort_order(&l.tracks, sort)).to_vec()
+        };
+        let order = self.in_mood(&l.tracks, sorted);
         let order = self.found_in_page(ui.ctx, &l.tracks, Some(&order)).unwrap_or(order);
         self.rows_apple(ui, Rows { name: item_title(&l.uri, &l.title), uri: &l.uri, tracks: &l.tracks, order: Some(&order), own: None, added_by: Some(&l.added_by), limit: usize::MAX, art: true })
     }

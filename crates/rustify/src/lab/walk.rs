@@ -13,6 +13,55 @@ const NORMAL: (u32, u32) = (1340, 844);
 const SMALL: (u32, u32) = (760, 540);
 const WIDE: (u32, u32) = (1904, 1026);
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn release_year_in_each_theme() {
+    for (skin, size, tag) in [
+        (Skin::Glass, NORMAL, "glass"), (Skin::Glass, SMALL, "glass-small"),
+        (Skin::Spotify, NORMAL, "spotify"), (Skin::Spotify, SMALL, "spotify-small"),
+        (Skin::Apple, NORMAL, "apple"), (Skin::Apple, SMALL, "apple-small"),
+    ] {
+        let mut w = Walk::new(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.show_release_year = true;
+        w.go(list("m_road")).await;
+        w.wait().await;
+        if size == NORMAL {
+            assert!(w.desk().v.album_years.values().any(|v| matches!(v, AlbumYear::Ready(Some(_)))), "{tag}: album year did not load");
+        }
+        w.save(&format!("release-year-{tag}"));
+        if size == NORMAL {
+            if skin == Skin::Apple {
+                w.click("Sort");
+                w.wait().await;
+                let options = w.find("Sort options").expect("the orders");
+                w.at(options);
+                w.wait().await;
+            } else {
+                w.click("Custom order");
+                w.wait().await;
+            }
+            w.click("Year");
+            w.wait().await;
+            assert_eq!(w.desk().playlist_sort_for("spotify:playlist:m_road", false), PlaylistSortSetting::new(PlaylistSort::Year));
+            for _ in 0..10 {
+                w.wait().await;
+                if !w.desk().v.album_years.values().any(|v| matches!(v, AlbumYear::Pending)) { break }
+            }
+            w.save(&format!("release-year-sorted-{tag}"));
+            if skin == Skin::Apple {
+                w.click("Year");
+                w.wait().await;
+                let sort = w.desk().playlist_sort_for("spotify:playlist:m_road", false);
+                assert_eq!(sort.key, PlaylistSort::Year);
+                assert!(!sort.desc);
+            }
+            w.desk().extra.show_release_year = false;
+            assert_eq!(w.desk().playlist_sort_for("spotify:playlist:m_road", false).key, PlaylistSort::Custom);
+        }
+    }
+}
+
 /// The app, its glow, and the most zoom its window has room for.
 struct Demo(Desk, ImageId, f32);
 impl App for Demo {

@@ -55,6 +55,7 @@ pub enum Event {
     Forgotten(Vec<String>),
     Cache(Option<u64>),
     ArtistYear(String, Option<u32>),
+    AlbumYear(String, Result<Option<u32>, ()>),
     DjAccess(Option<bool>),
     /// Songs in the history, with their artists.
     Played(Vec<Track>),
@@ -187,6 +188,21 @@ impl Jobs {
         tokio::spawn(async move {
             let available = rustify_core::dj::available(&j.api).await;
             j.send(Event::DjAccess(available))
+        });
+    }
+    pub fn album_year(&self, uri: String) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                let year = lab::fixture::page(&Route::item(&uri)).await
+                    .and_then(Result::ok)
+                    .and_then(|p| match p { Page::Album(a) => a.year.parse().ok(), _ => None });
+                return j.send(Event::AlbumYear(uri, Ok(year)));
+            }
+            let pf = Pathfinder::new(j.api.clone());
+            let year = in_time(pf.get_album_year(&uri)).await.ok_or(());
+            j.send(Event::AlbumYear(uri, year));
         });
     }
     pub fn artist_year(&self, uri: String, total: u64) {

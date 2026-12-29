@@ -40,6 +40,20 @@ pub fn settings_mark() {
 
 /// Library filters. At most four choices; none selected means everything.
 pub const KINDS: [&str; 6] = ["Playlists", "Albums", "Artists", "Podcasts", "Audiobooks", "Folders"];
+
+const YEAR_REQUESTS: usize = 4;
+
+fn year_retry(state: Option<&AlbumYear>, now: std::time::Instant) -> bool {
+    match state {
+        Some(AlbumYear::Pending | AlbumYear::Ready(_)) => false,
+        Some(AlbumYear::Failed(at)) => now.saturating_duration_since(*at) >= Duration::from_secs(60),
+        None => true,
+    }
+}
+
+pub fn year_space(width: f32, enabled: bool) -> f32 {
+    if enabled && width >= 105. { 52. } else { 0. }
+}
 /// Height of an entry in the column: with its cover, as a line of text, and as a cover in the rail.
 const ITEM: f32 = 46.;
 const LINE: f32 = 30.;
@@ -1056,6 +1070,38 @@ impl Desk {
         }
     }
 
+    pub fn album_year(&mut self, album: &AlbumRef) -> Option<u32> {
+        if !self.extra.show_release_year || !album.uri.starts_with("spotify:album:") {
+            return None;
+        }
+        if let Some(Page::Album(page)) = self.pages.get(&Route::item(&album.uri)).map(AsRef::as_ref) {
+            if let Ok(year) = page.year.parse() { return Some(year) }
+        }
+        let state = self.v.album_years.get(&album.uri);
+        if let Some(AlbumYear::Ready(year)) = state { return *year }
+        let retry = year_retry(state, std::time::Instant::now());
+        if retry && self.v.pending_years < YEAR_REQUESTS {
+            self.v.pending_years += 1;
+            self.v.album_years.insert(album.uri.clone(), AlbumYear::Pending);
+            self.jobs.album_year(album.uri.clone());
+        }
+        None
+    }
+
+    pub fn want_playlist_years(&mut self, tracks: &[Track], sort: PlaylistSortSetting) {
+        if !self.extra.show_release_year || sort.key != PlaylistSort::Year { return }
+        let now = std::time::Instant::now();
+        for album in tracks.iter().filter_map(|t| t.album.as_ref()) {
+            if self.v.pending_years >= YEAR_REQUESTS { break }
+            if year_retry(self.v.album_years.get(&album.uri), now) { self.album_year(album); }
+        }
+    }
+
+    pub fn playlist_years_loading(&self, tracks: &[Track], sort: PlaylistSortSetting) -> bool {
+        sort.key == PlaylistSort::Year && tracks.iter().filter_map(|t| t.album.as_ref())
+            .any(|a| matches!(self.v.album_years.get(&a.uri), Some(AlbumYear::Pending)))
+    }
+
     pub fn rows(&mut self, ui: &mut Ui, list: Rows) {
         // Mixed lists have tempos and transitions between their songs.
         if css::apple() && !self.mixes(list.uri) {
@@ -1116,7 +1162,12 @@ impl Desk {
                 text_snug(ui, sub(a, tempo_x + 76., 0., tempo_w - 84., 26.), tr("Key"), size, Weight::Medium, MUTED)
             }
             if album {
-                text(ui, sub(a, album_x, 0., 120., 26.), tr("Album"), size, Weight::Medium, MUTED);
+                let width = (plays_x - album_x - 14.).max(0.);
+                let reserve = year_space(width, self.extra.show_release_year);
+                text(ui, sub(a, album_x, 0., (width - reserve).max(0.), 26.), tr("Album"), size, Weight::Medium, MUTED);
+                if reserve > 0. {
+                    right(ui, sub(a, album_x + width - reserve, 0., reserve, 26.), tr("Year"), size, Weight::Medium, MUTED);
+                }
             }
             if added {
                 text_snug(ui, sub(a, date_x, 0., DATE_W - 8., 26.), if has_by { tr("Added by") } else { tr("Date added") }, size, Weight::Medium, MUTED);
@@ -1240,8 +1291,13 @@ impl Desk {
                 text(ui, sub(area, if flat { 58. } else { 54. }, step * i as f32 + h + 4., w - 58., 28.), tr("Unavailable"), 13., Weight::Regular, MUTED);
             }
             if let Some(al) = t.album.as_ref().filter(|_| album) {
-                let a = mid(album_x, date_x - album_x - 14.);
-                let (open, menu) = link_text_ex(ui, id.with("album"), a, &al.name, 12.2, Weight::Regular, MUTED);
+                let a = mid(album_x, (plays_x - album_x - 14.).max(0.));
+                let reserve = year_space(a.width(), self.extra.show_release_year);
+                let name = sub(a, 0., 0., (a.width() - reserve).max(0.), a.height());
+                let (open, menu) = link_text_ex(ui, id.with("album"), name, &al.name, 12.2, Weight::Regular, MUTED);
+                if let Some(year) = (reserve > 0.).then(|| self.album_year(al)).flatten() {
+                    right(ui, sub(a, a.width() - reserve, 0., reserve, a.height()), &year.to_string(), 12.2, Weight::Regular, MUTED);
+                }
                 on_album = menu;
                 if open && !al.uri.is_empty() {
                     self.open(ui.ctx, &al.uri)
@@ -1851,6 +1907,10 @@ impl Desk {
             if pill(ui, "appearance", b, tr("Appearance"), Some(Icon::Sliders), false) {
                 self.adjust_theme()
             }
+        }
+        if self.setting_switch(ui, tr("Release date"), self.extra.show_release_year) {
+            self.extra.show_release_year = !self.extra.show_release_year;
+            self.save();
         }
         #[cfg(windows)]
         {
@@ -2543,6 +2603,20 @@ fn group(ui: &mut Ui, s: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn release_year_retries_failed_requests_and_reserves_room() {
+        let now = std::time::Instant::now();
+        assert!(year_retry(None, now));
+        assert!(!year_retry(Some(&AlbumYear::Pending), now));
+        assert!(!year_retry(Some(&AlbumYear::Ready(None)), now));
+        assert!(!year_retry(Some(&AlbumYear::Ready(Some(2019))), now));
+        let failed = AlbumYear::Failed(now);
+        assert!(!year_retry(Some(&failed), now + Duration::from_secs(59)));
+        assert!(year_retry(Some(&failed), now + Duration::from_secs(60)));
+        assert_eq!(year_space(104., true), 0.);
+        assert_eq!(year_space(105., false), 0.);
+        assert_eq!(year_space(105., true), 52.);
+    }
     #[test]
     fn library_lines_say_each_thing_once_and_hide_generated_names() {
         let line = |kind, subtitle: &str| item_line(&LibraryItem { kind, subtitle: subtitle.into(), ..Default::default() });

@@ -548,8 +548,8 @@ impl Desk {
             Sorted::Songs { uri, liked, plays } => {
                 use PlaylistSort::*;
                 let now = self.playlist_sort_for(uri, *liked).key;
-                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Duration, Title] {
-                    if key == Custom && *liked || key == Plays && !*plays {
+                for key in [Custom, Added, Album, Year, PlaylistSort::Artist, Plays, Duration, Title] {
+                    if key == Custom && *liked || key == Plays && !*plays || key == Year && (!self.extra.show_release_year || uri.starts_with("spotify:album:")) {
                         continue;
                     }
                     let label = if key == Duration { tr("Time") } else { playlist_sort_label(key, *liked) };

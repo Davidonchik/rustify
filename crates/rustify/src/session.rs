@@ -283,7 +283,8 @@ impl Desk {
         if css::spotify() && self.mixes(uri) {
             return PlaylistSortSetting::new(PlaylistSort::Custom);
         }
-        self.extra.playlist_sort.get(uri).copied().unwrap_or_else(|| usual_sort(liked))
+        let sort = self.extra.playlist_sort.get(uri).copied().unwrap_or_else(|| usual_sort(liked));
+        if sort.key == PlaylistSort::Year && !self.extra.show_release_year { usual_sort(liked) } else { sort }
     }
     /// Takes the next order after a press on the name of the column `key` of this list.
     pub fn sort_by_column(&mut self, uri: &str, liked: bool, key: PlaylistSort) {
@@ -325,7 +326,20 @@ impl Desk {
     }
     pub fn playlist_order(&self, l: &PlaylistPage) -> Vec<usize> {
         let liked = l.uri == LIKED;
-        playlist_sort_order(&l.tracks, self.playlist_sort_for(&l.uri, liked))
+        self.ordered_songs(&l.tracks, self.playlist_sort_for(&l.uri, liked))
+    }
+    pub fn ordered_songs(&self, tracks: &[Track], sort: PlaylistSortSetting) -> Vec<usize> {
+        if sort.key != PlaylistSort::Year { return playlist_sort_order(tracks, sort) }
+        playlist_year_order(tracks, sort.desc, |track| {
+            let album = track.album.as_ref()?;
+            match self.v.album_years.get(&album.uri) {
+                Some(AlbumYear::Ready(year)) => *year,
+                _ => self.pages.get(&Route::item(&album.uri)).and_then(|p| match p.as_ref() {
+                    Page::Album(a) => a.year.parse().ok(),
+                    _ => None,
+                }),
+            }
+        })
     }
     pub fn playlist_tracks_ordered(&self, l: &PlaylistPage) -> Vec<Track> {
         let order = self.playlist_order(l);
@@ -2363,6 +2377,13 @@ impl Desk {
                     if b.is_none() {
                         ctx.toast(Some(Icon::Warning), tr("Couldn’t access the audio cache"))
                     }
+                }
+                Event::AlbumYear(uri, year) => {
+                    self.v.pending_years = self.v.pending_years.saturating_sub(1);
+                    self.v.album_years.insert(uri, match year {
+                        Ok(year) => AlbumYear::Ready(year),
+                        Err(()) => AlbumYear::Failed(std::time::Instant::now()),
+                    });
                 }
                 Event::ArtistYear(uri, year) => {
                     self.v.artist_years.insert(uri, year);

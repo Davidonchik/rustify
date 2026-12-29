@@ -510,7 +510,8 @@ impl Desk {
             liked_list = l.uri == LIKED || l.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
             let sort = self.playlist_sort_for(&l.uri, liked_list);
             sort_setting = Some(sort);
-            order = Some(playlist_sort_order(&l.tracks, sort));
+            self.want_playlist_years(&l.tracks, sort);
+            order = Some(self.ordered_songs(&l.tracks, sort));
             if liked_list {
                 self.want_moods(&l.tracks);
                 // Play and Shuffle take those that are shown.
@@ -595,13 +596,17 @@ impl Desk {
                     self.playlist_sort_control(ui, &l.uri, liked_list)
                 };
                 if Some(picked) != sort_setting {
-                    order = Some(playlist_sort_order(&l.tracks, picked));
+                    self.want_playlist_years(&l.tracks, picked);
+                    order = Some(self.ordered_songs(&l.tracks, picked));
                     if liked_list {
                         order = order.map(|o| self.in_mood(&l.tracks, o))
                     }
                 }
                 if liked_list {
                     self.mood_chips(ui)
+                }
+                if self.playlist_years_loading(&l.tracks, picked) {
+                    ui.styled_text(tr("Loading…"), TextStyle::new(12.), muted_color());
                 }
                 // Next to Play in the Apple Music version, see `actions_apple`.
                 if !css::apple() {
@@ -614,7 +619,7 @@ impl Desk {
                 if let Some(((sort, mood), out, inn)) = self.list_turns(ui.ctx, picked) {
                     self.v.rows_in = Some(if out < 1. { (1. - out, 0.) } else { (inn, 10. * (1. - inn)) });
                     if out < 1. {
-                        let old = playlist_sort_order(&l.tracks, sort);
+                        let old = self.ordered_songs(&l.tracks, sort);
                         order = Some(if liked_list { self.of_mood(&l.tracks, old, mood.as_ref()) } else { old })
                     }
                 }
@@ -658,6 +663,7 @@ impl Desk {
     fn playlist_sort_control(&mut self, ui: &mut Ui, uri: &str, liked: bool) -> PlaylistSortSetting {
         let current = self.playlist_sort_for(uri, liked);
         let mut choices = if liked { LIKED_SORTS.to_vec() } else { PLAYLIST_SORTS.to_vec() };
+        if self.extra.show_release_year { choices.push(PlaylistSort::Year) }
         if !choices.contains(&current.key) {
             // Chosen in the Apple Music version, which has more of them.
             choices.push(current.key)
