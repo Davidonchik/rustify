@@ -257,7 +257,7 @@ pub fn export_file_path(dir: &Path, track: &Track, format: u32) -> PathBuf {
             format!("{base} ({number}).{ext}")
         };
         let path = dir.join(name);
-        if !path.exists() {
+        if !path.exists() && !path.with_extension(format!("{ext}.part")).exists() {
             return path;
         }
         number += 1;
@@ -826,6 +826,20 @@ mod tests {
         t.title = "CON".into();
         t.artist_names.clear();
         assert_eq!(export_file_base(&t), "_CON");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_existing_partial_export_reserves_its_name() {
+        let dir = temp("partial-export");
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = track("a", "Example");
+        let first = export_file_path(&dir, &t, 2);
+        let part = first.with_extension("ogg.part");
+        std::fs::write(&part, b"existing").unwrap();
+        let next = export_file_path(&dir, &t, 2);
+        assert_ne!(first, next);
+        assert_eq!(std::fs::read(&part).unwrap(), b"existing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

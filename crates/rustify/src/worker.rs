@@ -967,7 +967,13 @@ async fn export_track(
     let path = rustify_core::downloads::export_file_path(dir, track, format);
     let ext = rustify_core::downloads::audio_extension(format);
     let tmp = path.with_extension(format!("{ext}.part"));
-    std::fs::write(&tmp, data)?;
+    let mut file = std::fs::File::create_new(&tmp)?;
+    let result = std::io::Write::write_all(&mut file, data);
+    drop(file);
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     if let Err(e) = std::fs::rename(&tmp, &path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
