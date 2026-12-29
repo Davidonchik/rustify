@@ -2591,6 +2591,17 @@ mod channel_tests {
     use super::*;
 
     #[test]
+    fn a_local_six_channel_wav_keeps_the_center_in_stereo() {
+        let frame = [0., 0., 0.5, 0., 0., 0.];
+        let decoder = clicks::wav(48000, 6, frame.into_iter().cycle().take(6 * 1024));
+        assert_eq!(decoder.channels, 6);
+        let taps = output_taps(decoder.channels, 2);
+        let side = |i: usize| taps[i].sample(|channel| decoder.samples()[channel]);
+        assert!(side(0) > 0.);
+        assert_eq!(side(0), side(1));
+    }
+
+    #[test]
     fn surround_reaches_stereo_and_mono_without_the_subwoofer() {
         let stereo = output_taps(6, 2);
         let mono = output_taps(6, 1);
