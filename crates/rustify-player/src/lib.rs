@@ -1112,9 +1112,6 @@ impl QueueModel {
             });
         }
         let len = self.context_tracks.len();
-        if len == 0 {
-            return out;
-        }
         if self.shuffle && self.shuffle_order.len() == len {
             let mut n = self.shuffle_pos + 1;
             while n < len && out.len() < limit {
@@ -1161,7 +1158,7 @@ impl QueueModel {
                 });
             }
             if self.repeat == RepeatMode::Context {
-                for idx in 0..=self.context_index.min(len - 1) {
+                for idx in 0..len.min(self.context_index + 1) {
                     if out.len() >= limit {
                         break;
                     }
@@ -3615,6 +3612,19 @@ mod tests {
         let picked = q.select_upcoming(1).unwrap(); // after removal upcoming = b, c
         assert_eq!(picked.title, "c");
         assert_eq!(q.context_index, 2);
+    }
+
+    #[test]
+    fn autoplay_is_visible_without_a_context() {
+        let mut q = QueueModel::new();
+        q.append_autoplay(vec![track("a")]);
+        q.add_to_queue(track("first"));
+        assert_eq!(titles(&q), ["first", "a"]);
+        assert_eq!(q.upcoming(1).len(), 1);
+        assert_eq!(q.next_track(true).unwrap().title, "first");
+        assert_eq!(q.next_track(true).unwrap().title, "a");
+        q.repeat = RepeatMode::Context;
+        assert!(q.upcoming(1).is_empty());
     }
 
     #[test]
