@@ -643,9 +643,7 @@ impl Desk {
                     self.reload(route)
                 }
             } else {
-                ui.in_rect("wait", a.shrink2(vec2(16., 4.)), |ui| {
-                    spinner(ui, sub(a, 16., 18., 22., 22.).center(), 1.)
-                });
+                library_loading(ui, a);
             }
             return;
         };
@@ -2540,6 +2538,16 @@ fn group(ui: &mut Ui, s: &str) {
     ui.space(14.);
     section_title(ui, s)
 }
+/// Clip rect and center point for the library loading spinner.
+fn library_loading_slot(a: Rect) -> (Rect, Vec2) {
+    (a, a.center())
+}
+
+/// Draws the loading spinner centered in the library list area without clipping its spokes.
+fn library_loading(ui: &mut Ui, a: Rect) {
+    let (slot, mid) = library_loading_slot(a);
+    ui.in_rect("wait", slot, |ui| spinner(ui, mid, 1.))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2584,5 +2592,22 @@ mod tests {
         assert_eq!(names(LibrarySort::Added), ["Liked Songs", "Night Ferry", "Mix", "Coast", "ember", "Trips"]);
         assert_eq!(names(LibrarySort::Name), ["Coast", "ember", "Liked Songs", "Mix", "Night Ferry", "Trips"]);
         assert_eq!(names(LibrarySort::Creator), ["Liked Songs", "Mix", "Night Ferry", "ember", "Coast", "Trips"], "a generated name is no creator");
+    }
+    #[test]
+    fn library_loading_spinner_is_centered_and_unclipped() {
+        // Spinner radius is 16 pt plus half stroke width (1.75 pt).
+        const REACH: f32 = 18.;
+        for a in [rect(8., 180., 260., 420.), rect(8., 180., 68., 420.)] {
+            let (slot, mid) = library_loading_slot(a);
+            assert_eq!(mid, a.center());
+            assert!(mid.x - REACH >= slot.left() && mid.x + REACH <= slot.right());
+            assert!(mid.y - REACH >= slot.top() && mid.y + REACH <= slot.bottom());
+        }
+        let mut ctx = Context::new();
+        let a = rect(8., 180., 260., 420.);
+        ctx.begin_frame(vec2(400., 700.), 1., 0., &[]);
+        region(&mut ctx, "library", a, |ui| library_loading(ui, a));
+        ctx.end_frame();
+        assert!(ctx.repaint_deadline().is_some());
     }
 }
