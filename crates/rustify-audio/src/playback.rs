@@ -34,11 +34,21 @@ enum Tap {
     Silent,
     One(usize, f32),
     Two(usize, f32, usize, f32),
+    Surround(usize),
+    SurroundMono,
 }
 
 impl Tap {
     fn sample(self, source: impl Fn(usize) -> f32) -> f32 {
+        // Use the same 5.1 order as the upmix. Leave out LFE and reserve
+        // headroom for a full-scale center and surround on each side.
+        let side = |i: usize| {
+            let gain = std::f32::consts::FRAC_1_SQRT_2;
+            (source(i) + gain * (source(2) + source(4 + i))) / (1. + 2. * gain)
+        };
         match self {
+            Self::Surround(i) => side(i),
+            Self::SurroundMono => 0.5 * (side(0) + side(1)),
             Self::Silent => 0.,
             Self::One(c, gain) => source(c) * gain,
             Self::Two(a, ga, b, gb) => source(a) * ga + source(b) * gb,
@@ -49,6 +59,11 @@ impl Tap {
 fn output_taps(src: usize, dst: usize) -> Vec<Tap> {
     let src = src.max(1);
     let dst = dst.max(1);
+    match (src, dst) {
+        (6, 2) => return vec![Tap::Surround(0), Tap::Surround(1)],
+        (6, 1) => return vec![Tap::SurroundMono],
+        _ => {}
+    }
     if src == dst || src > 2 {
         return (0..dst).map(|c| Tap::One(c % src, 1.)).collect();
     }
@@ -2574,6 +2589,23 @@ fn a_cut_in_the_sound_does_not_click() {
 #[cfg(test)]
 mod channel_tests {
     use super::*;
+
+    #[test]
+    fn surround_reaches_stereo_and_mono_without_the_subwoofer() {
+        let stereo = output_taps(6, 2);
+        let mono = output_taps(6, 1);
+        for channel in 0..6 {
+            let sample = |i| if i == channel { 1. } else { 0. };
+            let left = stereo[0].sample(sample);
+            let right = stereo[1].sample(sample);
+            assert_eq!(left > 0., matches!(channel, 0 | 2 | 4));
+            assert_eq!(right > 0., matches!(channel, 1 | 2 | 5));
+            assert_eq!(mono[0].sample(sample), (left + right) * 0.5);
+        }
+        for tap in stereo.iter().chain(&mono) {
+            assert!((tap.sample(|_| 1.) - 1.).abs() < 1e-6);
+        }
+    }
 
     #[test]
     fn stereo_spreads_over_surround_without_reaching_the_subwoofer() {
