@@ -931,6 +931,7 @@ impl QueueModel {
             }
         }
         let len = self.context_tracks.len();
+        let current = self.context_index;
         for _ in 0..len.max(1) {
             let Some(idx) = self.next_context_index(auto) else {
                 break;
@@ -944,6 +945,13 @@ impl QueueModel {
                     self.autoplay_current = None;
                     return Some(track.clone());
                 }
+            }
+        }
+        // Previous should start from the last song played, even after skipping an unavailable tail.
+        self.context_index = current;
+        if self.shuffle && self.shuffle_order.get(self.shuffle_pos) != Some(&current) {
+            if let Some(pos) = self.shuffle_order.iter().position(|&i| i == current) {
+                self.shuffle_pos = pos;
             }
         }
         while self.autoplay_next < self.autoplay_tracks.len() {
@@ -3410,6 +3418,21 @@ mod tests {
         assert_eq!(up[0].track.uri, "spotify:track:2");
         assert_eq!(up[1].track.uri, "spotify:track:0");
         assert_eq!(up[2].track.uri, "spotify:track:1");
+    }
+
+    #[test]
+    fn previous_after_an_unplayable_tail() {
+        for shuffle in [false, true] {
+            let mut q = QueueModel::new();
+            q.set_context("ctx".into(), "c".into(), vec![track("a"), track("b"), track("c")], 0);
+            q.set_shuffle(shuffle);
+            let last = if shuffle { q.shuffle_order[2] } else { 2 };
+            q.context_tracks[last].playable = false;
+            let current = q.next_track(true).unwrap();
+            assert!(q.next_track(true).is_none());
+            assert_eq!(q.current_track().unwrap().uri, current.uri);
+            assert_eq!(q.previous_track().unwrap().title, "a");
+        }
     }
 
     #[test]
