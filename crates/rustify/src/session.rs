@@ -38,6 +38,39 @@ fn restore_for_account(saved: &str, current: &str) -> bool {
     saved.is_empty() || current.is_empty() || saved.eq_ignore_ascii_case(current)
 }
 
+#[derive(Debug, PartialEq)]
+enum MinuteTimer {
+    Waiting,
+    Pause,
+    Done,
+}
+
+fn minute_timer(now: Instant, until: Instant, audio: &PlayerState) -> MinuteTimer {
+    if now < until {
+        MinuteTimer::Waiting
+    } else if audio.is_on() {
+        MinuteTimer::Pause
+    } else {
+        MinuteTimer::Done
+    }
+}
+
+#[test]
+fn the_minute_timer_stops_pending_playback_at_the_deadline() {
+    let now = Instant::now();
+    let mut audio = PlayerState {
+        now_playing: Some(Track::default()),
+        audio_loading: true,
+        paused: false,
+        ..Default::default()
+    };
+    assert_eq!(minute_timer(now, now + Duration::from_secs(1), &audio), MinuteTimer::Waiting);
+    assert_eq!(minute_timer(now, now, &audio), MinuteTimer::Pause);
+    audio.paused = true;
+    assert_eq!(minute_timer(now, now, &audio), MinuteTimer::Done);
+    assert_eq!(minute_timer(now, now, &PlayerState::default()), MinuteTimer::Done);
+}
+
 /// The song to open again next time, and where in it.
 fn left_at(a: &PlayerState, on: &Track) -> (String, u64) {
     // A suggestion is not in its list, so the list would not be found by it.
@@ -1543,13 +1576,13 @@ impl Desk {
         let mut ended = false;
         match timer {
             SleepTimer::Minutes { until, minutes } => {
-                if Instant::now() >= until {
-                    if self.audio.is_on() {
+                match minute_timer(Instant::now(), until, &self.audio) {
+                    MinuteTimer::Waiting => self.v.sleep = Some(SleepTimer::Minutes { until, minutes }),
+                    MinuteTimer::Pause => {
                         self.pause_active();
+                        ended = true;
                     }
-                    ended = true;
-                } else {
-                    self.v.sleep = Some(SleepTimer::Minutes { until, minutes });
+                    MinuteTimer::Done => ended = true,
                 }
             }
             SleepTimer::EndOfTrack { uri } => {
