@@ -58,9 +58,26 @@ fn the_curve_stays_between_its_points() {
         assert!(line.iter().filter(|l| l.x >= p[0].x && l.x <= p[1].x).all(|l| (low..=high).contains(&l.y)), "{p:?}");
     }
 }
+fn reserved_preset_name(name: &str, language: i18n::Language) -> bool {
+    EQ_PRESETS.iter().map(|p| p.0).chain(["Custom"]).any(|key| {
+        name.eq_ignore_ascii_case(key)
+            || i18n::lookup(language, key).is_some_and(|label| name.eq_ignore_ascii_case(label))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_names_cannot_shadow_the_visible_presets() {
+        let de = i18n::Language::German;
+        assert!(reserved_preset_name("Flat", de));
+        assert!(reserved_preset_name("flach", de));
+        assert!(reserved_preset_name("Benutzerdefiniert", de));
+        assert!(!reserved_preset_name("Flach", i18n::Language::English));
+        assert!(!reserved_preset_name("Studio", de));
+    }
+
     #[test]
     fn legacy_curve_survives_mode_changes() {
         let mut e: Extras = serde_json::from_str(
@@ -640,9 +657,7 @@ impl Desk {
                 {
                     ui.ctx
                         .toast(Some(Icon::Warning), tr("Enter a name of 1–24 characters"));
-                } else if EQ_PRESETS.iter().any(|(s, _)| s.eq_ignore_ascii_case(name))
-                    || name.eq_ignore_ascii_case("custom")
-                {
+                } else if reserved_preset_name(name, i18n::current()) {
                     ui.ctx
                         .toast(Some(Icon::Warning), tr("Choose a different preset name"));
                 } else {
