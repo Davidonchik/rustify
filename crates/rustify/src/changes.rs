@@ -176,12 +176,18 @@ impl Change {
             Page::List(l) => {
                 match self {
                     Like(t, true) => {
+                        if !l.added_by.is_empty() {
+                            l.added_by.insert(0, PlaylistMember::default());
+                        }
                         l.tracks.insert(0, t.clone());
                         l.uids.insert(0, String::new())
                     }
                     Like(t, false) => {
                         if let Some(i) = l.tracks.iter().position(|x| x.uri == t.uri) {
                             l.tracks.remove(i);
+                            if i < l.added_by.len() {
+                                l.added_by.remove(i);
+                            }
                             if i < l.uids.len() {
                                 l.uids.remove(i);
                             }
@@ -193,6 +199,9 @@ impl Change {
                     }
                     Add(_, ts) => {
                         for t in ts.iter() {
+                            if !l.added_by.is_empty() {
+                                l.added_by.push(PlaylistMember::default());
+                            }
                             l.tracks.push(t.clone());
                             l.uids.push(String::new())
                         }
@@ -203,6 +212,7 @@ impl Change {
                         if let Some(i) = l.uids.iter().position(|x| x == id) {
                             let t = l.tracks.remove(i);
                             let uid = l.uids.remove(i);
+                            let member = (i < l.added_by.len()).then(|| l.added_by.remove(i));
                             if let Move(_, _, pos) = self {
                                 let dest = match pos {
                                     Position::Top => 0,
@@ -214,6 +224,9 @@ impl Change {
                                         l.uids.iter().position(|x| x == k).map_or(i, |j| j + 1)
                                     }
                                 };
+                                if let Some(member) = member {
+                                    l.added_by.insert(dest.min(l.added_by.len()), member);
+                                }
                                 l.tracks.insert(dest, t);
                                 l.uids.insert(dest, uid)
                             }
@@ -384,12 +397,17 @@ mod tests {
         let mut p = Page::List(PlaylistPage {
             tracks: vec![t.clone(), t.clone(), t],
             uids: vec!["a".into(), "b".into(), "c".into()],
+            added_by: ["A", "B", "C"].map(|name| PlaylistMember {
+                name: name.into(),
+                ..Default::default()
+            }).to_vec(),
             ..Default::default()
         });
         Move("p".into(), "a".into(), Position::AfterUid("b".into())).preview(&mut p, false);
         Remove("p".into(), "c".into()).preview(&mut p, false);
         let Page::List(l) = p else { panic!() };
         assert_eq!(l.uids, ["b", "a"]);
+        assert_eq!(l.added_by.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["B", "A"]);
         assert_eq!(l.total_tracks, 2);
     }
 }
