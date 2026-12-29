@@ -1522,7 +1522,7 @@ impl Desk {
                             (u.starts_with("spotify:track:") || u.starts_with("spotify:episode:"))
                                 && !self.v.remote_tracks.contains_key(u)
                                 && !self.v.connect_fetching.contains(u)
-                                && !self.v.connect_skipped.contains(u)
+                                && self.v.connect_track_due(u, ctx.time)
                         })
                         .collect();
                     if !uris.is_empty() && ctx.time - self.v.connect_fetch_at >= 0.8 {
@@ -2433,13 +2433,9 @@ impl Desk {
                 Event::ConnectTracks(requested, tracks) => {
                     self.v.connect_fetching.clear();
                     for track in tracks {
-                        self.v.remote_tracks.insert(track.uri.clone(), track);
+                        self.v.record_connect_track(track);
                     }
-                    for uri in requested {
-                        if !self.v.remote_tracks.contains_key(&uri) {
-                            self.v.connect_skipped.insert(uri);
-                        }
-                    }
+                    self.v.retry_missing_tracks(requested, ctx.time);
                     if self.v.remote_tracks.len() > 400 {
                         let playing = self.v.connect.cluster.as_ref().map(|c| &c.player);
                         let near: HashSet<_> = playing.into_iter().flat_map(|p| p.next.iter().chain([&p.track])).map(|t| &t.uri).collect();

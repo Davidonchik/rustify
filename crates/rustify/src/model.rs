@@ -1280,6 +1280,7 @@ pub struct View {
     pub remote_tracks: HashMap<String, Track>,
     pub connect_fetching: HashSet<String>,
     pub connect_skipped: HashSet<String>,
+    pub connect_retry: HashMap<String, f64>,
     pub connect_fetch_at: f64,
     pub connect_remote: String,
     pub connect_prefetched: String,
@@ -1311,6 +1312,45 @@ pub enum ListKind {
     /// Covers close to `wish` wide, `gap` apart.
     Cards { wish: f32, gap: f32 },
 }
+impl View {
+    pub fn record_connect_track(&mut self, (uri, track): (String, Track)) {
+        self.connect_retry.remove(&uri);
+        if track.playable {
+            self.remote_tracks.insert(uri, track);
+        } else {
+            self.connect_skipped.insert(uri);
+        }
+    }
+
+    pub fn retry_missing_tracks(&mut self, requested: Vec<String>, now: f64) {
+        self.connect_retry.retain(|_, until| *until > now);
+        for uri in requested {
+            if !self.remote_tracks.contains_key(&uri) && !self.connect_skipped.contains(&uri) {
+                self.connect_retry.insert(uri, now + 60.);
+            }
+        }
+    }
+
+    pub fn connect_track_due(&self, uri: &str, now: f64) -> bool {
+        !self.connect_skipped.contains(uri)
+            && self.connect_retry.get(uri).is_none_or(|until| now >= *until)
+    }
+}
+
+#[test]
+fn only_failed_connect_lookups_are_retried() {
+    let mut view = View::default();
+    view.record_connect_track(("blocked".into(), Track { playable: false, ..Default::default() }));
+    view.retry_missing_tracks(vec!["blocked".into(), "missing".into()], 5.);
+    assert!(!view.connect_track_due("blocked", 100.));
+    assert!(!view.connect_track_due("missing", 64.));
+    assert!(view.connect_track_due("missing", 65.));
+    let song = Track { title: "Unavailable track".into(), playable: true, ..Default::default() };
+    view.record_connect_track(("missing".into(), song));
+    assert!(view.remote_tracks.contains_key("missing"));
+    assert!(view.connect_retry.is_empty());
+}
+
 impl ListKind {
     /// Items in a row and the height of a row, in a list this wide.
     pub fn rows(self, width: f32) -> (usize, f32) {

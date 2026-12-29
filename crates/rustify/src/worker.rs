@@ -69,7 +69,7 @@ pub enum Event {
     /// The sound of a preview by its address.
     Clip(String, Option<Vec<u8>>),
     Readings(String, Vec<rustify_core::readings::LineReading>),
-    ConnectTracks(Vec<String>, Vec<Track>),
+    ConnectTracks(Vec<String>, Vec<(String, Track)>),
     DownloadProgress(String, String, usize, usize),
     DownloadDone(String, DownloadOutcome),
     ExportProgress(u64, String, usize, usize),
@@ -710,23 +710,23 @@ impl Jobs {
                 .filter(|u| u.starts_with("spotify:track:"))
                 .cloned()
                 .collect();
-            if !tracks.is_empty() {
-                out.extend(
-                    load_tracks(&j.api, &tracks)
-                        .await
-                        .into_iter()
-                        .filter(|t| t.playable && t.title != "Unavailable track"),
-                );
+            let results = load_track_results(&j.api, &tracks).await;
+            for (uri, result) in tracks.into_iter().zip(results) {
+                if let Some(track) = result {
+                    out.push((uri, track));
+                }
             }
             let pf = Pathfinder::new(j.api.clone());
             for uri in uris.iter().filter(|u| u.starts_with("spotify:episode:")) {
                 if let Ok(ep) = podcast::load_episode(&pf, uri).await {
-                    out.push(ep.as_track());
+                    out.push((uri.clone(), ep.as_track()));
                 }
             }
             if let Ok(mut cache) = j.tracks.lock() {
-                for track in &out {
-                    cache.insert(track.uri.clone(), track.clone());
+                for (uri, track) in &out {
+                    if track.playable {
+                        cache.insert(uri.clone(), track.clone());
+                    }
                 }
             }
             j.send(Event::ConnectTracks(uris, out));

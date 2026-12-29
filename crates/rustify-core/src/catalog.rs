@@ -2697,7 +2697,9 @@ pub async fn load_artist_first_year(
     min_year(v.pointer("/data/artistUnion/discography/all").unwrap_or(&v))
 }
 
-async fn fetch_tracks_concurrent(api: &ApiClient, uris: &[String]) -> Vec<Track> {
+/// One result per requested URI in order. A failed request has no result,
+/// while a track Spotify marks as unplayable still has metadata.
+pub async fn load_track_results(api: &ApiClient, uris: &[String]) -> Vec<Option<Track>> {
     let mut tracks: Vec<Option<Track>> = Vec::with_capacity(uris.len());
     for chunk in uris.chunks(12) {
         let mut handles = Vec::new();
@@ -2729,6 +2731,11 @@ async fn fetch_tracks_concurrent(api: &ApiClient, uris: &[String]) -> Vec<Track>
         }
     }
     tracks
+}
+
+async fn fetch_tracks_concurrent(api: &ApiClient, uris: &[String]) -> Vec<Track> {
+    load_track_results(api, uris)
+        .await
         .into_iter()
         .enumerate()
         .map(|(i, t)| {
