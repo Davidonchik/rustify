@@ -2984,6 +2984,32 @@ mod tests {
     }
 
     #[test]
+    fn forgotten_frame_redraws_in_full_and_recaptures_glass() {
+        let screen = Px { x0: 0.0, y0: 0.0, x1: 1024.0, y1: 512.0 };
+        let frame = |x: f32| {
+            let mut d = DrawData { ppp: 1.0, ..Default::default() };
+            shape_at(&mut d, x, 10.0);
+            glass_at(&mut d, 600.0, true);
+            d
+        };
+        let mut damage = Damage::default();
+        let find = |damage: &mut Damage, d: &DrawData| {
+            let found = damage.find(d, &Renderer::plan(d, screen, &mut Grid::default()), screen, |_| true);
+            (!found.is_empty()).then(|| Seen { area: found.bounds(), dirty: damage.dirty.clone() })
+        };
+        find(&mut damage, &frame(100.0));
+        // A frame changes what the glass sees, then is skipped (e.g. occluded).
+        let skipped = find(&mut damage, &frame(570.0)).unwrap();
+        assert_eq!(skipped.dirty, [true]);
+        damage.valid = false;
+        // When the window becomes visible again with the same content, the whole
+        // scene and the glass backdrop are redrawn instead of staying stale.
+        let resumed = find(&mut damage, &frame(570.0)).unwrap();
+        assert_eq!(resumed.area.area(), screen.area());
+        assert_eq!(resumed.dirty, [true]);
+    }
+
+    #[test]
     fn changes_far_apart_are_drawn_on_their_own() {
         let screen = Px { x0: 0.0, y0: 0.0, x1: 2048.0, y1: 512.0 };
         let frame = |by: f32| {

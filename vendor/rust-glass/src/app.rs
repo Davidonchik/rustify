@@ -985,6 +985,7 @@ impl<A: App> Host<A> {
                     match acquire(&split.main_surface, &mut split.main_config, &live.gpu.device) {
                         Ok(f) => f,
                         Err(false) => {
+                            renderer.forget();
                             self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
                             return;
                         }
@@ -1002,6 +1003,7 @@ impl<A: App> Host<A> {
                     match acquire(&split.side_surface, &mut split.side_config, &live.gpu.device) {
                         Ok(f) => f,
                         Err(false) => {
+                            renderer.forget();
                             self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
                             return;
                         }
@@ -1058,6 +1060,7 @@ impl<A: App> Host<A> {
                 // Other windows cover all of it. The app goes on at the pace of a minimized one, and
                 // input, a wake or the window coming into view draw at once.
                 C::Occluded => {
+                    renderer.forget();
                     self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
                     return;
                 }
@@ -1191,8 +1194,12 @@ impl<A: App> Host<A> {
                         }
                     }
                     if let Some(l) = &self.live {
-                        l.window.set_visible(true);
-                        l.window.set_minimized(false);
+                        if l.window.is_visible() != Some(true) {
+                            l.window.set_visible(true);
+                        }
+                        if l.window.is_minimized() != Some(false) {
+                            l.window.set_minimized(false);
+                        }
                         l.window.focus_window();
                         self.exposed = true;
                         self.redraw = true;
