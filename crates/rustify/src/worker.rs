@@ -35,7 +35,7 @@ pub enum ExportOutcome {
 pub enum Event {
     Outputs(Vec<(String, String)>),
     Account(String, String),
-    Saved(String, u64, bool),
+    Saved(String, Option<bool>),
     Page(Route, u64, Result<Arc<Page>, &'static str>),
     /// `Err(true)` if the server does not have the picture. The bool is true
     /// when the bytes came from a local/disk cache and should show without a fade.
@@ -102,6 +102,14 @@ pub struct Jobs {
 impl Jobs {
     pub fn send(&self, event: Event) {
         let _ = self.tx.send(event);
+    }
+    pub fn check_saved(&self, uri: String) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let result = in_time(actions::are_in_library(&j.api, std::slice::from_ref(&uri))).await;
+            let saved = result.and_then(|rows| rows.first().map(|(_, value)| *value));
+            j.send(Event::Saved(uri, saved));
+        });
     }
     /// Changes the display name of the signed-in listener.
     pub fn set_profile_name(&self, username: String, name: String) {

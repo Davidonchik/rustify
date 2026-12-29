@@ -1016,7 +1016,7 @@ pub struct View {
     /// Songs that recommendations are not made from. `None` until a menu asked for them.
     pub ignored: Option<HashSet<String>>,
     pub moods: Moods,
-    pub revision: u64,
+    checking_membership: HashSet<String>,
     pub radio_seq: u64,
     /// The radio of an artist or a song that was asked for: the playlist by what it is made from.
     pub radios: HashMap<String, String>,
@@ -1304,6 +1304,37 @@ pub struct View {
     pub selected_tracks: HashSet<String>,
     pub selection_anchor: Option<usize>,
 }
+impl View {
+    pub fn begin_membership(&mut self, uri: &str) -> bool {
+        !self.membership.contains_key(uri) && self.checking_membership.insert(uri.into())
+    }
+
+    pub fn finish_membership(&mut self, uri: String, saved: Option<bool>) {
+        self.checking_membership.remove(&uri);
+        if let Some(value) = saved {
+            // A local edit of this item takes precedence over an earlier lookup.
+            self.membership.entry(uri).or_insert(value);
+        }
+    }
+}
+
+#[test]
+fn membership_checks_retry_and_respect_edits_to_the_same_item() {
+    let mut v = View::default();
+    assert!(v.begin_membership("a"));
+    assert!(!v.begin_membership("a"));
+    v.finish_membership("a".into(), None);
+    assert!(!v.membership.contains_key("a"));
+    assert!(v.begin_membership("a"));
+    assert!(v.begin_membership("b"));
+    v.membership.insert("b".into(), false);
+    v.finish_membership("a".into(), Some(true));
+    v.finish_membership("b".into(), Some(true));
+    assert!(v.membership["a"]);
+    assert!(!v.membership["b"]);
+    assert!(!v.begin_membership("a"));
+}
+
 /// An endless list on the search page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ListKind {

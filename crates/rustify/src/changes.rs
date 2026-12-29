@@ -263,7 +263,6 @@ impl Desk {
                 self.likes.remove(&t.uri);
             }
         }
-        self.v.revision += 1;
         let membership = if let Save(i, value) = &c {
             Some((
                 i.uri.clone(),
