@@ -659,7 +659,8 @@ impl Desk {
                 p.last_account = self.jobs.user.clone();
             }
             (p.last_track_uri, p.last_position_ms) = left_at(&a, t);
-            p.last_context_uri = if a.context_uri == rustify_core::dj::URI {
+            // Resuming a song must not fetch an artist's entire discography on launch.
+            p.last_context_uri = if a.context_uri == rustify_core::dj::URI || a.context_uri.starts_with(ArtistTracks::PREFIX) {
                 t.uri.clone()
             } else {
                 a.context_uri.clone()
@@ -717,6 +718,22 @@ impl Desk {
         self.loading.insert(r.clone(), self.serial);
         self.jobs.load(r, self.serial)
     }
+    fn more_artist_tracks(&mut self) {
+        let r = &self.route;
+        if !matches!(r, Route::ArtistTracks(_)) || self.loading.contains_key(r) {
+            return;
+        }
+        let Some(page) = self.pages.get_mut(r) else { return };
+        if !matches!(&**page, Page::ArtistTracks(s) if s.more.is_some()) {
+            return;
+        }
+        let Page::ArtistTracks(songs) = Arc::make_mut(page) else { return };
+        if let Some(cursor) = songs.more.take() {
+            self.serial += 1;
+            self.loading.insert(r.clone(), self.serial);
+            self.jobs.artist_batch(r.clone(), self.serial, cursor);
+        }
+    }
     pub fn ensure(&mut self, r: &Route) {
         if !r.is_local()
             && !self.pages.contains_key(r)
@@ -762,6 +779,7 @@ impl Desk {
         }
     }
     pub fn switch(&mut self, r: Route) {
+        self.v.artist_filter.clear();
         // The page that is left lies under the lyrics or the big player. It does not show up again
         // only to go.
         let covered = self.v.expanded || css::spotify() && self.v.pane == Pane::Lyrics;
@@ -2132,6 +2150,24 @@ impl Desk {
                     }
                     ctx.request_repaint();
                 }
+                Event::ArtistBatch(r, id, batch) => {
+                    if self.loading.get(&r) != Some(&id) {
+                        continue;
+                    }
+                    self.loading.remove(&r);
+                    if self.route == r {
+                        self.v.loading_since = None;
+                    }
+                    if let Some(Page::ArtistTracks(songs)) = self.pages.get_mut(&r).map(Arc::make_mut) {
+                        match batch {
+                            Some(cursor) => songs.append(cursor),
+                            None => {
+                                songs.cut = true;
+                                songs.remaining = 0;
+                            }
+                        }
+                    }
+                }
                 Event::Page(r, id, result) => {
                     if self.loading.get(&r) != Some(&id) {
                         continue;
@@ -2529,6 +2565,8 @@ impl Desk {
         }
         self.art.trim(ctx);
         self.sync_canvas(ctx);
+        // Pause large discographies when the listener leaves. Back resumes at the next release.
+        self.more_artist_tracks();
         self.resolve(ctx);
         if self.v.starts.is_some() {
             // The page came in this frame, which shows the new song already.

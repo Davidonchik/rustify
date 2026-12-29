@@ -24,6 +24,8 @@ pub enum Route {
     Cards(String),
     /// All records of this artist with their songs.
     Records(String),
+    /// One playable list across an artist's releases.
+    ArtistTracks(String),
     /// The page of a genre, a mood or a topic, or one whole section of such a page.
     Genre(String),
     /// The books of an author.
@@ -90,6 +92,10 @@ impl Route {
         if rustify_core::dj::is_uri(&uri) {
             return Some(Self::item(rustify_core::dj::URI));
         }
+        let plain = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+        if let Some(id) = uri.strip_prefix(ArtistTracks::PREFIX) {
+            return plain(id).then(|| Self::ArtistTracks(format!("spotify:artist:{id}")));
+        }
         let mut parts = uri.split(':');
         if parts.next() != Some("spotify") {
             return None;
@@ -99,7 +105,6 @@ impl Route {
         if k == "user" && parts.clone().next().is_none() {
             return Some(Self::User(format!("spotify:user:{}", person(id)?)));
         }
-        let plain = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
         if !plain(id) {
             return None;
         }
@@ -161,6 +166,29 @@ pub enum Page {
     User(UserProfileView),
     Cards(CardPage),
     Records(ArtistPage),
+    ArtistTracks(Box<ArtistSongs>),
+}
+/// The list stays visible while the worker owns the cursor for the next records.
+#[derive(Clone, Default)]
+pub struct ArtistSongs {
+    pub list: PlaylistPage,
+    pub more: Option<Box<ArtistTracks>>,
+    pub remaining: usize,
+    pub cut: bool,
+}
+impl ArtistSongs {
+    pub fn append(&mut self, mut batch: Box<ArtistTracks>) {
+        let mut tracks = std::mem::take(&mut batch.list.tracks);
+        if self.list.uri.is_empty() {
+            self.list = batch.list.clone();
+        }
+        self.list.tracks.append(&mut tracks);
+        self.list.total_tracks = batch.list.total_tracks;
+        self.list.total_ms = batch.list.total_ms;
+        self.remaining = batch.remaining();
+        self.cut = batch.cut;
+        self.more = (!batch.done()).then_some(batch);
+    }
 }
 /// All the cards of one shelf on their own page.
 #[derive(Clone, Default)]
@@ -194,6 +222,7 @@ impl Page {
     pub fn is_cut(&self) -> bool {
         match self {
             Self::Records(a) => a.cut,
+            Self::ArtistTracks(a) => a.cut && a.remaining == 0,
             Self::Genre(g) => g.cut,
             Self::Cards(c) => c.cut,
             _ => false,
@@ -204,6 +233,7 @@ impl Page {
             Self::List(p) => (item_title(&p.uri, &p.title), &p.uri, &p.tracks),
             Self::Album(p) => (&p.title, &p.uri, &p.tracks),
             Self::Artist(p) => (&p.name, &p.uri, &p.top_tracks),
+            Self::ArtistTracks(a) => (&a.list.title, &a.list.uri, &a.list.tracks),
             Self::Show(p, ts) => (&p.show.name, &p.show.uri, ts),
             Self::Track(t) => (&t.title, &t.uri, std::slice::from_ref(t)),
             Self::Files(ts) => (tr("Local Files"), LOCAL, ts),
@@ -216,6 +246,7 @@ impl Page {
             Self::List(p) => p.color,
             Self::Album(p) => p.color,
             Self::Artist(p) => p.color,
+            Self::ArtistTracks(a) => a.list.color,
             Self::Show(p, _) => p.show.color,
             Self::Episode(e) => e.color,
             Self::Track(t) => t.color,
@@ -1048,6 +1079,8 @@ pub struct View {
     pub library_typing: bool,
     pub library_focus: bool,
     pub library_query: String,
+    pub artist_filter: String,
+    pub artist_sort: PlaylistSortSetting,
     /// Text filtering the settings rows.
     pub settings_query: String,
     /// The icons of the app in the settings, once they were shown.
@@ -1664,6 +1697,25 @@ mod tests {
         assert!(!e.own_presence() && !e.private_session());
         e.discord = false;
         assert!(!e.own_presence() && e.private_session());
+    }
+    #[test]
+    fn a_partial_artist_list_keeps_the_earlier_songs() {
+        let mut songs = ArtistSongs::default();
+        for (n, name) in [(1, "A"), (2, "B")] {
+            let mut batch = ArtistTracks::default();
+            batch.list.uri = ArtistTracks::context("spotify:artist:one");
+            batch.list.title = "One".into();
+            batch.list.total_tracks = n;
+            batch.list.tracks.push(Track { title: name.into(), ..Default::default() });
+            batch.cut = n == 2;
+            songs.append(Box::new(batch));
+        }
+        let page = Page::ArtistTracks(Box::new(songs));
+        let (label, context, tracks) = page.playback().unwrap();
+        assert_eq!(label, "One");
+        assert_eq!(Route::link(context), Some(Route::ArtistTracks("spotify:artist:one".into())));
+        assert_eq!(tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["A", "B"]);
+        assert!(page.is_cut());
     }
     #[test]
     fn links() {

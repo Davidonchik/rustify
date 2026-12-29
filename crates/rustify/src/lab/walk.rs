@@ -454,6 +454,54 @@ async fn mix_stands_with_the_buttons() {
     }
     i18n::set(i18n::Language::English);
 }
+/// Juno's two records have twelve songs. "Insert Name" is outside the popular ten.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn artist_tracks_in_every_theme() {
+    let artist = "spotify:artist:juno";
+    let all = Route::ArtistTracks(artist.into());
+    for (size, language, tag) in [(NORMAL, i18n::Language::English, "normal"), (SMALL, i18n::Language::Russian, "small")] {
+        for (skin, name) in [(Skin::Glass, "glass"), (Skin::Spotify, "spotify"), (Skin::Apple, "apple")] {
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            i18n::set(language);
+            w.go(Route::item(artist)).await;
+            let button = i18n::tr("All tracks");
+            if size == SMALL || w.find(button).is_none() {
+                w.scroll_to(button, 220.).await;
+            }
+            w.save(&format!("artist-tracks-{name}-{tag}-button"));
+            w.click(button);
+            w.at(Vec2::ZERO);
+            w.wait().await;
+            assert_eq!(w.desk().route, all, "{name} {tag}");
+            w.save(&format!("artist-tracks-{name}-{tag}"));
+            let (_, _, songs) = w.desk_ref().pages[&all].playback().expect("playable artist tracks");
+            assert_eq!(songs.len(), 12, "{name} {tag}");
+            assert!(w.find("Coin Slot").is_some(), "{name} {tag}: a song row");
+            if size == NORMAL {
+                w.click("Descending");
+                w.wait().await;
+                assert!(w.find("Lift").unwrap().y < w.find("Coin Slot").unwrap().y);
+                w.press(w.top("Shuffle"));
+                w.wait().await;
+                assert!(w.desk().audio.shuffle && w.desk().audio.context_len == 12);
+            }
+            w.click(i18n::tr("Filter"));
+            w.text("insert");
+            w.wait().await;
+            assert!(w.find("Insert Name").is_some() && w.find("Coin Slot").is_none(), "{name} {tag}: filtered songs");
+            if size == NORMAL {
+                w.press(w.top("Play"));
+                w.wait().await;
+                let audio = &w.desk_ref().audio;
+                assert!(!audio.shuffle && audio.context_len == 1);
+                assert_eq!(audio.now_playing.as_ref().unwrap().title, "Insert Name");
+            }
+        }
+    }
+    i18n::set(i18n::Language::English);
+}
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn albums_can_mix_in_every_theme() {

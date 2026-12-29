@@ -6,6 +6,8 @@ use menus::Menu;
 use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position, scroll_to, set_scroll_offset};
 use std::hash::Hash;
 
+mod artist_tracks;
+
 /// Lines of a table get no longer than this on a very wide window.
 const PAGE: f32 = 2200.;
 /// Settings and other pages of text and switches.
@@ -295,6 +297,7 @@ impl Desk {
                 Page::User(u) => self.user(ui, route, u),
                 Page::Cards(c) => self.cards_page(ui, route, c),
                 Page::Records(a) => self.discography(ui, a),
+                Page::ArtistTracks(a) => self.artist_songs(ui, a),
                 Page::Genre(g) => self.genre_page(ui, g),
                 Page::Files(ts) => self.files(ui, ts),
                 _ => (),
@@ -563,8 +566,11 @@ impl Desk {
                 self.episodes(ui, s, tracks)
             }
             Page::Artist(a) => {
+                let head = row(ui, 32.);
+                let title = self.artist_tracks_button(ui, head, &a.uri);
                 if !h.rows.tracks.is_empty() {
-                    section_title(ui, tr("Popular"));
+                    mark_heading(ui, title, tr("Popular"));
+                    text(ui, title, tr("Popular"), section_size(), Weight::Bold, WHITE);
                     self.some_rows(ui, h.rows, 5)
                 }
                 self.shelf_strip(ui, "Albums", &a.albums);
@@ -1039,6 +1045,16 @@ impl Desk {
             }
         }
     }
+    /// Keep the link to the discography's songs even if Spotify sent no popular songs.
+    pub fn artist_tracks_button(&mut self, ui: &mut Ui, head: Rect, uri: &str) -> Rect {
+        let label = tr("All tracks");
+        let w = (ui.ctx.measure(label, 13., Weight::Semibold).x + 28.).min(head.width());
+        let x = head.width() - w;
+        if chip(ui, ("artist-tracks", uri), sub(head, x, 0., w, head.height()), label, 13., false) {
+            self.go(Route::ArtistTracks(uri.to_owned()))
+        }
+        sub(head, 0., 0., (x - 12.).max(0.), head.height())
+    }
     /// The first rows, and the rest in place when asked for.
     fn some_rows(&mut self, ui: &mut Ui, list: Rows, few: usize) {
         let (all, key) = (list.tracks.len(), format!("{:?}", self.route));
@@ -1047,14 +1063,10 @@ impl Desk {
         self.rows(ui, Rows { limit: if open { usize::MAX } else { few }, art, ..list });
         if all > few {
             ui.space(8.);
-            let label = if open {
-                tr("Show fewer").to_string()
-            } else {
-                tf("Show all {count} songs", &[("count", &all.to_string())])
-            };
-            let w = ui.ctx.measure(&label, 13., Weight::Semibold).x + 28.;
+            let label = if open { tr("Show fewer") } else { tr("Show more") };
+            let w = ui.ctx.measure(label, 13., Weight::Semibold).x + 28.;
             let a = row(ui, 32.);
-            if chip(ui, ("all", &key), sub(a, 0., 0., w, 32.), &label, 13., false) && !self.v.opened.remove(&key) {
+            if chip(ui, ("all", &key), sub(a, 0., 0., w.min(a.width()), 32.), label, 13., false) && !self.v.opened.remove(&key) {
                 self.v.opened.insert(key);
             }
         }
