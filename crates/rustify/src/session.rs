@@ -330,16 +330,7 @@ impl Desk {
     }
     pub fn ordered_songs(&self, tracks: &[Track], sort: PlaylistSortSetting) -> Vec<usize> {
         if sort.key != PlaylistSort::Year { return playlist_sort_order(tracks, sort) }
-        playlist_year_order(tracks, sort.desc, |track| {
-            let album = track.album.as_ref()?;
-            match self.v.album_years.get(&album.uri) {
-                Some(AlbumYear::Ready(year)) => *year,
-                _ => self.pages.get(&Route::item(&album.uri)).and_then(|p| match p.as_ref() {
-                    Page::Album(a) => a.year.parse().ok(),
-                    _ => None,
-                }),
-            }
-        })
+        playlist_year_order(tracks, sort.desc, |track| self.known_year(track.album.as_ref()?))
     }
     pub fn playlist_tracks_ordered(&self, l: &PlaylistPage) -> Vec<Track> {
         let order = self.playlist_order(l);
@@ -1951,6 +1942,11 @@ impl Desk {
             self.player.toggle_pause()
         } else if let Some(p) = self.pages.get(&Route::item(LIKED)).cloned() {
             if let Page::List(l) = p.as_ref() {
+                if self.playlist_sort_for(&l.uri, true).key == PlaylistSort::Year {
+                    self.v.pending_play = Some(Route::item(LIKED));
+                    self.v.restore = None;
+                    return;
+                }
                 let ts = self.playlist_tracks_ordered(l);
                 self.start(&l.title, &l.uri, &ts, 0)
             } else if let Some((l, u, ts)) = p.playback() {
@@ -1974,9 +1970,15 @@ impl Desk {
         if self.loading.contains_key(&r) {
             return;
         }
+        let p = self.pages.get(&r).cloned();
+        // Direct play and restore can build the queue without ever drawing the playlist.
+        if let Some(Page::List(l)) = p.as_deref() {
+            let sort = self.playlist_sort_for(&l.uri, l.uri == LIKED);
+            self.want_playlist_years(&l.tracks, sort);
+            if self.playlist_years_loading(&l.tracks, sort) { return }
+        }
         self.v.pending_play = None;
         self.v.restore = None;
-        let p = self.pages.get(&r).cloned();
         if let Some(list) = p.as_deref().and_then(Page::first_list) {
             // It may have been playing before anyone knew that the genre begins with it.
             if !self.playing(list) {

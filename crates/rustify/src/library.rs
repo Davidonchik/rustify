@@ -1070,16 +1070,23 @@ impl Desk {
         }
     }
 
-    pub fn album_year(&mut self, album: &AlbumRef) -> Option<u32> {
+    pub fn known_year(&self, album: &AlbumRef) -> Option<u32> {
         if !self.extra.show_release_year || !album.uri.starts_with("spotify:album:") {
             return None;
         }
         if let Some(Page::Album(page)) = self.pages.get(&Route::item(&album.uri)).map(AsRef::as_ref) {
             if let Ok(year) = page.year.parse() { return Some(year) }
         }
-        let state = self.v.album_years.get(&album.uri);
-        if let Some(AlbumYear::Ready(year)) = state { return *year }
-        let retry = year_retry(state, std::time::Instant::now());
+        match self.v.album_years.get(&album.uri) {
+            Some(AlbumYear::Ready(year)) => *year,
+            _ => None,
+        }
+    }
+
+    pub fn album_year(&mut self, album: &AlbumRef) -> Option<u32> {
+        if !self.extra.show_release_year || !album.uri.starts_with("spotify:album:") { return None }
+        if let Some(year) = self.known_year(album) { return Some(year) }
+        let retry = year_retry(self.v.album_years.get(&album.uri), std::time::Instant::now());
         if retry && self.v.pending_years < YEAR_REQUESTS {
             self.v.pending_years += 1;
             self.v.album_years.insert(album.uri.clone(), AlbumYear::Pending);
@@ -1093,13 +1100,18 @@ impl Desk {
         let now = std::time::Instant::now();
         for album in tracks.iter().filter_map(|t| t.album.as_ref()) {
             if self.v.pending_years >= YEAR_REQUESTS { break }
-            if year_retry(self.v.album_years.get(&album.uri), now) { self.album_year(album); }
+            let state = self.v.album_years.get(&album.uri);
+            // A long queue of failed requests must not keep restarting while Play waits.
+            if state.is_some() && (self.v.pending_play.is_some() || self.v.restore.is_some()) { continue }
+            if year_retry(state, now) { self.album_year(album); }
         }
     }
 
     pub fn playlist_years_loading(&self, tracks: &[Track], sort: PlaylistSortSetting) -> bool {
         sort.key == PlaylistSort::Year && tracks.iter().filter_map(|t| t.album.as_ref())
-            .any(|a| matches!(self.v.album_years.get(&a.uri), Some(AlbumYear::Pending)))
+            .any(|a| a.uri.starts_with("spotify:album:")
+                && matches!(self.v.album_years.get(&a.uri), None | Some(AlbumYear::Pending))
+                && self.known_year(a).is_none())
     }
 
     pub fn rows(&mut self, ui: &mut Ui, list: Rows) {
