@@ -987,5 +987,8 @@
  "Check your connection and try again.": "अपना कनेक्शन चेक करें और फिर से कोशिश करें.",
  "No listening activity": "कोई सुनने की ऐक्टिविटी नहीं",
  "What the people you follow play on Spotify shows here.": "जिन लोगों को आप फ़ॉलो करते हैं, वे Spotify पर क्या चलाते हैं, वह यहाँ दिखेगा.",
- "now": "अभी"
+ "now": "अभी",
+ "Lyrics sources": "लिरिक्स के स्रोत",
+ "Prioritize Apple-style lyrics": "Apple जैसे लिरिक्स को प्राथमिकता दें",
+ "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "सूची का पहला स्रोत इस्तेमाल होता है जिसमें सिंक किए गए लिरिक्स हों। Apple शैली की प्राथमिकता में वे तुरंत दिखते हैं, फिर मिलते ही lrc.red के शब्द-दर-शब्द लिरिक्स से बदल जाते हैं।"
 }

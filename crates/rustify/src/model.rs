@@ -873,6 +873,14 @@ pub struct Extras {
     /// Japanese, Korean and Chinese in Latin letters below the words.
     #[serde(default)]
     pub lyric_latin: bool,
+    /// Where lyrics come from, preferred first, see [`lyrics::LyricSources`]. Empty for the usual order.
+    #[serde(default)]
+    pub lyric_order: Vec<String>,
+    #[serde(default)]
+    pub lyric_off: Vec<String>,
+    /// Off unless set: Apple-style lyrics timed word by word replace those of the other sources.
+    #[serde(default)]
+    pub lyric_no_apple_first: bool,
     /// From before there were modes. [`Desk::new`] turns it into one.
     #[serde(skip_serializing)]
     pub no_sweep: bool,
@@ -960,6 +968,9 @@ pub const EQ_PRESETS: &[(&str, [f32; EQ_BANDS])] = &[
     ("Vocal Booster", [-1.0, -2.0, 0.0, 3.0, 3.0, 2.0]),
 ];
 impl Extras {
+    pub fn lyric_sources(&self) -> lyrics::LyricSources {
+        lyrics::LyricSources::from_ids(&self.lyric_order, &self.lyric_off, !self.lyric_no_apple_first)
+    }
     /// Rich Presence is on by default now that Rustify ships a built-in Discord
     /// application. Existing configs predate the marker and migrate once;
     /// turning the toggle off afterwards is preserved.

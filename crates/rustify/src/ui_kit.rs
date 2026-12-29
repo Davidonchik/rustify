@@ -2567,6 +2567,7 @@ mod tests {
             limit: Arc::new(tokio::sync::Semaphore::new(0)),
             tracks: Default::default(),
             show_sort: Default::default(),
+            lyric_sources: Default::default(),
         };
         let (mut ctx, mut art, set) = (Context::new(), Art::default(), album());
         let (small, large, best) = (set.pick(300).unwrap(), set.pick(640).unwrap(), set.best_url().unwrap());
@@ -2620,7 +2621,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cover_is_loaded_in_full_once_it_is_shown_large() {
-        let jobs = Jobs { api: ApiClient::new(""), user: String::new(), tx: mpsc::channel().0, limit: Arc::new(tokio::sync::Semaphore::new(0)), tracks: Default::default(), show_sort: Default::default() };
+        let jobs = Jobs { api: ApiClient::new(""), user: String::new(), tx: mpsc::channel().0, limit: Arc::new(tokio::sync::Semaphore::new(0)), tracks: Default::default(), show_sort: Default::default(), lyric_sources: Default::default() };
         let (mut ctx, mut art, set) = (Context::new(), Art::default(), listed(&[("b273", Some(640))]));
         let url = set.pick(640).unwrap();
         let (quality, side) = (ArtworkQuality::Default, COVER_PX as f32);
@@ -2671,7 +2672,7 @@ mod tests {
     #[tokio::test]
     async fn a_closed_window_does_not_wait_for_what_it_no_longer_shows() {
         let (mut ctx, mut art) = (Context::new(), Art::default());
-        let jobs = Jobs { api: ApiClient::new(""), user: String::new(), tx: mpsc::channel().0, limit: Arc::new(tokio::sync::Semaphore::new(0)), tracks: Default::default(), show_sort: Default::default() };
+        let jobs = Jobs { api: ApiClient::new(""), user: String::new(), tx: mpsc::channel().0, limit: Arc::new(tokio::sync::Semaphore::new(0)), tracks: Default::default(), show_sort: Default::default(), lyric_sources: Default::default() };
         let set = |url: &str| ImageSet { sources: vec![ImageSource { url: url.into(), width: None, height: None }] };
         let ask = |art: &mut Art, ctx: &Context, url| art.picture(ctx, &jobs, &set(url), 700., ArtworkQuality::Default).is_none();
         assert!(ask(&mut art, &ctx, "large") && ask(&mut art, &ctx, "other") && !art.settled());

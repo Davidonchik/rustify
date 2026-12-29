@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Semak sambungan anda dan cuba lagi.",
  "No listening activity": "Tiada aktiviti mendengar",
  "What the people you follow play on Spotify shows here.": "Apa yang dimainkan di Spotify oleh orang yang anda ikuti akan dipaparkan di sini.",
- "now": "baru sahaja"
+ "now": "baru sahaja",
+ "Lyrics sources": "Sumber lirik",
+ "Prioritize Apple-style lyrics": "Utamakan lirik gaya Apple",
+ "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "Sumber pertama dalam senarai ini yang mempunyai lirik disegerakkan digunakan. Dengan keutamaan gaya Apple, lirik itu dipaparkan serta-merta, kemudian ditukar kepada lirik perkataan demi perkataan lrc.red sebaik ditemui."
 }

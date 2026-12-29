@@ -522,6 +522,7 @@ impl Desk {
             limit: Arc::new(tokio::sync::Semaphore::new(6)),
             tracks: Default::default(),
             show_sort: Arc::new(std::sync::Mutex::new(extra.show_sort.clone())),
+            lyric_sources: Arc::new(std::sync::Mutex::new(extra.lyric_sources())),
         };
         let cache = AudioCache::new(
             AudioCache::default_dir().dir(),
@@ -854,6 +855,22 @@ impl Desk {
             self.likes = list.tracks.iter().map(|t| t.uri.clone()).collect();
             self.v.moods.asked = None;
         }
+    }
+    /// Keeps the new arrangement of the lyric sources, and asks them anew for what was loaded.
+    pub fn set_lyric_sources(&mut self, sources: rustify_core::lyrics::LyricSources) {
+        self.extra.lyric_order = sources.order.iter().map(|s| s.id().to_owned()).collect();
+        self.extra.lyric_off = sources.off.iter().map(|s| s.id().to_owned()).collect();
+        self.extra.lyric_no_apple_first = !sources.apple_first;
+        self.v.readings.clear();
+        if let Ok(mut shared) = self.jobs.lyric_sources.lock() {
+            *shared = sources;
+        }
+        let other = |r: &Route| !matches!(r, Route::Lyrics(_));
+        self.pages.retain(|r, _| other(r));
+        self.errors.retain(|r, _| other(r));
+        // What is still on its way was asked the old way; its answer is not taken.
+        self.loading.retain(|r, _| other(r));
+        self.save();
     }
     pub fn reload(&mut self, r: Route) {
         if matches!(r, Route::Themes | Route::Theme(_)) {
@@ -2309,6 +2326,13 @@ impl Desk {
                         self.sync_like_count();
                     }
                 }
+                Event::EarlyPage(r, id, page) => {
+                    // Still loading: the `Page` to come replaces it.
+                    if self.loading.get(&r) == Some(&id) {
+                        self.pages.insert(r, page);
+                        ctx.request_repaint()
+                    }
+                }
                 Event::Page(r, id, result) => {
                     if self.loading.get(&r) != Some(&id) {
                         continue;
@@ -2316,6 +2340,20 @@ impl Desk {
                     self.loading.remove(&r);
                     if r.uri() == LIKED {
                         self.v.liked_sync.finished(result.is_ok());
+                    }
+                    if let Route::Lyrics(uri) = &r {
+                        let unchanged = match (self.pages.get(&r).map(|p| p.as_ref()), &result) {
+                            // Lyrics shown early stay if nothing came after all.
+                            (Some(_), Err(_)) => true,
+                            (Some(Page::Lyrics(old)), Ok(new)) => matches!(new.as_ref(), Page::Lyrics(new) if new == old),
+                            _ => false,
+                        };
+                        // Readings go by the words, so those of other lyrics do not fit.
+                        if unchanged {
+                            ctx.request_repaint();
+                            continue;
+                        }
+                        self.v.readings.remove(uri);
                     }
                     match result {
                         Ok(p) => {

@@ -7,7 +7,7 @@ use rust_glass::{
 };
 use rustify_core::readings::{self, LineReading};
 use std::rc::Rc;
-use sung::{look_of, looks, rest, rows, Row};
+use sung::{look_of, looks, rest, rows, sides, Row, Side};
 
 /// Kana above the words, in em of the line.
 const RUBY: f32 = 0.42;
@@ -16,6 +16,44 @@ const RUBY: f32 = 0.42;
 const PANEL_REST: f32 = 0.3;
 /// Lines are this much further apart where kana stand between them.
 const RUBY_LEADING: f32 = 1.5;
+/// Backing vocals against the line they are under, in size and in how much of it shows, as in Isle.
+pub const BACKING_SIZE: f32 = 13. / 18.;
+pub const BACKING_ALPHA: f32 = 0.7;
+/// The two singers of a duet stand side by side where each gets this many em, else one below the other.
+const COLUMN_EM: f32 = 9.;
+
+/// The voices of a row from the top: each line with its backing vocals under it.
+pub fn voices(row: &Row) -> impl Iterator<Item = (usize, bool, &[sung::Word])> {
+    let lead = row.line.map(|i| (i, &row.words));
+    lead.into_iter().chain(row.also.iter().map(|(j, w)| (*j, w))).flat_map(move |(j, words)| {
+        let back = row.backing.iter().find(|b| b.0 == j).map(|b| (j, true, b.1.as_slice()));
+        std::iter::once((j, false, words.as_slice())).chain(back)
+    })
+}
+pub fn voice_text(l: &lyrics::Lyrics, line: usize, backing: bool) -> &str {
+    match &l.lines[line].background {
+        Some(back) if backing => &back.words,
+        _ if backing => "",
+        _ => &l.lines[line].words,
+    }
+}
+/// Where each voice stands below the top of its row, and how high they are together. Every voice is
+/// its column, height and how far it is shown.
+pub fn stack_voices(voices: impl Iterator<Item = (usize, f32, f32)>, gap: f32) -> (Vec<f32>, f32) {
+    let mut ends = [0f32; 3];
+    let tops = voices
+        .map(|(column, height, shown)| {
+            let end = &mut ends[column];
+            if *end > 0. {
+                *end += gap * shown
+            }
+            let top = *end;
+            *end += height * shown;
+            top
+        })
+        .collect();
+    (tops, ends.into_iter().fold(0., f32::max))
+}
 
 /// The player tells its position 40 times a second, which light that moves over a letter shows.
 /// This goes on evenly in between.
@@ -52,6 +90,11 @@ impl Desk {
     pub fn light_gap(&self) -> Duration {
         if self.extra.eco { Duration::from_millis(33) } else { self.pace.calm() }
     }
+}
+
+/// Every line, then the backing vocals of those that have them.
+fn all_words(l: &lyrics::Lyrics) -> impl Iterator<Item = &str> + Clone {
+    l.lines.iter().map(|l| l.words.as_str()).chain(l.lines.iter().filter_map(|l| l.background.as_ref()).map(|b| b.words.as_str()))
 }
 
 /// A line with what stands above and below it.
@@ -114,8 +157,12 @@ fn chip(ui: &mut Ui, key: &str, a: Rect, label: &str, on: bool) -> bool {
 impl Desk {
     /// How the lines of a song are read, once that is worked out.
     fn readings(&mut self, uri: &str, l: &lyrics::Lyrics) -> Option<Arc<Vec<LineReading>>> {
-        let (furigana, latin) = readings::wanted(l.lines.iter().map(|l| l.words.as_str()));
+        let (furigana, latin) = readings::wanted(all_words(l));
         if !(furigana && !self.extra.no_furigana || latin && self.extra.lyric_latin) {
+            return None;
+        }
+        // Not for lyrics that may still be replaced.
+        if self.loading.contains_key(&Route::Lyrics(uri.to_owned())) {
             return None;
         }
         if let Some(found) = self.v.readings.get(uri) {
@@ -125,13 +172,13 @@ impl Desk {
             self.v.readings.clear()
         }
         self.v.readings.insert(uri.to_owned(), None);
-        self.jobs.readings(uri.to_owned(), l.lines.iter().map(|l| l.words.clone()).collect());
+        self.jobs.readings(uri.to_owned(), all_words(l).map(str::to_owned).collect());
         None
     }
     /// Who wrote the lyrics down, and how they can be read.
     fn verse_foot(&mut self, ui: &mut Ui, a: Rect, l: &lyrics::Lyrics, flat: bool) {
         let provider = l.provider_display_name.as_deref().or(l.provider.as_deref()).unwrap_or(tr("Lyrics"));
-        let (furigana, latin) = readings::wanted(l.lines.iter().map(|l| l.words.as_str()));
+        let (furigana, latin) = readings::wanted(all_words(l));
         let chips = [(furigana, tr("Furigana"), &mut self.extra.no_furigana, false), (latin, tr("Romanization"), &mut self.extra.lyric_latin, true)];
         let chips: Vec<_> = chips.into_iter().filter(|c| c.0).map(|c| (c.1, ui.ctx.measure(c.1, 12., Weight::Semibold).x + 20., c.2, c.3)).collect();
         let taken = chips.iter().map(|c| c.1 + 6.).sum::<f32>();
@@ -250,20 +297,58 @@ impl Desk {
             let pad = size * if preview { 0.58 } else { 0.78 };
             let voice_gap = size * 0.24;
             let reading = |i: usize| found.as_ref().and_then(|r| r.get(i));
-            // The rows and how high they are while they are shown.
-            let laid: Rc<Vec<(Row, f32)>> = ui.ctx.try_get(metric).unwrap_or_else(|| {
-                let height = |r: &Row| match r.line {
-                    Some(i) => {
-                        let mut h = Stack::new(ui, &l.lines[i].words, reading(i), show, &style).height;
-                        for (j, _) in &r.also {
-                            h += voice_gap + Stack::new(ui, &l.lines[*j].words, reading(*j), show, &small_style).height;
-                        }
-                        h
-                    }
-                    None => size * 1.28,
+            // Backing vocals are read after all the lines, see `all_words`.
+            let reading_of = |j: usize, backing: bool| {
+                reading(if backing { l.lines.len() + l.lines[..j].iter().filter(|x| x.background.is_some()).count() } else { j })
+            };
+            let side = sides(l);
+            let duet = side.iter().any(|s| *s != Side::Full);
+            // How much the line that is sung grows.
+            let grow = if self.extra.reduce { 0. } else if flat { 0.07 } else if big { 0.12 } else { 0.065 };
+            let gap = size * 0.9;
+            let column = (wrap - gap) * 0.5 / (1. + grow);
+            let columns = duet && column >= size * COLUMN_EM;
+            // The edges the two singers keep to.
+            let (edge_l, edge_r) = if centered { (b.center().x - wrap * 0.5, b.center().x + wrap * 0.5) } else { (b.left() + 6., b.right() - 8.) };
+            // Whether a voice of a duet stands on the right.
+            let on_right = |j: usize| (side[j] != Side::Full).then(|| (side[j] == Side::Right) != l.is_rtl);
+            let column_of = |j: usize| match on_right(j) {
+                Some(right) if columns => 1 + right as usize,
+                _ => 0,
+            };
+            // A second voice is smaller, unless it is the other singer of a duet.
+            let style_of = |j: usize, backing: bool, lead: bool| {
+                let base = if backing {
+                    TextStyle { size: size * BACKING_SIZE, ..style }
+                } else if lead || side[j] != Side::Full {
+                    style
+                } else {
+                    small_style
                 };
-                let heights: Vec<f32> = rows(l, song.duration_ms).iter().map(height).collect();
-                let v = Rc::new(rows(l, song.duration_ms).into_iter().zip(heights).map(|(r, h)| (r, h + pad)).collect::<Vec<_>>());
+                match on_right(j) {
+                    Some(right) => base.wrap(if columns { column } else { wrap }).align(if right { TextAlign::Right } else { TextAlign::Left }),
+                    None => base,
+                }
+            };
+            // The rows and how high their voices are.
+            let laid: Rc<Vec<(Row, Vec<f32>)>> = ui.ctx.try_get(metric).unwrap_or_else(|| {
+                let v: Vec<(Row, Vec<f32>)> = rows(l, song.duration_ms)
+                    .into_iter()
+                    .map(|r| {
+                        let heights = voices(&r)
+                            .map(|(j, backing, _)| {
+                                let words = voice_text(l, j, backing);
+                                // A line that is only backing vocals takes no room of its own.
+                                if words.is_empty() && !backing && l.lines[j].background.is_some() {
+                                    return 0.;
+                                }
+                                Stack::new(ui, words, reading_of(j, backing), show, &style_of(j, backing, r.line == Some(j))).height
+                            })
+                            .collect();
+                        (r, heights)
+                    })
+                    .collect();
+                let v = Rc::new(v);
                 ui.ctx.set(metric, v.clone());
                 v
             });
@@ -272,9 +357,24 @@ impl Desk {
             }
             let active = if synced { laid.partition_point(|r| r.0.from <= now).checked_sub(1) } else { None };
             let fade = (b.height() * 0.22).min(size * 2.7);
+            // Backing vocals come in when their line does.
+            let begun = |j: usize| !synced || now >= l.lines[j].start_ms;
+            // A line can be sung on past the next one, with two singers or backing vocals.
+            let still = |n: usize| {
+                synced && active.is_some_and(|a| n < a && a - n <= 4) && (duet || !laid[n].0.backing.is_empty()) && laid[n].0.sung_until() > now
+            };
+            let stack = |n: usize, shown: &dyn Fn(usize, bool) -> f32| {
+                let (row, heights) = &laid[n];
+                stack_voices(voices(row).zip(heights).map(|((j, backing, _), h)| (column_of(j), *h, shown(j, backing))), voice_gap)
+            };
+            // How high a row is once everything in it has come.
+            let full_height = |n: usize| match laid[n].0.line {
+                Some(_) => stack(n, &|j, backing| if !backing || begun(j) { 1. } else { 0. }).1 + pad,
+                None => size * 1.28 + pad,
+            };
             // Dots take no room before and after their time.
-            let height = |n: usize| if laid[n].0.line.is_some() || active == Some(n) { laid[n].1 } else { 0. };
-            let (lead, tail) = if synced { (if css::apple() { fade * 0.3 } else { (b.height() - size - pad).max(0.) * focus }, (b.height() - laid.last().unwrap().1).max(0.) * (1. - focus)) } else { (0., 0.) };
+            let height = |n: usize| if laid[n].0.line.is_some() || active == Some(n) { full_height(n) } else { 0. };
+            let (lead, tail) = if synced { (if css::apple() { fade * 0.3 } else { (b.height() - size - pad).max(0.) * focus }, (b.height() - full_height(laid.len() - 1)).max(0.) * (1. - focus)) } else { (0., 0.) };
             // The preview can move even the last line to the top. The expandable card
             // leaves room for its button instead.
             let (lead, tail) = if preview { (0., b.height()) } else if card.is_some() { (0., 46.) } else { (lead, if panel { b.height() * PANEL_REST } else { tail }) };
@@ -291,7 +391,10 @@ impl Desk {
                     ui.ctx.set(manual, 0f64);
                 }
                 for n in 0..laid.len() {
-                    ui.ctx.set(id.with(("focus", n)), Spring::new((active == Some(n)) as u8 as f32))
+                    ui.ctx.set(id.with(("focus", n)), Spring::new((active == Some(n) || still(n)) as u8 as f32));
+                    for (j, _) in &laid[n].0.backing {
+                        ui.ctx.set(id.with(("back", *j)), Spring::new(begun(*j) as u8 as f32))
+                    }
                 }
             }
             let resume = ui.ctx.try_get::<f64>(manual).unwrap_or(0.);
@@ -326,10 +429,18 @@ impl Desk {
             ScrollArea::new().id("lines").speed(motion::speed(Move::Lyrics)).bars(!css::apple() && card.is_none()).height(b.height()).fade(above, below).show(ui, |ui| {
                 ui.spacing = 0.;
                 ui.space(lead);
-                for (n, (line, full)) in laid.iter().enumerate() {
-                    let on = active == Some(n);
+                for (n, (line, _)) in laid.iter().enumerate() {
+                    let on = active == Some(n) || still(n);
                     let lit = ui.ctx.animate_bool(id.with(("focus", n)), on, motion::tune(Move::Lyrics, Tuning::new(0.42, 0.86))).clamp(0., 1.);
-                    let r = row(ui, if line.line.is_some() { *full } else { full * lit });
+                    // Backing vocals open the row as they come.
+                    let opened: Vec<(usize, f32)> = line
+                        .backing
+                        .iter()
+                        .map(|(j, _)| (*j, ui.ctx.animate_bool(id.with(("back", *j)), begun(*j), motion::tune(Move::Lyrics, Tuning::new(0.42, 0.86))).clamp(0., 1.)))
+                        .collect();
+                    let shown = |j: usize, backing: bool| if backing { opened.iter().find(|o| o.0 == j).map_or(0., |o| o.1) } else { 1. };
+                    let (tops, high) = if line.line.is_some() { stack(n, &shown) } else { (Vec::new(), 0.) };
+                    let r = row(ui, if line.line.is_some() { high + pad } else { (size * 1.28 + pad) * lit });
                     if !ui.clip.intersects(&r) {
                         continue;
                     }
@@ -372,19 +483,29 @@ impl Desk {
                         }
                         continue;
                     };
-                    let voices = std::iter::once((i, &line.words, &style))
-                        .chain(line.also.iter().map(|(j, words)| (*j, words, &small_style)));
-                    let mut voice_y = r.top() + pad * 0.5;
-                    for (j, vwords, vstyle) in voices {
-                        let text = &l.lines[j].words;
-                        let stack = Stack::new(ui, text, reading(j), show, vstyle);
+                    for ((j, backing, vwords), top) in voices(line).zip(tops) {
+                        let text = voice_text(l, j, backing);
+                        let reveal = shown(j, backing);
+                        if on && !begun(j) {
+                            wake(l.lines[j].start_ms - now)
+                        }
+                        if reveal <= 0.01 || text.is_empty() {
+                            continue;
+                        }
+                        let vstyle = style_of(j, backing, j == i);
+                        let stack = Stack::new(ui, text, reading_of(j, backing), show, &vstyle);
                         let Stack { main, base, ruby, latin, height } = stack;
-                        let vr = rect(r.left(), voice_y, r.width(), height);
-                        voice_y += height + voice_gap;
+                        let right = on_right(j);
+                        let (left_edge, width) = match column_of(j) {
+                            1 => (edge_l, (edge_r - edge_l - gap) * 0.5),
+                            2 => ((edge_l + edge_r + gap) * 0.5, (edge_r - edge_l - gap) * 0.5),
+                            _ => (r.left(), r.width()),
+                        };
+                        let vr = rect(left_edge, r.top() + pad * 0.5 + top, width, height * reveal);
                         let (pressed, h) = if card == Some(false) {
                             (false, 0.)
                         } else {
-                            let (r, h) = hit(ui, j, vr, text);
+                            let (r, h) = if backing { hit(ui, ("backing", j), vr, text) } else { hit(ui, j, vr, text) };
                             (r.clicked(), h)
                         };
                         if pressed && synced {
@@ -413,12 +534,18 @@ impl Desk {
                                 tint.fade((0.43 - distance * 0.78).clamp(0.16, 0.43)).lerp(WHITE, h * 0.24)
                             }
                         };
-                        let origin = vec2(origin.x, vr.center().y);
-                        let left = |x: &TextLayout| origin.x - x.size.x * if centered { 0.5 } else if l.is_rtl { 1. } else { 0. };
-                        let at = vec2(left(&main), vr.center().y - height * 0.5);
-                        let scale = 1. + if self.extra.reduce { 0. } else { lit * if flat { 0.07 } else if big { 0.12 } else { 0.065 } };
+                        // Each singer's lines grow from the edge they keep to.
+                        let origin = vec2(right.map_or(origin.x, |right| if right { edge_r } else { edge_l }), vr.top() + height * 0.5);
+                        let anchor = right.map_or(if centered { 0.5 } else if l.is_rtl { 1. } else { 0. }, |right| right as u8 as f32);
+                        let left = |x: &TextLayout| origin.x - x.size.x * anchor;
+                        let at = vec2(left(&main), vr.top());
+                        let scale = 1. + lit * grow;
                         let dim = shade(active.is_some_and(|x| n < x), h);
                         let bright = if preview { dim } else { dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) }) };
+                        // The other singer of a duet has not begun yet.
+                        let bright = if duet && on && !backing && !begun(j) { dim } else { bright };
+                        let alpha = if backing { BACKING_ALPHA * reveal } else { 1. };
+                        let (dim, bright) = (dim.fade(alpha), bright.fade(alpha));
                         // The last letters settle while the next line begins.
                         if synced && mode != LyricMode::Line && (on || lit > 0.01) {
                             let mut looks = looks(vwords, text, &main, now, l.is_rtl, mode == LyricMode::Word);
@@ -449,7 +576,7 @@ impl Desk {
                             }
                         }
                         if let Some(l) = &latin {
-                            ui.painter().text_scaled(vec2(left(l), at.y + base), l, dim.lerp(WHITE, lit).fade(0.72), scale, origin)
+                            ui.painter().text_scaled(vec2(left(l), at.y + base), l, dim.lerp(WHITE.fade(alpha), lit).fade(0.72), scale, origin)
                         }
                     }
                 }

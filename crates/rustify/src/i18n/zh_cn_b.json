@@ -987,5 +987,8 @@
  "Check your connection and try again.": "请检查网络连接，然后重试。",
  "No listening activity": "暂无收听动态",
  "What the people you follow play on Spotify shows here.": "你关注的人在 Spotify 上播放的内容会显示在这里。",
- "now": "刚刚"
+ "now": "刚刚",
+ "Lyrics sources": "歌词来源",
+ "Prioritize Apple-style lyrics": "优先使用 Apple 风格歌词",
+ "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "使用列表中第一个提供同步歌词的来源。开启 Apple 风格优先后会立即显示该歌词,找到 lrc.red 的逐字歌词后再切换。"
 }

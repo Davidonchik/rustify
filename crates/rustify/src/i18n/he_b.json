@@ -987,5 +987,8 @@
  "Check your connection and try again.": "יש לבדוק את החיבור ולנסות שוב.",
  "No listening activity": "אין פעילות האזנה",
  "What the people you follow play on Spotify shows here.": "כאן יופיע מה שמנגנים ב-Spotify האנשים שבמעקב שלך.",
- "now": "עכשיו"
+ "now": "עכשיו",
+ "Lyrics sources": "מקורות מילים",
+ "Prioritize Apple-style lyrics": "עדיפות למילים בסגנון Apple",
+ "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "נעשה שימוש במקור הראשון ברשימה שיש בו מילים מסונכרנות. עם עדיפות לסגנון Apple הן מוצגות מיד, ואז מוחלפות במילים מילה־במילה מ-lrc.red כשהן נמצאות."
 }

@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Kontrollera anslutningen och försök igen.",
  "No listening activity": "Ingen lyssningsaktivitet",
  "What the people you follow play on Spotify shows here.": "Här visas vad personer du följer spelar på Spotify.",
- "now": "nu"
+ "now": "nu",
+ "Lyrics sources": "Källor för låttexter",
+ "Prioritize Apple-style lyrics": "Prioritera texter i Apple-stil",
+ "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "Den första källan i listan med synkad text används. Med prioritet för Apple-stil visas den direkt och byts sedan till lrc.reds text ord för ord när den hittas."
 }

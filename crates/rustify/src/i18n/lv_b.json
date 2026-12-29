@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Pārbaudi savienojumu un mēģini vēlreiz.",
  "No listening activity": "Nav klausīšanās aktivitātes",
  "What the people you follow play on Spotify shows here.": "Šeit būs redzams, ko Spotify klausās cilvēki, kuriem tu seko.",
- "now": "tagad"
+ "now": "tagad",
+ "Lyrics sources": "Dziesmu vārdu avoti",
+ "Prioritize Apple-style lyrics": "Dot priekšroku Apple stila vārdiem",
+ "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "Tiek izmantots pirmais saraksta avots ar sinhronizētiem vārdiem. Dodot priekšroku Apple stilam, tie tiek parādīti uzreiz un, tiklīdz atrasti, aizstāti ar lrc.red pa vienam sinhronizētiem vārdiem."
 }

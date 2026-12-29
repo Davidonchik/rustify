@@ -671,7 +671,8 @@ fn marker_start(ab:rustify_player::AbRepeat)->Option<u64> {
 }
 
 fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
-    use crate::sung::{look_of, looks, rest, rows as sung_rows};
+    use crate::sung::{look_of, looks, rest, rows as sung_rows, sides, Side};
+    use crate::verse::{stack_voices, voice_text, voices, BACKING_ALPHA, BACKING_SIZE};
     use rust_glass::{accessibility::Role,widgets::scroll::{scroll_to,set_scroll_offset}};
     use std::rc::Rc;
     surface(ui,a,16.,0.22);
@@ -721,28 +722,42 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
         let style=TextStyle::new(17.).weight(Weight::Bold).wrap((b.width()-12.).max(8.));
         let small_style=TextStyle{size:17.*0.72,weight:Weight::Semibold,..style};
         let (pad,voice_gap)=(12.,17.*0.24);
+        let side=sides(l);
+        // Too narrow for two columns, so the singers of a duet only keep to their sides.
+        let on_right=|j:usize|(side[j]!=Side::Full).then(||(side[j]==Side::Right)!=l.is_rtl);
+        let style_of=|j:usize,backing:bool,lead:bool|{
+            let base=if backing{TextStyle{size:17.*BACKING_SIZE,..style}}else if lead||side[j]!=Side::Full{style}else{small_style};
+            match on_right(j){
+                Some(right)=>base.align(if right{TextAlign::Right}else{TextAlign::Left}),
+                None=>base,
+            }
+        };
         let id=ui.make_id(("lyrics-metrics",b.width().to_bits(),rows.len()));
-        let heights:Rc<Vec<f32>>=ui.ctx.try_get(id).unwrap_or_else(||{
-            let v:Rc<Vec<f32>>=Rc::new(rows.iter().map(|row|match row.line{
-                None=>17.*1.28+pad,
-                Some(i)=>{
-                    let mut h=ui.layout_text(&l.lines[i].words,&style).size.y.max(17.);
-                    for (j,_) in &row.also{
-                        h+=voice_gap+ui.layout_text(&l.lines[*j].words,&small_style).size.y.max(12.);
-                    }
-                    h+pad
-                }
-            }).collect());
+        // The height of every voice of every row.
+        let heights:Rc<Vec<Vec<f32>>>=ui.ctx.try_get(id).unwrap_or_else(||{
+            let v:Rc<Vec<Vec<f32>>>=Rc::new(rows.iter().map(|row|voices(row).map(|(j,backing,_)|{
+                let words=voice_text(l,j,backing);
+                if words.is_empty()&&!backing&&l.lines[j].background.is_some(){return 0.;}
+                let vstyle=style_of(j,backing,row.line==Some(j));
+                ui.layout_text(words,&vstyle).size.y.max(if vstyle.size>15.{17.}else{12.})
+            }).collect()).collect());
             ui.ctx.set(id,v.clone());v
         });
+        // Backing vocals come in when their line does.
+        let begun=|j:usize|!synced||now>=l.lines[j].start_ms;
+        let stack=|ri:usize,shown:&dyn Fn(usize,bool)->f32|stack_voices(voices(&rows[ri]).zip(&heights[ri]).map(|((j,backing,_),h)|(0,*h,shown(j,backing))),voice_gap);
+        let full_height=|ri:usize|match rows[ri].line{
+            Some(_)=>stack(ri,&|j,backing|if !backing||begun(j){1.}else{0.}).1+pad,
+            None=>17.*1.28+pad,
+        };
         let active=if synced{rows.partition_point(|r|r.from<=now).checked_sub(1)}else{None};
         let manual=ui.make_id("manual");
         if ui.ctx.input.scroll.y!=0.&&ui.pointer_in(b){
             ui.ctx.set(manual,ui.ctx.time+3.);
         }
         let resume=ui.ctx.get::<f64>(manual);
-        let lead=if synced{(b.height()-heights[0]).max(0.)*0.5}else{0.};
-        let tail=if synced{(b.height()-heights.last().copied().unwrap_or(0.)).max(0.)*0.5}else{0.};
+        let lead=if synced{(b.height()-full_height(0)).max(0.)*0.5}else{0.};
+        let tail=if synced{(b.height()-full_height(rows.len()-1)).max(0.)*0.5}else{0.};
         let n=active.unwrap_or(0).min(rows.len()-1);
         let mut wake=if active.is_none(){
             rows.first().map(|r|r.from.saturating_sub(now).max(1))
@@ -753,9 +768,14 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
         ScrollArea::new().id("mini-lyric-lines").speed(motion::speed(Move::Lyrics)).height(b.height()).fade(8.,8.).show(ui,|ui|{
             ui.spacing=0.;ui.space(lead);
             for (ri,entry) in rows.iter().enumerate(){
-                let on=synced&&active==Some(ri);
+                // A line can be sung on past the next one, with two singers or backing vocals.
+                let still=active.is_some_and(|a|ri<a&&a-ri<=4)&&(!entry.backing.is_empty()||side.iter().any(|s|*s!=Side::Full))&&entry.sung_until()>now;
+                let on=synced&&(active==Some(ri)||still);
                 let lit=ui.ctx.animate_bool(id.with(("focus",ri)),on,motion::tune(Move::Lyrics, Tuning::new(0.42,0.86))).clamp(0.,1.);
-                let r=row(ui,heights[ri]);
+                let opened:Vec<(usize,f32)>=entry.backing.iter().map(|(j,_)|(*j,ui.ctx.animate_bool(id.with(("back",*j)),begun(*j),motion::tune(Move::Lyrics,Tuning::new(0.42,0.86))).clamp(0.,1.))).collect();
+                let shown=|j:usize,backing:bool|if backing{opened.iter().find(|o|o.0==j).map_or(0.,|o|o.1)}else{1.};
+                let (tops,high)=if entry.line.is_some(){stack(ri,&shown)}else{(Vec::new(),0.)};
+                let r=row(ui,if entry.line.is_some(){high+pad}else{17.*1.28+pad});
                 if !ui.clip.intersects(&r){continue;}
                 let origin_x=if l.is_rtl{r.right()-4.}else{r.left()+4.};
                 let scale=1.+if reduce{0.}else{lit*0.065};
@@ -769,19 +789,29 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
                     if on{wake=Some(wake.map_or(0,|w|w.min(0)));}
                     continue;
                 };
-                let voices=std::iter::once((i,&entry.words,&style)).chain(entry.also.iter().map(|(j,w)|(*j,w,&small_style)));
-                let mut y=r.top()+pad*0.5;
-                for (j,vwords,vstyle) in voices{
-                    let words=&l.lines[j].words;
-                    let layout=ui.layout_text(words,vstyle);
+                for ((j,backing,vwords),top) in voices(entry).zip(tops){
+                    let words=voice_text(l,j,backing);
+                    let reveal=shown(j,backing);
+                    if on&&!begun(j){
+                        let ms=l.lines[j].start_ms-now;
+                        wake=Some(wake.map_or(ms,|w|w.min(ms)));
+                    }
+                    if reveal<=0.01||words.is_empty(){continue;}
+                    let vstyle=style_of(j,backing,j==i);
+                    let layout=ui.layout_text(words,&vstyle);
                     let vh=layout.size.y.max(if vstyle.size>15.{17.}else{12.});
-                    let vr=rect(r.left(),y,r.width(),vh);
-                    y+=vh+voice_gap;
-                    let x=if l.is_rtl{vr.right()-layout.size.x-4.}else{vr.left()+4.};
-                    let origin=vec2(origin_x,vr.center().y);
-                    let pos=vec2(x,vr.center().y-layout.size.y*0.5);
+                    let vr=rect(r.left(),r.top()+pad*0.5+top,r.width(),vh*reveal);
+                    let right=on_right(j).unwrap_or(l.is_rtl);
+                    let x=if right{vr.right()-layout.size.x-4.}else{vr.left()+4.};
+                    let origin=vec2(if right{r.right()-4.}else{r.left()+4.},vr.top()+vh*0.5);
+                    let pos=vec2(x,vr.top()+(vh-layout.size.y)*0.5);
                     let dim=if !synced{WHITE}else if on&&mode!=LyricMode::Line{Color::white(0.42)}else if on{WHITE}else{MUTED.fade(0.66)};
                     let bright=if !synced||on{WHITE}else{MUTED.fade(0.66)};
+                    // The other singer of a duet has not begun yet.
+                    let waiting=on&&!backing&&side[j]!=Side::Full&&!begun(j);
+                    let bright=if waiting{dim}else{bright};
+                    let alpha=if backing{BACKING_ALPHA*reveal}else{1.};
+                    let (dim,bright)=(dim.fade(alpha),bright.fade(alpha));
                     if synced&&mode!=LyricMode::Line&&(on||lit>0.01){
                         let mut looks=looks(vwords,words,&layout,now,l.is_rtl,mode==LyricMode::Word);
                         if !on{
@@ -792,13 +822,13 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
                             wake=Some(wake.map_or(ms,|w|w.min(ms)));
                         }
                     }else{
-                        ui.painter().text_scaled(pos,&layout,if synced&&!on{MUTED.fade(0.66)}else{WHITE},scale,origin);
+                        ui.painter().text_scaled(pos,&layout,if !synced{WHITE.fade(alpha)}else{bright},scale,origin);
                     }
-                    if j==i{
+                    if j==i&&!backing{
                         let aid=ui.make_id(("mini-lyric-line",i));
                         if let Some(node)=ui.access(aid,Role::Label,vr){node.label(words).selected(on);}
                     }
-                    let (clicked, _) = hit(ui, ("mini-lyric-click", snapshot.track_key.as_str(), ri, j), vr, words);
+                    let (clicked, _) = hit(ui, ("mini-lyric-click", snapshot.track_key.as_str(), ri, j, backing), vr, words);
                     if clicked.clicked() && synced && snapshot.can_seek {
                         let target = l.lines[j].start_ms
                             .saturating_add_signed(-snapshot.lyric_offset)
@@ -816,7 +846,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
             }
         }
         if synced&&ui.ctx.time>=resume&&(last!=Some(n)||resume>0.){
-            let y=(lead+heights[..n].iter().sum::<f32>()+(heights[n]-b.height())*0.5).max(0.);
+            let y=(lead+(0..n).map(full_height).sum::<f32>()+(full_height(n)-b.height())*0.5).max(0.);
             if last.is_none(){set_scroll_offset(ui,"mini-lyric-lines",vec2(0.,y));ui.ctx.request_repaint();}
             else{scroll_to(ui,"mini-lyric-lines",vec2(0.,y));}
             ui.ctx.set(id.with("last"),n);ui.ctx.set(manual,0f64);

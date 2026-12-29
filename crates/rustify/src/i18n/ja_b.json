@@ -987,5 +987,8 @@
  "Check your connection and try again.": "接続を確認して、もう一度お試しください。",
  "No listening activity": "再生アクティビティはありません",
  "What the people you follow play on Spotify shows here.": "フォローしている人がSpotifyで再生している内容がここに表示されます。",
- "now": "たった今"
+ "now": "たった今",
+ "Lyrics sources": "歌詞の取得元",
+ "Prioritize Apple-style lyrics": "Apple スタイルの歌詞を優先",
+ "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "リストで最初に同期歌詞がある取得元を使います。Apple スタイル優先がオンの場合はすぐに表示し、lrc.red の単語ごとの歌詞が見つかり次第切り替えます。"
 }

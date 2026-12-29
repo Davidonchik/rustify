@@ -39,6 +39,8 @@ pub enum Event {
     Page(Route, u64, Result<Arc<Page>, &'static str>),
     /// An unchanged collection needs no new page. A failed check keeps the last good one.
     Likes(u64, Result<Option<Arc<Page>>, ()>),
+    /// A page to show until the [`Event::Page`] of the same load.
+    EarlyPage(Route, u64, Arc<Page>),
     /// `Err(true)` if the server does not have the picture. The bool is true
     /// when the bytes came from a local/disk cache and should show without a fade.
     Art(String, Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>, bool),
@@ -103,6 +105,7 @@ pub struct Jobs {
     pub limit: Arc<tokio::sync::Semaphore>,
     pub tracks: Arc<std::sync::Mutex<HashMap<String, Track>>>,
     pub show_sort: Arc<std::sync::Mutex<HashMap<String, EpisodeSort>>>,
+    pub lyric_sources: Arc<std::sync::Mutex<lyrics::LyricSources>>,
 }
 impl Jobs {
     pub fn send(&self, event: Event) {
@@ -221,7 +224,9 @@ impl Jobs {
             });
         }
         tokio::spawn(async move {
-            let data = tokio::time::timeout(Duration::from_secs(40), j.fetch(&r))
+            // Lyrics can show while better ones are still on their way.
+            let early = |page| j.send(Event::EarlyPage(r.clone(), id, Arc::new(page)));
+            let data = tokio::time::timeout(Duration::from_secs(40), j.fetch_showing(&r, early))
                 .await
                 .map_err(|_| tr("Request timed out. Try again."))
                 .and_then(|x| x.map(Arc::new).map_err(|e| friendly(&e.to_string())));
@@ -271,6 +276,9 @@ impl Jobs {
         });
     }
     pub(crate) async fn fetch(&self, r: &Route) -> Result<Page, SpotifyError> {
+        self.fetch_showing(r, |_| ()).await
+    }
+    async fn fetch_showing(&self, r: &Route, early: impl FnOnce(Page) + Send) -> Result<Page, SpotifyError> {
         #[cfg(feature = "lab")]
         if let Some(page) = lab::fixture::page(r).await {
             return page.map(|mut page| {
@@ -283,7 +291,7 @@ impl Jobs {
                 page
             });
         }
-        match self.fetch_online(r).await {
+        match self.fetch_online(r, early).await {
             Ok(page) => Ok(page),
             Err(e) => {
                 let offline = OfflineManifest::load_default();
@@ -304,7 +312,7 @@ impl Jobs {
         }
     }
 
-    async fn fetch_online(&self, r: &Route) -> Result<Page, SpotifyError> {
+    async fn fetch_online(&self, r: &Route, early: impl FnOnce(Page) + Send) -> Result<Page, SpotifyError> {
         let api = &self.api;
         let pf = Pathfinder::new(api.clone());
         let sp = SpClient::new(api.clone());
@@ -378,7 +386,10 @@ impl Jobs {
                     .await
                     .unwrap_or_default(),
             ),
-            Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
+            Route::Lyrics(u) => {
+                let sources = self.lyric_sources.lock().map(|s| s.clone()).unwrap_or_default();
+                Page::Lyrics(lyrics::load_lyrics_from(api, u, &sources, |l| early(Page::Lyrics(l))).await?)
+            }
             Route::Records(u) => Page::Records(load_artist_records(&pf, u).await?),
             Route::Genre(u) => Page::Genre(load_genre(&pf, u).await?),
             Route::Author(u) => Page::Genre(load_author(&sp, &pf, u).await?),
