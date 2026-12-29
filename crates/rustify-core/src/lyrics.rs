@@ -166,6 +166,10 @@ pub fn parse_openlyrics(bytes: &[u8]) -> Option<Lyrics> {
                 let decoded = event.decode().ok()?;
                 text.push_str(&quick_xml::escape::unescape(&decoded).ok()?);
             }
+            Event::GeneralRef(event) if in_lines && ignored == 0 => {
+                let reference = format!("&{};", event.decode().ok()?);
+                text.push_str(&quick_xml::escape::unescape(&reference).ok()?);
+            }
             Event::CData(event) if in_lines && ignored == 0 => {
                 text.push_str(&String::from_utf8_lossy(event.as_ref()));
             }
@@ -584,6 +588,12 @@ mod tests {
         assert_eq!(l.lines[1].words, "World");
         assert_eq!(l.lines[1].end_ms, Some(4000));
         assert_eq!(l.provider.as_deref(), Some("musixmatch"));
+    }
+
+    #[test]
+    fn openlyrics_keeps_named_and_numeric_references() {
+        let xml = b"<song><lyrics><verse><lines>A &amp; B &#33; &#xE9;<comment>&amp;</comment></lines></verse></lyrics></song>";
+        assert_eq!(parse_openlyrics(xml).unwrap().lines[0].words, "A & B ! \u{e9}");
     }
 
     #[test]
