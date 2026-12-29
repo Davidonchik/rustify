@@ -293,6 +293,10 @@ impl RemotePlayerView {
     pub fn is_active_playing(&self) -> bool {
         self.is_playing && !self.is_paused
     }
+    fn limit_position(&self, ms: u64) -> u64 {
+        let end = if self.duration_ms > 0 { self.duration_ms } else { i64::MAX };
+        ms.min(end as u64)
+    }
     pub fn position_at(&self, now_ms: u64) -> u64 {
         let mut pos = self.position_ms.max(0) as f64;
         if self.is_active_playing() && self.playback_speed > 0. {
@@ -301,7 +305,7 @@ impl RemotePlayerView {
                 pos += elapsed as f64 * self.playback_speed;
             }
         }
-        pos.clamp(0., self.duration_ms.max(0) as f64) as u64
+        self.limit_position(pos as u64)
     }
 }
 
@@ -900,7 +904,7 @@ fn optimistic_command(tx: &watch::Sender<ConnectState>, target: &str, cmd: &Valu
             }
             "seek_to" => {
                 if let Some(ms) = cmd["value"].as_u64().or_else(|| cmd["position"].as_u64()) {
-                    p.position_ms = ms.min(p.duration_ms.max(0) as u64) as i64;
+                    p.position_ms = p.limit_position(ms) as i64;
                     p.timestamp_ms = now as i64;
                 }
             }
@@ -1519,6 +1523,25 @@ mod tests {
     use rustify_core::proxy::{ProxyMode, ProxySettings};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
+
+    #[test]
+    fn unknown_duration_keeps_the_remote_position() {
+        let mut p = RemotePlayerView {
+            position_ms: 4000,
+            timestamp_ms: 10000,
+            playback_speed: 1.,
+            is_paused: true,
+            ..Default::default()
+        };
+        assert_eq!(p.position_at(15000), 4000);
+        assert_eq!(p.limit_position(12000), 12000);
+        p.is_paused = false;
+        p.is_playing = true;
+        assert_eq!(p.position_at(15000), 9000);
+        p.duration_ms = 7000;
+        assert_eq!(p.position_at(15000), 7000);
+        assert_eq!(p.limit_position(12000), 7000);
+    }
 
     /// Refuses the first volumes, as Spotify does after too many of them.
     #[derive(Default)]
