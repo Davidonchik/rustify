@@ -4929,6 +4929,28 @@ async fn covers_rise() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn tracks_after_a_filtered_search_page() {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "spotify"), (Skin::Apple, "apple")] {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        for filter in [0, 1] {
+            let route = Route::Search("vera".into());
+            w.go(route.clone()).await;
+            let mut first = SearchData { query: "vera".into(), ..Default::default() };
+            first.next.insert(SearchGroup::Tracks, 0);
+            w.desk().pages.insert(route.clone(), Arc::new(Page::Search(first)));
+            w.desk().v.search_filter = filter;
+            w.wait().await;
+            let Page::Search(s) = w.desk_ref().pages[&route].as_ref() else { panic!() };
+            assert!(!s.tracks.is_empty(), "{tag} filter {filter}");
+            assert!(!s.next.contains_key(&SearchGroup::Tracks));
+            w.save(&format!("filtered-search-{tag}-{filter}"));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn search_answers_twice() {
     let mut w = Walk::playing(NORMAL).await;
     w.go(list("m_rain")).await;

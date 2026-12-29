@@ -219,6 +219,14 @@ impl Jobs {
         let j = self.clone();
         tokio::spawn(async move {
             let pf = Pathfinder::new(j.api.clone());
+            #[cfg(feature = "lab")]
+            if let Some(page) = lab::fixture::page(&r).await {
+                let more = match page {
+                    Ok(Page::Search(s)) => Ok(s),
+                    _ => Err(tr("Request timed out. Try again.")),
+                };
+                return j.send(Event::SearchMore(r, group, offset, more));
+            }
             let data = tokio::time::timeout(
                 Duration::from_secs(40),
                 load_search_page(&pf, &query, group, offset),
