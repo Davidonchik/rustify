@@ -1,4 +1,38 @@
 use super::*;
+fn trim_connect_tracks(
+    visible: &mut HashMap<String, Track>,
+    mut transfer: Option<&mut HashMap<String, Track>>,
+    near: &HashSet<&String>,
+) {
+    visible.retain(|uri, _| {
+        if near.contains(uri) {
+            return true;
+        }
+        // The worker may already have cached the next reply.
+        if let Some(cache) = &mut transfer {
+            cache.remove(uri);
+        }
+        false
+    });
+}
+
+#[test]
+fn connect_eviction_keeps_the_queue_and_pending_replies() {
+    let mut visible = HashMap::from([
+        ("playing".to_owned(), Track::default()),
+        ("old".to_owned(), Track::default()),
+    ]);
+    let mut transfer = visible.clone();
+    transfer.insert("pending".into(), Track::default());
+    let playing = "playing".to_owned();
+    trim_connect_tracks(&mut visible, Some(&mut transfer), &HashSet::from([&playing]));
+    assert_eq!(visible.len(), 1);
+    assert!(visible.contains_key(&playing));
+    assert_eq!(transfer.len(), 2);
+    assert!(transfer.contains_key(&playing));
+    assert!(transfer.contains_key("pending"));
+}
+
 fn extras_path() -> PathBuf {
     user_data::data_dir().join("interface.json")
 }
@@ -2443,7 +2477,8 @@ impl Desk {
                     if self.v.remote_tracks.len() > 400 {
                         let playing = self.v.connect.cluster.as_ref().map(|c| &c.player);
                         let near: HashSet<_> = playing.into_iter().flat_map(|p| p.next.iter().chain([&p.track])).map(|t| &t.uri).collect();
-                        self.v.remote_tracks.retain(|uri, _| near.contains(uri));
+                        let mut transfer = self.jobs.tracks.lock().ok();
+                        trim_connect_tracks(&mut self.v.remote_tracks, transfer.as_deref_mut(), &near);
                     }
                 }
                 Event::DownloadProgress(uri, title, done, total) => {
