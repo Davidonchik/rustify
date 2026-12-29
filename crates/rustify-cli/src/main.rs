@@ -10,6 +10,18 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
+fn playlist_visibility(value: Option<&str>) -> Option<bool> {
+    value?.parse().ok()
+}
+
+#[test]
+fn playlist_visibility_must_be_explicit() {
+    assert_eq!(playlist_visibility(Some("true")), Some(true));
+    assert_eq!(playlist_visibility(Some("false")), Some(false));
+    assert_eq!(playlist_visibility(None), None);
+    assert_eq!(playlist_visibility(Some("flase")), None);
+}
+
 fn write_wav(path: &str, audio: &DecodedAudio) -> std::io::Result<()> {
     use std::io::Write;
     let channels = audio.channels.max(1);
@@ -742,7 +754,7 @@ async fn main() {
         }
         "playlist-public" => {
             let playlist = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
-            let public = args.get(2).map(|s| s == "true").unwrap_or(true);
+            let public = playlist_visibility(args.get(2).map(String::as_str)).unwrap_or_else(|| usage());
             let username = session.username().unwrap_or_default();
             let result: Result<(), rustify_core::SpotifyError> = async {
                 rustify_core::actions::set_playlist_public(&api, &username, playlist, public)
