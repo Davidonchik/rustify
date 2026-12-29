@@ -257,11 +257,28 @@ pub fn export_file_path(dir: &Path, track: &Track, format: u32) -> PathBuf {
             format!("{base} ({number}).{ext}")
         };
         let path = dir.join(name);
-        if !path.exists() && !path.with_extension(format!("{ext}.part")).exists() {
+        if !path.exists() {
             return path;
         }
         number += 1;
     }
+}
+
+/// A stale partial file must not reserve the song name. Another writer can
+/// still finish the same song while this copy is being written.
+pub fn write_export(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_export_with(path, |file| std::io::Write::write_all(file, data))
+}
+
+fn write_export_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::Builder::new().prefix(".rustify-").suffix(".part").tempfile_in(dir)?;
+    write(tmp.as_file_mut())?;
+    tmp.persist_noclobber(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -830,7 +847,7 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_partial_export_reserves_its_name() {
+    fn an_interrupted_export_does_not_reserve_the_final_name() {
         let dir = temp("partial-export");
         std::fs::create_dir_all(&dir).unwrap();
         let t = track("a", "Example");
@@ -838,9 +855,29 @@ mod tests {
         let part = first.with_extension("ogg.part");
         std::fs::write(&part, b"existing").unwrap();
         let next = export_file_path(&dir, &t, 2);
-        assert_ne!(first, next);
+        assert_eq!(first, next);
+        write_export(&next, b"complete").unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"complete");
         assert_eq!(std::fs::read(&part).unwrap(), b"existing");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_exports_clean_up_only_their_own_temporary_file() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.ogg");
+        assert!(write_export_with(&path, |f| {
+            f.write_all(b"partial")?;
+            Err(std::io::Error::other("write failed"))
+        }).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert!(write_export_with(&path, |f| {
+            std::fs::write(&path, b"other")?;
+            f.write_all(b"mine")
+        }).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"other");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
