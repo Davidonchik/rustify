@@ -13,6 +13,93 @@ const NORMAL: (u32, u32) = (1340, 844);
 const SMALL: (u32, u32) = (760, 540);
 const WIDE: (u32, u32) = (1904, 1026);
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn release_year_in_each_theme() {
+    for (skin, size, tag) in [
+        (Skin::Glass, NORMAL, "glass"), (Skin::Glass, SMALL, "glass-small"),
+        (Skin::Spotify, NORMAL, "spotify"), (Skin::Spotify, SMALL, "spotify-small"),
+        (Skin::Apple, NORMAL, "apple"), (Skin::Apple, SMALL, "apple-small"),
+    ] {
+        let mut w = Walk::new(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.show_release_year = true;
+        w.go(list("m_road")).await;
+        w.wait().await;
+        if size == NORMAL {
+            assert!(w.desk().v.album_years.values().any(|v| matches!(v, AlbumYear::Ready(Some(_)))), "{tag}: album year did not load");
+        }
+        w.save(&format!("release-year-{tag}"));
+        if size == NORMAL {
+            if skin == Skin::Apple {
+                w.click("Sort");
+                w.wait().await;
+                let options = w.find("Sort options").expect("the orders");
+                w.at(options);
+                w.wait().await;
+            } else {
+                w.click("Custom order");
+                w.wait().await;
+            }
+            w.click("Year");
+            w.wait().await;
+            assert_eq!(w.desk().playlist_sort_for("spotify:playlist:m_road", false), PlaylistSortSetting::new(PlaylistSort::Year));
+            for _ in 0..10 {
+                w.wait().await;
+                if !w.desk().v.album_years.values().any(|v| matches!(v, AlbumYear::Pending)) { break }
+            }
+            w.save(&format!("release-year-sorted-{tag}"));
+            if skin == Skin::Apple {
+                w.click("Year");
+                w.wait().await;
+                let sort = w.desk().playlist_sort_for("spotify:playlist:m_road", false);
+                assert_eq!(sort.key, PlaylistSort::Year);
+                assert!(!sort.desc);
+            }
+            w.desk().extra.show_release_year = false;
+            assert_eq!(w.desk().playlist_sort_for("spotify:playlist:m_road", false).key, PlaylistSort::Custom);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn release_year_direct_play() {
+    let mut w = Walk::new(NORMAL).await;
+    let r = list("m_road");
+    let sort = PlaylistSortSetting::new(PlaylistSort::Year);
+    w.desk().extra.show_release_year = true;
+    w.desk().extra.playlist_sort.insert(r.uri().into(), sort);
+    w.desk().ensure(&r);
+    w.wait().await;
+    let tracks = w.desk().pages[&r].playback().unwrap().2.to_vec();
+    assert!(w.desk().v.album_years.is_empty());
+    w.app.0.play_route(&mut w.host.ctx, r.clone());
+    assert_eq!(w.desk().v.pending_play.as_ref(), Some(&r));
+    for _ in 0..10 {
+        w.wait().await;
+        if w.desk().audio.upcoming.len() == tracks.len() - 1 { break }
+    }
+    let d = w.desk();
+    assert_ne!(d.route, r);
+    assert_eq!(d.audio.upcoming.len(), tracks.len() - 1);
+    assert!(!d.playlist_years_loading(&tracks, sort));
+    let order = d.ordered_songs(&tracks, sort);
+    assert_ne!(order[0], 0);
+    assert_eq!(d.audio.now_playing.as_ref().unwrap().uri, tracks[order[0]].uri);
+    for (item, &i) in d.audio.upcoming.iter().zip(&order[1..]) {
+        assert_eq!(item.track.uri, tracks[i].uri);
+    }
+
+    // An album page can supply a date that was missing from the first reply.
+    let album = tracks[0].album.as_ref().unwrap();
+    d.v.album_years.insert(album.uri.clone(), AlbumYear::Ready(None));
+    let page = AlbumPage { uri: album.uri.clone(), year: "2099".into(), ..Default::default() };
+    d.pages.insert(Route::item(&album.uri), Arc::new(Page::Album(page)));
+    assert_eq!(d.album_year(album), Some(2099));
+    assert_eq!(d.ordered_songs(&tracks, sort)[0], 0);
+}
+
 /// The app, its glow, and the most zoom its window has room for.
 struct Demo(Desk, ImageId, f32);
 impl App for Demo {

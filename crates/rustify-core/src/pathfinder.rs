@@ -256,9 +256,19 @@ impl Pathfinder {
 
     /// Tracks of an album from `offset` on, at most [`ALBUM_PAGE`] of them.
     pub async fn get_album_page(&self, uri: &str, offset: usize) -> Result<Value, SpotifyError> {
+        self.album_with_limit(uri, offset, ALBUM_PAGE).await
+    }
+
+    /// The release date needs no track list. Ask for the smallest page.
+    pub async fn get_album_year(&self, uri: &str) -> Result<Option<u32>, SpotifyError> {
+        let v = self.album_with_limit(uri, 0, 1).await?;
+        Ok(crate::catalog::parse_album(&v, uri).year.parse().ok())
+    }
+
+    async fn album_with_limit(&self, uri: &str, offset: usize, limit: usize) -> Result<Value, SpotifyError> {
         self.persisted(
             "getAlbum",
-            json!({ "uri": uri, "locale": "", "offset": offset, "limit": ALBUM_PAGE }),
+            json!({ "uri": uri, "locale": "", "offset": offset, "limit": limit }),
         )
         .await
     }

@@ -584,6 +584,7 @@ pub enum PlaylistSort {
     Title,
     Artist,
     Album,
+    Year,
     Added,
     Duration,
     /// How often everybody played it. Only the Apple Music version offers it.
@@ -591,7 +592,7 @@ pub enum PlaylistSort {
 }
 impl PlaylistSort {
     pub fn default_desc(self) -> bool {
-        matches!(self, Self::Added | Self::Plays)
+        matches!(self, Self::Added | Self::Plays | Self::Year)
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -668,6 +669,7 @@ pub fn playlist_sort_label(key: PlaylistSort, liked: bool) -> &'static str {
         PlaylistSort::Title => tr("Title"),
         PlaylistSort::Artist => tr("Artist"),
         PlaylistSort::Album => tr("Album"),
+        PlaylistSort::Year => tr("Year"),
         PlaylistSort::Added if liked => tr("Recently added"),
         PlaylistSort::Added => tr("Added to playlist"),
         PlaylistSort::Duration => tr("Duration"),
@@ -709,6 +711,7 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
                 let bn = b.album.as_ref().map_or("", |x| x.name.as_str());
                 an.to_lowercase().cmp(&bn.to_lowercase())
             }
+            PlaylistSort::Year => std::cmp::Ordering::Equal,
             PlaylistSort::Added => {
                 return match (a.added_at.is_empty(), b.added_at.is_empty()) {
                     (true, true) => std::cmp::Ordering::Equal,
@@ -736,9 +739,20 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
     });
     order
 }
+
+/// Keeps songs with no known year at the end in either direction.
+pub fn playlist_year_order(tracks: &[Track], desc: bool, year: impl Fn(&Track) -> Option<u32>) -> Vec<usize> {
+    let mut order: Vec<_> = (0..tracks.len()).collect();
+    order.sort_by_cached_key(|&i| match year(&tracks[i]) {
+        Some(y) => (false, if desc { u32::MAX - y } else { y }),
+        None => (true, 0),
+    });
+    order
+}
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Extras {
+    pub show_release_year: bool,
     /// Version of the interface. `None` until the listener has chosen one.
     pub skin: Option<Skin>,
     #[serde(default)]
@@ -1002,8 +1016,16 @@ impl Extras {
     }
 }
 pub type Pages = HashMap<Route, Arc<Page>>;
+#[derive(Clone, Debug)]
+pub enum AlbumYear {
+    Pending,
+    Ready(Option<u32>),
+    Failed(std::time::Instant),
+}
 #[derive(Default)]
 pub struct View {
+    pub album_years: HashMap<String, AlbumYear>,
+    pub pending_years: usize,
     pub apple: apple::State,
     pub card_seq: u64,
     pub eq: equalizer::Editor,
@@ -1573,6 +1595,20 @@ pub fn recent_item_from_track(t: &Track) -> RecentItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn release_year_is_off_for_existing_settings() {
+        let old: Extras = serde_json::from_str("{}").unwrap();
+        assert!(!old.show_release_year);
+        let enabled: Extras = serde_json::from_str(r#"{"show_release_year":true}"#).unwrap();
+        assert!(enabled.show_release_year);
+    }
+    #[test]
+    fn playlist_year_order_keeps_unknown_songs_last_and_stable() {
+        let songs = [2010, 0, 2022, 2010, 0].map(|year| Track { duration_ms: year, ..Default::default() });
+        let year = |track: &Track| (track.duration_ms != 0).then_some(track.duration_ms as u32);
+        assert_eq!(playlist_year_order(&songs, false, year), [0, 3, 2, 1, 4]);
+        assert_eq!(playlist_year_order(&songs, true, year), [2, 0, 3, 1, 4]);
+    }
     #[test]
     fn a_place_stays_at_its_item_through_widths() {
         let cards = ListKind::Cards { wish: 168., gap: 18. };

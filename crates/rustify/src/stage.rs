@@ -232,7 +232,15 @@ impl Desk {
             } else {
                 low
             };
-            let menu = self.artist_line(ui, ui.make_id("stage-by"), low, t, 16.);
+            let year = t.album.as_ref().and_then(|album| self.album_year(album));
+            let by = if let Some(year) = year.filter(|_| low.width() > 130.) {
+                let year_box = sub(low, low.width() - 55., 0., 55., low.height());
+                right(ui, year_box, &year.to_string(), 16., Weight::Regular, MUTED);
+                sub(low, 0., 0., low.width() - 65., low.height())
+            } else {
+                low
+            };
+            let menu = self.artist_line(ui, ui.make_id("stage-by"), by, t, 16.);
             if !menu
                 && ui.ctx.input.secondary_clicked
                 && ui.ctx.input.pointer.is_some_and(|p| about.contains(p))

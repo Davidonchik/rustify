@@ -283,7 +283,8 @@ impl Desk {
         if css::spotify() && self.mixes(uri) {
             return PlaylistSortSetting::new(PlaylistSort::Custom);
         }
-        self.extra.playlist_sort.get(uri).copied().unwrap_or_else(|| usual_sort(liked))
+        let sort = self.extra.playlist_sort.get(uri).copied().unwrap_or_else(|| usual_sort(liked));
+        if sort.key == PlaylistSort::Year && !self.extra.show_release_year { usual_sort(liked) } else { sort }
     }
     /// Takes the next order after a press on the name of the column `key` of this list.
     pub fn sort_by_column(&mut self, uri: &str, liked: bool, key: PlaylistSort) {
@@ -325,7 +326,11 @@ impl Desk {
     }
     pub fn playlist_order(&self, l: &PlaylistPage) -> Vec<usize> {
         let liked = l.uri == LIKED;
-        playlist_sort_order(&l.tracks, self.playlist_sort_for(&l.uri, liked))
+        self.ordered_songs(&l.tracks, self.playlist_sort_for(&l.uri, liked))
+    }
+    pub fn ordered_songs(&self, tracks: &[Track], sort: PlaylistSortSetting) -> Vec<usize> {
+        if sort.key != PlaylistSort::Year { return playlist_sort_order(tracks, sort) }
+        playlist_year_order(tracks, sort.desc, |track| self.known_year(track.album.as_ref()?))
     }
     pub fn playlist_tracks_ordered(&self, l: &PlaylistPage) -> Vec<Track> {
         let order = self.playlist_order(l);
@@ -1937,6 +1942,11 @@ impl Desk {
             self.player.toggle_pause()
         } else if let Some(p) = self.pages.get(&Route::item(LIKED)).cloned() {
             if let Page::List(l) = p.as_ref() {
+                if self.playlist_sort_for(&l.uri, true).key == PlaylistSort::Year {
+                    self.v.pending_play = Some(Route::item(LIKED));
+                    self.v.restore = None;
+                    return;
+                }
                 let ts = self.playlist_tracks_ordered(l);
                 self.start(&l.title, &l.uri, &ts, 0)
             } else if let Some((l, u, ts)) = p.playback() {
@@ -1960,9 +1970,15 @@ impl Desk {
         if self.loading.contains_key(&r) {
             return;
         }
+        let p = self.pages.get(&r).cloned();
+        // Direct play and restore can build the queue without ever drawing the playlist.
+        if let Some(Page::List(l)) = p.as_deref() {
+            let sort = self.playlist_sort_for(&l.uri, l.uri == LIKED);
+            self.want_playlist_years(&l.tracks, sort);
+            if self.playlist_years_loading(&l.tracks, sort) { return }
+        }
         self.v.pending_play = None;
         self.v.restore = None;
-        let p = self.pages.get(&r).cloned();
         if let Some(list) = p.as_deref().and_then(Page::first_list) {
             // It may have been playing before anyone knew that the genre begins with it.
             if !self.playing(list) {
@@ -2363,6 +2379,13 @@ impl Desk {
                     if b.is_none() {
                         ctx.toast(Some(Icon::Warning), tr("Couldn’t access the audio cache"))
                     }
+                }
+                Event::AlbumYear(uri, year) => {
+                    self.v.pending_years = self.v.pending_years.saturating_sub(1);
+                    self.v.album_years.insert(uri, match year {
+                        Ok(year) => AlbumYear::Ready(year),
+                        Err(()) => AlbumYear::Failed(std::time::Instant::now()),
+                    });
                 }
                 Event::ArtistYear(uri, year) => {
                     self.v.artist_years.insert(uri, year);
