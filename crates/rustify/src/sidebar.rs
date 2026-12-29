@@ -506,7 +506,8 @@ impl Desk {
             }
             let a = row(ui, 87.);
             let title = if song.title.is_empty() { tr("Untitled") } else { item_title(&song.uri, &song.title) };
-            let line = sub(a, 0., 12., w - lerp(38., 70., if catalog { hover } else { 0. }), 32.);
+            let join = if self.can_join(&song) { 32.6 } else { 0. };
+            let line = sub(a, 0., 12., w - join - lerp(38., 70., if catalog { hover } else { 0. }), 32.);
             sliding_text(ui, "title", line, title, 21.6);
             if css::apple() {
                 // It leads to the album of the song, as the cover does. The line above the cover leads to
@@ -522,17 +523,18 @@ impl Desk {
                     self.popup(ui.ctx, Menu::Short(Box::new(song.clone()), None))
                 }
             }
-            self.artist_line(ui, ui.make_id("by"), sub(a, 0., 43., w - 76., 18.), &song, SMALL);
+            self.artist_line(ui, ui.make_id("by"), sub(a, 0., 43., w - 76. - join, 18.), &song, SMALL);
             let place = |x: f32| Rect::from_center_size(vec2(a.right() - x, a.top() + 38.6), Vec2::splat(30.));
             if catalog && hover > 0.01 {
                 let before = ui.opacity;
                 ui.opacity *= hover;
-                if icon(ui, "share", place(43.6), Icon::Share, tr("Share"), false) {
+                if icon(ui, "share", place(43.6 + join), Icon::Share, tr("Share"), false) {
                     menus::copy(ui.ctx, &song.uri)
                 }
                 ui.opacity = before
             }
             self.heart_spotify(ui, "like", place(11.), &song, 1.);
+            self.join_button(ui, "join", place(43.6), &song);
             if css::apple() {
                 self.lyrics_card(ui, &song, page);
                 let a = row(ui, apple::PILLS);

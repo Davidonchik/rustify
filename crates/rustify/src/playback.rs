@@ -633,7 +633,6 @@ impl Desk {
         let outer = a;
         let (shift, pace) = (self.transposed(&t.uri), self.paced(&t.uri));
         let block = if with_tempo { tempo.and_then(|t| TempoBlock::new(ui, &self.key_color(transpose::moved(t, shift)), shift, pace)) } else { None };
-        let show_tempo = block.as_ref().filter(|b| tempo_fits(a.width(), b.width));
         let natural = |ui: &mut Ui, t: &Track| {
             let title = ui.ctx.measure(name(t), size, Weight::Semibold).x;
             let artists = if t.artists.is_empty() {
@@ -646,19 +645,28 @@ impl Desk {
             title.max(artists + if t.explicit { 24. } else { 0. }).ceil()
         };
         let can_like = !local_files::is_local_uri(&t.uri) && t.narration.is_none();
-        let show_heart;
+        // A suggestion of Smart Shuffle has the button for its playlist after the heart. The tempo makes
+        // way for it where the title would be cut off.
+        let can_join = can_like && self.can_join(&t);
+        let least = |b: &TempoBlock, title: f32| title + GAP + TEMPO_GAP + b.width + GAP + HEART;
+        let title = if can_join { natural(ui, &t).clamp(72., 160.) } else { 72. };
+        let show_tempo = block.as_ref().filter(|b| tempo_fits(a.width(), b.width) && (!can_join || a.width() >= least(b, title) + HEART));
+        let (show_heart, show_join);
         if let Some(b) = show_tempo {
             // Tempo sits right after the text, with the heart after it as on Spotify's bar.
             let reserve = TEMPO_GAP + b.width;
-            show_heart = can_like && a.width() >= 72. + GAP + reserve + GAP + HEART;
-            let room = (a.width() - reserve - if show_heart { GAP + HEART } else { 0. }).max(0.);
+            show_heart = can_like && a.width() >= least(b, 72.);
+            show_join = can_join;
+            let tools = if show_join { GAP + 2. * HEART } else if show_heart { GAP + HEART } else { 0. };
+            let room = (a.width() - reserve - tools).max(0.);
             a.max.x = a.left() + natural(ui, &t).min(room);
         } else {
             show_heart = a.width() >= 72. + GAP + HEART && can_like;
+            show_join = can_join && a.width() >= 72. + GAP + 2. * HEART;
             if show_heart {
                 // artist_links lays out each name and separator independently.
                 let column = natural(ui, &t);
-                a.max.x = (a.left() + column).min(a.right() - GAP - HEART);
+                a.max.x = (a.left() + column).min(a.right() - GAP - if show_join { 2. * HEART } else { HEART });
             }
         }
         let tempo_at = show_tempo.map(|b| (b, a.right() + TEMPO_GAP + b.width));
@@ -717,6 +725,9 @@ impl Desk {
             if show_heart {
                 self.heart(ui, "like", heart, &t, 1.);
             }
+            if show_join {
+                self.join_button(ui, "join", heart.translate(vec2(HEART, 0.)), &t)
+            }
             return;
         }
         self.v.right_targets.push((a, Menu::track(t.clone(), None)));
@@ -761,6 +772,9 @@ impl Desk {
         ui.clip = clip;
         if show_heart {
             self.heart(ui, "like", heart, &t, 1.);
+        }
+        if show_join {
+            self.join_button(ui, "join", heart.translate(vec2(HEART, 0.)), &t)
         }
         if r.secondary_clicked && !menu {
             self.popup(ui.ctx, Menu::track(t, None))

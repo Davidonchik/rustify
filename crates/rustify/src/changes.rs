@@ -1,5 +1,6 @@
 //! Serialize dependent writes. Keep just the affected page Arcs for rollback.
 use super::*;
+use std::hash::Hash;
 use actions::{PlaylistPosition as Position, RootlistPosition as Root};
 #[derive(Clone)]
 pub enum Change {
@@ -26,6 +27,8 @@ pub struct Undo {
     message: &'static str,
     membership: Option<(String, bool)>,
     liked: Option<(String, bool)>,
+    /// The list that gets songs, and which.
+    added: Option<(String, Arc<[Track]>)>,
 }
 impl Change {
     fn message(&self) -> &'static str {
@@ -228,7 +231,54 @@ impl Change {
         }
     }
 }
+/// Liked Songs have two links.
+fn same_list(a: &str, b: &str) -> bool {
+    a == b || pages::is_liked(a) && pages::is_liked(b)
+}
+/// Whether the listener can add songs to this playlist.
+fn takes_songs(l: &PlaylistPage) -> bool {
+    l.owner == "You" || l.members.iter().any(|m| m.name == "You")
+}
+/// A playlist that a suggestion of Smart Shuffle can join.
+struct Joins {
+    uri: String,
+    name: String,
+    /// It is being added.
+    saving: bool,
+}
 impl Desk {
+    /// Where the song that plays can be added, if Smart Shuffle brought it. Liked Songs have the heart.
+    fn joins(&self, t: &Track) -> Option<Joins> {
+        let uri = &self.audio.context_uri;
+        if !self.audio.is_suggested(&t.uri) || !uri.starts_with("spotify:playlist:") || pages::is_liked(uri) {
+            return None;
+        }
+        let saving = self.pending.as_ref().and_then(|p| p.added.as_ref()).is_some_and(|(u, ts)| u == uri && ts.iter().any(|x| x.uri == t.uri));
+        let name = match self.pages.get(&Route::item(uri)).map(AsRef::as_ref) {
+            // It may have been added elsewhere in the meantime.
+            Some(Page::List(l)) => (takes_songs(l) && (saving || l.tracks.iter().all(|x| x.uri != t.uri))).then_some(&l.title),
+            _ => self.library().iter().find(|i| i.uri == *uri && i.subtitle == "You").map(|i| &i.name),
+        }?;
+        Some(Joins { uri: uri.clone(), name: item_title(uri, name).to_owned(), saving })
+    }
+    /// Whether [`Self::join_button`] draws anything.
+    pub fn can_join(&self, t: &Track) -> bool {
+        self.joins(t).is_some()
+    }
+    /// Adds a suggestion of Smart Shuffle to the playlist it was mixed into.
+    pub fn join_button(&mut self, ui: &mut Ui, key: impl Hash, a: Rect, t: &Track) {
+        let Some(Joins { uri, name, saving }) = self.joins(t) else { return };
+        let i = if saving { Icon::ListCheck } else { Icon::ListPlus };
+        let label = format!("{}  ·  {name}", tr("Add to playlist"));
+        let pressed = if css::apple() {
+            apple::glyph(ui, key, a.center(), 14., i, &label, 0.6, saving).clicked()
+        } else {
+            icon(ui, key, a, i, &label, saving)
+        };
+        if pressed && !saving {
+            self.change(ui.ctx, Add(uri, [t.clone()].into()))
+        }
+    }
     pub fn change(&mut self, ctx: &mut Context, c: Change) {
         if self.pending.is_some() {
             ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"));
@@ -275,6 +325,11 @@ impl Desk {
         } else {
             None
         };
+        let added = match &c {
+            Add(u, ts) => Some((u.clone(), ts.clone())),
+            Like(t, true) => Some((LIKED.into(), Arc::from([t.clone()]))),
+            _ => None,
+        };
         self.pending = Some(Undo {
             pages: old,
             keys,
@@ -286,6 +341,7 @@ impl Desk {
             message: c.message(),
             membership,
             liked,
+            added,
         });
         let j = self.jobs.clone();
         tokio::spawn(async move {
@@ -323,6 +379,14 @@ impl Desk {
             }
             Ok(new) => {
                 ctx.toast(Some(Icon::Check), undo.message);
+                if let Some((u, tracks)) = undo.added {
+                    let playing = self.local.context_uri.clone();
+                    if same_list(&u, &playing) {
+                        for t in tracks.iter().filter(|t| self.local.is_suggested(&t.uri)) {
+                            self.player.keep_suggestion(playing.clone(), t.uri.clone())
+                        }
+                    }
+                }
                 if let Some(u) = undo.delete {
                     self.pages.remove(&Route::item(&u));
                     self.pages.remove(&Route::Library(u.clone()));
@@ -375,6 +439,18 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn songs_go_to_own_and_shared_playlists() {
+        let list = |owner: &str, members: &[&str]| PlaylistPage {
+            owner: owner.into(),
+            members: members.iter().map(|m| PlaylistMember { name: (*m).into(), ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        assert!(takes_songs(&list("You", &[])));
+        assert!(takes_songs(&list("Anna", &["Anna", "You"])));
+        assert!(!takes_songs(&list("Anna", &["Anna"])) && !takes_songs(&list("Spotify", &[])));
+        assert!(same_list(LIKED, LIKED_SONGS_URI) && !same_list(LIKED, "spotify:playlist:a"));
+    }
     #[test]
     fn moving_duplicates_uses_row_ids() {
         let t = Track {

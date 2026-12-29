@@ -218,8 +218,9 @@ impl Desk {
                 item_title(&t.uri, &t.title)
             }
         });
+        let joins = song.as_ref().is_some_and(|t| self.can_join(t));
         let size = lerp(22., 28., ((w - 320.) / 80.).clamp(0., 1.)).round();
-        let l = clamp(ui, name, size, Weight::Bold, w - 48., 2);
+        let l = clamp(ui, name, size, Weight::Bold, w - if joins { 86. } else { 48. }, 2);
         // The title grows upwards, so everything under it stays put.
         ui.painter().text(vec2(a.left(), (a.top() + 72. - l.size.y).round()), &l, WHITE);
         let low = sub(a, 0., 76., w, 24.);
@@ -244,7 +245,8 @@ impl Desk {
             {
                 self.song_menu(ui.ctx)
             }
-            self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.)
+            self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.);
+            self.join_button(ui, "stage-join", sub(a, w - 76., 36., 38., 38.), t)
         } else {
             text(ui, low, tr("Press play for Liked Songs"), 16., Weight::Regular, MUTED)
         }
@@ -284,10 +286,12 @@ impl Desk {
                 self.expand_player()
             }
             ui.space(16.);
-            let l = clamp(ui, if song.title.is_empty() { tr("Untitled") } else { &song.title }, 20., Weight::Bold, w - 40., 2);
+            let tools = if self.can_join(&song) { 74. } else { 40. };
+            let l = clamp(ui, if song.title.is_empty() { tr("Untitled") } else { &song.title }, 20., Weight::Bold, w - tools, 2);
             let a = row(ui, l.size.y);
             ui.painter().text(a.min, &l, WHITE);
             self.heart(ui, "like", sub(a, w - 34., a.height() * 0.5 - 17., 34., 34.), &song, 1.);
+            self.join_button(ui, "join", sub(a, w - 68., a.height() * 0.5 - 17., 34., 34.), &song);
             let a = row(ui, 24.);
             let a = if song.explicit {
                 explicit_badge(ui, sub(a, 0., 0., 17., a.height()));
