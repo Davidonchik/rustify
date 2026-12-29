@@ -2449,6 +2449,18 @@ impl Desk {
                 Event::DownloadProgress(uri, title, done, total) => {
                     self.download_progress(ctx, &uri, &title, done, total);
                 }
+                Event::DownloadRemoved(result) => {
+                    self.v.removing_download = false;
+                    match result {
+                        Ok(Some(manifest)) => {
+                            self.downloads = manifest;
+                            ctx.toast(Some(Icon::Trash), tr("Download removed"));
+                        }
+                        Ok(None) => {}
+                        Err(()) => { ctx.toast(Some(Icon::Warning), tr("Couldn't save the download.")); }
+                    }
+                    ctx.request_repaint();
+                }
                 Event::DownloadDone(uri, outcome) => {
                     self.download_done(ctx, &uri, outcome);
                 }

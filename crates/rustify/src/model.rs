@@ -1298,6 +1298,7 @@ pub struct View {
     pub export_queue: Vec<offline::ExportRequest>,
     pub export_seq: u64,
     pub pending_download_pick: Option<offline::ExportPick>,
+    pub removing_download: bool,
     /// Track selection mode in the song table.
     pub selecting: bool,
     pub selection_uri: String,

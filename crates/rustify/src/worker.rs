@@ -72,6 +72,7 @@ pub enum Event {
     ConnectTracks(Vec<String>, Vec<Track>),
     DownloadProgress(String, String, usize, usize),
     DownloadDone(String, DownloadOutcome),
+    DownloadRemoved(Result<Option<OfflineManifest>, ()>),
     ExportProgress(u64, String, usize, usize),
     ExportDone(u64, ExportOutcome),
     ProfileSaved(String, String, Result<(), ()>),
@@ -762,6 +763,17 @@ impl Jobs {
             j.send(Event::Movie(u, token, frames));
         })
     }
+    pub fn remove_download(&self, uri: String, mut manifest: OfflineManifest) {
+        let j = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let cache = AudioCache::default_dir();
+            let result = manifest.remove_and_save(&uri, &cache, &OfflineManifest::default_path())
+                .map(|removed| removed.then_some(manifest))
+                .map_err(|_| ());
+            j.send(Event::DownloadRemoved(result));
+        });
+    }
+
     pub fn download_playlist(
         &self,
         uri: String,

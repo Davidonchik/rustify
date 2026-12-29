@@ -303,7 +303,7 @@ impl Desk {
         if !can_download(track) || self.is_downloaded(&track.uri) {
             return;
         }
-        if self.download.is_some() {
+        if self.download.is_some() || self.v.removing_download {
             ctx.toast(Some(Icon::Info), tr("A download is already in progress."));
             return;
         }
@@ -349,7 +349,7 @@ impl Desk {
         if self.is_downloaded(&uri) {
             return;
         }
-        if self.download.is_some() {
+        if self.download.is_some() || self.v.removing_download {
             ctx.toast(Some(Icon::Info), tr("A download is already in progress."));
             return;
         }
@@ -395,18 +395,12 @@ impl Desk {
     }
 
     pub fn remove_download(&mut self, ctx: &mut Context, uri: &str) {
-        if self.download.is_some() {
+        if self.download.is_some() || self.v.removing_download {
             ctx.toast(Some(Icon::Info), tr("A download is already in progress."));
             return;
         }
-        let cache = AudioCache::default_dir();
-        let uri = canonical_uri(uri);
-        match self.downloads.remove_and_save(&uri, &cache, &OfflineManifest::default_path()) {
-            Ok(true) => { ctx.toast(Some(Icon::Trash), tr("Download removed")); }
-            Ok(false) => return,
-            Err(_) => { ctx.toast(Some(Icon::Warning), tr("Couldn't save the download.")); }
-        }
-        ctx.request_repaint();
+        self.v.removing_download = true;
+        self.jobs.remove_download(canonical_uri(uri), self.downloads.clone());
     }
 
     pub fn download_progress(
