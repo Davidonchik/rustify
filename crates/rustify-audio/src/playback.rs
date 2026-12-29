@@ -26,6 +26,76 @@ fn amplitude(slider: f32) -> f32 {
     if slider > 0. { 10f32.powf(2.5 * (slider.min(1.) - 1.)) } else { 0. }
 }
 
+/// How one output channel takes samples of a source frame. Stereo music sent to a multi-channel
+/// device is spread over its speakers, with no right-channel signal in the subwoofer and a balanced
+/// center mix; a mono device hears both sides instead of the left alone.
+#[derive(Clone, Copy)]
+enum Tap {
+    Silent,
+    One(usize, f32),
+    Two(usize, f32, usize, f32),
+}
+
+impl Tap {
+    fn sample(self, source: impl Fn(usize) -> f32) -> f32 {
+        match self {
+            Self::Silent => 0.,
+            Self::One(c, gain) => source(c) * gain,
+            Self::Two(a, ga, b, gb) => source(a) * ga + source(b) * gb,
+        }
+    }
+}
+
+fn output_taps(src: usize, dst: usize) -> Vec<Tap> {
+    let src = src.max(1);
+    let dst = dst.max(1);
+    if src == dst || src > 2 {
+        return (0..dst).map(|c| Tap::One(c % src, 1.)).collect();
+    }
+    const S: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let one = |c: usize, g: f32| Tap::One(c, g);
+    let left = |g: f32| one(0, g);
+    let right = |g: f32| one(1, g);
+    let center = Tap::Two(0, 0.5, 1, 0.5);
+    if src == 1 {
+        return (0..dst)
+            .map(|c| {
+                if matches!(dst, 6..=8) && c == 3 {
+                    Tap::Silent
+                } else if dst >= 3 && c >= 2 && !matches!(dst, 4 | 5) {
+                    one(0, S)
+                } else {
+                    one(0, 1.)
+                }
+            })
+            .collect();
+    }
+    match dst {
+        1 => vec![Tap::Two(0, 0.5, 1, 0.5)],
+        2 => vec![left(1.), right(1.)],
+        3 => vec![left(1.), right(1.), center],
+        4 => vec![left(1.), right(1.), left(S), right(S)],
+        5 => vec![left(1.), right(1.), center, left(S), right(S)],
+        6 => vec![left(1.), right(1.), center, Tap::Silent, left(S), right(S)],
+        7 => vec![left(1.), right(1.), center, Tap::Silent, center, left(S), right(S)],
+        8 => vec![left(1.), right(1.), center, Tap::Silent, left(S), right(S), left(S), right(S)],
+        _ => {
+            let mut out: Vec<Tap> = (0..dst)
+                .map(|c| match c {
+                    0 => left(1.),
+                    1 => right(1.),
+                    2 => center,
+                    3 => Tap::Silent,
+                    c if c % 2 == 0 => left(S),
+                    _ => right(S),
+                })
+                .collect();
+            out.truncate(dst);
+            out
+        }
+    }
+}
+
 /// On Windows cpal starts the output thread at normal priority unless its `realtime` feature is
 /// on. Register it with MMCSS so heavy CPU or disk load cannot starve the callback.
 #[cfg(target_os = "windows")]
@@ -252,8 +322,10 @@ struct StreamQueue {
     error: Option<String>,
     generation: u64,
     tempo: Tempo,
-    /// How fast this one is played wherever it goes on from. Its pitch stays.
+    /// How fast this one is played wherever it goes on from. Its pitch stays unless `vinyl`.
     pace: f32,
+    /// The pitch moves with the pace, like a record.
+    vinyl: bool,
     speech: bool,
     /// Frames since `tempo` began.
     played: u64,
@@ -287,16 +359,22 @@ impl StreamQueue {
     }
     /// Playing on from there.
     fn tempo_at(&self, from: u64) -> Tempo {
-        if self.speech { Tempo::speech(from, self.pace) } else { Tempo::steady(from, self.pace) }
+        if self.speech {
+            Tempo::speech(from, self.pace)
+        } else if self.vinyl {
+            Tempo::vinyl(from, self.pace)
+        } else {
+            Tempo::steady(from, self.pace)
+        }
     }
     /// Goes over to the pace a song should have. Until the decoder is there, the old one is heard, so
     /// this waits for enough of it: a slider that moves would get ahead of every decoder.
     fn follow_pace(&mut self) {
         let enough = self.eof || self.samples.len() >= self.samples.data.len() / 5;
-        if self.speech || self.retiming || self.tempo.rest() == self.pace || !enough || self.samples.is_empty() {
+        if self.speech || self.retiming || (self.tempo.rest() == self.pace && self.tempo.vinyl == self.vinyl) || !enough || self.samples.is_empty() {
             return;
         }
-        let tempo = self.tempo.turned(self.played, self.pace);
+        let tempo = self.tempo.turned(self.played, self.pace, self.vinyl);
         self.cue(tempo, true)
     }
     /// Goes on in another key from here. Until the decoder is there, the old one is heard.
@@ -336,7 +414,9 @@ impl Song {
         let mut song = Self::new(rate, channels, duration_ms, reader.shift);
         if let Ok(q) = song.queue.get_mut() {
             (q.gain, q.level) = (reader.gain, reader.gain);
-            (q.pace, q.tempo) = (reader.pace, Tempo::steady(0, reader.pace))
+            q.pace = reader.pace;
+            q.vinyl = reader.vinyl;
+            q.tempo = if reader.vinyl { Tempo::vinyl(0, reader.pace) } else { Tempo::steady(0, reader.pace) }
         }
         song
     }
@@ -350,6 +430,7 @@ impl Song {
                 generation: 0,
                 tempo: Tempo::normal(0),
                 pace: 1.,
+                vinyl: false,
                 speech: false,
                 played: 0,
                 shift,
@@ -377,10 +458,11 @@ impl Song {
         count
     }
     /// Speech keeps its own.
-    fn set_tempo(&self, pace: f32) {
+    fn set_tempo(&self, pace: f32, vinyl: bool) {
         if let Ok(mut q) = self.queue.lock() {
             if !q.speech {
                 q.pace = pace;
+                q.vinyl = vinyl;
                 q.follow_pace();
                 self.wake.notify_one();
             }
@@ -400,8 +482,9 @@ struct Next {
     /// As it was asked for, and as it is with the outgoing song at its pace.
     planned: Blend,
     blend: Blend,
-    /// The paces of both songs that it was made for.
+    /// The paces of both songs that it was made for, and whether their pitch follows them.
     paces: [f32; 2],
+    vinyl: bool,
     leave: u64,
     length: u64,
     /// Frames of the blend that were played. 0 while it has not begun.
@@ -589,6 +672,7 @@ impl StreamInner {
         let Mix { song, next, edits, reset_filters, channels, .. } = mix;
         let Some(next) = next else { return false };
         let Some(planned) = blend.fit(song.duration_ms, next.song.duration_ms) else { return false };
+        let vinyl = next.song.queue.lock().map_or(false, |q| q.vinyl);
         let paces = [&*song, &next.song].map(|s| s.queue.lock().map_or(1., |q| q.pace));
         let blend = planned.paced(paces[0]);
         let rate = self.out_rate;
@@ -604,11 +688,11 @@ impl StreamInner {
         } else {
             next.at
         };
-        let entering = |from: u64| Tempo::entering(from, &blend, paces, length - at, rate);
+        let entering = |from: u64| Tempo::entering(from, &blend, paces, length - at, rate, vinyl);
         let first = entering(0);
         let move_a = live && (next.leave != leave || at != next.at);
         next.wait_for_input |= audition;
-        let move_b = old.enter_ms != blend.enter_ms || old.speed != blend.speed || at != next.at || next.paces != paces
+        let move_b = old.enter_ms != blend.enter_ms || old.speed != blend.speed || at != next.at || next.paces != paces || next.vinyl != vinyl
             || paces[0] != paces[1] && old.is_synced() != blend.is_synced()
             || (!first.is_steady() && (next.length != length || next.bypassed));
         let period = (u64::from(blend.loop_ms) * u64::from(rate) + 500) / 1000;
@@ -648,7 +732,7 @@ impl StreamInner {
         }
         *reset_filters |= old.filter != blend.filter || old.eq != blend.eq;
         next.bypassed = false;
-        (next.planned, next.blend, next.paces) = (planned, blend, paces);
+        (next.planned, next.blend, next.paces, next.vinyl) = (planned, blend, paces, vinyl);
         next.leave = leave;
         next.length = length;
         next.at = at;
@@ -724,6 +808,7 @@ fn run_stream_producer(
     let mut made = 0.;
     let mut sent = 0;
     let mut phase = 0;
+    let taps = output_taps(src_ch, dst_ch);
     let mut buf = Vec::new();
     let mut chunk = Vec::with_capacity(max_chunk);
     let target = (out_rate, src_ch.min(dst_ch));
@@ -785,10 +870,10 @@ fn run_stream_producer(
                 break;
             }
             let frac = (phase % one) as f32 / one as f32;
-            for c in 0..dst_ch {
-                let sc = c % src_ch;
-                let a = buf[i * src_ch + sc];
-                let b = buf[(i + 1).min(frames - 1) * src_ch + sc];
+            let j = (i + 1).min(frames - 1);
+            for tap in &taps {
+                let a = tap.sample(|sc| buf[i * src_ch + sc]);
+                let b = tap.sample(|sc| buf[j * src_ch + sc]);
                 chunk.push(a + (b - a) * frac);
             }
             phase += ((src_rate << 16) as f64 * tempo.bend(made as u64)) as u64;
@@ -1178,6 +1263,7 @@ impl Player {
         let mut fx = EqRuntime::new(eq_rt, out_rate as f32, out_channels as usize);
         let mut level = amplitude(initial_volume);
         let mut splice = Splice::new(out_channels as usize, out_rate);
+        let taps = output_taps(src_channels, out_channels as usize);
         let mut next = 0;
         let stream = output.play(out_rate, title, lost.clone(), move |output: &mut [f32], delay| {
             let now = Instant::now();
@@ -1220,10 +1306,9 @@ impl Player {
                 let base0 = i0 as usize * src_channels;
                 let base1 = i1 as usize * src_channels;
                 level += (volume - level).clamp(-fade_step, fade_step);
-                for c in 0..out_ch {
-                    let sc = c % src_channels;
-                    let s0 = *source.get(base0 + sc).unwrap_or(&0.0);
-                    let s1 = *source.get(base1 + sc).unwrap_or(&s0);
+                for (c, tap) in taps.iter().enumerate() {
+                    let s0 = tap.sample(|sc| *source.get(base0 + sc).unwrap_or(&0.0));
+                    let s1 = tap.sample(|sc| *source.get(base1 + sc).unwrap_or(&s0));
                     output[i * out_ch + c] = s0 + (s1 - s0) * frac;
                 }
                 let out = &mut output[i * out_ch..(i + 1) * out_ch];
@@ -1446,23 +1531,24 @@ impl Player {
         let duration_ms = if duration_ms == 0 { reader.duration_ms } else { duration_ms };
         let Ok(mix) = s.shared.mix.lock() else { return false };
         let (song_ms, channels) = (mix.song.duration_ms, mix.channels);
-        let pace = mix.song.queue.lock().map_or(1., |q| q.pace);
+        let (pace, vinyl) = mix.song.queue.lock().map_or((1., false), |q| (q.pace, q.vinyl));
         drop(mix);
         let Some(planned) = blend.fit(song_ms, duration_ms) else { return false };
         let paces = [pace, reader.pace];
+        let vinyl = vinyl || reader.vinyl;
         let blend = planned.paced(pace);
         let frames = |ms: u64| ms * s.out_rate as u64 / 1000;
         let length = frames(blend.length_ms);
         let song = Arc::new(Song::of(&reader, s.out_rate, channels, duration_ms));
         if let Ok(mut q) = song.queue.lock() {
-            q.tempo = Tempo::entering(frames(blend.enter_ms), &blend, paces, length, s.out_rate);
+            q.tempo = Tempo::entering(frames(blend.enter_ms), &blend, paces, length, s.out_rate, vinyl);
             q.generation = 1;
         }
         // The longest menu choice is sixteen beats. Longer phrases at very
         // slow tempos can be requested later without reserving 35s for every pair.
         let reserve = (u64::from(s.out_rate) * 16).max(frames(u64::from(blend.loop_ms)) + 1);
         let phrase = Phrase::new(s.out_rate, channels, length.min(reserve));
-        let next = Next { song: song.clone(), planned, blend, paces, leave: frames(blend.leave_ms), length, at: 0, wait_for_input: false, bypassed: false };
+        let next = Next { song: song.clone(), planned, blend, paces, vinyl, leave: frames(blend.leave_ms), length, at: 0, wait_for_input: false, bypassed: false };
         let Ok(mut mix) = s.shared.mix.lock() else { return false };
         if mix.is_mixing() {
             return false;
@@ -1506,13 +1592,19 @@ impl Player {
     /// Plays the song that is heard at another tempo, and the one that comes after it. The key stays,
     /// and the sound goes on where it is.
     pub fn set_tempo(&self, now: f32, next: f32) {
+        self.set_tempo_with(now, next, false);
+    }
+
+    /// Like [`Self::set_tempo`], with the pitch moving with the speed when `vinyl` is on.
+    pub fn set_tempo_with(&self, now: f32, next: f32, vinyl: bool) {
         let PlayerInner::Stream(s) = &self.inner else { return };
         let Ok(mut mix) = s.shared.mix.lock() else { return };
         let paces = [now, next].map(crate::local::song_pace);
-        mix.shown().set_tempo(paces[0]);
-        let Some(coming) = mix.next.as_ref().filter(|n| n.at == 0 && n.paces != paces) else { return };
+        mix.shown().set_tempo(paces[0], vinyl);
+        let Some(coming) = mix.next.as_ref().filter(|n| n.at == 0 && (n.paces != paces || n.vinyl != vinyl)) else { return };
         if let Ok(mut q) = coming.song.queue.lock() {
-            q.pace = paces[1]
+            q.pace = paces[1];
+            q.vinyl = vinyl
         }
         let planned = coming.planned;
         s.plan_blend(&mut mix, planned, false);
@@ -2251,6 +2343,7 @@ mod blends {
         let song = Arc::new(Song::new(RATE, 1, reader.duration_ms, reader.shift));
         if let Some(tempo) = tempo {
             let mut q = song.queue.lock().unwrap();
+            (q.pace, q.vinyl) = (tempo.rest(), tempo.vinyl);
             (q.tempo, q.generation) = (tempo, 1);
         }
         let ours = song.clone();
@@ -2258,6 +2351,21 @@ mod blends {
         wait("the decoder", || ours.queue.lock().unwrap().is_ready());
         ours
     }
+    #[test]
+    fn vinyl_tempo_moves_pitch_with_speed() {
+        let tone = (0..RATE * 8).map(|n| (n as f64 * std::f64::consts::TAU * 220. / RATE as f64).sin() as f32 * 0.5);
+        for pace in [0.5, 1.25] {
+            let song = start(wav(RATE, 1, tone.clone()), Some(Tempo::vinyl(0, pace)));
+            let mut mix = Mix::new(song.clone(), 1);
+            let mut blender = Blender::new(RATE, 1);
+            let out = play(&mut mix, &mut blender, (RATE as f32 * 0.8) as usize);
+            let ups = out.windows(2).filter(|w| w[0] < 0. && w[1] >= 0.).count() as f32;
+            let measured = ups * RATE as f32 / out.len() as f32;
+            assert!((mix.position() as f64 - 0.8 * RATE as f64 * pace as f64).abs() < 100., "{pace}: {}", mix.position());
+            assert!((measured - 220. * pace).abs() < 6., "{pace}: {measured} Hz at {}", mix.position());
+        }
+    }
+
     #[test]
     fn speech_goes_faster_from_where_it_is() {
         let tone = || (0..RATE * 20).map(|n| (n as f32 * std::f32::consts::TAU * 220. / RATE as f32).sin() * 0.5);
@@ -2295,7 +2403,7 @@ mod blends {
         play(&mut mix, &mut blender, RATE as usize);
         for pace in [1.2, 0.7, 1.] {
             let from = mix.position();
-            song.set_tempo(pace);
+            song.set_tempo(pace, false);
             there(pace);
             assert!(mix.position().abs_diff(from) <= 1, "it goes on at the same place");
             let out = play(&mut mix, &mut blender, RATE as usize);
@@ -2307,7 +2415,7 @@ mod blends {
         }
         // A slider sends more of them than a decoder can follow.
         for n in 1..=100 {
-            song.set_tempo(1. + n as f32 * 0.004);
+            song.set_tempo(1. + n as f32 * 0.004, false);
             play(&mut mix, &mut blender, 220);
         }
         there(1.4);
@@ -2342,7 +2450,7 @@ mod blends {
         out
     }
     fn next(song: Arc<Song>, blend: Blend) -> Next {
-        Next { song, planned: blend, blend, paces: [1.; 2], leave: 44_100, length: 22_050, at: 0, wait_for_input: false, bypassed: false }
+        Next { song, planned: blend, blend, paces: [1.; 2], vinyl: false, leave: 44_100, length: 22_050, at: 0, wait_for_input: false, bypassed: false }
     }
 
     #[test]
@@ -2463,6 +2571,34 @@ fn a_cut_in_the_sound_does_not_click() {
 }
 
 #[cfg(test)]
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+
+    #[test]
+    fn stereo_spreads_over_surround_without_reaching_the_subwoofer() {
+        let sample = |taps: &[Tap], i: usize| taps[i].sample(|c| [0.8f32, -0.2][c]);
+        let taps = output_taps(2, 8);
+        assert_eq!(taps.len(), 8);
+        for (i, want) in [
+            (0, 0.8),
+            (1, -0.2),
+            (2, 0.3),
+            (3, 0.0),
+            (4, 0.8 * std::f32::consts::FRAC_1_SQRT_2),
+            (5, -0.2 * std::f32::consts::FRAC_1_SQRT_2),
+            (6, 0.8 * std::f32::consts::FRAC_1_SQRT_2),
+            (7, -0.2 * std::f32::consts::FRAC_1_SQRT_2),
+        ] {
+            assert!((sample(&taps, i) - want).abs() < 1e-6, "{i}");
+        }
+        let mono = output_taps(2, 1);
+        assert!((mono[0].sample(|c| [0.8f32, -0.2][c]) - 0.3).abs() < 1e-6);
+        let stereo = output_taps(1, 2);
+        assert_eq!([0, 1].map(|i| stereo[i].sample(|_| 0.5)), [0.5, 0.5]);
+    }
+}
+
 mod ring_tests {
     use super::*;
 

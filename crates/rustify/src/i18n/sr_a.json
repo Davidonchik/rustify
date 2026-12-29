@@ -1,4 +1,5 @@
 {
+ "Added by": "Dodao/la",
  "## What’s new": "## Šta je novo",
  ", selected": ", izabrano",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Epizoda / poglavlje",
  "Version {version}  ·  {status}": "Verzija {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Obriši keš  ·  {size} MB",
- "Source: {sources}": "Izvor: {sources}"
+ "Source: {sources}": "Izvor: {sources}",
+ "Vinyl": "Vinil",
+ "Pitch follows speed": "Visina tona prati brzinu",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Visina tona prati brzinu. Pritisni BPM pored pesme u plejeru da promeniš samo tu.",
+ "All songs go over into each other": "Sve pesme se stope jedna u drugu",
+ "Mix all songs": "Miksuj sve pesme"
 }

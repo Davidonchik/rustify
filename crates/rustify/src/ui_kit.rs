@@ -883,6 +883,7 @@ pub fn icon(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on: bool
     if animate_shuffle {
         sparks::when_changed(ui.ctx, r.id, i, on);
     }
+    let mode = matches!(i, Icon::Shuffle | Icon::SmartShuffle | Icon::Repeat | Icon::RepeatOne | Icon::Crossfade);
     let mut p = ui.painter();
     if css::flat() {
         if mode {

@@ -79,6 +79,8 @@ pub struct Rows<'a> {
     pub order: Option<&'a [usize]>,
     /// Set for the listener's own playlist: its rows can be moved and removed from the menu.
     pub own: Option<&'a PlaylistPage>,
+    /// Who added each row of a playlist, aligned with `tracks`, when known.
+    pub added_by: Option<&'a [rustify_core::catalog::PlaylistMember]>,
     pub limit: usize,
     /// Album pages leave covers out, they would all be the same.
     pub art: bool,
@@ -108,6 +110,10 @@ pub fn item_line(i: &LibraryItem) -> String {
     // Spotify repeats the kind for artists, in English whichever language Rustify speaks.
     let more = if more == kind || more == raw_kind || !readable(more) { "" } else { i18n::label(more) };
     [kind, more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(if css::flat() { " • " } else { ", " })
+}
+/// A member as shown in a header or an added-by column.
+pub fn member_name(m: &rustify_core::catalog::PlaylistMember) -> &str {
+    if m.name.is_empty() { &m.username } else { &m.name }
 }
 /// Owners who never chose a name come as a generated id, which tells a reader nothing.
 pub fn readable(name: &str) -> bool {
@@ -412,6 +418,8 @@ impl Desk {
     /// The library column: the places, everything saved, and the settings.
     pub fn shelf(&mut self, ui: &mut Ui) {
         let a = ui.available();
+        let shift = self.download_header(ui, a);
+        let a = sub(a, 0., shift, a.width(), a.height() - shift);
         let w = a.width() - 32.;
         // A low window needs the room for the library. The rest is in reach from there or above
         // the page.
@@ -807,6 +815,8 @@ impl Desk {
     /// The library folded to covers. A press on its edge opens it again.
     pub fn rail(&mut self, ui: &mut Ui) {
         let a = ui.available();
+        let shift = self.rail_download(ui, a);
+        let a = sub(a, 0., shift, a.width(), a.height() - shift);
         let at = sidebar_index(&self.route);
         let round = self.nested((a.width() - 44.) * 0.5, 34.);
         let line = |ui: &mut Ui, y: f32, i: Icon, label: &'static str, on: bool| {
@@ -1074,7 +1084,10 @@ impl Desk {
         }
         let choosing = self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri;
         let liked_page = list.uri == LIKED || list.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
-        let added = w > 760. && (liked_page || flat && ts.iter().take(30).any(|t| !t.added_at.is_empty()));
+        let added_by = list.added_by;
+        let has_by = added_by.is_some_and(|b| b.iter().take(30).any(|m| !member_name(m).is_empty()));
+        let dated = ts.iter().take(30).any(|t| !t.added_at.is_empty());
+        let added = w > 760. && (liked_page || has_by || flat && dated);
         const DATE_W: f32 = 132.;
         let time_x = w - 92.;
         let cols_right = time_x - 40.;
@@ -1110,7 +1123,7 @@ impl Desk {
                 text(ui, sub(a, album_x, 0., 120., 26.), tr("Album"), size, Weight::Medium, MUTED);
             }
             if added {
-                text_snug(ui, sub(a, date_x, 0., DATE_W - 8., 26.), tr("Date added"), size, Weight::Medium, MUTED);
+                text_snug(ui, sub(a, date_x, 0., DATE_W - 8., 26.), if has_by { tr("Added by") } else { tr("Date added") }, size, Weight::Medium, MUTED);
             }
             if plays {
                 right(ui, sub(a, plays_x - 20., 0., 112., 26.), tr("Plays"), size, Weight::Medium, MUTED);
@@ -1155,8 +1168,8 @@ impl Desk {
             let menu_open = matches!(&self.v.menu, Some(Menu::Song(song, _)) if song.uri == t.uri);
             let inside = r.hovered || self.over(ui, all) || menu_open;
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP);
-            // It comes at once and leaves slowly, which looks calm while the pointer goes over the songs.
-            let light = ui.ctx.animate_bool(id.with("light"), inside, Tuning::new(if inside { 0.16 } else { 0.5 }, 1.));
+            // It comes at once and leaves a little more slowly, without trailing the pointer.
+            let light = ui.ctx.animate_bool(id.with("light"), inside, Tuning::new(if inside { 0.09 } else { 0.16 }, 1.));
             let on = self.current(&t.uri);
             let pickable = offline::can_download(t);
             let picked = choosing && pickable && self.v.selected_tracks.contains(&t.uri);
@@ -1240,7 +1253,10 @@ impl Desk {
             }
             if added {
                 let when = format_added_at(&t.added_at);
-                if !when.is_empty() {
+                let who = added_by.and_then(|b| b.get(src)).map(member_name).unwrap_or("");
+                if has_by && !who.is_empty() {
+                    text(ui, mid(date_x, DATE_W), who, 12.2, Weight::Regular, MUTED);
+                } else if !when.is_empty() && !has_by {
                     text(ui, mid(date_x, DATE_W), &when, 12.2, Weight::Regular, MUTED);
                 }
             }
@@ -1371,7 +1387,7 @@ impl Desk {
             };
             state(ui, Icon::Music, title, hint, None);
         } else {
-            self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
+            self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, own: None, added_by: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
         }
     }
     fn downloads_page(&mut self, ui: &mut Ui) {
@@ -1453,7 +1469,7 @@ impl Desk {
         if !tracks.is_empty() {
             section_title(ui, tr("Songs"));
             ui.space(8.);
-            self.rows(ui, Rows { name: tr("Downloads"), uri: "rustify:downloads", tracks: &tracks, order: None, own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT });
+            self.rows(ui, Rows { name: tr("Downloads"), uri: "rustify:downloads", tracks: &tracks, order: None, own: None, added_by: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT });
         }
     }
     /// Takes the songs in `gone` from the list, except for what another entry still covers. The

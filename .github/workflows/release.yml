@@ -9,6 +9,7 @@ on:
 # Only the job that publishes may write. The others run the build scripts of all dependencies.
 permissions:
   contents: read
+  actions: read
 
 jobs:
   version:
@@ -53,7 +54,45 @@ jobs:
       - name: Package
         shell: pwsh
         run: ./scripts/package-windows.ps1
+      - name: Check SignPath configuration
+        id: signpath
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          $ready = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN) -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORGANIZATION_ID) -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_PROJECT_SLUG) -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_SIGNING_POLICY_SLUG)
+          "available=$($ready.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if (-not $ready) { Write-Host "::notice::SignPath is not configured; publishing unsigned Windows build." }
+      - name: Upload unsigned Windows build
+        id: unsigned-artifact
+        if: steps.signpath.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned
+          path: dist/windows/*.exe
+      - name: Sign Windows build
+        if: steps.signpath.outputs.available == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned-artifact.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signed-windows
+      - name: Upload signed Windows build
+        if: steps.signpath.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/signed-windows/*.exe
       - uses: actions/upload-artifact@v4
+        if: steps.signpath.outputs.available != 'true'
         with:
           name: windows
           path: dist/windows/*.exe

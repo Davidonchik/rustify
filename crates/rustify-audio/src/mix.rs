@@ -608,6 +608,8 @@ pub(crate) struct Tempo {
     rest: f64,
     /// The part of `speed` that also moves the pitch.
     bend: f64,
+    /// The pitch moves with the speed, like a record.
+    pub(crate) vinyl: bool,
     /// It keeps its speed, and the pitch of the voice.
     pub(crate) speech: bool,
 }
@@ -618,7 +620,11 @@ impl Tempo {
     }
     /// A song at `pace` up to its end, in its own key.
     pub(crate) fn steady(from: u64, pace: f32) -> Self {
-        Self { from, speed: pace as f64, hold: 0, glide: 1, rest: pace as f64, bend: 1., speech: false }
+        Self { from, speed: pace as f64, hold: 0, glide: 1, rest: pace as f64, bend: 1., vinyl: false, speech: false }
+    }
+    /// A song at `pace` up to its end, with its pitch moving with the speed.
+    pub(crate) fn vinyl(from: u64, pace: f32) -> Self {
+        Self { vinyl: true, ..Self::steady(from, pace) }
     }
     /// Speech at `speed` up to its end.
     pub(crate) fn speech(from: u64, speed: f32) -> Self {
@@ -628,16 +634,30 @@ impl Tempo {
     /// played, and then glides to the pace of its own. Only the `bend` moves the pitch.
     pub(crate) fn matched(from: u64, bend: f32, [other, own]: [f32; 2], hold: u64, rate: u32) -> Self {
         let bend = bend as f64;
-        Self { from, speed: bend * other as f64, hold, glide: GLIDE_SECS * rate.max(1) as u64, rest: own as f64, bend, speech: false }
+        Self { from, speed: bend * other as f64, hold, glide: GLIDE_SECS * rate.max(1) as u64, rest: own as f64, bend, vinyl: false, speech: false }
+    }
+    /// Like [`Self::matched`], with the pitch moving with the speed as on a record.
+    pub(crate) fn vinyl_matched(from: u64, bend: f32, [other, own]: [f32; 2], hold: u64, rate: u32) -> Self {
+        let bend = bend as f64;
+        Self { from, speed: bend * other as f64, hold, glide: GLIDE_SECS * rate.max(1) as u64, rest: own as f64, bend, vinyl: true, speech: false }
     }
     /// How the incoming song of `blend` is played while both sound, and after that. `paces` are those of both.
-    pub(crate) fn entering(from: u64, blend: &Blend, paces: [f32; 2], hold: u64, rate: u32) -> Self {
-        if blend.is_synced() { Self::matched(from, blend.speed, paces, hold, rate) } else { Self::steady(from, paces[1]) }
+    pub(crate) fn entering(from: u64, blend: &Blend, paces: [f32; 2], hold: u64, rate: u32, vinyl: bool) -> Self {
+        match (blend.is_synced(), vinyl) {
+            (true, true) => Self::vinyl_matched(from, blend.speed, paces, hold, rate),
+            (true, false) => Self::matched(from, blend.speed, paces, hold, rate),
+            (false, true) => Self::vinyl(from, paces[1]),
+            (false, false) => Self::steady(from, paces[1]),
+        }
     }
     /// Goes on from `played` at another pace. A song that keeps to the beat of another one does so to the end.
-    pub(crate) fn turned(&self, played: u64, pace: f32) -> Self {
+    pub(crate) fn turned(&self, played: u64, pace: f32, vinyl: bool) -> Self {
         let from = self.position(played) as u64;
-        if played < self.hold {
+        if vinyl && self.vinyl && played < self.hold {
+            Self { from, hold: self.hold - played, rest: pace as f64, ..*self }
+        } else if vinyl {
+            Self::vinyl(from, pace)
+        } else if !self.vinyl && played < self.hold {
             Self { from, hold: self.hold - played, rest: pace as f64, ..*self }
         } else {
             Self::steady(from, pace)
@@ -652,7 +672,11 @@ impl Tempo {
     }
     /// The part of the speed that also moves the pitch, and the rest of it.
     pub(crate) fn bend(&self, played: u64) -> f64 {
-        1. + (self.bend - 1.) * self.left(played)
+        if self.vinyl {
+            self.speed(played)
+        } else {
+            1. + (self.bend - 1.) * self.left(played)
+        }
     }
     pub(crate) fn pace(&self, played: u64) -> f64 {
         self.speed(played) / self.bend(played)
@@ -662,7 +686,7 @@ impl Tempo {
     }
     /// Whether the pitch has nothing to do for it. Speech gets its speed after that.
     pub(crate) fn is_plain(&self) -> bool {
-        self.speech || self.rest == 1. && self.speed == self.bend
+        self.speech || self.vinyl || self.rest == 1. && self.speed == self.bend
     }
     pub(crate) fn is_steady(&self) -> bool {
         self.speed == self.rest
@@ -867,5 +891,29 @@ mod tests {
         assert_eq!(tempo.speed(3800), 1.);
         assert_eq!(tempo.frames_until(10, tempo.position(700), 1000), 690);
         assert_eq!(tempo.frames_until(10, tempo.position(700), 100), 100);
+    }
+
+    #[test]
+    fn vinyl_speed_carries_the_pitch_and_hides_the_stretcher() {
+        let steady = Tempo::vinyl(100, 0.5);
+        assert!(steady.is_plain());
+        assert_eq!((steady.speed(0), steady.bend(0), steady.pace(0)), (0.5, 0.5, 1.));
+        assert_eq!(steady.position(1000), 600.);
+        let turned = steady.turned(500, 0.8, true);
+        assert!(turned.is_plain());
+        let (speed, bend, pace) = (turned.speed(0), turned.bend(0), turned.pace(0));
+        assert_eq!((speed, bend, pace), (0.8f32 as f64, 0.8f32 as f64, 1.));
+        // While beatmatched its speed glides back to its own, and the pitch goes with it.
+        let matched = Tempo::vinyl_matched(0, 1.05, [0.9, 1.0], 1000, 100);
+        assert!(matched.is_plain());
+        assert_eq!(matched.pace(0), 1.);
+        assert!((matched.speed(500) - 1.05f32 as f64 * 0.9f32 as f64).abs() < 1e-12);
+        assert_eq!(matched.bend(500), matched.speed(500));
+        assert!((matched.speed(1800) - 1.).abs() < 1e-12);
+        assert!((matched.bend(1800) - 1.).abs() < 1e-12);
+        // Turning vinyl off returns to the stretcher.
+        let key = Tempo::steady(20, 0.5);
+        assert!(!key.is_plain());
+        assert_eq!((key.bend(0), key.pace(0)), (1., 0.5));
     }
 }

@@ -244,6 +244,7 @@ impl Desk {
         self.more_menu(ctx, f32::MAX);
         self.key_menu(ctx);
         self.tempo_menu(ctx);
+        self.mix_menu(ctx);
         self.leave_mix(ctx)
     }
     /// The color Spotify picked for a cover, or its average, dark enough for white text.
@@ -463,7 +464,7 @@ impl Desk {
     fn spotify_shelf(&mut self, ui: &mut Ui) {
         let a = ui.available();
         let w = a.width() - 32.;
-        let shift = self.spotify_download_header(ui, a);
+        let shift = self.download_header(ui, a);
         let b = sub(a, 16., 14. + shift, w, 36.);
         let title = tr("Your Library");
         let name = ui.ctx.measure(title, 16., Weight::Bold).x + 2.;
@@ -556,7 +557,7 @@ impl Desk {
         if r.hovered {
             beside(ui, r.id, c, tr("Create playlist or folder"))
         }
-        let shift = self.spotify_rail_download(ui, Rect { min: a.min + vec2(0., 104.), max: a.max });
+        let shift = self.rail_download(ui, Rect { min: a.min + vec2(0., 104.), max: a.max });
         self.items(ui, Rect { min: vec2(a.left(), a.top() + 104. + shift), max: a.max }, true)
     }
     /// The plus that opens the menu for new playlists. It turns into a cross while that is open.
@@ -715,11 +716,9 @@ impl Desk {
             x = ui.ctx.measure(&names.join(", "), 12.5, Weight::Bold).x.min(w * 0.6);
             let t = Track { artists: h.artists.to_vec(), ..Default::default() };
             self.artist_line_in(ui, ui.make_id("by"), sub(line, 0., 0., x + 2., 24.), &t, 12.5, Weight::Bold, WHITE);
-        } else if !h.owner.is_empty() {
-            x = ui.ctx.measure(h.owner, 12.5, Weight::Bold).x.min(w * 0.6);
-            if link_text_ex(ui, "owner", sub(line, 0., 0., x + 1., 24.), h.owner, 12.5, Weight::Bold, WHITE).0 {
-                self.go(Route::User(format!("spotify:user:{}", h.owner_id)))
-            }
+        } else if !h.owner.is_empty() || h.members.len() > 1 {
+            let room = w * 0.6;
+            x = self.owner_links(ui, sub(line, 0., 0., room, 24.), h, 12.5, Weight::Bold, WHITE);
         }
         // On its own, because facts that are read from the right would take it to their other end.
         if x > 0. && !h.facts.is_empty() {

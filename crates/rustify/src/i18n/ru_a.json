@@ -1,4 +1,5 @@
 {
+ "Added by": "Добавил(а)",
  "## What’s new": "## Что нового",
  ", selected": ", выбран",
  "0 dB": "0 dB",
@@ -452,5 +453,10 @@
  "Clear cache  ·  {size} MB": "Очистить кэш  ·  {size} МБ",
  "Source: {sources}": "Источник: {sources}",
  "AutoPlay": "Автопереход",
- "Continue Playing": "Далее"
+ "Continue Playing": "Далее",
+ "Vinyl": "Винил",
+ "Pitch follows speed": "Тон следует за скоростью",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Тон следует за скоростью. Нажмите BPM рядом с песней в плеере, чтобы изменить только её.",
+ "All songs go over into each other": "Все песни плавно переходят друг в друга",
+ "Mix all songs": "Миксовать все песни"
 }

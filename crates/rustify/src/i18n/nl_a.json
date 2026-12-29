@@ -1,4 +1,5 @@
 {
+ "Added by": "Toegevoegd door",
  "## What’s new": "## Wat is er nieuw",
  ", selected": ", geselecteerd",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Aflevering / hoofdstuk",
  "Version {version}  ·  {status}": "Versie {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Cache wissen  ·  {size} MB",
- "Source: {sources}": "Bron: {sources}"
+ "Source: {sources}": "Bron: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "De toonhoogte volgt de snelheid",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "De toonhoogte volgt de snelheid. Tik op de BPM naast een nummer in de speler om alleen dat nummer te wijzigen.",
+ "All songs go over into each other": "Alle nummers gaan in elkaar over",
+ "Mix all songs": "Alle nummers mixen"
 }

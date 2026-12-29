@@ -278,7 +278,7 @@ impl Desk {
             // On a card the button is over the last lines.
             let (lead, tail) = if card.is_some() { (0., 46.) } else { (lead, if panel { b.height() * PANEL_REST } else { tail }) };
             let manual = ui.make_id("manual");
-            if card.is_none() && ui.ctx.input.scroll.y != 0. && ui.ctx.input.pointer.is_some_and(|p| b.contains(p)) {
+            if card.is_none() && ui.ctx.input.scroll.y != 0. && ui.pointer_in(b) {
                 ui.ctx.set(manual, ui.ctx.time + 3.)
             }
             // Lyrics that come into sight are at their line already and have it lit. Only one that

@@ -29,6 +29,7 @@ mod lab;
 mod media;
 mod mini;
 mod mixer;
+mod mix_all;
 mod mix_ui;
 mod model;
 mod stage;
@@ -854,6 +855,7 @@ fn run_app() -> Result<(), String> {
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
+    icons::prepare();
     if let Some(e) = &mut stored {
         themes::convert(e);
         css::set_colors(e.palette().copied().unwrap_or_default());

@@ -82,6 +82,8 @@ impl AppIcon {
 }
 
 static CHOSEN: AtomicU8 = AtomicU8::new(0);
+/// One after the other, so that the last icon chosen stays.
+static TURN: Mutex<()> = Mutex::new(());
 
 pub fn chosen() -> AppIcon {
     let n = CHOSEN.load(Ordering::Relaxed);
@@ -95,12 +97,20 @@ pub fn set(icon: AppIcon) {
         return;
     }
     let _ = std::thread::Builder::new().name("rustify-icon".into()).spawn(move || {
-        // One after the other, so that the last one stays.
-        static TURN: Mutex<()> = Mutex::new(());
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         everywhere(chosen());
         tray::refresh_icon()
     });
+}
+
+/// Makes sure the desktop entry and icon exist before the window appears. On Wayland the desktop
+/// matches the window only by these, so a first start or an AppImage has no icon until they are there.
+pub fn prepare() {
+    #[cfg(target_os = "linux")]
+    if !cfg!(test) && !is_enclosed() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        everywhere(chosen());
+    }
 }
 
 /// Gives the window the chosen icon, and again when that or the scale of the display changes.
@@ -183,6 +193,7 @@ fn place(icon: AppIcon, theme: &std::path::Path) -> bool {
     // The script notes this in every picture, and the old one is from before that.
     let ours = |png: &[u8]| png.windows(12).take(200).any(|w| w == b"Rustify icon") || png == AppIcon::Classic.large();
     let mut changed = false;
+    let mut touched = Vec::new();
     for (size, png) in icon.pictures().chain([(512, icon.large())]) {
         // The theme has no such folders.
         if size == 20 || size == 40 {
@@ -193,17 +204,24 @@ fn place(icon: AppIcon, theme: &std::path::Path) -> bool {
         let there = std::fs::read(&file).ok();
         // Without a package this is where the usual one is.
         let wanted = icon != AppIcon::default() || size == 512 && there.is_some();
-        changed |= match &there {
+        let edit = match &there {
             // Somebody has put a picture of their own there.
             Some(old) if !ours(old) || wanted && old == png => false,
             Some(_) if !wanted => std::fs::remove_file(&file).is_ok(),
             None if !wanted => false,
             _ => std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, png)).is_ok(),
+        };
+        if edit {
+            changed = true;
+            touched.push(dir);
         }
     }
     if changed {
-        // Desktops look at the time of the folder.
-        let _ = std::fs::File::open(theme).and_then(|dir| dir.set_modified(std::time::SystemTime::now()));
+        // Desktops look at the time of the folders.
+        let now = std::time::SystemTime::now();
+        touched.into_iter().chain([theme.to_path_buf()]).for_each(|dir| {
+            let _ = std::fs::File::open(dir).and_then(|d| d.set_modified(now));
+        });
     }
     changed
 }

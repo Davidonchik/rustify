@@ -318,7 +318,7 @@ Spotify Connect включён по умолчанию. Он регистрир�
 
 ## Подпись кода
 
-Windows-сборки релизов собираются из этого публичного репозитория через GitHub Actions. Rustify подал заявку в SignPath Foundation на бесплатную подпись кода Windows-релизов: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* До одобрения заявки Windows-сборки публикуются без подписи. Политика подписи описана в [CODE_SIGNING.md](CODE_SIGNING.md).
+Windows-сборки релизов собираются из этого публичного репозитория через GitHub Actions и подписываются через SignPath.io для SignPath Foundation: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* Политика подписи описана в [CODE_SIGNING.md](CODE_SIGNING.md).
 
 ## Ограничения
 

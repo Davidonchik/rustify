@@ -1979,7 +1979,7 @@ impl Engine {
                 Ok(Ok((format, audio))) => {
                     let rate = audio.sample_rate();
                     let label = Self::audio_format_label(format, rate);
-                    let audio = audio.transposed(self.transpose.shift(&coming.track)).paced(self.paces.pace(&coming.track)).levelled(gain);
+                    let audio = audio.transposed(self.transpose.shift(&coming.track)).paced(self.paces.pace(&coming.track)).vinyl(self.paces.vinyl).levelled(gain);
                     coming.stage = if player.blend_into(audio, coming.track.duration_ms, coming.blend) {
                         ComingStage::Ready(label, format, rate)
                     } else {
@@ -2050,7 +2050,7 @@ impl Engine {
     fn apply_paces(&self) {
         let (Some(player), Some(now)) = (&self.player, &self.state.now_playing) else { return };
         let next = self.coming.as_ref().map_or(1., |c| self.paces.pace(&c.track));
-        player.set_tempo(self.paces.pace(now), next);
+        player.set_tempo_with(self.paces.pace(now), next, self.paces.vinyl);
     }
 
     fn fail(&mut self, message: String) {
@@ -2234,7 +2234,7 @@ impl Engine {
         let sample_rate = audio.sample_rate();
         self.measure(&track.uri);
         let output = AudioOutput::play_decoder(
-            audio.transposed(self.transpose.shift(&track)).paced(self.paces.pace(&track)).levelled(self.gain(&track.uri)), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
+            audio.transposed(self.transpose.shift(&track)).paced(self.paces.pace(&track)).vinyl(self.paces.vinyl).levelled(self.gain(&track.uri)), track.duration_ms, self.output.as_deref(), self.eq.clone(), self.state.volume, &stream_title(&track),
         );
         self.start_output(output, track.duration_ms, format, sample_rate);
     }

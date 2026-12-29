@@ -903,6 +903,8 @@ pub struct Extras {
     pub show_sort: HashMap<String, EpisodeSort>,
     /// Playlists whose songs go over into each other, by URI.
     pub mixes: HashMap<String, mixer::Mix>,
+    /// Mix for every song, whichever list it plays from.
+    pub global_mix: mix_all::GlobalMix,
     /// Semitones songs are moved by. Change it with [`Desk::change_transpose`].
     pub transpose: rustify_player::Transpose,
     /// How fast songs are played. Change it with [`Desk::change_paces`].
@@ -1131,6 +1133,8 @@ pub struct View {
     pub more_has_volume: bool,
     pub key_menu: transpose::SongMenu,
     pub tempo_menu: transpose::SongMenu,
+    /// The transport button the Mix popup opens from.
+    pub mix_button: Rect,
     pub local_filter: String,
     /// What the page of files shows: 0 is what lies on this computer, and 1 the downloads.
     pub files_tab: u8,

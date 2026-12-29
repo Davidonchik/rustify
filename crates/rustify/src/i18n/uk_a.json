@@ -1,4 +1,5 @@
 {
+ "Added by": "Додав(ла)",
  "## What’s new": "## Що нового",
  ", selected": ", вибрано",
  "0 dB": "0 дБ",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Випуск / розділ",
  "Version {version}  ·  {status}": "Версія {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Очистити кеш  ·  {size} МБ",
- "Source: {sources}": "Джерело: {sources}"
+ "Source: {sources}": "Джерело: {sources}",
+ "Vinyl": "Вініл",
+ "Pitch follows speed": "Висота тону йде за швидкістю",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Висота тону йде за швидкістю. Натисни BPM поруч із піснею в плеєрі, щоб змінити лише її.",
+ "All songs go over into each other": "Усі пісні плавно переходять одна в одну",
+ "Mix all songs": "Міксувати всі пісні"
 }

@@ -1,4 +1,5 @@
 {
+ "Added by": "추가한 사람",
  "## What’s new": "## 새로운 기능",
  ", selected": ", 선택됨",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "에피소드 / 챕터",
  "Version {version}  ·  {status}": "버전 {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "캐시 지우기  ·  {size} MB",
- "Source: {sources}": "출처: {sources}"
+ "Source: {sources}": "출처: {sources}",
+ "Vinyl": "바이닐",
+ "Pitch follows speed": "피치가 속도를 따라감",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "피치가 속도를 따라갑니다. 플레이어에서 곡 옆의 BPM을 눌러 해당 곡만 변경하세요.",
+ "All songs go over into each other": "모든 곡이 서로 이어집니다",
+ "Mix all songs": "모든 곡 믹스"
 }

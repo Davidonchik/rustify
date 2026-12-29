@@ -1,4 +1,5 @@
 {
+ "Added by": "Ekleyen",
  "## What’s new": "## Yenilikler",
  ", selected": ", seçili",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Podcast / Kitap bölümü",
  "Version {version}  ·  {status}": "Sürüm {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Önbelleği temizle  ·  {size} MB",
- "Source: {sources}": "Kaynak: {sources}"
+ "Source: {sources}": "Kaynak: {sources}",
+ "Vinyl": "Plak",
+ "Pitch follows speed": "Perde hıza göre değişir",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Perde hıza göre değişir. Yalnızca o şarkıyı değiştirmek için oynatıcıda şarkının yanındaki BPM'ye bas.",
+ "All songs go over into each other": "Tüm şarkılar birbirine geçer",
+ "Mix all songs": "Tüm şarkıları karıştır"
 }

@@ -1,4 +1,5 @@
 {
+ "Added by": "Pievienojis",
  "## What’s new": "## Kas jauns",
  ", selected": ", atlasīts",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Epizode / nodaļa",
  "Version {version}  ·  {status}": "Versija {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Notīrīt kešatmiņu  ·  {size} MB",
- "Source: {sources}": "Avots: {sources}"
+ "Source: {sources}": "Avots: {sources}",
+ "Vinyl": "Vinils",
+ "Pitch follows speed": "Augstums seko ātrumam",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Augstums seko ātrumam. Lai mainītu tikai šo dziesmu, nospied BPM blakus tai atskaņotājā.",
+ "All songs go over into each other": "Visas dziesmas pāriet viena otrā",
+ "Mix all songs": "Miksēt visas dziesmas"
 }

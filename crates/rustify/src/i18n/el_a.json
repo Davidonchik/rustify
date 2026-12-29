@@ -1,4 +1,5 @@
 {
+ "Added by": "Προστέθηκε από",
  "## What’s new": "## Τι νέο υπάρχει",
  ", selected": ", επιλεγμένο",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Επεισόδιο / κεφάλαιο",
  "Version {version}  ·  {status}": "Έκδοση {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Εκκαθάριση cache  ·  {size} MB",
- "Source: {sources}": "Πηγή: {sources}"
+ "Source: {sources}": "Πηγή: {sources}",
+ "Vinyl": "Βινύλιο",
+ "Pitch follows speed": "Ο τόνος ακολουθεί την ταχύτητα",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Ο τόνος ακολουθεί την ταχύτητα. Πάτησε τα BPM δίπλα σε ένα τραγούδι στη συσκευή αναπαραγωγής για να αλλάξεις μόνο εκείνο.",
+ "All songs go over into each other": "Όλα τα τραγούδια περνούν το ένα στο άλλο",
+ "Mix all songs": "Μίξη όλων των τραγουδιών"
 }

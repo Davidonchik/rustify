@@ -6,17 +6,19 @@ use std::collections::BTreeMap;
 
 pub use rustify_audio::SONG_PACE;
 
-/// How many times as fast as they were recorded songs are played. They keep their key.
+/// How many times as fast as they were recorded songs are played. They keep their key unless `vinyl`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Paces {
     pub all: f32,
     /// Songs with a pace of their own, by uri. 1 keeps one as it is while the others are changed.
     pub songs: BTreeMap<String, f32>,
+    /// The pitch moves with the speed, like on a record.
+    pub vinyl: bool,
 }
 impl Default for Paces {
     fn default() -> Self {
-        Self { all: 1., songs: BTreeMap::new() }
+        Self { all: 1., songs: BTreeMap::new(), vinyl: true }
     }
 }
 impl Paces {
@@ -58,6 +60,9 @@ mod tests {
             p.all = wrong;
             assert_eq!(p.of("spotify:track:c"), right);
         }
+        assert!(Paces::default().vinyl, "vinyl is on until it is turned off");
         assert_eq!(serde_json::from_str::<Paces>("{}").unwrap(), Paces::default());
+        let saved: Paces = serde_json::from_str(r#"{"all":0.8,"songs":{},"vinyl":false}"#).unwrap();
+        assert_eq!((saved.all, saved.vinyl, saved.songs.len()), (0.8, false, 0));
     }
 }

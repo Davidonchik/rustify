@@ -483,7 +483,7 @@ impl Desk {
 
     /// Status at the top of the open library while a download runs. Returns how far
     /// the rest of the panel moves down for it.
-    pub fn spotify_download_header(&mut self, ui: &mut Ui, a: Rect) -> f32 {
+    pub fn download_header(&mut self, ui: &mut Ui, a: Rect) -> f32 {
         let active = self.download.is_some() || self.v.export.is_some();
         let show = ui
             .ctx
@@ -521,12 +521,12 @@ impl Desk {
             ui.clip = ui.clip.intersect(clip);
             ui.opacity = opacity * show;
             let inner = rect(a.left() + 16., a.top() + 12., a.width() - 32., 26.);
-            text(ui, inner, title, 14., Weight::Bold, WHITE);
+            text(ui, inner, title, 14., Weight::Bold, text_color());
             if !count.is_empty() {
-                right(ui, inner, &count, 13., Weight::Semibold, WHITE);
+                right(ui, inner, &count, 13., Weight::Semibold, text_color());
             }
             let track = rect(inner.left(), a.top() + 38., inner.width(), 4.);
-            ui.painter().fill(track, Corner::Capsule, Color::white(0.11));
+            ui.painter().fill(track, Corner::Capsule, text_color().fade(0.15));
             let w = track.width() * bar;
             if w > 0.5 {
                 let fill = rect(track.left(), track.top(), w.max(4.), track.height());
@@ -538,7 +538,7 @@ impl Desk {
 
     /// Compact ring above the covers of the folded rail while a download runs, at the top of `a`.
     /// Returns how far the covers move down for it.
-    pub fn spotify_rail_download(&mut self, ui: &mut Ui, a: Rect) -> f32 {
+    pub fn rail_download(&mut self, ui: &mut Ui, a: Rect) -> f32 {
         let show = ui
             .ctx
             .animate_bool(

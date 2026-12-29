@@ -210,6 +210,8 @@ pub struct StreamDecoder {
     pub(crate) shift: f32,
     /// How many times as fast it is played.
     pub(crate) pace: f32,
+    /// Whether the pitch moves with the pace, like a record.
+    pub(crate) vinyl: bool,
     /// What its samples are multiplied by.
     pub(crate) gain: f32,
 }
@@ -221,9 +223,15 @@ impl StreamDecoder {
         self
     }
 
-    /// Plays at another tempo, in the same key.
+    /// Plays at another tempo, in the same key unless `vinyl` is on.
     pub fn paced(mut self, pace: f32) -> Self {
         self.pace = song_pace(pace);
+        self
+    }
+
+    /// Lets the pitch move with the pace, as on a record.
+    pub fn vinyl(mut self, vinyl: bool) -> Self {
+        self.vinyl = vinyl;
         self
     }
 
@@ -355,6 +363,7 @@ impl StreamDecoder {
             growing: None,
             shift: 0.,
             pace: 1.,
+            vinyl: false,
             gain: 1.,
         };
         if !stream.advance()? {

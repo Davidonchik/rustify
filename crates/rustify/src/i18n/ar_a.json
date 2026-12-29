@@ -1,4 +1,5 @@
 {
+ "Added by": "أضيف بواسطة",
  "## What’s new": "## ما الجديد",
  ", selected": "، محدد",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "حلقة / فصل",
  "Version {version}  ·  {status}": "الإصدار {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "مسح ذاكرة التخزين المؤقت  ·  {size} MB",
- "Source: {sources}": "المصدر: {sources}"
+ "Source: {sources}": "المصدر: {sources}",
+ "Vinyl": "فينيل",
+ "Pitch follows speed": "تتبع النغمة السرعة",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "تتبع النغمة السرعة. اضغط على BPM بجوار أغنية في المشغل لتغيير تلك الأغنية فقط.",
+ "All songs go over into each other": "تنتقل كل الأغاني إلى بعضها",
+ "Mix all songs": "دمج كل الأغاني"
 }

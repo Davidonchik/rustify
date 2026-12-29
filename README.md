@@ -330,7 +330,7 @@ Tokens, keys, and `session.json` are never committed to the repository.
 
 ## Code signing
 
-Windows release artifacts are built from this public repository by GitHub Actions. Rustify has applied to SignPath Foundation for free code signing of Windows releases: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* Until the application is approved, Windows builds are published unsigned. See [CODE_SIGNING.md](CODE_SIGNING.md) for the signing policy.
+Windows release artifacts are built from this public repository by GitHub Actions and signed through SignPath.io for SignPath Foundation: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* See [CODE_SIGNING.md](CODE_SIGNING.md) for the signing policy.
 
 ## Limitations
 

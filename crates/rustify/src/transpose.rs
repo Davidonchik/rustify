@@ -164,7 +164,7 @@ impl Desk {
     }
     /// Whether one of the two menus of the song is open.
     pub fn song_menu_open(ctx: &Context) -> bool {
-        ctx.popup_open(Self::key_menu_id()) || ctx.popup_open(Self::tempo_menu_id())
+        ctx.popup_open(Self::key_menu_id()) || ctx.popup_open(Self::tempo_menu_id()) || ctx.popup_open(Self::mix_menu_id())
     }
     /// The song such a menu is for, what it grows out of and where it goes while it is shown: above
     /// the tempo and the key, which show what a press does. It stays there while they get wider and move.

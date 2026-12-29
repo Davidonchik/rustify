@@ -1,4 +1,5 @@
 {
+ "Added by": "Pridėjo",
  "## What’s new": "## Kas naujo",
  ", selected": ", pasirinkta",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Epizodas / skyrius",
  "Version {version}  ·  {status}": "Versija {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Išvalyti talpyklą  ·  {size} MB",
- "Source: {sources}": "Šaltinis: {sources}"
+ "Source: {sources}": "Šaltinis: {sources}",
+ "Vinyl": "Vinilas",
+ "Pitch follows speed": "Aukštis keičiasi su greičiu",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Aukštis keičiasi su greičiu. Norėdami keisti tik tą dainą, spauskite BPM prie jos grotuve.",
+ "All songs go over into each other": "Visos dainos pereina viena į kitą",
+ "Mix all songs": "Sumiksuoti visas dainas"
 }

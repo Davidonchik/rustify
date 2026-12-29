@@ -1,4 +1,5 @@
 {
+ "Added by": "Adăugat de",
  "## What’s new": "## Noutăți",
  ", selected": ", selectat",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Episod / capitol",
  "Version {version}  ·  {status}": "Versiunea {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Golește memoria cache  ·  {size} MB",
- "Source: {sources}": "Sursă: {sources}"
+ "Source: {sources}": "Sursă: {sources}",
+ "Vinyl": "Vinil",
+ "Pitch follows speed": "Înălțimea urmează viteza",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Înălțimea urmează viteza. Apasă BPM-ul de lângă o melodie din player pentru a schimba doar acea melodie.",
+ "All songs go over into each other": "Toate melodiile trec una în alta",
+ "Mix all songs": "Mixare toate melodiile"
 }

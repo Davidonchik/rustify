@@ -367,7 +367,7 @@ impl ScrollArea {
         let pointer = ui.ctx.input.pointer;
         if pointer != s.last_pointer {
             s.last_pointer = pointer;
-            if shown && !ui.ctx.theme.quiet_scroll_bars && pointer.is_some_and(|p| view.intersect(ui.clip).contains(p)) {
+            if shown && !ui.ctx.theme.quiet_scroll_bars && ui.pointer_in(view) {
                 s.last_move = ui.ctx.time;
                 ui.ctx.request_repaint();
             }

@@ -437,6 +437,7 @@ impl Desk {
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar.width() });
         self.key_menu(ctx);
         self.tempo_menu(ctx);
+        self.mix_menu(ctx);
         self.leave_mix(ctx)
     }
     /// Folds the library where the window has no room for it. `most` is what it may take while no
@@ -1115,7 +1116,7 @@ impl Desk {
                 ui.spacing = 0.;
                 // The arrow keys show it as the pointer does.
                 let back = |ui: &mut Ui, id: Id, a: Rect, on: bool| {
-                    let near = ui.ctx.input.pointer.is_some_and(|p| a.contains(p) && ui.clip.contains(p));
+                    let near = ui.pointer_in(a);
                     let h = ui.ctx.animate_bool(id.with("inside"), near || on, Tuning::SNAP).clamp(0., 1.);
                     ui.painter().fill(a, 8., Color::white(0.1 * h));
                     h
@@ -1241,7 +1242,7 @@ impl Desk {
                         let (r, _) = hit(ui, ("recent", &item.uri), b, title);
                         rows.push(r.id);
                         let forget = ui.make_id(("forget", &item.uri));
-                        let inside = ui.ctx.input.pointer.is_some_and(|p| b.contains(p) && ui.clip.contains(p))
+                        let inside = ui.pointer_in(b)
                             || ui.ctx.shows_focus(r.id)
                             || ui.ctx.shows_focus(forget);
                         let h = ui.ctx.animate_bool(r.id.with("inside"), inside, Tuning::SNAP);

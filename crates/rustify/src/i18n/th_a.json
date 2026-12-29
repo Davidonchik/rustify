@@ -1,4 +1,5 @@
 {
+ "Added by": "เพิ่มโดย",
  "## What’s new": "## มีอะไรใหม่",
  ", selected": ", เลือกอยู่",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "ตอน / บท",
  "Version {version}  ·  {status}": "เวอร์ชัน {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "ล้างแคช  ·  {size} MB",
- "Source: {sources}": "แหล่งที่มา: {sources}"
+ "Source: {sources}": "แหล่งที่มา: {sources}",
+ "Vinyl": "ไวนิล",
+ "Pitch follows speed": "ระดับเสียงเปลี่ยนตามความเร็ว",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "ระดับเสียงเปลี่ยนตามความเร็ว กด BPM ข้างเพลงในเครื่องเล่นเพื่อเปลี่ยนเฉพาะเพลงนั้น",
+ "All songs go over into each other": "ทุกเพลงไล่เข้าหากัน",
+ "Mix all songs": "ผสมทุกเพลง"
 }

@@ -371,11 +371,14 @@ impl Desk {
         None
     }
     pub(crate) fn blend(&mut self, list: &str, [a, b]: [&Track; 2]) -> Option<Blend> {
-        let chosen = if self.editing_pair(list, &a.uri, &b.uri) {
+        let own = if self.editing_pair(list, &a.uri, &b.uri) {
             self.mixer.editor.as_ref().and_then(|e| e.draft)
-        } else {
+        } else if self.mixes(list) {
             self.chosen(list, &a.uri, &b.uri)
+        } else {
+            None
         };
+        let chosen = own.or_else(|| self.global_mix_transition());
         self.planned([a, b], chosen.as_ref())
     }
     pub(crate) fn send_mix_edit(&mut self, e: &Editor, audition: bool) {
@@ -427,7 +430,8 @@ impl Desk {
         let audio = self.local.clone();
         // The timer waits for the end of a song, which a mixed one never reaches.
         let whole = matches!(self.v.sleep, Some(SleepTimer::EndOfTrack { .. }));
-        let next = next_in_mix(&audio).filter(|_| !whole).filter(|(a, b)| self.mixes(&audio.context_uri) && mixable(a) && mixable(b));
+        let mixed = self.global_mix() || self.mixes(&audio.context_uri);
+        let next = next_in_mix(&audio).filter(|_| !whole).filter(|(a, b)| mixed && mixable(a) && mixable(b));
         let context = &audio.context_uri;
         let blend = next.and_then(|(a, b)| {
             if self.tempo(&a.uri).is_none() || self.tempo(&b.uri).is_none() {

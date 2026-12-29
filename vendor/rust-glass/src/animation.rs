@@ -41,7 +41,7 @@ impl Tuning {
         Self { response: self.response / speed, ..self }
     }
     /// Fast and without overshoot. For color and opacity.
-    pub const SNAP: Tuning = Tuning::new(0.22, 1.0);
+    pub const SNAP: Tuning = Tuning::new(0.14, 1.0);
     /// The default for position and size.
     pub const SMOOTH: Tuning = Tuning::new(0.38, 0.86);
     /// Lifts, presses and stretches.

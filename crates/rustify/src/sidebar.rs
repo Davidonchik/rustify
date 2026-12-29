@@ -78,7 +78,7 @@ fn sliding_text(ui: &mut Ui, key: &str, a: Rect, s: &str, size: f32) {
         return;
     }
     let id = ui.make_id((key, s));
-    let on = !ui.ctx.theme.reduce_motion && ui.ctx.input.pointer.is_some_and(|p| a.contains(p) && ui.clip.contains(p));
+    let on = !ui.ctx.theme.reduce_motion && ui.pointer_in(a);
     let (since, mut x): (f64, f32) = ui.ctx.try_get(id).unwrap_or((ui.ctx.time, 0.));
     let since = if on { since } else { ui.ctx.time };
     x = if on { slide_at((ui.ctx.time - since) as f32, over + 14.) } else { x * (-14. * ui.ctx.dt).exp() };
@@ -119,7 +119,7 @@ fn on_menu(ui: &Ui, b: Rect) -> bool {
 
 /// Whether the pointer is on this part of the panel, eased.
 fn side_hover(ui: &mut Ui, id: &str, a: Rect) -> f32 {
-    let on = ui.enabled && ui.ctx.input.pointer.is_some_and(|p| a.contains(p));
+    let on = ui.enabled && ui.pointer_in(a);
     ui.ctx.animate_bool(Id::new(id), on, Tuning::SNAP).clamp(0., 1.)
 }
 impl Desk {
@@ -584,7 +584,7 @@ impl Desk {
             ui.ctx.scroll_area_axes(page, a.intersect(ui.clip), ui.layer, false, true);
             // Both open the big player with the lyrics, the first one on the whole screen. They are
             // there while the pointer is on the card.
-            let near = ui.enabled && ui.ctx.input.pointer.is_some_and(|p| a.contains(p) && ui.clip.contains(p));
+            let near = ui.enabled && ui.pointer_in(a);
             let shown = ui.ctx.animate_bool(Id::new("lyrics-buttons"), near, Tuning::SNAP).clamp(0., 1.);
             let before = ui.opacity;
             ui.opacity *= shown;

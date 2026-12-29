@@ -1,4 +1,5 @@
 {
+ "Added by": "Adicionado por",
  "## What’s new": "## Novidades",
  ", selected": ", selecionado",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Episódio / capítulo",
  "Version {version}  ·  {status}": "Versão {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Limpar cache  ·  {size} MB",
- "Source: {sources}": "Fonte: {sources}"
+ "Source: {sources}": "Fonte: {sources}",
+ "Vinyl": "Vinil",
+ "Pitch follows speed": "O tom acompanha a velocidade",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "O tom acompanha a velocidade. Carrega no BPM junto a uma música no leitor para alterar apenas essa.",
+ "All songs go over into each other": "Todas as músicas passam umas para as outras",
+ "Mix all songs": "Misturar todas as músicas"
 }

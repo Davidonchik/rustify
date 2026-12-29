@@ -1,4 +1,5 @@
 {
+ "Added by": "Lisanud",
  "## What’s new": "## Mis on uut",
  ", selected": ", valitud",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Episood / peatükk",
  "Version {version}  ·  {status}": "Versioon {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Tühjenda vahemälu  ·  {size} MB",
- "Source: {sources}": "Allikas: {sources}"
+ "Source: {sources}": "Allikas: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Kõrgus järgib kiirust",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Helikõrgus järgib kiirust. Ainult selle loo muutmiseks vajuta mängijas loo kõrval BPM-i.",
+ "All songs go over into each other": "Kõik lood lähevad üksteise sisse üle",
+ "Mix all songs": "Miksi kõik lood"
 }

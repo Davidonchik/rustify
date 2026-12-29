@@ -1,4 +1,5 @@
 {
+ "Added by": "Ditambah oleh",
  "## What’s new": "## Apa yang baharu",
  ", selected": ", dipilih",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Episod / Bab",
  "Version {version}  ·  {status}": "Versi {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Kosongkan cache  ·  {size} MB",
- "Source: {sources}": "Sumber: {sources}"
+ "Source: {sources}": "Sumber: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Pic mengikut kelajuan",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Pic mengikut kelajuan. Tekan BPM di sebelah lagu pada pemain untuk menukar lagu itu sahaja.",
+ "All songs go over into each other": "Semua lagu beralih antara satu sama lain",
+ "Mix all songs": "Campurkan semua lagu"
 }

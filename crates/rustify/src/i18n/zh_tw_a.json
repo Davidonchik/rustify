@@ -1,4 +1,5 @@
 {
+ "Added by": "新增者",
  "## What’s new": "## 新功能",
  ", selected": ", 已選取",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "單集/章節",
  "Version {version}  ·  {status}": "版本 {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "清除快取  ·  {size} MB",
- "Source: {sources}": "來源：{sources}"
+ "Source: {sources}": "來源：{sources}",
+ "Vinyl": "黑膠",
+ "Pitch follows speed": "音高隨速度變化",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "音高隨速度變化。按播放器中歌曲旁的 BPM，可只變更該歌曲。",
+ "All songs go over into each other": "所有歌曲相互過渡",
+ "Mix all songs": "混合所有歌曲"
 }

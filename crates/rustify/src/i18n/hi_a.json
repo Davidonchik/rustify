@@ -1,4 +1,5 @@
 {
+ "Added by": "द्वारा जोड़ा गया",
  "## What’s new": "## नया क्या है",
  ", selected": ", चुना गया",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "एपिसोड / चैप्टर",
  "Version {version}  ·  {status}": "वर्शन {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "कैश साफ़ करें  ·  {size} MB",
- "Source: {sources}": "सोर्स: {sources}"
+ "Source: {sources}": "सोर्स: {sources}",
+ "Vinyl": "विनाइल",
+ "Pitch follows speed": "पिच गति के साथ बदलती है",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "पिच गति के साथ बदलती है। केवल उसी गाने को बदलने के लिए प्लेयर में गाने के पास BPM दबाएँ।",
+ "All songs go over into each other": "सभी गाने एक-दूसरे में बहते हैं",
+ "Mix all songs": "सभी गाने मिलाएँ"
 }

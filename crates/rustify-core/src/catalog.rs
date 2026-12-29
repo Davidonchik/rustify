@@ -351,6 +351,13 @@ pub struct PlaylistSummary {
     pub length: u64,
 }
 
+/// A member of a collaborative playlist, or the person who added a song.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistMember {
+    pub name: String,
+    pub username: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PlaylistPage {
     pub uri: String,
@@ -365,6 +372,10 @@ pub struct PlaylistPage {
     /// Playlist item row ids (GraphQL `uid`), aligned with `tracks`. Used by
     /// remove/move playlist item mutations. May be empty for fallback loads.
     pub uids: Vec<String>,
+    /// People who can add songs to the playlist, the owner first.
+    pub members: Vec<PlaylistMember>,
+    /// Who added each row, aligned with `tracks`; empty names where unknown.
+    pub added_by: Vec<PlaylistMember>,
     pub total_tracks: u64,
     pub total_ms: u64,
     /// Short previews of the songs, where Spotify has them.
@@ -1738,6 +1749,8 @@ pub fn parse_playlist_page(v: &Value, uri: &str) -> PlaylistPage {
         color: None,
         tracks: Vec::new(),
         uids: Vec::new(),
+        members: Vec::new(),
+        added_by: Vec::new(),
         total_tracks,
         total_ms: 0,
         feed: None,
@@ -2799,6 +2812,26 @@ fn owner_names(owner: Option<&Value>) -> (String, String) {
     (name.to_string(), id.to_string())
 }
 
+fn playlist_member(user: &Value) -> Option<PlaylistMember> {
+    let username = user.get("username").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let raw_name = user.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if username.is_empty() && raw_name.is_empty() {
+        return None;
+    }
+    let id = if username.is_empty() { raw_name } else { username };
+    let name = if id.eq_ignore_ascii_case("spotify") {
+        "Spotify"
+    } else if raw_name.is_empty() || raw_name == "You" {
+        id
+    } else {
+        raw_name
+    };
+    Some(PlaylistMember {
+        name: name.to_string(),
+        username: id.to_string(),
+    })
+}
+
 fn normalize_playlist_owner(page: &mut PlaylistPage, viewer: Option<&str>) {
     if page.owner.is_empty() {
         page.owner = "Unknown".to_string();
@@ -2807,6 +2840,13 @@ fn normalize_playlist_owner(page: &mut PlaylistPage, viewer: Option<&str>) {
         .unwrap_or(false)
     {
         page.owner = "You".to_string();
+    }
+    if let Some(viewer) = viewer.filter(|v| !v.is_empty()) {
+        for member in page.members.iter_mut().chain(page.added_by.iter_mut()) {
+            if member.username.eq_ignore_ascii_case(viewer) {
+                member.name = "You".into();
+            }
+        }
     }
 }
 
@@ -2844,6 +2884,16 @@ fn graphql_playlist_meta(pl: &Value, uri: &str) -> PlaylistPage {
         .and_then(|x| x.as_u64())
         .or_else(|| pl.get("length").and_then(|x| x.as_u64()))
         .unwrap_or(0);
+    let members = pl
+        .pointer("/members/items")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.pointer("/user/data").and_then(playlist_member))
+                .collect()
+        })
+        .unwrap_or_default();
     PlaylistPage {
         uri: uri.to_string(),
         title,
@@ -2854,6 +2904,8 @@ fn graphql_playlist_meta(pl: &Value, uri: &str) -> PlaylistPage {
         color: None,
         tracks: Vec::new(),
         uids: Vec::new(),
+        members,
+        added_by: Vec::new(),
         total_tracks,
         total_ms: 0,
         feed: crate::feed::link(pl),
@@ -2902,6 +2954,11 @@ pub fn parse_graphql_playlist_page(pl: &Value, page: &mut PlaylistPage) -> usize
                 .and_then(|u| u.as_str())
                 .unwrap_or("")
                 .to_string(),
+        );
+        page.added_by.push(
+            it.pointer("/addedBy/data")
+                .and_then(playlist_member)
+                .unwrap_or_default(),
         );
         page.tracks.push(std::mem::take(&mut track));
     }
@@ -3065,18 +3122,40 @@ pub async fn load_playlist_for(
     let v = sp.playlist_v2_json(id).await?;
     let mut page = parse_playlist_page(&v, uri);
     normalize_playlist_owner(&mut page, viewer);
-    let uris: Vec<String> = v
+    let items: Vec<(&str, &str)> = v
         .pointer("/contents/items")
         .and_then(|i| i.as_array())
         .map(|items| {
             items
                 .iter()
-                .filter_map(|item| item.get("uri").and_then(|u| u.as_str()))
-                .filter(|u| u.starts_with("spotify:track:"))
-                .map(|u| u.to_string())
+                .filter_map(|item| {
+                    let uri = item.get("uri").and_then(|u| u.as_str())?;
+                    if !uri.starts_with("spotify:track:") {
+                        return None;
+                    }
+                    let by = item
+                        .pointer("/attributes/addedBy")
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("");
+                    Some((uri, by))
+                })
                 .collect()
         })
         .unwrap_or_default();
+    let uris: Vec<String> = items.iter().map(|(u, _)| u.to_string()).collect();
+    page.added_by = items
+        .iter()
+        .map(|(_, by)| {
+            if by.is_empty() {
+                PlaylistMember::default()
+            } else {
+                PlaylistMember {
+                    name: (*by).to_string(),
+                    username: (*by).to_string(),
+                }
+            }
+        })
+        .collect();
     page.tracks = fetch_tracks_concurrent(api, &uris).await;
     page.total_ms = page.tracks.iter().map(|t| t.duration_ms).sum();
     page.total_tracks = page.total_tracks.max(page.tracks.len() as u64);
@@ -4674,6 +4753,10 @@ mod tests {
             "name": "Mix",
             "description": "<b>desc</b>",
             "ownerV2": {"data": {"username": "viewer", "name": "Viewer"}},
+            "members": {"items": [
+                {"isOwner": true, "user": {"data": {"username": "viewer", "name": "Viewer"}}},
+                {"isOwner": false, "user": {"data": {"username": "anna", "name": "Anna"}}}
+            ]},
             "images": {"items": [{"sources": [
                 {"url": "https://img/640", "width": 640, "height": 640}
             ]}]},
@@ -4681,6 +4764,7 @@ mod tests {
                 "totalCount": 3,
                 "items": [
                     {"uid": "uid-a", "addedAt": {"isoString": "2026-01-02T03:04:05Z"},
+                     "addedBy": {"data": {"username": "anna", "name": "Anna"}},
                      "itemV2": {"__typename": "TrackResponseWrapper", "data": {
                         "__typename": "Track", "uri": "spotify:track:a", "name": "A",
                         "trackDuration": {"totalMilliseconds": 1000},
@@ -4723,6 +4807,14 @@ mod tests {
         assert_eq!(page.tracks[0].uri, "spotify:track:a");
         assert_eq!(page.tracks[0].duration_ms, 1000);
         assert_eq!(page.tracks[0].added_at, "2026-01-02T03:04:05Z");
+        assert_eq!(page.members.len(), 2);
+        assert_eq!((page.members[1].name.as_str(), page.members[1].username.as_str()), ("Anna", "anna"));
+        assert_eq!(page.added_by.len(), 2);
+        assert_eq!((page.added_by[0].name.as_str(), page.added_by[0].username.as_str()), ("Anna", "anna"));
+        assert!(page.added_by[1].name.is_empty());
+        normalize_playlist_owner(&mut page, Some("ANNA"));
+        assert_eq!(page.members[1].name, "You");
+        assert_eq!(page.added_by[0].name, "You");
         assert!(page.tracks[0].explicit);
         assert_eq!(page.tracks[1].duration_ms, 2000);
         assert!(page.tracks[1].added_at.is_empty());

@@ -1,4 +1,5 @@
 {
+ "Added by": "Tilføjet af",
  "## What’s new": "## Nyheder",
  ", selected": ", valgt",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Episode / kapitel",
  "Version {version}  ·  {status}": "Version {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Ryd cache  ·  {size} MB",
- "Source: {sources}": "Kilde: {sources}"
+ "Source: {sources}": "Kilde: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Tonehøjden følger hastigheden",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Tonehøjden følger hastigheden. Tryk på BPM ved siden af en sang i afspilleren for at ændre kun den.",
+ "All songs go over into each other": "Alle sange glider over i hinanden",
+ "Mix all songs": "Mix alle sange"
 }

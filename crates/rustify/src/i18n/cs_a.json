@@ -1,4 +1,5 @@
 {
+ "Added by": "Přidal(a)",
  "## What’s new": "## Co je nového",
  ", selected": ", vybráno",
  "0 dB": "0 dB",
@@ -450,5 +451,10 @@
  "Episode / Chapter": "Epizoda / kapitola",
  "Version {version}  ·  {status}": "Verze {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Vymazat mezipaměť  ·  {size} MB",
- "Source: {sources}": "Zdroj: {sources}"
+ "Source: {sources}": "Zdroj: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Výška tónu sleduje rychlost",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Výška tónu sleduje rychlost. Stiskněte BPM vedle skladby v přehrávači, pokud chcete změnit jen ji.",
+ "All songs go over into each other": "Všechny skladby na sebe plynule navazují",
+ "Mix all songs": "Mixovat všechny skladby"
 }
