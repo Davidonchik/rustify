@@ -206,19 +206,30 @@ impl AudioCache {
         let fmt_path = self.pinned_format_path(uri);
         let tmp = data_path.with_extension("ogg.tmp");
         let fmt_tmp = fmt_path.with_extension("fmt.tmp");
+        let previous = match fs::read(&fmt_path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
         let write = || -> Result<(), SpotifyError> {
             fs::write(&tmp, data)?;
-            fs::rename(&tmp, &data_path)?;
             fs::write(&fmt_tmp, format.to_string())?;
             fs::rename(&fmt_tmp, &fmt_path)?;
+            // Keep the old audio in place until both writes have succeeded.
+            if let Err(e) = fs::rename(&tmp, &data_path) {
+                if let Some(bytes) = previous {
+                    fs::write(&fmt_tmp, bytes)?;
+                    fs::rename(&fmt_tmp, &fmt_path)?;
+                } else {
+                    fs::remove_file(&fmt_path)?;
+                }
+                return Err(e.into());
+            }
             Ok(())
         };
         if let Err(e) = write() {
             let _ = fs::remove_file(&tmp);
             let _ = fs::remove_file(&fmt_tmp);
-            // Do not leave a half-written pin behind.
-            let _ = fs::remove_file(&data_path);
-            let _ = fs::remove_file(&fmt_path);
             return Err(e);
         }
         Ok(())
@@ -390,6 +401,21 @@ mod tests {
         assert!(!cache.is_pinned(uri));
         assert!(cache.open(uri).is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_pin_replacement_keeps_the_old_audio_and_format() {
+        let cache = temp_cache("pin-replacement", 1024);
+        let uri = "spotify:track:example";
+        cache.put_pinned(uri, 1, &[1; 100]).unwrap();
+        for path in [cache.pinned_data_path(uri).with_extension("ogg.tmp"),
+                     cache.pinned_format_path(uri).with_extension("fmt.tmp")] {
+            fs::create_dir(&path).unwrap();
+            assert!(cache.put_pinned(uri, 2, &[2; 100]).is_err());
+            assert_eq!(cache.get(uri), Some((1, vec![1; 100])));
+            fs::remove_dir(path).unwrap();
+        }
+        let _ = fs::remove_dir_all(cache.dir());
     }
 
     #[test]
