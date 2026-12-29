@@ -98,21 +98,21 @@ pub async fn are_in_library(
         return Ok(Vec::new());
     }
     let v = web(api, "areEntitiesInLibrary", json!({ "uris": uris })).await?;
-    let lookups = v
-        .pointer("/data/lookup")
-        .and_then(|x| x.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let mut out = Vec::with_capacity(uris.len());
-    for (i, uri) in uris.iter().enumerate() {
-        let saved = lookups
-            .get(i)
-            .and_then(|l| l.pointer("/data/saved"))
-            .and_then(|s| s.as_bool())
-            .unwrap_or(false);
-        out.push((uri.clone(), saved));
-    }
-    Ok(out)
+    library_status(&v, uris)
+}
+
+fn library_status(v: &Value, uris: &[String]) -> Result<Vec<(String, bool)>, SpotifyError> {
+    let incomplete = || SpotifyError::Status {
+        status: 200,
+        body: "areEntitiesInLibrary returned an incomplete lookup".into(),
+    };
+    let lookups = v.pointer("/data/lookup").and_then(Value::as_array)
+        .filter(|rows| rows.len() == uris.len())
+        .ok_or_else(incomplete)?;
+    uris.iter().zip(lookups).map(|(uri, row)| {
+        let saved = row.pointer("/data/saved").and_then(Value::as_bool).ok_or_else(incomplete)?;
+        Ok((uri.clone(), saved))
+    }).collect()
 }
 
 /// Adds tracks/albums/artists/shows/episodes to the account library
@@ -787,6 +787,18 @@ pub async fn set_playlist_public(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_library_status_is_not_a_negative_answer() {
+        let uris = ["a".to_owned(), "b".to_owned()];
+        let yes = json!({"data":{"saved":true}});
+        let no = json!({"data":{"saved":false}});
+        for rows in [json!([yes]), json!([yes, null]), json!([{}, no])] {
+            assert!(library_status(&json!({"data":{"lookup":rows}}), &uris).is_err());
+        }
+        let v = json!({"data":{"lookup":[yes, no]}});
+        assert_eq!(library_status(&v, &uris).unwrap(), [("a".into(), true), ("b".into(), false)]);
+    }
 
     #[test]
     fn list_changes_json_shape() {
