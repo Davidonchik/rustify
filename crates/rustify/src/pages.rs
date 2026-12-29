@@ -6,6 +6,27 @@ use menus::Menu;
 use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position, scroll_to, set_scroll_offset};
 use std::hash::Hash;
 
+fn tracks_exhausted(s: &SearchData) -> bool {
+    s.tracks.is_empty() && !s.next.contains_key(&SearchGroup::Tracks)
+}
+
+#[test]
+fn a_video_only_page_can_still_have_songs_after_it() {
+    let v = serde_json::json!({"data": {"searchV2": {
+        "tracksV2": {"totalCount": 2, "items": [
+            {"item": {"data": {
+                "__typename": "Track", "uri": "spotify:track:v", "name": "Clip",
+                "trackMediaType": "VIDEO"
+            }}}
+        ]}
+    }}});
+    let mut s = rustify_core::catalog::parse_search(&v, "q");
+    assert!(s.tracks.is_empty());
+    assert!(!tracks_exhausted(&s));
+    s.extend(SearchGroup::Tracks, SearchData::default());
+    assert!(tracks_exhausted(&s));
+}
+
 /// Lines of a table get no longer than this on a very wide window.
 const PAGE: f32 = 2200.;
 /// Settings and other pages of text and switches.
@@ -1895,7 +1916,7 @@ impl Desk {
                 .into_iter()
                 .filter(|k| !k.1.is_empty())
                 .collect();
-                if s.top.is_none() && s.tracks.is_empty() && kinds.is_empty() {
+                if s.top.is_none() && tracks_exhausted(s) && kinds.is_empty() {
                     return self.no_results(ui);
                 }
                 let shown = if self.best_beside(ui.available_width()) && s.top.is_some() {
@@ -1923,12 +1944,15 @@ impl Desk {
                             art,
                         },
                     );
-                    self.search_more(ui, &route, s, SearchGroup::Tracks);
                 }
+                self.search_more(ui, &route, s, SearchGroup::Tracks);
             }
             1 => {
-                if s.tracks.is_empty() {
+                if tracks_exhausted(s) {
                     return self.empty_filter(ui, filter);
+                }
+                if s.tracks.is_empty() {
+                    return self.search_more(ui, &route, s, SearchGroup::Tracks);
                 }
                 section_title(ui, tr("Tracks"));
                 ui.space(8.);
