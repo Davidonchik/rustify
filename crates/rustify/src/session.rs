@@ -2381,9 +2381,7 @@ impl Desk {
                 }
                 Event::LibraryFolder(folder, request, result) => {
                     if let Some(menus::Submenu::Pick(pick)) = self.v.submenu.as_mut() {
-                        if pick.request == request
-                            && pick.folder.as_ref().is_some_and(|f| f.uri == folder)
-                        {
+                        if pick.expects(&folder, request) {
                             pick.loading = false;
                             match result {
                                 Ok(items) => {

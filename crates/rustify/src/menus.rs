@@ -155,6 +155,22 @@ pub struct PickState {
     pub error: Option<&'static str>,
 }
 impl PickState {
+    fn open_folder(&mut self, folder: LibraryItem, serial: &mut u64) {
+        // The picker can close and reopen while a request is still in flight.
+        *serial += 1;
+        self.request = *serial;
+        self.folder = Some(folder);
+        self.items = None;
+        self.loading = true;
+        self.error = None;
+        self.query.clear();
+        self.focus = true;
+    }
+
+    pub fn expects(&self, folder: &str, request: u64) -> bool {
+        self.request == request && self.folder.as_ref().is_some_and(|f| f.uri == folder)
+    }
+
     fn new(tracks: Arc<[Track]>) -> Self {
         Self {
             tracks,
@@ -167,6 +183,19 @@ impl PickState {
             error: None,
         }
     }
+}
+
+#[test]
+fn reopening_the_same_folder_rejects_the_first_reply() {
+    let mut serial = 0;
+    let folder = LibraryItem { uri: "folder".into(), ..Default::default() };
+    let mut first = PickState::new(Arc::from([]));
+    first.open_folder(folder.clone(), &mut serial);
+    let mut second = PickState::new(Arc::from([]));
+    second.open_folder(folder, &mut serial);
+    assert!(!second.expects("folder", first.request));
+    assert!(!second.expects("another", second.request));
+    assert!(second.expects("folder", second.request));
 }
 
 pub enum Submenu {
@@ -1525,23 +1554,6 @@ impl Desk {
         }
     }
 
-    fn open_pick_folder(&mut self, folder: LibraryItem, request: u64) {
-        if let Some(Submenu::Pick(pick)) = self.v.submenu.as_mut() {
-            pick.folder = Some(folder);
-            pick.items = None;
-            pick.loading = true;
-            pick.error = None;
-            pick.query.clear();
-            pick.request = request;
-            pick.focus = true;
-        }
-        if let Some(Submenu::Pick(pick)) = self.v.submenu.as_ref() {
-            if let Some(folder) = &pick.folder {
-                self.jobs.library_folder(folder.uri.clone(), request);
-            }
-        }
-    }
-
     pub fn menu(&mut self, ctx: &mut Context) {
         if self.v.menu.is_none() || self.v.menu_exit.is_some() {
             ctx.set(open_button(), Rect::default())
@@ -2075,13 +2087,11 @@ impl Desk {
                     self.v.menu = Some(m);
                 }
                 PickAction::OpenFolder(folder) => {
-                    let request = if let Some(Submenu::Pick(pick)) = self.v.submenu.as_mut() {
-                        pick.request += 1;
-                        pick.request
-                    } else {
-                        1
-                    };
-                    self.open_pick_folder(folder, request);
+                    if let Some(Submenu::Pick(pick)) = self.v.submenu.as_mut() {
+                        let uri = folder.uri.clone();
+                        pick.open_folder(folder, &mut self.serial);
+                        self.jobs.library_folder(uri, pick.request);
+                    }
                     self.v.menu = Some(m);
                 }
                 PickAction::Add(item, tracks) => {
