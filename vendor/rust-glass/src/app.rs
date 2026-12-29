@@ -352,6 +352,21 @@ fn a_press_does_not_outlive_its_window() {
     assert_eq!(input.modifiers, Modifiers::default());
 }
 
+/// Whether a hidden window is closed (not merely minimized).
+/// On macOS, a miniaturized window also reports `is_visible() == Some(false)`.
+fn is_closed_window(hidden: bool, has_live: bool, visible: Option<bool>, minimized: Option<bool>) -> bool {
+    hidden && (!has_live || (visible == Some(false) && minimized != Some(true)))
+}
+
+#[test]
+fn minimized_macos_window_is_not_treated_as_closed() {
+    assert!(is_closed_window(true, false, None, None));
+    assert!(is_closed_window(true, true, Some(false), Some(false)));
+    assert!(!is_closed_window(true, true, Some(false), Some(true)));
+    assert!(!is_closed_window(true, true, Some(true), Some(true)));
+    assert!(!is_closed_window(false, true, Some(true), Some(false)));
+}
+
 /// How long a window has to be out of sight before its memory is given back.
 const REST_AFTER: Duration = Duration::from_secs(20);
 /// How long the app has to be without a window before all that draws goes.
@@ -1194,11 +1209,12 @@ impl<A: App> Host<A> {
                         }
                     }
                     if let Some(l) = &self.live {
-                        if l.window.is_visible() != Some(true) {
-                            l.window.set_visible(true);
-                        }
+                        let minimized = l.window.is_minimized() == Some(true);
                         if l.window.is_minimized() != Some(false) {
                             l.window.set_minimized(false);
+                        }
+                        if !(cfg!(target_os = "macos") && minimized) && l.window.is_visible() != Some(true) {
+                            l.window.set_visible(true);
                         }
                         l.window.focus_window();
                         self.exposed = true;
@@ -1567,7 +1583,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             self.wake();
         }
         // Closed, and not only minimized.
-        let closed = hidden && self.live.as_ref().is_none_or(|l| l.window.is_visible() == Some(false));
+        let closed = is_closed_window(
+            hidden,
+            self.live.is_some(),
+            self.live.as_ref().and_then(|l| l.window.is_visible()),
+            self.live.as_ref().and_then(|l| l.window.is_minimized()),
+        );
         if let Some(dt) = self.app.minimized_interval()
             && hidden
         {

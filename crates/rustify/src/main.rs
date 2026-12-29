@@ -202,6 +202,7 @@ impl Rustify {
             let reveal = reveal_on_show(
                 self.window.is_some(),
                 self.window.as_ref().and_then(|w| w.is_visible()),
+                self.window.as_ref().and_then(|w| w.is_minimized()),
             );
             ctx.show_window();
             tray::set_visible(true);
@@ -930,17 +931,21 @@ fn report_startup_error(error: &str) {
 }
 
 /// Whether showing the window should replay the entrance fade.
-/// A minimized window still has its painted content while unminimizing, so fading from zero would blink.
-fn reveal_on_show(has_window: bool, visible: Option<bool>) -> bool {
-    !has_window || visible == Some(false)
+/// A minimized window still has its painted content while unminimizing, even on macOS
+/// where `NSWindow.isVisible` is `false` while miniaturized.
+fn reveal_on_show(has_window: bool, visible: Option<bool>, minimized: Option<bool>) -> bool {
+    minimized != Some(true) && (!has_window || visible == Some(false))
 }
 
 #[test]
 fn only_hidden_windows_replay_the_reveal_on_show() {
-    assert!(reveal_on_show(false, None));
-    assert!(reveal_on_show(true, Some(false)));
-    assert!(!reveal_on_show(true, Some(true)));
-    assert!(!reveal_on_show(true, None));
+    assert!(reveal_on_show(false, None, None));
+    assert!(reveal_on_show(true, Some(false), Some(false)));
+    assert!(reveal_on_show(true, Some(false), None));
+    assert!(!reveal_on_show(true, Some(false), Some(true)), "macOS miniaturized window");
+    assert!(!reveal_on_show(true, Some(true), Some(true)));
+    assert!(!reveal_on_show(true, Some(true), Some(false)));
+    assert!(!reveal_on_show(true, None, None));
 }
 
 #[test]
