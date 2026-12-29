@@ -92,6 +92,13 @@ pub fn item_route(i: &LibraryItem) -> Option<Route> {
         _ => Route::link(&i.uri),
     }
 }
+/// Playable route for a library row's cover play button, skipping non-playable items like folders.
+fn playable_item_route(i: &LibraryItem) -> Option<Route> {
+    if i.kind == LibraryKind::Folder {
+        return None;
+    }
+    item_route(i).filter(|r| !matches!(r, Route::Library(_)))
+}
 /// "Album, Vera Lund": the kind first, then whatever is known.
 pub fn item_line(i: &LibraryItem) -> String {
     use LibraryKind::*;
@@ -729,8 +736,10 @@ impl Desk {
         if n == self.v.shelf_row {
             ui.focusable(id)
         }
-        let h = ui.ctx.animate_bool(id.with("hover"), r.hovered, Tuning::SNAP);
         let route = item_route(i);
+        let play_route = playable_item_route(i);
+        let row_over = r.hovered || (matches!(shape, Shape::Row) && play_route.is_some() && self.over(ui, c));
+        let h = ui.ctx.animate_bool(id.with("hover"), row_over, Tuning::SNAP).clamp(0., 1.);
         let open = route.as_ref().is_some_and(|x| x.uri() == self.route.uri());
         let t = ui.ctx.animate_bool(id.with("on"), open, Tuning::SNAP);
         let plays = self.audio.is_context_active(route.as_ref().map_or(&i.uri, |r| r.uri()));
@@ -739,6 +748,7 @@ impl Desk {
         ui.painter().fill(c, round, Color::white(0.14 * t + 0.07 * h * (1. - t)));
         let color = if plays { accent_color() } else { WHITE };
         let line = item_line(i);
+        let (mut play_clicked, mut play_hovered, mut play_secondary, mut play_focused) = (false, false, false, false);
         match shape {
             Shape::Cover(z) => {
                 let art = Rect::from_center_size(c.center(), Vec2::splat(z));
@@ -757,7 +767,39 @@ impl Desk {
             Shape::Row => {
                 let (z, x, name, weight, small) = if flat { (48., 68., 16., Weight::Regular, 14.) } else { (36., 54., 14.5, Weight::Semibold, 12.5) };
                 let mid = c.height() * 0.5;
-                self.item_art(ui, sub(c, 8., mid - z * 0.5, z, z), i);
+                let art = sub(c, 8., mid - z * 0.5, z, z);
+                self.item_art(ui, art, i);
+                if let Some(target) = &play_route {
+                    let play_id = id.with("play");
+                    let pr = ui.interact(play_id, art, Sense::Click);
+                    let active = self.playing(target.uri());
+                    if let Some(node) = ui.access(play_id, rust_glass::accessibility::Role::Button, art) {
+                        node.label(if active { tr("Pause") } else { tr("Play") });
+                    }
+                    if n == self.v.shelf_row {
+                        ui.focusable(play_id)
+                    }
+                    let cover_h = ui.ctx.animate_bool(play_id.with("hover"), pr.hovered, Tuning::SNAP).clamp(0., 1.);
+                    let show = h.max(cover_h).max(pr.focused as u8 as f32);
+                    let corner = if i.kind == LibraryKind::Artist { Corner::Capsule } else { Corner::Radius(cover_radius(z)) };
+                    if show > 0.01 {
+                        let down = press(ui, &pr);
+                        let glyph = if active { Icon::Pause } else { Icon::Play };
+                        let size = (if flat { 20. } else { 17. }) * (1. + 0.08 * cover_h - 0.08 * down);
+                        on_color(ui, |ui| {
+                            ui.painter().fill(art, corner, Color::black((0.52 + 0.12 * cover_h) * show));
+                            ui.painter().icon(art.center(), size, glyph, WHITE.fade(show))
+                        });
+                    }
+                    ui.focus_ring(play_id, art, corner);
+                    play_hovered = pr.hovered;
+                    play_focused = pr.focused;
+                    if pr.clicked() {
+                        play_clicked = true;
+                    } else if pr.secondary_clicked {
+                        play_secondary = true;
+                    }
+                }
                 let w = c.width() - x - if plays { 32. } else { 8. };
                 // Without a second line the name sits in the middle.
                 let y = if line.is_empty() && !i.pinned { mid - 11. } else { mid - 19. };
@@ -785,19 +827,24 @@ impl Desk {
             bars(ui, vec2(c.right() - 18., c.center().y), 14., self.audio.is_on())
         }
         ui.focus_ring(id, c.shrink(3.), 10.);
-        if r.hovered {
+        if r.hovered || play_hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer
         }
-        if r.clicked() {
+        if play_clicked {
+            self.v.shelf_row = n;
+            if let Some(route) = play_route {
+                self.play_route(ui.ctx, route)
+            }
+        } else if r.clicked() {
             self.v.shelf_row = n;
             match route {
                 Some(route) => self.navigate_side(route, 6 + n),
                 None => self.open(ui.ctx, &i.uri),
             }
-        } else if r.secondary_clicked {
+        } else if r.secondary_clicked || play_secondary {
             self.popup(ui.ctx, Menu::library_item(i))
         }
-        if !r.focused {
+        if !(r.focused || play_focused) {
             return None;
         }
         let line = cols as isize;
@@ -2584,5 +2631,58 @@ mod tests {
         assert_eq!(names(LibrarySort::Added), ["Liked Songs", "Night Ferry", "Mix", "Coast", "ember", "Trips"]);
         assert_eq!(names(LibrarySort::Name), ["Coast", "ember", "Liked Songs", "Mix", "Night Ferry", "Trips"]);
         assert_eq!(names(LibrarySort::Creator), ["Liked Songs", "Mix", "Night Ferry", "ember", "Coast", "Trips"], "a generated name is no creator");
+    }
+    #[test]
+    fn playable_item_routes_cover_music_and_skip_folders() {
+        let item = |kind, uri: &str| LibraryItem { kind, uri: uri.into(), ..Default::default() };
+        assert!(playable_item_route(&item(LibraryKind::Playlist, "spotify:playlist:abc")).is_some());
+        assert!(playable_item_route(&item(LibraryKind::LikedSongs, LIKED_SONGS_URI)).is_some());
+        assert!(playable_item_route(&item(LibraryKind::Album, "spotify:album:abc")).is_some());
+        assert!(playable_item_route(&item(LibraryKind::Artist, "spotify:artist:abc")).is_some());
+        assert!(playable_item_route(&item(LibraryKind::Show, "spotify:show:abc")).is_some());
+        assert!(playable_item_route(&item(LibraryKind::YourEpisodes, "spotify:collection:your-episodes")).is_some());
+        assert!(playable_item_route(&item(LibraryKind::Folder, "spotify:user:me:folder:1")).is_none());
+        assert!(playable_item_route(&item(LibraryKind::Other, "")).is_none());
+    }
+    #[test]
+    fn library_cover_click_plays_without_opening_row() {
+        use rust_glass::input::Event::*;
+        let mut ctx = Context::new();
+        let (mut play_clicks, mut open_clicks, mut menu_clicks) = (0, 0, 0);
+        let c = rect(10., 10., 220., 52.);
+        let art = sub(c, 8., 8., 36., 36.);
+        let on_art = art.center();
+        let on_row = vec2(c.left() + 120., c.center().y);
+        for n in 0..80 {
+            let events = match n {
+                1 => vec![PointerMoved(on_art)],
+                10 => vec![PointerDown],
+                12 => vec![PointerUp],
+                20 => vec![SecondaryDown],
+                30 => vec![PointerMoved(on_row)],
+                40 => vec![PointerDown],
+                42 => vec![PointerUp],
+                _ => vec![],
+            };
+            ctx.begin_frame(vec2(300., 120.), 1., n as f64 / 60., &events);
+            region(&mut ctx, "library", c, |ui| {
+                let id = ui.make_id(("item", "spotify:playlist:abc"));
+                let r = ui.interact(id, c, Sense::Click);
+                let pr = ui.interact(id.with("play"), art, Sense::Click);
+                if n >= 2 && n < 25 {
+                    assert!(ui.pointer_in(c));
+                    assert!(pr.hovered);
+                }
+                if pr.clicked() {
+                    play_clicks += 1;
+                } else if r.clicked() {
+                    open_clicks += 1;
+                } else if r.secondary_clicked || pr.secondary_clicked {
+                    menu_clicks += 1;
+                }
+            });
+            ctx.end_frame();
+        }
+        assert_eq!((play_clicks, open_clicks, menu_clicks), (1, 1, 1));
     }
 }
