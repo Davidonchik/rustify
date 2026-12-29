@@ -1130,8 +1130,9 @@ impl QueueModel {
                 n += 1;
             }
             if self.repeat == RepeatMode::Context {
+                // The rest of this pass is already in the preview.
                 let mut n = 0;
-                while n < len && out.len() < limit {
+                while n <= self.shuffle_pos && n < len && out.len() < limit {
                     let idx = self.shuffle_order[n];
                     if let Some(t) = self.context_tracks.get(idx) {
                         if !self.is_blocked(t) {
@@ -3444,6 +3445,21 @@ mod tests {
         assert!(q.next_track(true).is_none());
         seen.sort();
         assert_eq!(seen, (0..8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn shuffle_repeat_previews_one_pass() {
+        let mut q = QueueModel::new();
+        q.set_shuffle(true);
+        q.set_context("ctx".into(), "c".into(), vec![track("a"), track("b"), track("c")], 0);
+        q.repeat = RepeatMode::Context;
+        for _ in 0..3 {
+            let mut shown = titles(&q);
+            shown.sort();
+            assert_eq!(shown, ["a", "b", "c"]);
+            assert_eq!(q.upcoming(1).len(), 1);
+            q.next_track(true).unwrap();
+        }
     }
 
     /// A shuffled list of `n` songs, named by their numbers, that wants suggestions.
