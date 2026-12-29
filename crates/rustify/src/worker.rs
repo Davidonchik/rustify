@@ -851,7 +851,7 @@ async fn download_playlist_job(
             return DownloadOutcome::Cancelled;
         }
         if !cache.is_pinned(track_uri) {
-            let result = wait_or_cancel(download_track(&sp, cache, track_uri), cancel).await;
+            let result = wait_or_cancel(download_track(&sp, cache, track_uri, quality), cancel).await;
             match result {
                 None => return DownloadOutcome::Cancelled,
                 Some(Err(e)) => {
@@ -908,7 +908,7 @@ async fn export_tracks_job(
         if idx > 0 {
             j.send(Event::ExportProgress(id, title.clone(), idx, total));
         }
-        match wait_or_cancel(export_track(&sp, &cache, &track, &dir), cancel).await {
+        match wait_or_cancel(export_track(&sp, &cache, &track, &dir, quality), cancel).await {
             None => return ExportOutcome::Cancelled,
             Some(Ok(_)) => {
                 saved += 1;
@@ -941,6 +941,7 @@ async fn export_track(
     cache: &AudioCache,
     track: &Track,
     dir: &std::path::Path,
+    quality: AudioQuality,
 ) -> Result<PathBuf, SpotifyError> {
     if !track.playable
         || track.uri.is_empty()
@@ -957,8 +958,8 @@ async fn export_track(
         .await
         .unwrap_or_else(|| track.uri.clone());
     let cached = cache
-        .get(&track.uri)
-        .or_else(|| (resolved != track.uri).then(|| cache.get(&resolved)).flatten());
+        .get_for_download(&track.uri, quality)
+        .or_else(|| (resolved != track.uri).then(|| cache.get_for_download(&resolved, quality)).flatten());
     let (format, data) = match cached {
         Some(v) => v,
         None => sp.fetch_decrypted_ogg(&resolved).await?,
@@ -990,16 +991,17 @@ async fn download_track(
     sp: &SpClient,
     cache: &AudioCache,
     track_uri: &str,
+    quality: AudioQuality,
 ) -> Result<(), SpotifyError> {
     let resolved = sp
         .resolved_track_uri(track_uri)
         .await
         .unwrap_or_else(|| track_uri.to_string());
-    if let Some((format, data)) = cache.get(track_uri) {
+    if let Some((format, data)) = cache.get_for_download(track_uri, quality) {
         return cache.put_pinned(track_uri, format, rustify_core::downloads::playable_ogg(&data));
     }
     if resolved != track_uri {
-        if let Some((format, data)) = cache.get(&resolved) {
+        if let Some((format, data)) = cache.get_for_download(&resolved, quality) {
             return cache.put_pinned(track_uri, format, rustify_core::downloads::playable_ogg(&data));
         }
     }

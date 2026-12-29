@@ -124,8 +124,19 @@ impl AudioCache {
     }
 
     pub fn get(&self, uri: &str) -> Option<(u32, Vec<u8>)> {
+        Self::read_audio(self.open(uri)?)
+    }
+
+    /// A download can request a different quality than the one used for playback.
+    pub fn get_for_download(&self, uri: &str, quality: crate::spclient::AudioQuality) -> Option<(u32, Vec<u8>)> {
+        let key = Self::key_for(uri, quality.cache_tag());
+        let entry = Self::read_entry(&self.data_path_for(&key), &self.format_path_for(&key))
+            .or_else(|| Self::read_entry(&self.pinned_data_path(uri), &self.pinned_format_path(uri)))?;
+        Self::read_audio(entry)
+    }
+
+    fn read_audio((format, mut file): (u32, fs::File)) -> Option<(u32, Vec<u8>)> {
         use std::io::Read;
-        let (format, mut file) = self.open(uri)?;
         let mut data = Vec::new();
         file.read_to_end(&mut data).ok()?;
         Some((format, data))
@@ -410,6 +421,26 @@ mod tests {
         assert!(!cache.is_pinned("spotify:track:drop"));
         assert!(cache.put_pinned("spotify:track:short", 1, &[0u8; 8]).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn downloads_look_up_the_requested_quality() {
+        use crate::spclient::AudioQuality;
+        use std::io::Write;
+        let cache = temp_cache("download-quality", 1024);
+        let uri = "spotify:track:example";
+        for (quality, format) in [(AudioQuality::Low, 0), (AudioQuality::Lossless, 16)] {
+            let entry = cache.begin_tagged(uri, format, quality.cache_tag()).unwrap();
+            entry.file().unwrap().write_all(&[1; 100]).unwrap();
+            entry.commit().unwrap();
+        }
+        assert_eq!(cache.get_for_download(uri, AudioQuality::Low).unwrap().0, 0);
+        assert_eq!(cache.get_for_download(uri, AudioQuality::Lossless).unwrap().0, 16);
+        assert!(cache.get_for_download(uri, AudioQuality::High).is_none());
+        cache.put_pinned(uri, 1, &[2; 100]).unwrap();
+        assert_eq!(cache.get_for_download(uri, AudioQuality::High).unwrap().0, 1);
+        assert_eq!(cache.get_for_download(uri, AudioQuality::Lossless).unwrap().0, 16);
+        let _ = fs::remove_dir_all(cache.dir());
     }
 
     #[test]
