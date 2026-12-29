@@ -2697,6 +2697,18 @@ pub async fn load_artist_first_year(
     min_year(v.pointer("/data/artistUnion/discography/all").unwrap_or(&v))
 }
 
+fn track_lookup(v: &Value, uri: &str) -> Option<Track> {
+    crate::pathfinder::ensure_no_errors(v).ok()?;
+    let data = v.pointer("/data/trackUnion")?;
+    // parse_track supplies a title and assumes playability for missing fields.
+    if data.get("name").and_then(Value::as_str).is_none()
+        && data.pointer("/playability/playable").and_then(Value::as_bool) != Some(false)
+    {
+        return None;
+    }
+    Some(parse_track(data, uri))
+}
+
 /// One result per requested URI in order. A failed request has no result,
 /// while a track Spotify marks as unplayable still has metadata.
 pub async fn load_track_results(api: &ApiClient, uris: &[String]) -> Vec<Option<Track>> {
@@ -2708,13 +2720,7 @@ pub async fn load_track_results(api: &ApiClient, uris: &[String]) -> Vec<Option<
             let uri2 = u.clone();
             handles.push(tokio::spawn(async move {
                 let pf = Pathfinder::new(api2);
-                let res = match pf.get_track(&uri2).await {
-                    Ok(v) => {
-                        let t = v.pointer("/data/trackUnion").unwrap_or(&v);
-                        Some(parse_track(t, &uri2))
-                    }
-                    Err(_) => None,
-                };
+                let res = pf.get_track(&uri2).await.ok().and_then(|v| track_lookup(&v, &uri2));
                 (i, res)
             }));
         }
@@ -4478,6 +4484,20 @@ mod tests {
         assert_eq!(cards[0].art.pick(300).as_deref(), Some("https://img/artist"));
         assert_eq!(cards[1].uri, COLLECTION_TRACKS_URI);
         assert_eq!(cards[1].title, "Liked Songs");
+    }
+
+    #[test]
+    fn failed_track_lookups_do_not_become_playable_placeholders() {
+        let uri = "spotify:track:example";
+        let error = json!({"errors":[{"message":"temporary failure"}],"data":{"trackUnion":null}});
+        assert!(track_lookup(&error, uri).is_none());
+        for data in [json!(null), json!({})] {
+            assert!(track_lookup(&json!({"data":{"trackUnion":data}}), uri).is_none());
+        }
+        let blocked = json!({"data":{"trackUnion":{"playability":{"playable":false}}}});
+        assert!(!track_lookup(&blocked, uri).unwrap().playable);
+        let song = json!({"data":{"trackUnion":{"name":"Song"}}});
+        assert_eq!(track_lookup(&song, uri).unwrap().title, "Song");
     }
 
     #[test]
