@@ -227,6 +227,7 @@ fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&s
         feed: if owner == "You" { None } else { feed("playlist", uri) },
         made_for: if owner == "Spotify" { "Mira".into() } else { String::new() },
         public: Some(true),
+        ..Default::default()
     })
 }
 fn album(id: &str) -> Option<Page> {
@@ -461,6 +462,16 @@ fn build(r: &Route) -> Option<Page> {
         Route::Library(f) if f.is_empty() => Some(Page::Library(library())),
         Route::Library(_) => Some(Page::Library(LibraryV3 { items: library().items.into_iter().filter(|i| i.kind == LibraryKind::Playlist).collect(), total_count: 4 })),
         Route::Item(u, _) => item(u),
+        Route::ArtistTracks(u) => {
+            let Page::Artist(a) = item(u)? else { return None };
+            let tracks: Vec<_> = all_tracks().into_iter().filter(|t| t.artists.iter().any(|by| by.uri == *u)).collect();
+            let list = PlaylistPage {
+                uri: ArtistTracks::context(u), title: a.name, art: a.art, color: a.color,
+                total_tracks: tracks.len() as u64, total_ms: tracks.iter().map(|t| t.duration_ms).sum(),
+                tracks, ..Default::default()
+            };
+            Some(Page::ArtistTracks(Box::new(ArtistSongs { list, ..Default::default() })))
+        }
         Route::Cards(_) => None,
         Route::Genre(u) => Some(Page::Genre(genre(u))),
         Route::Author(_) => {

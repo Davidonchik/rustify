@@ -393,7 +393,7 @@ fn makes_room(route: &Route, page: Option<&Page>) -> Option<bool> {
     match Place::of(route) {
         Some(place) => Some(place == Place::Songs),
         None if *route == Route::Settings => Some(false),
-        None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Files(_))),
+        None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::ArtistTracks(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Files(_))),
     }
 }
 /// The best match of a search and the songs next to it on a page of this width: how wide the first one is
@@ -3106,14 +3106,16 @@ impl Desk {
                 self.strip_arrows(ui, KEY, view, ends, view.top() + tall * 0.5, page * pitch, max)
             })
         }
-        // The title tells which of the two is there.
+        // The link stays put as the two titles trade places.
+        let head = self.artist_tracks_button(ui, sub(b, 0., 0., w, 26.), &a.uri);
         let gone = if lead > 1. { (x / lead).clamp(0., 1.) } else { 0. };
         let old = ui.opacity;
         if n > 0 {
             let seen = if both { next.max(gone * 2. - 1.) } else { 1. };
             ui.opacity = old * seen;
             let more = seen > 0.5 && (n > 3 * page as usize || open);
-            if seen > 0.01 && self.section_link(ui, "top-songs", sub(b, left, 0., w - left, 26.), tr("Top songs"), more) && !self.v.opened.remove(&key) {
+            let title = sub(head, left, 0., head.width() - left, 26.);
+            if seen > 0.01 && title.width() > 18. && self.section_link(ui, "top-songs", title, tr("Top songs"), more) && !self.v.opened.remove(&key) {
                 self.v.opened.insert(key);
             }
             ui.opacity = old
@@ -3122,7 +3124,7 @@ impl Desk {
         let seen = next.max(1. - gone * 2.);
         ui.opacity = old * seen;
         if seen > 0.01 {
-            text(ui, sub(b, 0., 0., w, 26.), tr("Latest release"), section_size(), Weight::Bold, WHITE)
+            text(ui, head, tr("Latest release"), section_size(), Weight::Bold, WHITE)
         }
         ui.opacity = old;
         let first = lerp(w.min(420.), left - gap, next).max(ART + 60.);
