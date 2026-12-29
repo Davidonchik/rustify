@@ -230,7 +230,9 @@ pub fn export_file_base(track: &Track) -> String {
         clean.push(ch);
     }
     let clean = clean.trim().trim_end_matches(['.', ' ']).trim();
-    let clean: String = clean.chars().take(120).collect();
+    // Leave room inside 255 bytes for a reserved-name prefix, numbering and .flac.part.
+    let clean: String = clean.char_indices().take(120)
+        .take_while(|(i, ch)| i + ch.len_utf8() <= 230).map(|(_, ch)| ch).collect();
     let clean = clean.trim_end_matches(['.', ' ']).trim();
     let clean = if clean.is_empty() { "Track" } else { clean };
     let stem = clean.split('.').next().unwrap_or(clean).to_ascii_uppercase();
@@ -805,6 +807,16 @@ mod tests {
         assert!(manifest.get("spotify:playlist:good").is_some());
         assert!(manifest.get("spotify:playlist:bad").is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn long_export_names_leave_room_for_the_suffix() {
+        let mut t = track("a", &"\u{754c}".repeat(90));
+        t.artist_names.clear();
+        let base = export_file_base(&t);
+        assert!(t.title.starts_with(&base));
+        assert!(!base.is_empty());
+        assert!(format!("{base} (4294967295).flac.part").len() <= 255);
     }
 
     #[test]
