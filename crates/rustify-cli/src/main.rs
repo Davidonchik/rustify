@@ -72,6 +72,24 @@ fn play_ogg_bytes(data: &[u8], seconds: f64) -> Result<(), std::io::Error> {
     Ok(())
 }
 
+fn move_position(value: Option<&str>) -> Option<rustify_core::actions::PlaylistPosition> {
+    use rustify_core::actions::PlaylistPosition;
+    match value? {
+        "top" => Some(PlaylistPosition::Top),
+        "bottom" => Some(PlaylistPosition::Bottom),
+        _ => None,
+    }
+}
+
+#[test]
+fn playlist_moves_need_a_destination() {
+    use rustify_core::actions::PlaylistPosition;
+    assert!(matches!(move_position(Some("top")), Some(PlaylistPosition::Top)));
+    assert!(matches!(move_position(Some("bottom")), Some(PlaylistPosition::Bottom)));
+    assert!(move_position(None).is_none());
+    assert!(move_position(Some("tpo")).is_none());
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -722,10 +740,7 @@ async fn main() {
         "playlist-move" => {
             let playlist = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
             let uid = args.get(2).map(String::as_str).unwrap_or_else(|| usage());
-            let pos = match args.get(3).map(String::as_str).unwrap_or("bottom") {
-                "top" => rustify_core::actions::PlaylistPosition::Top,
-                _ => rustify_core::actions::PlaylistPosition::Bottom,
-            };
+            let pos = move_position(args.get(3).map(String::as_str)).unwrap_or_else(|| usage());
             let result: Result<(), rustify_core::SpotifyError> = async {
                 rustify_core::actions::move_playlist_items(
                     &api,
