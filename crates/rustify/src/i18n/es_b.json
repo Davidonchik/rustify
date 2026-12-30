@@ -986,4 +986,9 @@
  "No listening activity": "Sin actividad de escucha",
  "What the people you follow play on Spotify shows here.": "Lo que escuchan en Spotify las personas que sigues aparece aquí.",
  "now": "ahora"
+,
+ "Get mix": "Cargar mezcla",
+ "Mix loaded from Spotify": "Mezcla cargada desde Spotify",
+ "No mix in Spotify for this playlist": "Esta lista no tiene mezcla en Spotify",
+ "Couldn’t load the mix from Spotify": "No se pudo cargar la mezcla desde Spotify"
 }

@@ -988,4 +988,9 @@
  "No listening activity": "Kuulamistegevust pole",
  "What the people you follow play on Spotify shows here.": "Siin kuvatakse, mida sinu jälgitavad inimesed Spotifys kuulavad.",
  "now": "praegu"
+,
+ "Get mix": "Hangi mix",
+ "Mix loaded from Spotify": "Mix laaditi Spotifyst",
+ "No mix in Spotify for this playlist": "Sellel esitusloendil pole Spotifys mixi",
+ "Couldn’t load the mix from Spotify": "Spotifyst ei saanud mixi laadida"
 }

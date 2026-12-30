@@ -988,4 +988,9 @@
  "No listening activity": "Geen luisteractiviteit",
  "What the people you follow play on Spotify shows here.": "Hier verschijnt wat de mensen die je volgt op Spotify afspelen.",
  "now": "nu"
+,
+ "Get mix": "Mix laden",
+ "Mix loaded from Spotify": "Mix geladen van Spotify",
+ "No mix in Spotify for this playlist": "Deze playlist heeft geen mix op Spotify",
+ "Couldn’t load the mix from Spotify": "Kan mix niet laden van Spotify"
 }

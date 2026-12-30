@@ -988,4 +988,9 @@
  "No listening activity": "Καμία δραστηριότητα ακρόασης",
  "What the people you follow play on Spotify shows here.": "Εδώ εμφανίζεται τι ακούν στο Spotify τα άτομα που ακολουθείς.",
  "now": "τώρα"
+,
+ "Get mix": "Φόρτωση mix",
+ "Mix loaded from Spotify": "Το mix φορτώθηκε από το Spotify",
+ "No mix in Spotify for this playlist": "Αυτή η λίστα αναπαραγωγής δεν έχει mix στο Spotify",
+ "Couldn’t load the mix from Spotify": "Δεν ήταν δυνατή η φόρτωση του mix από το Spotify"
 }

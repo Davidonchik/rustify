@@ -988,4 +988,9 @@
  "No listening activity": "청취 활동 없음",
  "What the people you follow play on Spotify shows here.": "팔로우하는 사람들이 Spotify에서 재생하는 내용이 여기에 표시됩니다.",
  "now": "방금"
+,
+ "Get mix": "믹스 가져오기",
+ "Mix loaded from Spotify": "Spotify에서 믹스를 불러왔습니다",
+ "No mix in Spotify for this playlist": "이 재생목록에는 Spotify에 믹스가 없습니다",
+ "Couldn’t load the mix from Spotify": "Spotify에서 믹스를 불러오지 못했습니다"
 }

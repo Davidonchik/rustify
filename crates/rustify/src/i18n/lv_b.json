@@ -988,4 +988,9 @@
  "No listening activity": "Nav klausīšanās aktivitātes",
  "What the people you follow play on Spotify shows here.": "Šeit būs redzams, ko Spotify klausās cilvēki, kuriem tu seko.",
  "now": "tagad"
+,
+ "Get mix": "Ielādēt miksu",
+ "Mix loaded from Spotify": "Mikss ielādēts no Spotify",
+ "No mix in Spotify for this playlist": "Šim atskaņošanas sarakstam nav miksa Spotify",
+ "Couldn’t load the mix from Spotify": "Nevarēja ielādēt miksu no Spotify"
 }

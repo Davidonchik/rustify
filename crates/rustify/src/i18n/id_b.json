@@ -993,4 +993,9 @@
  "No listening activity": "Belum ada aktivitas mendengarkan",
  "What the people you follow play on Spotify shows here.": "Apa yang diputar orang yang kamu ikuti di Spotify akan muncul di sini.",
  "now": "baru saja"
+,
+ "Get mix": "Ambil mix",
+ "Mix loaded from Spotify": "Mix dimuat dari Spotify",
+ "No mix in Spotify for this playlist": "Playlist ini tidak memiliki mix di Spotify",
+ "Couldn’t load the mix from Spotify": "Tidak dapat memuat mix dari Spotify"
 }

@@ -2737,9 +2737,10 @@ impl Desk {
         let word = ui.ctx.measure(label, 14.5, Weight::Semibold).x;
         // At the other end, in line with the songs, where it has room for its name.
         let mix_w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
-        let before_mix = a.width() - mix_w;
+        let sync = mixes && uri.starts_with("spotify:playlist:");
+        let before_mix = (a.width() - mix_w - if sync { 46. } else { 0. }).max(0.);
         let mix_wide = mixes && rounds as f32 * 46. + (word + 60.).max(90.) <= before_mix;
-        let (room, beside) = if mix_wide { (before_mix, rounds) } else { (a.width(), rounds + mixes as usize) };
+        let (room, beside) = if mix_wide { (before_mix, rounds) } else { (a.width(), rounds + mixes as usize + sync as usize) };
         let (play_w, gap, bare) = action_sizes(room, beside, word);
         let t = ui.ctx.animate_bool(ui.make_id("bare-play"), bare, SHEET).clamp(0., 1.);
         let play_w = lerp(if bare { word + 34. } else { play_w }, 36., t);
@@ -2800,6 +2801,12 @@ impl Desk {
                 self.request_mix_action(mixer::MixAction::Toggle(uri.into()), ui.ctx)
             } else if pressed {
                 self.toggle_mix(uri)
+            }
+            if sync {
+                let at = if mix_wide { vec2(a.right() + 12. - mix_w - 24., mid) } else { vec2(x + step, mid) };
+                if round(ui, "mix-sync", at, 36., Icon::Refresh, tr("Get mix"), false) {
+                    self.jobs.sync_playlist_mix(uri.into());
+                }
             }
         }
     }
