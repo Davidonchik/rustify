@@ -224,6 +224,13 @@ pub fn lookup(language: Language, key: &str) -> Option<&'static str> {
     catalog(language)?.get(key).map(String::as_str)
 }
 
+/// Every key with its text in this language.
+#[cfg(all(test, feature = "lab"))]
+pub fn texts(language: Language) -> Vec<(&'static str, &'static str)> {
+    let keys = catalog(Language::Russian).into_iter().flatten().map(|(key, _)| key.as_str());
+    keys.map(|key| (key, lookup(language, key).unwrap_or_else(|| key.split('|').next().unwrap_or(key)))).collect()
+}
+
 /// Keys that render as `text` in the current language. Used by in-app search
 /// so both the shown translation and the original English label match.
 pub fn keys_for(text: &str) -> Vec<&'static str> {

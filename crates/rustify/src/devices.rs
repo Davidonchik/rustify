@@ -21,9 +21,9 @@ pub fn icon_of(kind: DeviceKind) -> Icon {
         K::Computer | K::Chromebook | K::Observer => Icon::Desktop,
         K::Phone | K::Tablet | K::Smartwatch => Icon::Smartphone,
         K::Tv | K::CastVideo | K::CastAudio | K::Stb => Icon::Cast,
-        K::Speaker | K::Avr | K::AudioDongle | K::HomeThing => Icon::Volume,
-        K::GameConsole => Icon::Grid,
-        K::Automobile | K::CarThing => Icon::PointerArrow,
+        K::Speaker | K::Avr | K::AudioDongle | K::HomeThing => Icon::Speaker,
+        K::GameConsole => Icon::Gamepad,
+        K::Automobile | K::CarThing => Icon::Car,
         _ => Icon::Devices,
     }
 }
@@ -84,8 +84,8 @@ impl Desk {
         let a = row(ui, ACTIVE);
         card(ui, "this-computer", a, ROUND, 0.);
         badge(ui, vec2(a.left() + 38., a.center().y), 46., Icon::Desktop, WHITE, 1.);
-        text(ui, sub(a, 76., 0., a.width() - 128., ACTIVE), tr("This computer"), 16.5, Weight::Bold, WHITE);
-        if icon(ui, "refresh-outputs", sub(a, a.width() - 50., 22., 38., 38.), Icon::Repeat, tr("Refresh outputs"), false) {
+        text_snug(ui, sub(a, 76., 0., a.width() - 128., ACTIVE), tr("This computer"), 16.5, Weight::Bold, WHITE);
+        if icon(ui, "refresh-outputs", sub(a, a.width() - 50., 22., 38., 38.), Icon::Refresh, tr("Refresh outputs"), false) {
             self.v.outputs = None;
             self.jobs.outputs()
         }
@@ -180,8 +180,9 @@ impl Desk {
                 } else {
                     ui.opacity = opacity * alone;
                     ui.space(6.);
-                    let b = row(ui, 24.);
-                    text(ui, b, tr("Rustify plays on its own"), 15.5, Weight::Semibold, text_color());
+                    let l = ui.layout_text(tr("Rustify plays on its own"), &TextStyle::new(15.5).weight(Weight::Semibold).wrap(ui.available_width()));
+                    let b = row(ui, l.size.y + 3.);
+                    ui.painter().text(b.min, &l, text_color());
                     para(ui, tr("Other devices and the Spotify app can play something else at the same time. Turn the sync on to see them here and control them."));
                 }
                 ui.opacity = opacity;
@@ -269,7 +270,7 @@ impl Desk {
             // What went wrong may take two lines.
             let l = ui.layout_text(tr(&snap.status), &TextStyle::new(13.).weight(Weight::Medium).wrap(a.width() - 56.));
             ui.painter().text(vec2(a.left() + 4., a.center().y - l.size.y * 0.5), &l, muted_color());
-            if icon(ui, "connect-retry", sub(a, a.width() - 44., 2., 38., 38.), Icon::Repeat, tr("Try again"), false) {
+            if icon(ui, "connect-retry", sub(a, a.width() - 44., 2., 38., 38.), Icon::Refresh, tr("Try again"), false) {
                 self.connect.refresh()
             }
         }
@@ -347,17 +348,23 @@ impl Desk {
             card(ui, "sync", a, ROUND, 0.)
         }
         let (label, w) = (tr("Sync with Connect"), a.width() - 36.);
-        text(ui, sub(a, 18., 13., w - 62., 32.), label, 15., Weight::Semibold, text_color());
+        let whole = ui.ctx.measure(label, 15. * 0.84, Weight::Semibold).x <= w - 56.;
+        if whole {
+            text_snug(ui, sub(a, 18., 13., w - 56., 32.), label, 15., Weight::Semibold, text_color())
+        } else {
+            let l = clamp(ui, label, 12.5, Weight::Semibold, w - 56., 2);
+            ui.painter().text(vec2(a.left() + 18., (a.top() + 29. - l.size.y * 0.5).round()), &l, text_color())
+        }
         let opacity = ui.opacity;
         for (detail, k) in [(tr("One player on all devices"), 2. * t - 1.), (tr("Every device plays its own music"), 1. - 2. * t)] {
             if k > 0.001 {
                 ui.opacity = opacity * k;
-                text(ui, sub(a, 18., 46., w, 19.), detail, 12.5, Weight::Regular, muted_color())
+                text_snug(ui, sub(a, 18., 46., w, 19.), detail, 12.5, Weight::Regular, muted_color())
             }
         }
         ui.opacity = opacity;
         let mut on = !self.extra.no_connect;
-        let (size, y) = if css::spotify() { (36., 16.5) } else { (52., 15.5) };
+        let (size, y) = if css::spotify() && !css::see_through() { (36., 16.5) } else { (52., 15.5) };
         let r = ui.in_rect("sync-switch", sub(a, a.width() - 16. - size, y, size, 32.), |ui| ui.add(Toggle::new(&mut on).scale(0.86).tint(accent_color())));
         ui.ctx.access_label(r.id, label);
         if r.changed() {

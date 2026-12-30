@@ -5,6 +5,7 @@
  "Already in playlist": "Sudah ada di playlist",
  "Couldn’t check playlist": "Gagal memeriksa playlist",
  "Don’t add": "Jangan tambahkan",
+ "Added by": "Ditambahkan oleh",
  "## What’s new": "## Yang baru",
  ", selected": ", dipilih",
  "0 dB": "0 dB",
@@ -356,7 +357,7 @@
  "Move down": "Pindah ke bawah",
  "Move to bottom": "Pindah ke paling bawah",
  "Move to top": "Pindah ke paling atas",
- "Move to:": "Pindah ke:",
+ "Move to folder": "Pindahkan ke folder",
  "Move up": "Pindah ke atas",
  "Other": "Lainnya",
  "Pinned": "Disematkan",
@@ -449,5 +450,10 @@
  "Source: {sources}": "Sumber: {sources}",
  "Couldn't reach Spotify. Check your connection.": "Spotify tidak bisa dijangkau. Periksa koneksi Anda.",
  "AutoPlay": "Putar Otomatis",
- "Continue Playing": "Lanjutkan Pemutaran"
+ "Continue Playing": "Lanjutkan Pemutaran",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Nada mengikuti kecepatan",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Nada mengikuti kecepatan. Tekan BPM di samping lagu di pemutar untuk mengubah hanya lagu itu.",
+ "All songs go over into each other": "Semua lagu saling beralih",
+ "Mix all songs": "Campur semua lagu"
 }

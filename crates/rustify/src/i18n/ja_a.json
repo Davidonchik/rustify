@@ -5,6 +5,7 @@
  "Already in playlist": "プレイリストに追加済み",
  "Couldn’t check playlist": "プレイリストを確認できません",
  "Don’t add": "追加しない",
+ "Added by": "追加者",
  "## What’s new": "## 新機能",
  ", selected": ", 選択中",
  "0 dB": "0 dB",
@@ -25,7 +26,7 @@
  "A newer version is installed. Download the latest Setup.": "新しいバージョンがインストールされています。最新のセットアップをダウンロードしてください。",
  "APPIMAGE": "APPIMAGE",
  "AUTOBIOGRAPHY": "自伝",
- "About": "このアプリについて",
+ "About": "アーティストについて",
  "About Rustify": "Rustifyについて",
  "About the artist": "アーティストについて",
  "Accept": "同意する",
@@ -357,7 +358,7 @@
  "Move down": "下に移動",
  "Move to bottom": "一番下に移動",
  "Move to top": "一番上に移動",
- "Move to:": "移動先:",
+ "Move to folder": "フォルダに移動",
  "Move up": "上に移動",
  "Other": "その他",
  "Pinned": "ピン留め済み",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "エピソード / チャプター",
  "Version {version}  ·  {status}": "バージョン{version}  ·  {status}",
  "Clear cache  ·  {size} MB": "キャッシュを削除  ·  {size} MB",
- "Source: {sources}": "提供元: {sources}"
+ "Source: {sources}": "提供元: {sources}",
+ "Vinyl": "アナログ",
+ "Pitch follows speed": "ピッチが速度に追従",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "ピッチが速度に追従します。曲だけを変更するには、プレーヤーで曲の横の BPM を押します。",
+ "All songs go over into each other": "すべての曲がつながります",
+ "Mix all songs": "すべての曲をミックス"
 }

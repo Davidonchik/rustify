@@ -503,7 +503,13 @@ impl Widget for TextEdit<'_> {
             let c = origin + vec2(cx, cy);
             ui.ctx.ime_area = Some(Rect { min: c, max: c + vec2(1.0, ch) });
         }
-        let hint = ui.layout_text(self.hint, &st);
+        let mut hint = ui.layout_text(self.hint, &st);
+        if !multi && hint.size.x > inner.width() {
+            // A little smaller where a translation is too long.
+            let mut small = st;
+            small.size = (st.size * inner.width() / hint.size.x * 0.995).max(st.size * 0.84);
+            hint = ui.layout_text(self.hint, &small);
+        }
         let old_clip = ui.clip;
         ui.clip =
             ui.clip.intersect(Rect { min: inner.min - vec2(2.0, 2.0), max: inner.max + vec2(2.0, 2.0) });

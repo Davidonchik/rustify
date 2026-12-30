@@ -5,6 +5,7 @@
  "Already in playlist": "Вече е в плейлиста",
  "Couldn’t check playlist": "Неуспешна проверка",
  "Don’t add": "Не добавяй",
+ "Added by": "Добавено от",
  "## What’s new": "## Какво ново",
  ", selected": ", избрано",
  "0 dB": "0 dB",
@@ -357,7 +358,7 @@
  "Move down": "Преместване надолу",
  "Move to bottom": "Преместване най-долу",
  "Move to top": "Преместване най-горе",
- "Move to:": "Преместване в:",
+ "Move to folder": "Преместване в папка",
  "Move up": "Преместване нагоре",
  "Other": "Друго",
  "Pinned": "Закачено",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "Епизод / глава",
  "Version {version}  ·  {status}": "Версия {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Изчистване на кеша  ·  {size} MB",
- "Source: {sources}": "Източник: {sources}"
+ "Source: {sources}": "Източник: {sources}",
+ "Vinyl": "Винил",
+ "Pitch follows speed": "Височината следва скоростта",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Височината следва скоростта. Натисни BPM до песен в плейъра, за да промениш само нея.",
+ "All songs go over into each other": "Всички песни преливат една в друга",
+ "Mix all songs": "Миксирай всички песни"
 }

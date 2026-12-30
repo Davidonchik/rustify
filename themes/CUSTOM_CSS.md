@@ -7,8 +7,7 @@ on their computer, and nobody else gets it. No pull request.
 It is no theme. Themes are written in Rust, and the only CSS that others can have too is a color theme, a file
 with nothing but colors. For both, ask them to press **Copy guide for an AI** under **Suggest a theme** instead.
 
-Two things need no CSS: corners and sizes have sliders on the page of the theme in use, and the glass has some
-under **Settings > Glass**.
+Two things need no CSS: corners and sizes, and the glass. Both have sliders under **Themes > Appearance**.
 
 ## What to do
 
@@ -52,8 +51,8 @@ Rustify is not a web page. There is no layout, no font, no picture, no `url()` a
 whatever is not named here has no effect. Text should stay easy to read on what lies behind it, at
 least 4.5:1, and the background dark, because lines and lights are drawn in white over it.
 
-The sliders under **Settings > Glass** lie over the file. If they were moved, press **Default** there before
-you judge it.
+The sliders for the glass under **Themes > Appearance** lie over the file. If they were moved, press **Default**
+there before you judge it.
 
 ## Corners, sizes and glass
 

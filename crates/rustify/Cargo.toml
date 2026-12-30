@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [features]
 # Dev only, never in a release: offline fixtures, scripted walks and the runtime tuner.
-lab = ["rustify-core/lab", "rustify-player/lab"]
+lab = ["rustify-core/lab", "rustify-player/lab", "rust-glass/marks"]
 
 [dependencies]
 rust-glass = { path = "../../vendor/rust-glass" }
@@ -38,6 +38,9 @@ windows-registry = "0.101"
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
 x11rb = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = { version = "0.13", default-features = false, features = ["xtest"] }

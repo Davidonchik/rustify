@@ -2,7 +2,7 @@
 
 Rustify is an open-source desktop music client maintained by Davidonchik and licensed under [MIT](LICENSE). This policy covers Windows release artifacts.
 
-Free code signing provided by SignPath.io, certificate by SignPath Foundation. Our application is currently pending approval; until it is approved, Windows release artifacts are published unsigned.
+Free code signing provided by SignPath.io, certificate by SignPath Foundation. Windows release artifacts are signed through SignPath when the release workflow has SignPath credentials configured; otherwise the Windows build is published unsigned.
 
 ## Signed artifacts
 
@@ -15,7 +15,9 @@ Only artifacts built and packaged by the public GitHub Actions workflow in this 
 
 - Releases are built from this public repository on a version tag by `.github/workflows/release.yml`.
 - The Windows job runs on a GitHub-hosted `windows-latest` runner, builds with `cargo build --locked --release --workspace`, and packages the artifacts with `scripts/package-windows.ps1`.
-- The unsigned artifact is uploaded as a GitHub Actions artifact and submitted to SignPath.io through the official GitHub connector (`signpath/github-action-submit-signing-request`).
+- The unsigned Windows executables are uploaded as a GitHub Actions artifact and submitted to SignPath.io through the official GitHub connector (`signpath/github-action-submit-signing-request@v3`). The signed executables are uploaded as the artifact published in the GitHub Release.
+- The SignPath project's artifact configuration signs both PE files inside the uploaded ZIP archive; its XML is kept in `.github/signpath/windows-artifact-config.xml`.
+- The release workflow reads `SIGNPATH_API_TOKEN` from GitHub secrets and `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG` from GitHub repository variables. Without them, the unsigned Windows build is published instead.
 - The private signing key is held by SignPath in its HSM and never leaves SignPath. No private key or signing certificate is stored in this repository or in GitHub secrets.
 - Every signing request is manually reviewed and approved by the maintainer in SignPath before the signed artifacts are published to GitHub Releases.
 

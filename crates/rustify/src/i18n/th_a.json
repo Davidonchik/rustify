@@ -5,6 +5,7 @@
  "Already in playlist": "อยู่ในเพลย์ลิสต์แล้ว",
  "Couldn’t check playlist": "ตรวจสอบเพลย์ลิสต์ไม่ได้",
  "Don’t add": "ไม่เพิ่ม",
+ "Added by": "เพิ่มโดย",
  "## What’s new": "## มีอะไรใหม่",
  ", selected": ", เลือกอยู่",
  "0 dB": "0 dB",
@@ -357,7 +358,7 @@
  "Move down": "ย้ายลง",
  "Move to bottom": "ย้ายไปล่างสุด",
  "Move to top": "ย้ายไปบนสุด",
- "Move to:": "ย้ายไปที่:",
+ "Move to folder": "ย้ายไปยังโฟลเดอร์",
  "Move up": "ย้ายขึ้น",
  "Other": "อื่นๆ",
  "Pinned": "ปักหมุดแล้ว",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "ตอน / บท",
  "Version {version}  ·  {status}": "เวอร์ชัน {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "ล้างแคช  ·  {size} MB",
- "Source: {sources}": "แหล่งที่มา: {sources}"
+ "Source: {sources}": "แหล่งที่มา: {sources}",
+ "Vinyl": "ไวนิล",
+ "Pitch follows speed": "ระดับเสียงเปลี่ยนตามความเร็ว",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "ระดับเสียงเปลี่ยนตามความเร็ว กด BPM ข้างเพลงในเครื่องเล่นเพื่อเปลี่ยนเฉพาะเพลงนั้น",
+ "All songs go over into each other": "ทุกเพลงไล่เข้าหากัน",
+ "Mix all songs": "ผสมทุกเพลง"
 }

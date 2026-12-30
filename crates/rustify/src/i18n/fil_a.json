@@ -5,6 +5,7 @@
  "Already in playlist": "Nasa playlist na",
  "Couldn’t check playlist": "Hindi masuri ang playlist",
  "Don’t add": "Huwag idagdag",
+ "Added by": "Idinagdag ni",
  "## What’s new": "## Ano’ng bago",
  ", selected": ", napili",
  "0 dB": "0 dB",
@@ -357,7 +358,7 @@
  "Move down": "Ilipat pababa",
  "Move to bottom": "Ilipat sa dulo",
  "Move to top": "Ilipat sa simula",
- "Move to:": "Ilipat sa:",
+ "Move to folder": "Ilipat sa folder",
  "Move up": "Ilipat pataas",
  "Other": "Iba pa",
  "Pinned": "Naka-pin",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "Episode / Kabanata",
  "Version {version}  ·  {status}": "Bersyon {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "I-clear ang cache  ·  {size} MB",
- "Source: {sources}": "Pinagmulan: {sources}"
+ "Source: {sources}": "Pinagmulan: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Sumusunod ang pitch sa bilis",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Sumusunod ang pitch sa bilis. Pindutin ang BPM sa tabi ng kanta sa player para baguhin lang iyon.",
+ "All songs go over into each other": "Nag-iipon ang lahat ng kanta sa isa't isa",
+ "Mix all songs": "Pagsamahin ang lahat ng kanta"
 }

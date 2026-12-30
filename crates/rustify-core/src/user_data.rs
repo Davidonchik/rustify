@@ -111,9 +111,17 @@ pub fn save_liked(tracks: &[Track]) {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
-    /// 0.0..=1.0 output volume.
+    /// Place of the volume slider, 0.0..=1.0.
     pub volume: f32,
+    /// Up to 0.2.1 the slider multiplied the sound directly. Then it was the third power for a while.
+    #[serde(default)]
+    pub volume_curve: bool,
+    /// The slider goes in even steps of decibels.
+    #[serde(default)]
+    pub volume_steps: bool,
     pub shuffle: bool,
+    /// Similar songs are mixed into what is shuffled.
+    pub smart_shuffle: bool,
     /// "off" | "context" | "track"
     pub repeat: String,
     pub auto_advance: bool,
@@ -138,8 +146,11 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            volume: 0.8,
+            volume: 0.9,
+            volume_curve: true,
+            volume_steps: true,
             shuffle: false,
+            smart_shuffle: false,
             repeat: "off".into(),
             auto_advance: true,
             autoplay: true,
@@ -156,6 +167,18 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    /// Moves a volume from an older slider to the place where it sounds as loud as it did. Returns how
+    /// others from then are moved, or `None` when that is done.
+    pub fn move_volume(&mut self) -> Option<impl Fn(f32) -> f32> {
+        if std::mem::replace(&mut self.volume_steps, true) {
+            return None;
+        }
+        let power = if std::mem::replace(&mut self.volume_curve, true) { 3. } else { 1. };
+        let moved = move |old: f32| if old > 0. { (1. + 0.4 * power * old.min(1.).log10()).max(0.01) } else { 0. };
+        self.volume = moved(self.volume);
+        Some(moved)
+    }
+
     /// Notes one audio file. `false` when it is known, or a folder has it anyway. The scan of a
     /// folder passes over links.
     pub fn add_local_file(&mut self, path: &Path) -> bool {
@@ -252,6 +275,26 @@ mod tests {
     use crate::catalog::Track;
 
     #[test]
+    fn an_old_volume_moves_to_where_it_sounds_the_same() {
+        // 20 dB below full are at 0.6 now, 60 are off the slider, and silence stays.
+        for (text, wanted, others) in [
+            (r#"{"volume": 0.1}"#, 0.6, [(1., 1.), (0.01, 0.2), (0., 0.)]),
+            (r#"{"volume": 0.4641589, "volume_curve": true}"#, 0.6, [(1., 1.), (0.1, 0.01), (0., 0.)]),
+        ] {
+            let mut old: Preferences = serde_json::from_str(text).unwrap();
+            let moved = old.move_volume().unwrap();
+            assert!((old.volume - wanted).abs() < 1e-5, "{text}: {}", old.volume);
+            for (from, to) in others {
+                assert!((moved(from) - to).abs() < 1e-5, "{text}: {from} to {}", moved(from));
+            }
+            assert!(old.move_volume().is_none() && (old.volume - wanted).abs() < 1e-5);
+            let mut again: Preferences = serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+            assert!(again.move_volume().is_none());
+        }
+        assert!(Preferences::default().move_volume().is_none());
+    }
+
+    #[test]
     fn a_folder_takes_over_its_single_files() {
         let mut prefs = Preferences::default();
         assert!(prefs.add_local_folder("/music".into()));
@@ -338,7 +381,7 @@ mod tests {
         // Reading a folder fails on every system, and not because nothing is there.
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
-        assert_eq!(load_preferences_from(&path).volume, 0.8);
+        assert_eq!(load_preferences_from(&path).volume, Preferences::default().volume);
         // The file can be read again, but what is in memory did not come from it.
         fs::remove_dir(&path).unwrap();
         fs::write(&path, "kept").unwrap();
@@ -360,11 +403,12 @@ mod tests {
         let mut p = Preferences::default();
         p.volume = 0.42;
         p.shuffle = true;
+        p.smart_shuffle = true;
         p.repeat = "track".into();
         save_preferences_to(&path, &p).unwrap();
         let loaded = load_preferences_from(&path);
         assert!((loaded.volume - 0.42).abs() < 1e-6);
-        assert!(loaded.shuffle);
+        assert!(loaded.shuffle && loaded.smart_shuffle);
         assert_eq!(loaded.repeat, "track");
         p.last_account = "listener".into();
         p.last_track_uri = "spotify:track:test".into();

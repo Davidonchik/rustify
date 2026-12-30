@@ -5,6 +5,7 @@
  "Already in playlist": "Finns redan i spellistan",
  "Couldn’t check playlist": "Kunde inte kontrollera spellistan",
  "Don’t add": "Lägg inte till",
+ "Added by": "Tillagd av",
  "## What’s new": "## Nyheter",
  ", selected": ", vald",
  "0 dB": "0 dB",
@@ -357,7 +358,7 @@
  "Move down": "Flytta ner",
  "Move to bottom": "Flytta längst ner",
  "Move to top": "Flytta högst upp",
- "Move to:": "Flytta till:",
+ "Move to folder": "Flytta till mapp",
  "Move up": "Flytta upp",
  "Other": "Övrigt",
  "Pinned": "Fäst",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "Avsnitt / kapitel",
  "Version {version}  ·  {status}": "Version {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Rensa cachen  ·  {size} MB",
- "Source: {sources}": "Källa: {sources}"
+ "Source: {sources}": "Källa: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Tonhöjden följer hastigheten",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Tonhöjden följer hastigheten. Tryck på BPM bredvid en låt i spelaren för att bara ändra den.",
+ "All songs go over into each other": "Alla låtar går över i varandra",
+ "Mix all songs": "Mixa alla låtar"
 }

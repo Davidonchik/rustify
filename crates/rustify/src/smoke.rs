@@ -9,12 +9,10 @@ impl App for Demo {
     }
 }
 
-#[test]
-#[ignore = "renders sign-in with a simulated pairing code on a GPU"]
-fn login_screens() {
-    let mut host = Headless::new(760, 540, 1.).unwrap();
-    host.ctx.theme.dark = true;
-    let mut app = Rustify {
+fn signed_out_app(host: &mut Headless) -> Rustify {
+    load_fonts(&mut host.ctx);
+    fonts(&mut host.ctx, Skin::Glass);
+    Rustify {
         #[cfg(windows)]
         start_minimized: false,
         window: None,
@@ -32,7 +30,41 @@ fn login_screens() {
         stored_reduce: false,
         stored_skin: Some(Skin::Glass),
         mini: mini::MiniWindow::default(),
-    };
+    }
+}
+
+#[cfg(feature = "lab")]
+#[test]
+#[ignore = "needs a GPU"]
+fn audit_of_the_sign_in() {
+    for name in ["start", "retry", "waiting", "checking", "proxy"] {
+        crate::lab::walk::audit::screen_in_all_languages(&format!("login-{name}"), || {
+            let mut host = Headless::new(760, 540, 1.).unwrap();
+            host.ctx.theme.dark = true;
+            host.ctx.set_accessibility(true);
+            let mut app = signed_out_app(&mut host);
+            app.auth = match name {
+                "start" => Auth::Start(tr("Connect your Spotify account to get started.")),
+                "retry" => Auth::Start(tr("Your code expired. Request a new one.")),
+                "waiting" => Auth::Waiting { code: "ABCD 1234".into(), url: "https://spotify.com/pair".into(), base: "spotify.com/pair".into(), end: Instant::now() + Duration::from_secs(180) },
+                _ => Auth::Checking,
+            };
+            if name == "proxy" {
+                app.proxy = Some(proxy::Form::default())
+            }
+            host.step(&mut app, 0.02, &[E::Focus(true)]);
+            host.settle(&mut app, 0.8);
+            host
+        })
+    }
+}
+
+#[test]
+#[ignore = "renders sign-in with a simulated pairing code on a GPU"]
+fn login_screens() {
+    let mut host = Headless::new(760, 540, 1.).unwrap();
+    host.ctx.theme.dark = true;
+    let mut app = signed_out_app(&mut host);
     let save = |h: &Headless, name: &str| {
         if let Some(dir) = std::env::var_os("RUSTIFY_SETUP_SHOTS") {
             image::RgbaImage::from_raw(760, 540, h.pixels())

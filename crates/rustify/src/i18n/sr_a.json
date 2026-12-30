@@ -5,6 +5,7 @@
  "Already in playlist": "Већ је на плејлисти",
  "Couldn’t check playlist": "Провера није успела",
  "Don’t add": "Немој да додаш",
+ "Added by": "Dodao/la",
  "## What’s new": "## Šta je novo",
  ", selected": ", izabrano",
  "0 dB": "0 dB",
@@ -25,7 +26,7 @@
  "A newer version is installed. Download the latest Setup.": "Instalirana je novija verzija. Preuzmite najnoviji Setup.",
  "APPIMAGE": "APPIMAGE",
  "AUTOBIOGRAPHY": "AUTOBIOGRAFIJA",
- "About": "O aplikaciji",
+ "About": "O izvođaču",
  "About Rustify": "O aplikaciji Rustify",
  "About the artist": "O izvođaču",
  "Accept": "Prihvati",
@@ -357,7 +358,7 @@
  "Move down": "Pomeri nadole",
  "Move to bottom": "Premesti na dno",
  "Move to top": "Premesti na vrh",
- "Move to:": "Premesti u:",
+ "Move to folder": "Premesti u fasciklu",
  "Move up": "Pomeri nagore",
  "Other": "Ostalo",
  "Pinned": "Zakačeno",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "Epizoda / poglavlje",
  "Version {version}  ·  {status}": "Verzija {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Obriši keš  ·  {size} MB",
- "Source: {sources}": "Izvor: {sources}"
+ "Source: {sources}": "Izvor: {sources}",
+ "Vinyl": "Vinil",
+ "Pitch follows speed": "Visina tona prati brzinu",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Visina tona prati brzinu. Pritisni BPM pored pesme u plejeru da promeniš samo tu.",
+ "All songs go over into each other": "Sve pesme se stope jedna u drugu",
+ "Mix all songs": "Miksuj sve pesme"
 }

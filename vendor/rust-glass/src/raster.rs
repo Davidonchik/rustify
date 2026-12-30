@@ -2,7 +2,7 @@
 //! glyph atlas, then upload one finished frame instead of running DX12 shaders.
 use crate::{
     context::Context,
-    paint::{Cmd, LEANING, MaskInst, ShapeInst},
+    paint::{Cmd, LEANING, MaskInst, SOFT_IMAGE, ShapeInst},
     text::SPRITE_ATLAS_SIZE,
 };
 use std::collections::HashMap;
@@ -79,7 +79,7 @@ impl Raster {
                 let texture = match s.kind {
                     1 => Some(&self.glyph),
                     2 => Some(&self.sprite),
-                    3 | LEANING => self.images.get(&image.0),
+                    3 | LEANING | SOFT_IMAGE => self.images.get(&image.0),
                     _ => None,
                 };
                 if first {
@@ -217,7 +217,7 @@ fn paint(
             let mut mix = 0.;
             match s.kind {
                 // One that leans lies flat here, without its light.
-                1..=3 | LEANING => {
+                1..=3 | LEANING | SOFT_IMAGE => {
                     let Some(tex) = texture else { continue };
                     if u < 0. || v < 0. || u >= 1. || v >= 1. || tex.w == 0 || tex.h == 0 {
                         continue;
@@ -232,6 +232,29 @@ fn paint(
                             let f = (0.5 + (s.radius[0] - x) / (2. * s.radius[1])).clamp(0., 1.);
                             mix = f * f * (3. - 2. * f);
                         }
+                    } else if s.kind == SOFT_IMAGE {
+                        let src = &tex.data[k * 4..k * 4 + 4];
+                        let mut rgb = [src[0] as f32 / 255., src[1] as f32 / 255., src[2] as f32 / 255.];
+                        let py = y - t;
+                        if s.radius[0] > 0. && py < s.radius[0] {
+                            let sa = s.radius[1] * (1. - (py / s.radius[0]).clamp(0., 1.));
+                            for ch in &mut rgb {
+                                *ch *= 1. - sa;
+                            }
+                        }
+                        if s.power < 1. {
+                            let gt = ((v - s.power) / (1. - s.power).max(0.001)).clamp(0., 1.);
+                            for ch in 0..3 {
+                                rgb[ch] += (s.color[ch] - rgb[ch]) * gt;
+                            }
+                        }
+                        if s.color2[3] > 0. {
+                            for ch in 0..3 {
+                                rgb[ch] += (s.color[ch] - rgb[ch]) * s.color2[3];
+                            }
+                        }
+                        c = [(rgb[2] * 255. + 0.5) as u8, (rgb[1] * 255. + 0.5) as u8, (rgb[0] * 255. + 0.5) as u8, 255];
+                        a *= src[3] as f32 / 255.;
                     } else {
                         let src = &tex.data[k * 4..k * 4 + 4];
                         c = [src[2], src[1], src[0], 255];
@@ -373,6 +396,17 @@ mod tests {
         paint(&mut pixels, 4, 4, &s, &[], Some(&red));
         // Blue comes first here.
         assert!(pixels.chunks(4).all(|p| p == [0, 0, 255, 255]), "{pixels:?}");
+    }
+
+    #[test]
+    fn a_soft_image_fades_into_its_tint() {
+        let red = Texture { w: 1, h: 1, data: vec![255, 0, 0, 255] };
+        let mut s: ShapeInst = bytemuck::Zeroable::zeroed();
+        (s.rect, s.clip, s.uv) = ([0., 0., 4., 4.], [0., 0., 4., 4.], [0., 0., 1., 1.]);
+        (s.color, s.color2, s.power, s.kind) = ([0., 0., 1., 1.], [0., 0., 1., 0.5], 1., SOFT_IMAGE);
+        let rows = painted(4, 4, s, Some(&red));
+        // Halfway between red (0,0,255) and blue tint (255,0,0) in BGRA.
+        assert_eq!(rows[1][1], [128, 0, 128, 255]);
     }
 }
 

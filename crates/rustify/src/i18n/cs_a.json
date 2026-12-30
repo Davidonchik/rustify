@@ -5,6 +5,7 @@
  "Already in playlist": "Už je v playlistu",
  "Couldn’t check playlist": "Playlist nelze ověřit",
  "Don’t add": "Nepřidávat",
+ "Added by": "Přidal(a)",
  "## What’s new": "## Co je nového",
  ", selected": ", vybráno",
  "0 dB": "0 dB",
@@ -25,7 +26,7 @@
  "A newer version is installed. Download the latest Setup.": "Je nainstalovaná novější verze. Stáhni si nejnovější instalátor.",
  "APPIMAGE": "APPIMAGE",
  "AUTOBIOGRAPHY": "AUTOBIOGRAFIE",
- "About": "O aplikaci",
+ "About": "O interpretovi",
  "About Rustify": "O Rustify",
  "About the artist": "O interpretovi",
  "Accept": "Přijmout",
@@ -357,7 +358,7 @@
  "Move down": "Posunout dolů",
  "Move to bottom": "Přesunout na konec",
  "Move to top": "Přesunout na začátek",
- "Move to:": "Přesunout do:",
+ "Move to folder": "Přesunout do složky",
  "Move up": "Posunout nahoru",
  "Other": "Ostatní",
  "Pinned": "Připnuto",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "Epizoda / kapitola",
  "Version {version}  ·  {status}": "Verze {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Vymazat mezipaměť  ·  {size} MB",
- "Source: {sources}": "Zdroj: {sources}"
+ "Source: {sources}": "Zdroj: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Výška tónu sleduje rychlost",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Výška tónu sleduje rychlost. Stiskněte BPM vedle skladby v přehrávači, pokud chcete změnit jen ji.",
+ "All songs go over into each other": "Všechny skladby na sebe plynule navazují",
+ "Mix all songs": "Mixovat všechny skladby"
 }

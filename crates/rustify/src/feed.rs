@@ -317,7 +317,8 @@ impl Desk {
             f.movie.uri = p.track.uri.clone();
             f.movie.info = p.canvas.clone().filter(|c| c.kind.starts_with("VIDEO"))
         }
-        let wanted = !ctx.software_renderer() && (!cfg!(windows) || self.extra.canvas);
+        // The videos of previews are part of the feed itself, not the optional Canvas of Now Playing.
+        let wanted = !ctx.software_renderer();
         if let (Some(info), true) = (f.movie.info.clone(), wanted && f.movie.frames.is_empty() && f.movie.task.is_none() && f.movie.video_due(ctx.time)) {
             let token = f.movie.next_token();
             f.movie.task = Some(self.jobs.movie(p.track.uri.clone(), info, token))
@@ -407,7 +408,7 @@ impl Desk {
                 } else {
                     let a = Rect::from_center_size(full.center(), vec2(full.width() - 80., 226.));
                     let again = ui.in_rect("none", a, |ui| match f.error {
-                        Some(why) => state(ui, Icon::Wifi, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Repeat))),
+                        Some(why) => state(ui, Icon::WifiOff, tr("Couldn’t open this page"), why, Some((tr("Try again"), Icon::Refresh))),
                         None => state(ui, Icon::Music, tr("Nothing here"), "", None),
                     });
                     if again {

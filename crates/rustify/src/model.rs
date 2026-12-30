@@ -1,6 +1,7 @@
 use super::*;
 pub use crate::i18n::Language;
 pub use rustify_core::spclient::AudioQuality;
+pub use rustify_core::VolumeLevel;
 
 pub const LIKED: &str = COLLECTION_TRACKS_URI;
 pub const LOCAL: &str = "rustify:files";
@@ -353,6 +354,8 @@ pub enum Pane {
     Connect,
     AudioOutput,
     Details,
+    /// What the people the listener follows are playing.
+    Friends,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Transition {
@@ -552,6 +555,8 @@ pub struct Moods {
     /// What the chip that is pressed looks for.
     pub on: Option<String>,
 }
+/// The order of a list, and the mood its songs have.
+pub type ListLook = (PlaylistSortSetting, Option<String>);
 /// What the button with three lines puts in order: the songs of a list, or the covers of a page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sorted {
@@ -738,6 +743,9 @@ pub struct Extras {
     pub skin: Option<Skin>,
     #[serde(default)]
     pub appearance: Appearance,
+    /// Change it with [`icons::set`].
+    #[serde(deserialize_with = "crate::icons::known")]
+    pub icon: crate::icons::AppIcon,
     pub last_volume: Option<f32>,
     pub history: Vec<String>,
     /// Songs played here, the latest first.
@@ -773,8 +781,9 @@ pub struct Extras {
     pub artists_width: f32,
     /// Width the listener gave the library. 0 is the usual one.
     pub library_width: f32,
-    /// The sheet with the queue of the Apple Music version also has the song as Spotify shows it, and the
-    /// lyrics open in the big player.
+    /// From before every theme had settings of its own, like `plain`, `theme_background` and `glass`.
+    /// [`themes::convert`] puts them there.
+    #[serde(skip_serializing)]
     pub spotify_panel: bool,
     /// The sheet on the right that was open in the Apple Music version, which opens again at the next start.
     #[serde(default)]
@@ -790,6 +799,7 @@ pub struct Extras {
     /// Draws every frame in full, however busy the graphics card is.
     pub no_tune: bool,
     pub close_behavior: CloseBehavior,
+    #[serde(skip_serializing)]
     pub plain: bool,
     pub output: Option<String>,
     pub audio_quality: AudioQuality,
@@ -806,6 +816,8 @@ pub struct Extras {
     #[serde(default)]
     pub hotkeys: bool,
     pub no_connect: bool,
+    /// The shuffle button only shuffles.
+    pub no_smart_shuffle: bool,
     pub custom_css: bool,
     /// From before every theme was a part of the app: a style sheet that changed one.
     /// [`themes::convert`] takes it apart.
@@ -814,16 +826,27 @@ pub struct Extras {
     /// What the listener changed about the shape of the themes, by the names in [`css::SIZES`].
     #[serde(default)]
     pub shapes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f32>>,
-    /// The file name of the chosen color theme. Without one the theme has its own colors.
+    /// The color theme chosen for each theme, by the name of the theme.
     #[serde(default)]
+    pub theme_colors: std::collections::BTreeMap<String, String>,
+    /// The color theme chosen before every theme kept its own. [`themes::convert`] moves it.
+    #[serde(default, skip_serializing)]
     pub theme: Option<String>,
-    /// Their background instead of the cover of the song, in the glass version.
-    #[serde(default)]
+    #[serde(skip_serializing)]
     pub theme_background: bool,
-    /// Element color overrides shared by both interface versions.
+    /// What the listener changed about each theme, by the names in [`appearance::settings_of`]. Ask
+    /// [`Extras::theme_switch`] and the like, which know what is usual.
+    pub theme_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>,
+    /// Element color overrides of each theme, by the name of the theme.
     #[serde(default)]
+    pub palettes: std::collections::BTreeMap<String, crate::css::ThemeColors>,
+    /// Element color overrides before every theme kept its own. [`themes::convert`] moves them.
+    #[serde(default, skip_serializing)]
     pub colors: crate::css::ThemeColors,
-    pub glass: glass::GlassStyle,
+    #[serde(skip_serializing)]
+    pub glass: Option<glass::GlassStyle>,
+    /// The glass of each theme. [`Extras::glass`] is that of the one in use.
+    pub glasses: std::collections::BTreeMap<String, glass::GlassStyle>,
     pub skip_dj_speech: bool,
     /// How fast podcasts are played, where that is not the usual speed.
     pub pace: Option<f32>,
@@ -879,8 +902,15 @@ pub struct Extras {
     pub show_sort: HashMap<String, EpisodeSort>,
     /// Playlists whose songs go over into each other, by URI.
     pub mixes: HashMap<String, mixer::Mix>,
+    /// Mix for every song, whichever list it plays from.
+    pub global_mix: mix_all::GlobalMix,
     /// Semitones songs are moved by. Change it with [`Desk::change_transpose`].
     pub transpose: rustify_player::Transpose,
+    /// How fast songs are played. Change it with [`Desk::change_paces`].
+    pub paces: rustify_player::Paces,
+    /// Songs are played as loud as they were made.
+    pub no_normalize: bool,
+    pub volume_level: VolumeLevel,
     /// Whether the new Mix effects and looping controls were opted into.
     #[serde(default)]
     pub mix_effects: bool,
@@ -949,12 +979,16 @@ impl Extras {
         let over = self.hidden_recent.len().saturating_sub(500);
         self.hidden_recent.drain(..over);
     }
+    /// How loud all songs are played.
+    pub fn normalized(&self) -> Option<VolumeLevel> {
+        (!self.no_normalize).then_some(self.volume_level)
+    }
     pub fn toggle_mute(&mut self, current: f32) -> f32 {
         if current > 0.0 {
             self.last_volume = Some(current);
             0.0
         } else {
-            self.last_volume.unwrap_or(0.3)
+            self.last_volume.unwrap_or(0.8)
         }
     }
 
@@ -1016,6 +1050,8 @@ pub struct View {
     pub library_query: String,
     /// Text filtering the settings rows.
     pub settings_query: String,
+    /// The icons of the app in the settings, once they were shown.
+    pub app_icons: Option<[rust_glass::ImageId; 6]>,
     /// The button that the menu of sort orders and views grows from.
     pub library_sort: Rect,
     /// The list that played last, and since when which ones did. Spotify learns that later.
@@ -1031,8 +1067,6 @@ pub struct View {
     pub library_open: bool,
     /// The window is too narrow for the library to open at all, as in a small tile.
     pub library_stuck: bool,
-    /// The column has Liked Songs above the list, so that leaves them out.
-    pub liked_apart: bool,
     /// Where the edge of the library was drawn, whether a dragged item hovers over it, and how far it is dragged.
     pub library_edge: Rect,
     pub library_drop_over: bool,
@@ -1047,6 +1081,12 @@ pub struct View {
     pub home_prev: Option<HomeData>,
     pub home_dir: f32,
     pub home_at: f64,
+    /// What the open list shows, and what fades out of it since `list_at`.
+    pub list_look: Option<ListLook>,
+    pub list_old: Option<ListLook>,
+    pub list_at: f64,
+    /// How much of the next rows is there, and how far below their place they are.
+    pub rows_in: Option<(f32, f32)>,
     /// Glass that floats over the page: the player, the parts of the line above the page, and the
     /// editor of a transition.
     pub floating: [Rect; 5],
@@ -1090,11 +1130,10 @@ pub struct View {
     /// The button the player menu grows from, and whether volume is in reach without it.
     pub more: Rect,
     pub more_has_volume: bool,
-    /// What the menu of the key grows out of, and whether that is the button for more controls.
-    pub key_from: Option<rust_glass::widgets::popup::PopupFrom>,
-    pub key_from_more: bool,
-    /// Where that menu begins from the left. It keeps to it.
-    pub key_at: Option<f32>,
+    pub key_menu: transpose::SongMenu,
+    pub tempo_menu: transpose::SongMenu,
+    /// The transport button the Mix popup opens from.
+    pub mix_button: Rect,
     pub local_filter: String,
     /// What the page of files shows: 0 is what lies on this computer, and 1 the downloads.
     pub files_tab: u8,
@@ -1169,7 +1208,7 @@ pub struct View {
     /// It gets there without a motion, once.
     pub player_at_once: bool,
     /// What `Desk::look` was made from.
-    pub look_from: Option<(Skin, glass::GlassStyle, [Option<f32>; crate::css::SIZES.len()])>,
+    pub look_from: Option<(Skin, [Option<f32>; crate::css::SIZES.len()])>,
     pub media_tried: bool,
     /// The keys that other windows were asked for last, or `None` while they are off.
     pub hotkeys_for: Option<hotkeys::Keys>,
@@ -1246,6 +1285,8 @@ pub struct View {
     pub connect_prefetched: String,
     pub connect_pending: Option<(String, f64)>,
     pub connect_volume: Option<RemoteVolume>,
+    /// The last message about Spotify Connect, and when it was shown.
+    pub connect_said: Option<(String, f64)>,
     pub connect_active: Option<connect::DeviceView>,
     pub renaming: Option<crate::device_names::Renaming>,
     pub connect_prev_active: Option<connect::DeviceView>,
@@ -1349,7 +1390,8 @@ pub struct RemoteVolume {
     pub target: String,
     pub value: f32,
     pub changed_at: f64,
-    pub sent_at: f64,
+    /// What was sent last. The same value is not sent again.
+    pub sent: Option<f32>,
 }
 pub enum SleepTimer {
     Minutes {
@@ -1471,11 +1513,10 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
     match route {
         Route::Home(_) => Some(0),
         Route::Search(_) | Route::Genre(_) => Some(1),
-        Route::Item(u, _) if u == LIKED => Some(2),
-        Route::Recents(_) => Some(3),
-        Route::Files => Some(4),
-        Route::Themes | Route::Theme(_) => Some(5),
-        Route::Library(_) => Some(6),
+        Route::Recents(_) => Some(2),
+        Route::Files => Some(3),
+        Route::Themes | Route::Theme(_) => Some(4),
+        Route::Library(_) => Some(5),
         _ => None,
     }
 }
@@ -1566,7 +1607,7 @@ mod tests {
     #[test]
     fn mute_preserves_quiet_volume_across_restart() {
         let mut prefs: Extras = serde_json::from_str("{}").unwrap();
-        assert_eq!(prefs.toggle_mute(0.0), 0.3);
+        assert_eq!(prefs.toggle_mute(0.0), 0.8);
         assert_eq!(prefs.toggle_mute(0.02), 0.0);
         let mut restored: Extras =
             serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();

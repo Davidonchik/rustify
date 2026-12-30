@@ -254,7 +254,7 @@ impl Desk {
             .filter(|a| !a.sources.is_empty());
         self.art.wallpaper(
             ctx,
-            wall.filter(|_| !self.extra.plain),
+            wall.filter(|_| self.extra.theme_switch("blurred-artwork")),
             g,
             hint.or(color).unwrap_or(0x9a60ac),
             self.look.light,
@@ -265,17 +265,20 @@ impl Desk {
     pub fn apply_look(&mut self, ctx: &mut Context) {
         let skin = self.extra.skin.unwrap_or_default();
         css::set_skin(skin);
-        let from = Some((skin, self.extra.glass, css::active().sizes()));
+        if skin == Skin::Glass {
+            css::set_backdrop(self.extra.theme_choice("background") == "From the theme", true)
+        }
+        let from = Some((skin, css::active().sizes()));
         if self.v.look_from != from {
             // The first one is there already.
             if self.v.look_from.is_some() {
-                self.look = Look::of(skin, &self.extra.glass)
+                self.look = Look::of(skin)
             }
             self.v.look_from = from
         }
         self.look.apply(ctx);
         css::apply_to_context(ctx, ACCENT);
-        self.extra.glass.apply(ctx)
+        self.extra.glass().apply(ctx)
     }
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
         #[cfg(feature = "lab")]
@@ -285,11 +288,15 @@ impl Desk {
         if css::spotify() {
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+            self.theme_picture(ctx);
             self.spotify_layout(ctx)
         } else if css::apple() {
             self.apple_layout(ctx)
         } else {
             self.backdrop(ctx, g);
+            if self.extra.theme_choice("background") == "From the theme" {
+                self.theme_picture(ctx)
+            }
             self.layout(ctx)
         }
         self.overlays(ctx, show_news);
@@ -317,14 +324,17 @@ impl Desk {
         let ins_edge = (side_open && pane >= 0.999 && !alone && !editing)
             .then(|| self.pull_inspector(ctx, inspector_max));
         let inspector_w = self.inspector_width(inspector_max);
+        let fold = slide(ctx, "library-fold", self.v.rail);
+        let away = slide(ctx, "library-away", self.v.fullscreen && self.v.expanded);
+        let expand = player_slide(ctx, self.v.expanded);
+        // A hidden library must not leave its resize edge listening behind the big player.
+        let covered = away >= 0.999 || alone || mix_full > 0.001;
         let (edge, room) = self.fit_library(
             ctx,
             most,
             side_open.then_some(inspector_w + gap).or_else(|| editing.then_some(t.side + gap)),
+            covered,
         );
-        let fold = slide(ctx, "library-fold", self.v.rail);
-        let away = slide(ctx, "library-away", self.v.fullscreen && self.v.expanded);
-        let expand = player_slide(ctx, self.v.expanded);
         let lang_ease = if self.v.lang_at > 0. && !self.extra.reduce {
             let v = ((ctx.time - self.v.lang_at) / 0.34).clamp(0., 1.) as f32;
             if v < 1. {
@@ -426,12 +436,14 @@ impl Desk {
         self.library_menu(ctx);
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar.width() });
         self.key_menu(ctx);
+        self.tempo_menu(ctx);
+        self.mix_menu(ctx);
         self.leave_mix(ctx)
     }
     /// Folds the library where the window has no room for it. `most` is what it may take while no
     /// side panel is open, and `side` what an open one takes away from that. Returns its edge,
     /// unless that is stuck, and the room there is for it.
-    pub fn fit_library(&mut self, ctx: &mut Context, most: f32, side: Option<f32>) -> (Option<Response>, f32) {
+    pub fn fit_library(&mut self, ctx: &mut Context, most: f32, side: Option<f32>, covered: bool) -> (Option<Response>, f32) {
         let (room, side_open) = (most - side.unwrap_or(0.), side.is_some());
         // Zoom leaves the smallest window a hair short of its size.
         let fits = room > SHELF_MIN - 0.5;
@@ -439,7 +451,7 @@ impl Desk {
         // What is opened by hand in a narrow window folds again with the next wide one.
         self.v.library_narrow = ctx.screen.width() < if side_open { NARROW_WITH_PANE } else { NARROW };
         self.v.library_open &= self.v.library_narrow;
-        let edge = (fits && !self.v.fullscreen).then(|| self.pull_library(ctx, room));
+        let edge = (fits && !self.v.fullscreen && !covered).then(|| self.pull_library(ctx, room));
         self.v.rail = !fits || if self.v.library_narrow { !self.v.library_open } else { self.extra.compact };
         (edge, room)
     }
@@ -851,8 +863,15 @@ impl Desk {
             0.
         };
         if spinner_alpha > 0.002 && !ctx.theme.reduce_motion {
-            region(ctx, "loading", body, |ui| {
-                spinner(ui, body.center(), spinner_alpha)
+            let mut spin_body = body;
+            if css::apple() {
+                let right = self.v.apple.sheet - apple::PAD;
+                if self.v.apple.sheet > 0. && spin_body.left() < right && spin_body.right() > right {
+                    spin_body.max.x = right.max(spin_body.left() + 80.);
+                }
+            }
+            region(ctx, "loading", spin_body, |ui| {
+                spinner(ui, spin_body.center(), spinner_alpha)
             });
         }
     }
@@ -881,7 +900,8 @@ impl Desk {
     pub fn search_box(&mut self, ui: &mut Ui, w: f32, hint: &str) {
         let submit = ui.ctx.input.key(Key::Enter) && !self.dj.editing && self.v.menu.is_none();
         // The icon and the margins of the field take 50 points.
-        let short = fitted(ui, hint, &TextStyle::new(ui.ctx.theme.body_size), w - 50.);
+        // The field makes a long one a little smaller before it has to be cut.
+        let short = fitted(ui, hint, &TextStyle::new(ui.ctx.theme.body_size * 0.84), w - 50.);
         let hint = short.as_ref().map_or(hint, |t| t.as_str());
         let submit = !self.pick_suggestion(ui.ctx) && submit;
         let field = TextEdit::new(&mut self.v.query).search().hint(hint).width(w);
@@ -1085,8 +1105,10 @@ impl Desk {
                     clear = link_text_ex(ui, "clear", sub(b, b.width() - EDGE - w, 8., w, 22.), tr("Clear"), 13., Weight::Regular, MUTED).0
                 }
                 if items.is_empty() {
-                    let b = row(ui, 34.);
-                    text(ui, sub(b, EDGE, 0., b.width() - 2. * EDGE, 24.), if loading { tr("Loading…") } else { tr("What you open from the search shows up here") }, 13., Weight::Regular, MUTED)
+                    let w = ui.available_width() - 2. * EDGE;
+                    let l = clamp(ui, if loading { tr("Loading…") } else { tr("What you open from the search shows up here") }, 13., Weight::Regular, w, 2);
+                    let b = row(ui, l.size.y + 14.);
+                    ui.painter().text(b.min + vec2(EDGE, 3.), &l, MUTED)
                 }
             }
             let h = ui.available_height();
@@ -1094,7 +1116,7 @@ impl Desk {
                 ui.spacing = 0.;
                 // The arrow keys show it as the pointer does.
                 let back = |ui: &mut Ui, id: Id, a: Rect, on: bool| {
-                    let near = ui.ctx.input.pointer.is_some_and(|p| a.contains(p) && ui.clip.contains(p));
+                    let near = ui.pointer_in(a);
                     let h = ui.ctx.animate_bool(id.with("inside"), near || on, Tuning::SNAP).clamp(0., 1.);
                     ui.painter().fill(a, 8., Color::white(0.1 * h));
                     h
@@ -1208,7 +1230,8 @@ impl Desk {
             text(ui, sub(a, 8., 0., a.width() - 16., 28.), tr("Recent searches"), 14., Weight::Semibold, MUTED);
             if items.is_empty() {
                 let a = row(ui, LINE);
-                text(ui, sub(a, 8., 0., a.width() - 16., 32.), if loading { tr("Loading…") } else { tr("What you open from the search shows up here") }, 14., Weight::Regular, MUTED)
+                let l = clamp(ui, if loading { tr("Loading…") } else { tr("What you open from the search shows up here") }, 14., Weight::Regular, a.width() - 16., 2);
+                ui.painter().text(a.min + vec2(8., 5.), &l, MUTED)
             } else {
                 let h = ui.available_height() - 44.;
                 ScrollArea::new().id("recent").height(h).fade(4., 14.).show_rows(ui, LINE, items.len(), |ui, range| {
@@ -1219,7 +1242,7 @@ impl Desk {
                         let (r, _) = hit(ui, ("recent", &item.uri), b, title);
                         rows.push(r.id);
                         let forget = ui.make_id(("forget", &item.uri));
-                        let inside = ui.ctx.input.pointer.is_some_and(|p| b.contains(p) && ui.clip.contains(p))
+                        let inside = ui.pointer_in(b)
                             || ui.ctx.shows_focus(r.id)
                             || ui.ctx.shows_focus(forget);
                         let h = ui.ctx.animate_bool(r.id.with("inside"), inside, Tuning::SNAP);

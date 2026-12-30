@@ -6,6 +6,9 @@ pub(super) struct Preview {
     songs: [(String, u64); 2],
     /// Semitones both songs are moved by.
     shifts: [f32; 2],
+    paces: [f32; 2],
+    vinyl: bool,
+    gains: [f32; 2],
     blend: Blend,
     output: Option<AudioOutput>,
     requested: Instant,
@@ -44,7 +47,7 @@ impl Engine {
 
     fn open_clip(&self, data: &Arc<Vec<u8>>, muted: bool) -> Result<AudioOutput, String> {
         let volume = if muted { 0. } else { self.state.volume };
-        AudioOutput::play_decoder(StreamDecoder::bytes(data.clone(), "mp3")?, 0, self.output.as_deref(), self.eq.clone(), volume, "Rustify Preview")
+        AudioOutput::play_decoder(StreamDecoder::bytes(data.clone(), "mp3")?.levelled(self.clip_gain()), 0, self.output.as_deref(), self.eq.clone(), volume, "Rustify Preview")
     }
 
     pub(super) fn stop_clip(&mut self) {
@@ -204,9 +207,15 @@ impl Engine {
             self.prefetch_uri(uri);
         }
         let shifts = [0, 1].map(|n| self.transpose.of(&songs[n].0) as f32);
+        let paces = [0, 1].map(|n| self.paces.of(&songs[n].0));
+        let vinyl = self.paces.vinyl;
+        let gains = [0, 1].map(|n| self.gain(&songs[n].0));
         self.preview = Some(Preview {
             songs,
             shifts,
+            paces,
+            vinyl,
+            gains,
             blend,
             output: None,
             requested: Instant::now(),
@@ -297,7 +306,7 @@ impl Preview {
         main: Option<&AudioOutput>,
     ) -> Result<Option<f32>, String> {
         let b = self.blend;
-        if self.requested.elapsed() > Duration::from_millis(25_000 + b.length_ms) {
+        if self.requested.elapsed() > Duration::from_millis(25_000 + 2 * b.length_ms) {
             return Err("Transition preview timed out".into());
         }
         if self.output.is_none() {
@@ -318,12 +327,12 @@ impl Preview {
                 StreamDecoder::cached(file)
             };
             let [(a, first), (c, second)] = &self.songs;
-            let output = AudioOutput::cue_decoder(decoder(a)?.transposed(self.shifts[0]), *first, device, eq, volume)?;
+            let output = AudioOutput::cue_decoder(decoder(a)?.transposed(self.shifts[0]).paced(self.paces[0]).vinyl(self.vinyl).levelled(self.gains[0]), *first, device, eq, volume)?;
             output.seek_ms(
                 b.leave_ms
                     .saturating_sub(if self.lead_in { 3000 } else { 0 }),
             )?;
-            if !output.blend_into(decoder(c)?.transposed(self.shifts[1]), *second, b) {
+            if !output.blend_into(decoder(c)?.transposed(self.shifts[1]).paced(self.paces[1]).vinyl(self.vinyl).levelled(self.gains[1]), *second, b) {
                 return Err("Transition preview unavailable".into());
             }
             self.output = Some(output);
@@ -349,8 +358,7 @@ impl Preview {
             return Ok(Some(0.));
         }
         let position = out.position_ms();
-        let elapsed = position.saturating_sub(b.enter_ms) as f32 / b.speed.max(0.01);
-        Ok((elapsed < b.length_ms as f32 + 1500.)
-            .then(|| (elapsed / b.length_ms.max(1) as f32).min(1.)))
+        let (elapsed, all) = (position.saturating_sub(b.enter_ms) as f32, b.entered_ms(self.paces).max(1.));
+        Ok((elapsed < all + 1500.).then(|| (elapsed / all).min(1.)))
     }
 }

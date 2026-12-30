@@ -1,9 +1,13 @@
-//! What the listener changes about the glass in the settings.
+//! What the listener changes about the glass in the settings, and the settings of Liquid Glass.
 use super::*;
+use appearance::Setting;
 
+pub const SETTINGS: &[Setting] = &[
+    Setting::own("glass", "Glass", Desk::glass_settings),
+    Setting::choice("background", "Background of the window", &["From the music", "From the theme"]),
+    Setting::switch("blurred-artwork", "Blurred artwork", true),
+];
 const MOST_BLUR: f32 = 56.;
-/// Corner radius of the panels. The most is half of the player's height, so its ends are round.
-const ROUND: (f32, f32) = (4., 42.);
 
 /// Everything is in percent. `None` is what the interface, or the listener's own style, says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -14,6 +18,8 @@ pub struct GlassStyle {
     /// How much the edge bends and shines. 50 is as usual.
     pub bend: Option<u8>,
     pub shine: Option<u8>,
+    /// Up to 0.2.1 the corners of the panels were here too. [`Self::take_radius`] is the way out.
+    #[serde(skip_serializing)]
     pub round: Option<u8>,
 }
 /// Name, field, and the percentage while the field is empty.
@@ -25,15 +31,15 @@ impl GlassStyle {
         ("Default|glass", Self { clear: None, blur: None, bend: None, shine: None, round: None }),
         ("Tinted|glass", Self { clear: Some(15), blur: Some(80), bend: Some(35), shine: Some(40), round: None }),
     ];
-    pub const SLIDERS: [Slot; 5] = [
+    pub const SLIDERS: [Slot; 4] = [
         ("Transparency", |g| &mut g.clear, |t| (1. - t.glass_tint) * 100.),
         ("Blur", |g| &mut g.blur, |t| t.thick.blur / MOST_BLUR * 100.),
         ("Refraction", |g| &mut g.bend, |_| css::active().refraction.unwrap_or(1.) * 50.),
         ("Edge highlights", |g| &mut g.shine, |_| css::active().edge_light.unwrap_or(1.) * 50.),
-        ("Rounded corners", |g| &mut g.round, |_| ((css::active().radius.unwrap_or(Look::default().radius) - ROUND.0) / (ROUND.1 - ROUND.0)).max(0.) * 100.),
     ];
-    pub fn radius(&self) -> Option<f32> {
-        self.round.map(|p| ROUND.0 + part(p) * (ROUND.1 - ROUND.0))
+    /// Moves the corners on to where the shape of a theme is kept, in pixels.
+    pub fn take_radius(&mut self) -> Option<f32> {
+        self.round.take().map(|p| (4. + part(p) * 38.).round())
     }
     /// Takes over what a style sheet said about the glass, where nothing was changed here.
     pub fn take(&mut self, new: &css::CustomTheme, usual: &css::CustomTheme) {
@@ -90,7 +96,6 @@ fn untouched_glass_is_the_usual_one() {
     // What was changed is taken back again, also when the program did not start in between.
     GlassStyle::default().apply(&mut ctx);
     assert_eq!(ctx.theme.thick.refraction, before.thick.refraction);
-    assert_eq!(GlassStyle { round: Some(255), ..clear }.radius(), Some(ROUND.1));
     let saved = serde_json::to_string(&clear).unwrap();
     assert_eq!(serde_json::from_str::<GlassStyle>(&saved).unwrap(), clear);
 }

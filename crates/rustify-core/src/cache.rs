@@ -43,6 +43,11 @@ impl AudioCache {
         &self.dir
     }
 
+    /// How loud the songs in here are, and others that were played.
+    pub fn levels(&self) -> std::sync::Arc<crate::loudness::Levels> {
+        crate::loudness::Levels::of(&self.dir)
+    }
+
     pub fn max_bytes(&self) -> u64 {
         self.max_bytes
     }

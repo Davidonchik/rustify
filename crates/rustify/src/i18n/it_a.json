@@ -5,6 +5,7 @@
  "Already in playlist": "Già nella playlist",
  "Couldn’t check playlist": "Verifica non riuscita",
  "Don’t add": "Non aggiungere",
+ "Added by": "Aggiunto da",
  "## What’s new": "## Novità",
  ", selected": ", selezionato",
  "0 dB": "0 dB",
@@ -357,7 +358,7 @@
  "Move down": "Sposta giù",
  "Move to bottom": "Sposta in fondo",
  "Move to top": "Sposta in cima",
- "Move to:": "Sposta in:",
+ "Move to folder": "Sposta in una cartella",
  "Move up": "Sposta su",
  "Other": "Altro",
  "Pinned": "Fissato",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "Episodio / capitolo",
  "Version {version}  ·  {status}": "Versione {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Svuota cache  ·  {size} MB",
- "Source: {sources}": "Fonte: {sources}"
+ "Source: {sources}": "Fonte: {sources}",
+ "Vinyl": "Vinile",
+ "Pitch follows speed": "L'intonazione segue la velocità",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "L'intonazione segue la velocità. Premi i BPM accanto a un brano nel lettore per cambiare solo quello.",
+ "All songs go over into each other": "Tutti i brani si fondono tra loro",
+ "Mix all songs": "Mixa tutti i brani"
 }

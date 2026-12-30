@@ -5,6 +5,7 @@
  "Already in playlist": "Уже в плейлисте",
  "Couldn’t check playlist": "Не удалось проверить плейлист",
  "Don’t add": "Не добавлять",
+ "Added by": "Добавил(а)",
  "## What’s new": "## Что нового",
  ", selected": ", выбран",
  "0 dB": "0 dB",
@@ -25,7 +26,7 @@
  "A newer version is installed. Download the latest Setup.": "Установлена более новая версия. Скачайте последнюю версию Setup.",
  "APPIMAGE": "APPIMAGE",
  "AUTOBIOGRAPHY": "AUTOBIOGRAPHY",
- "About": "О программе",
+ "About": "Об исполнителе",
  "About Rustify": "О Rustify",
  "About the artist": "Об исполнителе",
  "Accept": "Accept",
@@ -357,7 +358,7 @@
  "Move down": "Переместить вниз",
  "Move to bottom": "Переместить в конец",
  "Move to top": "Переместить в начало",
- "Move to:": "Переместить в:",
+ "Move to folder": "Переместить в папку",
  "Move up": "Переместить вверх",
  "Other": "Другое",
  "Pinned": "Закреплено",
@@ -458,5 +459,10 @@
  "Clear cache  ·  {size} MB": "Очистить кэш  ·  {size} МБ",
  "Source: {sources}": "Источник: {sources}",
  "AutoPlay": "Автопереход",
- "Continue Playing": "Далее"
+ "Continue Playing": "Далее",
+ "Vinyl": "Винил",
+ "Pitch follows speed": "Тон следует за скоростью",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Тон следует за скоростью. Нажмите BPM рядом с песней в плеере, чтобы изменить только её.",
+ "All songs go over into each other": "Все песни плавно переходят друг в друга",
+ "Mix all songs": "Миксовать все песни"
 }

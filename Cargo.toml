@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 license = "MIT"
 
@@ -28,3 +28,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
 # Sound is worked out while it plays. Without this, tests on a slow computer hear gaps.
 [profile.dev.package.rustify-audio]
 opt-level = 2
+
+# The compiler optimizes across crates and in one piece per crate: smaller programs, faster MP3
+# decoding, and a clean build takes about as long as without.
+[profile.release]
+lto = "thin"
+codegen-units = 1

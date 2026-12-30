@@ -5,6 +5,7 @@
  "Already in playlist": "Đã có trong danh sách phát",
  "Couldn’t check playlist": "Không thể kiểm tra danh sách phát",
  "Don’t add": "Không thêm",
+ "Added by": "Đã thêm bởi",
  "## What’s new": "## Có gì mới",
  ", selected": ", đã chọn",
  "0 dB": "0 dB",
@@ -357,7 +358,7 @@
  "Move down": "Di chuyển xuống",
  "Move to bottom": "Di chuyển xuống cuối",
  "Move to top": "Di chuyển lên đầu",
- "Move to:": "Di chuyển đến:",
+ "Move to folder": "Chuyển vào thư mục",
  "Move up": "Di chuyển lên",
  "Other": "Khác",
  "Pinned": "Đã ghim",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "Tập / Chương",
  "Version {version}  ·  {status}": "Phiên bản {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Xóa bộ nhớ đệm  ·  {size} MB",
- "Source: {sources}": "Nguồn: {sources}"
+ "Source: {sources}": "Nguồn: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Cao độ thay đổi theo tốc độ",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Cao độ thay đổi theo tốc độ. Nhấn BPM bên cạnh bài hát trong trình phát để chỉ đổi bài đó.",
+ "All songs go over into each other": "Tất cả các bài hát chuyển tiếp vào nhau",
+ "Mix all songs": "Trộn tất cả bài hát"
 }

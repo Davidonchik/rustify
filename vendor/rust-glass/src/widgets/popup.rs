@@ -15,6 +15,8 @@ struct PopupState {
     t: Spring,
     live: bool,
     anchor: Vec2,
+    /// Where it goes when it is open.
+    place: Vec2,
     /// Frame in which it opened, so the opening click does not close it.
     born: u64,
     /// The last frame that drew it, and whether it was open there.
@@ -87,6 +89,11 @@ impl PopupFrom {
     }
 }
 
+/// The width that the items of the popup being drawn ask for.
+pub(crate) fn widest() -> Id {
+    Id::new("popup-widest")
+}
+
 /// How far a popup has formed, 0 to 1. The anchor fades out with it.
 pub fn popup_progress(ctx: &mut Context, id: Id) -> f32 {
     let s: PopupState = ctx.get(id.with("popup"));
@@ -110,7 +117,8 @@ pub fn popup_shown(ctx: &mut Context, id: Id) -> bool {
 
 /// Glass bubble that grows out of `from` while [`Context::popup_open`] is set
 /// for `id`, and flows back when it closes. `width` is the width of the open
-/// popup, and `f` draws its content.
+/// popup, which grows for a longer [`MenuItem`](crate::widgets::menu::MenuItem),
+/// and `f` draws its content.
 pub fn popup(ctx: &mut Context, id: Id, from: impl Into<PopupFrom>, width: f32, f: impl FnOnce(&mut Ui)) {
     popup_at(ctx, id, from, None, width, f)
 }
@@ -142,11 +150,13 @@ pub fn popup_at(
         None => place(from.rect(), size, ctx.screen),
     };
     let mut used = size;
-    let shape = Bubble { id: key, from, full, open, pad: 8.0 }.show(ctx, |ui| {
+    ctx.set(widest(), 0.0f32);
+    let shape = Bubble { id: key, from, full, open, pad: PAD }.show(ctx, |ui| {
         ui.max_rect.max.y = 1.0e5;
-        ui.spacing = 2.0;
+        ui.spacing = GAP;
         f(ui);
-        used = vec2(width, ui.used().height() + 16.0);
+        let width = width.max(ui.ctx.get::<f32>(widest()) + 2.0 * PAD).min(ui.ctx.screen.width() - 16.0);
+        used = vec2(width, ui.used().height() + 2.0 * PAD);
     });
     let Some(shape) = shape else { return };
     if (used - known).length() > 0.5 {
@@ -198,15 +208,20 @@ impl Bubble {
                 t: Spring::new(0.0),
                 live: true,
                 anchor: anchor.min,
+                place: full.min,
                 born: ctx.frame,
                 ..PopupState::default()
             };
         }
         s.seen = (ctx.frame, open);
         let flat = ctx.theme.flat.is_some();
-        // Stay glued to an anchor that scrolls or moves with its window.
-        let carried = anchor.min - s.anchor;
-        s.anchor = anchor.min;
+        // Stay glued to an anchor that scrolls or moves with its window. An open popup goes along
+        // only as far as its place does, so one that keeps to its place stands still.
+        let (mut carried, went) = (anchor.min - s.anchor, full.min - s.place);
+        (s.anchor, s.place) = (anchor.min, full.min);
+        if open {
+            carried = vec2(along(carried.x, went.x), along(carried.y, went.y))
+        }
         s.shape.center.x.value += carried.x;
         s.shape.center.y.value += carried.y;
         let before = s.shape.rect();
@@ -329,11 +344,20 @@ impl Bubble {
     }
 }
 
+/// The part of the way `a` that `b` goes as well.
+fn along(a: f32, b: f32) -> f32 {
+    if a * b <= 0.0 { 0.0 } else { a.abs().min(b.abs()).copysign(a) }
+}
+
 /// How far the edge that has the longest way from `a` to `b` has to go.
 fn apart(a: Rect, b: Rect) -> f32 {
     let d = (a.min - b.min).abs().max((a.max - b.max).abs());
     d.x.max(d.y)
 }
+
+/// Room between the edge of a popup and its content, and between the lines in it.
+pub(crate) const PAD: f32 = 8.0;
+pub(crate) const GAP: f32 = 2.0;
 
 /// How the glass of a popup opens, with a give of about a hundredth of the way.
 const GROW: Tuning = Tuning::new(0.38, 0.82);

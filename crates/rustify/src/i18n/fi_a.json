@@ -5,6 +5,7 @@
  "Already in playlist": "Jo soittolistalla",
  "Couldn’t check playlist": "Tarkistus epäonnistui",
  "Don’t add": "Älä lisää",
+ "Added by": "Lisännyt",
  "## What’s new": "## Mitä uutta",
  ", selected": ", valittu",
  "0 dB": "0 dB",
@@ -357,7 +358,7 @@
  "Move down": "Siirrä alas",
  "Move to bottom": "Siirrä loppuun",
  "Move to top": "Siirrä alkuun",
- "Move to:": "Siirrä kohteeseen:",
+ "Move to folder": "Siirrä kansioon",
  "Move up": "Siirrä ylös",
  "Other": "Muu",
  "Pinned": "Kiinnitetty",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "Jakso / luku",
  "Version {version}  ·  {status}": "Versio {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Tyhjennä välimuisti  ·  {size} Mt",
- "Source: {sources}": "Lähde: {sources}"
+ "Source: {sources}": "Lähde: {sources}",
+ "Vinyl": "Vinyyli",
+ "Pitch follows speed": "Sävelkorkeus seuraa nopeutta",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Sävelkorkeus seuraa nopeutta. Muuta vain yhtä kappaletta painamalla sen vieressä olevaa BPM-painiketta soittimessa.",
+ "All songs go over into each other": "Kaikki kappaleet sulautuvat toisiinsa",
+ "Mix all songs": "Miksaa kaikki kappaleet"
 }

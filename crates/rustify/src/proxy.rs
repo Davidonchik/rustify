@@ -90,3 +90,24 @@ fn only_a_changed_and_complete_proxy_is_applied() {
         assert_eq!(ready(&login, &new), mode.has_login());
     }
 }
+
+/// Some of this code is only built on one system, so the sources are read instead.
+#[test]
+fn every_client_goes_through_the_proxy() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let own = crates.join("rustify-core/src/proxy.rs");
+    let around = ["Client::builder()", "Client::new()", "ClientBuilder::new()"].map(|end| [format!("reqwest::{end}"), format!("reqwest::blocking::{end}")]).concat();
+    let (mut dirs, mut read) = (vec![crates.to_owned()], 0);
+    while let Some(dir) = dirs.pop() {
+        for path in std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()) {
+            if path.is_dir() {
+                dirs.push(path)
+            } else if path.extension().is_some_and(|e| e == "rs") && path != own {
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(!around.iter().any(|c| text.contains(c)), "{} has a client without the proxy", path.display());
+                read += 1
+            }
+        }
+    }
+    assert!(read > 50);
+}

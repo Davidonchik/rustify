@@ -23,13 +23,16 @@ use crate::text::{ATLAS_SIZE, SPRITE_ATLAS_SIZE, TextEngine};
 
 /// Format of the scene. With its two bits of alpha the scene is opaque.
 const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
+/// Format of a see-through scene: full 8-bit alpha matching the window surface.
+const CLEAR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const MIPS: u32 = 6;
 const PAD: u32 = 32;
 const MAX_PROBES: u64 = 512;
 const INFO_STRIDE: u64 = 256;
 const MAX_PASSES: u64 = 64;
-/// Format of the half resolution target. It needs a real alpha channel.
-const HALF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Format of the half resolution target. It needs a real alpha channel. The glass
+/// shader hides with noise that it has fewer steps than the scene.
+const HALF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Glass blurred by at least this many pixels has a smooth inside, drawn at
 /// half resolution.
 const HALF_BLUR: f32 = 6.0;
@@ -327,12 +330,23 @@ struct Capture {
     first: u32,
 }
 
-/// Adds `c` to a list of captures, merged with the ones it touches. Glass far
-/// apart gets separate captures, so two small controls in opposite corners do
-/// not copy the whole window between them.
+/// Adds `c` to a list of captures, merged with the ones it touches when that
+/// does not pull in a large empty area between them or force a large capture
+/// to copy the sharp level. Glass far apart, or meeting at a corner (such as
+/// a floating bar beside a full-height sheet), keeps separate captures.
 fn add_capture(list: &mut Vec<Capture>, c: Capture) {
     let mut c = c;
-    while let Some(i) = list.iter().position(|o| o.rect.grow(PAD as f32).intersects(&c.rect)) {
+    while let Some(i) = list.iter().position(|o| {
+        if !o.rect.grow(PAD as f32).intersects(&c.rect) {
+            return false;
+        }
+        let joined = o.rect.union(&c.rect).area();
+        let sum = o.rect.area() + c.rect.area();
+        if joined > JOIN * sum {
+            return false;
+        }
+        o.first == c.first || joined <= 262_144.0
+    }) {
         let o = list.swap_remove(i);
         c = Capture { rect: c.rect.union(&o.rect), first: c.first.min(o.first) };
     }
@@ -620,7 +634,6 @@ impl Damage {
             self.valid = false;
         }
         let mut gh = hash_bytes(0, bytemuck::cast_slice(&data.clear));
-        gh = hash_bytes(gh, bytemuck::cast_slice(&data.light));
         gh = hash_bytes(gh, bytemuck::bytes_of(&data.ppp));
         if gh != self.globals {
             self.globals = gh;
@@ -658,7 +671,8 @@ impl Damage {
                     || moved.iter().any(|m| m.intersects(&u.reads));
                 dirty.push(again);
                 self.inputs.push(key);
-                looks.push(look);
+                // The light wanders with the pointer. Glass draws again for it, from the backdrop it has.
+                looks.push(hash_bytes(look, bytemuck::cast_slice(&data.light)));
             }
             let first = dirty.len() - pass.glass.len();
             for (k, u) in pass.glass.iter().enumerate() {
@@ -790,19 +804,21 @@ const TILE: f32 = 8.0;
 struct Grid {
     w: usize,
     h: usize,
+    tile: f32,
     cells: Vec<[u8; 2]>,
 }
 
 impl Grid {
-    fn reset(&mut self, screen: Px) {
-        self.w = (screen.x1 / TILE).ceil() as usize;
-        self.h = (screen.y1 / TILE).ceil() as usize;
+    fn reset(&mut self, screen: Px, ppp: f32) {
+        self.tile = (TILE * ppp.max(1.0)).round();
+        self.w = (screen.x1 / self.tile).ceil() as usize;
+        self.h = (screen.y1 / self.tile).ceil() as usize;
         self.cells.clear();
         self.cells.resize(self.w * self.h, [0; 2]);
     }
     fn span(&self, r: &Px) -> (usize, usize, usize, usize) {
-        let f = |v: f32, n: usize| ((v / TILE).max(0.0) as usize).min(n);
-        let c = |v: f32, n: usize| ((v / TILE).ceil().max(0.0) as usize).min(n);
+        let f = |v: f32, n: usize| ((v / self.tile).max(0.0) as usize).min(n);
+        let c = |v: f32, n: usize| ((v / self.tile).ceil().max(0.0) as usize).min(n);
         (f(r.x0, self.w), f(r.y0, self.h), c(r.x1, self.w), c(r.y1, self.h))
     }
     fn query(&self, r: &Px) -> (u8, u8) {
@@ -833,6 +849,69 @@ impl Grid {
     }
 }
 
+/// The most shapes that are looked at for the bed.
+const BED_SHAPES: usize = 48;
+/// The bed has to spare at least this many layers as large as the window. Drawing it is one itself.
+const BED_LAYERS: f32 = 1.5;
+/// Large frames in a row that begin with the same shapes before those become the bed.
+const BED_STEADY: u32 = 3;
+
+/// The first shapes of a frame, such as the picture behind everything, that stay as they are while the
+/// rest moves. Kept as a picture of their own, so a page that scrolls does not paint whole layers of the
+/// window again below it.
+#[derive(Default)]
+struct Bed {
+    /// Hashes of the first shapes of this frame and of the one before.
+    now: Vec<u64>,
+    last: Vec<u64>,
+    /// The pixels that the first shapes of this frame cover, added up.
+    cover: Vec<f32>,
+    /// The shapes that `texture` shows.
+    holds: Vec<u64>,
+    steady: (usize, u32),
+    texture: Option<(wgpu::TextureView, wgpu::BindGroup)>,
+    used: Option<std::time::Instant>,
+}
+
+impl Bed {
+    fn clear(&mut self) {
+        self.holds.clear();
+        self.steady = (0, 0);
+    }
+    /// Takes the hash and the area of the first shapes. Returns how many of them the bed shows, and
+    /// whether it has to be drawn for that.
+    fn lay(&mut self, shapes: impl Iterator<Item = (u64, f32)>, screen: f32, large: bool) -> (usize, bool) {
+        std::mem::swap(&mut self.now, &mut self.last);
+        self.now.clear();
+        self.cover.clear();
+        let mut sum = 0.0;
+        for (hash, area) in shapes.take(BED_SHAPES) {
+            sum += area;
+            self.now.push(hash);
+            self.cover.push(sum);
+        }
+        let cover = |n: usize| n.checked_sub(1).map_or(0.0, |i| self.cover[i]);
+        let fits = !self.holds.is_empty() && self.now.starts_with(&self.holds);
+        let held = if fits { self.holds.len() } else { 0 };
+        // Small shapes at the end change more often than they are worth.
+        let same = self.now.iter().zip(&self.last).take_while(|(a, b)| a == b).count();
+        let next = (0..=same).find(|n| cover(*n) >= 0.9 * cover(same)).unwrap_or(0);
+        let better = cover(next) >= BED_LAYERS * screen && cover(next) > cover(held) + 0.5 * screen;
+        if !better || self.steady.0 != next {
+            self.steady = (next, 0);
+        }
+        if better && large {
+            self.steady.1 += 1;
+            if self.steady.1 >= BED_STEADY {
+                self.holds.clear();
+                self.holds.extend_from_slice(&self.now[..next]);
+                return (next, true);
+            }
+        }
+        (held, false)
+    }
+}
+
 /// What the renderer did in the last frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameStats {
@@ -851,6 +930,8 @@ pub struct FrameStats {
     pub gpu_ms_last: Option<f32>,
     /// Pixels drawn again. Only the part of the window that changed is drawn.
     pub redrawn_px: u64,
+    /// Shapes at the bottom that did not change for a while, and came from the picture kept of them.
+    pub kept: u32,
     /// The quality step the frame was drawn with: `Full`, `Reduced` or `Low`.
     pub quality: Quality,
 }
@@ -959,6 +1040,7 @@ pub struct Renderer {
     glass_pipe: wgpu::RenderPipeline,
     half_pipe: wgpu::RenderPipeline,
     blur_pipe: wgpu::RenderPipeline,
+    bed_pipe: wgpu::RenderPipeline,
     present_pipe: wgpu::RenderPipeline,
     stats_pipe: wgpu::ComputePipeline,
     shape_layout: wgpu::BindGroupLayout,
@@ -992,6 +1074,9 @@ pub struct Renderer {
     timing: Option<Timing>,
     grid: Grid,
     damage: Damage,
+    bed: Bed,
+    /// Goes up with every picture of a video, which keeps its number.
+    video_turn: u64,
     full_redraw: bool,
     /// Draws the inside of large blurred glass at half resolution.
     half: bool,
@@ -1015,24 +1100,107 @@ pub struct Renderer {
     pub corner: f32,
 }
 
+fn shader(device: &wgpu::Device, label: &str, src: String) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(src.into()),
+    })
+}
+
+/// The shaders that draw.
+struct Shaders {
+    shape: wgpu::ShaderModule,
+    glass: wgpu::ShaderModule,
+    blur: wgpu::ShaderModule,
+}
+
+impl Shaders {
+    fn new(device: &wgpu::Device) -> Self {
+        let common = include_str!("common.wgsl");
+        Self {
+            shape: shader(device, "shape", format!("{common}\n{}", include_str!("shape.wgsl"))),
+            glass: shader(device, "glass", format!("{common}\n{}", include_str!("glass.wgsl"))),
+            blur: shader(device, "blur", include_str!("blur.wgsl").into()),
+        }
+    }
+}
+
+fn pipe_layout(device: &wgpu::Device, groups: &[&wgpu::BindGroupLayout]) -> wgpu::PipelineLayout {
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &groups.iter().map(|g| Some(*g)).collect::<Vec<_>>(),
+        immediate_size: 0,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pipe(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::PipelineLayout,
+    m: &wgpu::ShaderModule,
+    (vs, fs): (&str, &str),
+    topology: wgpu::PrimitiveTopology,
+    format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: m,
+            entry_point: Some(vs),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState { topology, ..Default::default() },
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: m,
+            entry_point: Some(fs),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend,
+                // What is opaque stays so when more is painted on it.
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The pipelines that draw into the scene, whose format they have: shapes, the clear color, glass, blur
+/// and the copy of what lies still. `layouts` are those of shapes, glass and blur.
+fn scene_pipes(
+    device: &wgpu::Device,
+    s: &Shaders,
+    [shape, glass, blur]: &[wgpu::PipelineLayout; 3],
+    format: wgpu::TextureFormat,
+) -> [wgpu::RenderPipeline; 5] {
+    use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
+    let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+    [
+        pipe(device, "shape", shape, &s.shape, ("vs", "fs"), TriangleStrip, format, over),
+        // Takes the place of what was there, for the clear color.
+        pipe(device, "clear", shape, &s.shape, ("vs", "fs"), TriangleStrip, format, None),
+        pipe(device, "glass", glass, &s.glass, ("vs", "fs"), TriangleStrip, format, over),
+        pipe(device, "blur", blur, &s.blur, ("vs", "fs"), TriangleList, format, None),
+        pipe(device, "bed", blur, &s.blur, ("vs", "copy"), TriangleList, format, None),
+    ]
+}
+
 impl Renderer {
     /// With `see_through` the clear color keeps its opacity, down to the window.
     pub fn new(gpu: &Gpu, output: wgpu::TextureFormat, see_through: bool) -> Self {
-        let scene_format = if see_through { HALF_FORMAT } else { SCENE_FORMAT };
+        let scene_format = if see_through { CLEAR_FORMAT } else { SCENE_FORMAT };
         let device = gpu.device.clone();
         let queue = gpu.queue.clone();
 
-        let common = include_str!("common.wgsl");
-        let module = |label: &str, src: String| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(src.into()),
-            })
-        };
-        let shape_mod = module("shape", format!("{common}\n{}", include_str!("shape.wgsl")));
-        let glass_mod = module("glass", format!("{common}\n{}", include_str!("glass.wgsl")));
-        let blur_mod = module("blur", include_str!("blur.wgsl").into());
-        let stats_mod = module("stats", include_str!("stats.wgsl").into());
+        let shaders = Shaders::new(&device);
+        let stats_mod = shader(&device, "stats", include_str!("stats.wgsl").into());
 
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let fr = wgpu::ShaderStages::FRAGMENT;
@@ -1105,100 +1273,29 @@ impl Renderer {
             ],
         );
 
-        let pipe_layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: None,
-                bind_group_layouts: groups,
-                immediate_size: 0,
-            })
-        };
-        let premultiplied = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
-        let pipe = |label: &str,
-                    layout: &wgpu::PipelineLayout,
-                    m: &wgpu::ShaderModule,
-                    (vs, fs): (&str, &str),
-                    topo,
-                    format,
-                    blend,
-                    constants: &[(&str, f64)]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module: m,
-                    entry_point: Some(vs),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState { topology: topo, ..Default::default() },
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: m,
-                    entry_point: Some(fs),
-                    compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        // What is opaque stays so when more is painted on it.
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let layouts = [
+            pipe_layout(&device, &[&shape_layout, &atlas_layout, &image_layout]),
+            pipe_layout(&device, &[&glass_layout, &backdrop_layout]),
+            pipe_layout(&device, &[&blur_layout]),
+        ];
+        let [shape_pipe, clear_pipe, glass_pipe, blur_pipe, bed_pipe] =
+            scene_pipes(&device, &shaders, &layouts, scene_format);
         use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
-        let shape_pipe = pipe(
-            "shape",
-            &pipe_layout(&[Some(&shape_layout), Some(&atlas_layout), Some(&image_layout)]),
-            &shape_mod,
-            ("vs", "fs"),
-            TriangleStrip,
-            scene_format,
-            Some(premultiplied),
-            &[],
-        );
-        // Takes the place of what was there, for the clear color.
-        let clear_pipe = pipe(
-            "clear",
-            &pipe_layout(&[Some(&shape_layout), Some(&atlas_layout), Some(&image_layout)]),
-            &shape_mod,
-            ("vs", "fs"),
-            TriangleStrip,
-            scene_format,
-            None,
-            &[],
-        );
-        let glass_pl = pipe_layout(&[Some(&glass_layout), Some(&backdrop_layout)]);
-        let glass_pipe = pipe(
-            "glass",
-            &glass_pl,
-            &glass_mod,
-            ("vs", "fs"),
-            TriangleStrip,
-            scene_format,
-            Some(premultiplied),
-            &[],
-        );
         let half_pipe = pipe(
+            &device,
             "glass half",
-            &glass_pl,
-            &glass_mod,
+            &layouts[1],
+            &shaders.glass,
             ("vs_half", "fs_half"),
             TriangleStrip,
             HALF_FORMAT,
             None,
-            &[],
         );
-        let blur_pl = pipe_layout(&[Some(&blur_layout)]);
-        let blur_pipe =
-            pipe("blur", &blur_pl, &blur_mod, ("vs", "fs"), TriangleList, scene_format, None, &[]);
         let present_pipe =
-            pipe("present", &blur_pl, &blur_mod, ("vs", "present"), TriangleList, output, None, &[]);
+            pipe(&device, "present", &layouts[2], &shaders.blur, ("vs", "present"), TriangleList, output, None);
         let stats_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("stats"),
-            layout: Some(&pipe_layout(&[Some(&stats_layout)])),
+            layout: Some(&pipe_layout(&device, &[&stats_layout])),
             module: &stats_mod,
             entry_point: Some("main"),
             compilation_options: Default::default(),
@@ -1283,6 +1380,7 @@ impl Renderer {
             glass_pipe,
             half_pipe,
             blur_pipe,
+            bed_pipe,
             present_pipe,
             stats_pipe,
             shape_layout,
@@ -1315,6 +1413,8 @@ impl Renderer {
             timing,
             grid: Grid::default(),
             damage: Damage::default(),
+            bed: Bed::default(),
+            video_turn: 0,
             full_redraw: std::env::var_os("RUST_GLASS_FULL_REDRAW").is_some_and(|v| v != "0"),
             half: !std::env::var_os("RUST_GLASS_NO_HALF").is_some_and(|v| v != "0"),
             glass_scratch: Vec::new(),
@@ -1413,6 +1513,7 @@ impl Renderer {
         self.write_texture(&self.images[&id].0, 0, 0, 0, w, h, 1, &data);
         // Pixel content changed under the same ID, including behind the glass.
         self.damage.valid = false;
+        self.video_turn += 1;
     }
 
     /// Upload an RGBA8 image (not premultiplied).
@@ -1488,6 +1589,7 @@ impl Renderer {
     pub fn upload_atlas(&mut self, text: &mut TextEngine) {
         if std::mem::take(&mut text.atlas_reset) {
             self.damage.valid = false;
+            self.bed.clear();
         }
         if text.atlas_size != self.atlas_size {
             self.grow_atlas(text.atlas_size);
@@ -1540,6 +1642,7 @@ impl Renderer {
     /// removed before.
     pub fn rest(&mut self) {
         self.targets = None;
+        self.bed = Bed::default();
         self.forget();
         // Textures go once the card is done with them, which is looked up here.
         self.queue.submit([]);
@@ -1567,6 +1670,7 @@ impl Renderer {
         let present_group = self.blur_group(&scene_view);
         // New textures hold nothing yet.
         self.damage.valid = false;
+        self.bed = Bed::default();
         self.targets = Some(Targets {
             size: (w, h),
             tex,
@@ -1576,6 +1680,59 @@ impl Renderer {
             half: None,
             levels: Vec::new(),
         });
+    }
+
+    /// Finds out which shapes the bed shows in this frame, see [`Bed::lay`].
+    fn lay_bed(&mut self, plan: &Plan, screen: &Px, large: bool) -> (usize, bool) {
+        const KEEP: std::time::Duration = std::time::Duration::from_secs(10);
+        if self.full_redraw {
+            return (0, false);
+        }
+        let mut bed = std::mem::take(&mut self.bed);
+        let (masks, images, turn) = (&self.damage.masks, &self.images, self.video_turn);
+        let base = self.damage.globals;
+        let first = plan.passes.first().map_or(&[][..], |p| &p.items[..]);
+        let shapes = first.iter().map_while(|i| match *i {
+            Item::Shapes { start, end, image } => Some((&plan.shapes[start as usize..end as usize], image)),
+            Item::Glass(_) => None,
+        });
+        let hashes = shapes.flat_map(|(shapes, image)| {
+            // As in `Damage::find`, and a video shows something else under the same number.
+            let seen = match images.get(&image.0) {
+                Some((t, _)) if t.format() == wgpu::TextureFormat::R8Unorm => (image.0 as u64) << 32 ^ turn,
+                Some(_) => image.0 as u64,
+                None => ANY_IMAGE.0 as u64,
+            };
+            shapes.iter().map(move |s| {
+                let mask = if s.mask == 0 { 0 } else { masks.get(s.mask as usize - 1).copied().unwrap_or(1) };
+                let r = shape_extent(s).intersect(&Px::new(s.clip)).intersect(screen);
+                (hash_bytes(base ^ mask ^ seen, bytemuck::bytes_of(s)), r.area())
+            })
+        });
+        let laid = bed.lay(hashes, screen.area(), large);
+        if laid.0 > 0 {
+            bed.used = Some(std::time::Instant::now());
+        } else if bed.used.is_some_and(|at| at.elapsed() > KEEP) {
+            bed = Bed::default();
+        }
+        if laid.1 && bed.texture.is_none() {
+            let tex = self.targets.as_ref().expect("targets exist").tex;
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("bed"),
+                size: wgpu::Extent3d { width: tex.0, height: tex.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.scene_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let group = self.blur_group(&view);
+            bed.texture = Some((view, group));
+        }
+        self.bed = bed;
+        laid
     }
 
     fn ensure_half(&mut self) {
@@ -1721,7 +1878,7 @@ impl Renderer {
 
     /// Plans into `plan`, reusing what it holds from the last frame.
     fn plan_into(data: &DrawData, screen: Px, grid: &mut Grid, plan: &mut Plan) {
-        grid.reset(screen);
+        grid.reset(screen, data.ppp);
         let Plan { passes, shapes, pass_shapes, spare } = plan;
         for mut p in passes.drain(..) {
             p.items.clear();
@@ -1924,7 +2081,63 @@ impl Renderer {
         self.damage.valid = false;
     }
 
+    /// Whether the damaged regions found by [`Self::changed`] intersect the left
+    /// (`0..side_px`) and right (`side_px..`) halves of a split window.
+    #[cfg(target_os = "macos")]
+    pub fn dirty_split(&self, side_px: u32) -> (bool, bool) {
+        let Some(areas) = self.found else {
+            return (true, true);
+        };
+        let sx = side_px as f32;
+        let side = side_px > 0 && areas.iter().any(|a| a.x0 < sx);
+        let main = areas.iter().any(|a| a.x1 > sx);
+        (side, main)
+    }
+
+    /// Switches the internal scene texture format between 8-bit RGBA (when a
+    /// transparent slice needs alpha) and 10-bit RGB (when opaque), keeping all
+    /// uploaded images and glyph atlases intact.
+    #[cfg(target_os = "macos")]
+    pub fn set_scene_alpha(&mut self, alpha: bool) {
+        let format = if alpha { CLEAR_FORMAT } else { SCENE_FORMAT };
+        if self.scene_format == format {
+            return;
+        }
+        self.scene_format = format;
+        let layouts = [
+            pipe_layout(&self.device, &[&self.shape_layout, &self.atlas_layout, &self.image_layout]),
+            pipe_layout(&self.device, &[&self.glass_layout, &self.backdrop_layout]),
+            pipe_layout(&self.device, &[&self.blur_layout]),
+        ];
+        [self.shape_pipe, self.clear_pipe, self.glass_pipe, self.blur_pipe, self.bed_pipe] =
+            scene_pipes(&self.device, &Shaders::new(&self.device), &layouts, format);
+        self.targets = None;
+        self.bed = Bed::default();
+        self.damage.valid = false;
+    }
+
+    /// Whether the scene texture preserves full 8-bit alpha for transparent presentation.
+    #[cfg(target_os = "macos")]
+    pub fn has_scene_alpha(&self) -> bool {
+        self.scene_format == CLEAR_FORMAT
+    }
+
     pub fn render(&mut self, data: &DrawData, target: &wgpu::TextureView, w: u32, h: u32) {
+        self.render_split(data, Some(target), None, 0, w, h);
+    }
+
+    /// Renders the scene and presents to an opaque right slice (`target`, starting at
+    /// `side_w` physical pixels) and/or a transparent left slice (`side_target`, `0..side_w`)
+    /// in a single command buffer.
+    pub fn render_split(
+        &mut self,
+        data: &DrawData,
+        target: Option<&wgpu::TextureView>,
+        side_target: Option<&wgpu::TextureView>,
+        side_w: u32,
+        w: u32,
+        h: u32,
+    ) {
         if self.found.is_none() {
             self.changed(data, w, h);
         }
@@ -1941,6 +2154,8 @@ impl Renderer {
         let nothing = areas.is_empty();
         let whole =
             areas.iter().any(|a| a.x0 <= 0.0 && a.y0 <= 0.0 && a.x1 >= screen.x1 && a.y1 >= screen.y1);
+        let large = areas.area() >= screen.area() * 0.25;
+        let (bedded, lay) = if nothing { (0, false) } else { self.lay_bed(&plan, &screen, large) };
         // A part of the window is cleared by a rectangle in the clear color,
         // drawn first in the first pass.
         let mut backing = data.clear;
@@ -2113,6 +2328,7 @@ impl Renderer {
             gpu_ms_last: self.frame_stats.gpu_ms_last,
             captured_px: 0,
             redrawn_px: areas.area() as u64,
+            kept: bedded as u32,
             quality: Quality::from_step(self.quality_step()),
         };
         // Everything is drawn inside the changed areas only.
@@ -2123,6 +2339,36 @@ impl Renderer {
             let y1 = (a.y1.max(0.0).ceil() as u32).min(t.tex.1);
             (x0, y0, x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1))
         };
+
+        let bed = self.bed.texture.as_ref().filter(|_| bedded > 0);
+        if let Some((view, _)) = bed.filter(|_| lay) {
+            let c = backing.map(f64::from);
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("bed"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: c[0] * c[3], g: c[1] * c[3], b: c[2] * c[3], a: c[3] }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            rp.set_pipeline(&self.shape_pipe);
+            rp.set_bind_group(0, &self.shape_group, &[]);
+            rp.set_bind_group(1, &self.atlas_group, &[]);
+            for item in &plan.passes[0].items {
+                let Item::Shapes { start, end, image } = *item else { break };
+                let end = end.min(bedded as u32);
+                let img = self.images.get(&image.0).or_else(|| self.images.get(&ANY_IMAGE.0));
+                if let (true, Some((_, g))) = (start < end, img) {
+                    rp.set_bind_group(2, g, &[]);
+                    rp.draw(0..4, start..end);
+                }
+            }
+        }
 
         for (pi, p) in passes.iter().enumerate() {
             let level = t.levels.get(pi).and_then(Option::as_ref);
@@ -2266,7 +2512,13 @@ impl Renderer {
             for area in areas.iter() {
                 let (sx, sy, sw, sh) = scissor(area);
                 rp.set_scissor_rect(sx, sy, sw, sh);
-                if let (0, Some(c)) = (pi, clear)
+                let bed = bed.filter(|_| pi == 0);
+                if let Some((_, group)) = bed {
+                    mode = 0;
+                    rp.set_pipeline(&self.bed_pipe);
+                    rp.set_bind_group(0, group, &[]);
+                    rp.draw(0..3, 0..1);
+                } else if let (0, Some(c)) = (pi, clear)
                     && let Some((_, g)) = self.images.get(&0)
                 {
                     mode = 0;
@@ -2279,6 +2531,11 @@ impl Renderer {
                 for item in &p.items {
                     match *item {
                         Item::Shapes { start, end, image } => {
+                            // What the bed shows is there.
+                            let start = if bed.is_some() { start.max(bedded as u32) } else { start };
+                            if start >= end {
+                                continue;
+                            }
                             if mode != 1 {
                                 mode = 1;
                                 rp.set_pipeline(&self.shape_pipe);
@@ -2322,7 +2579,7 @@ impl Renderer {
             }
         }
 
-        {
+        if let Some(target) = target {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("present"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2334,7 +2591,7 @@ impl Renderer {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                timestamp_writes: time_this.map(|tm| wgpu::RenderPassTimestampWrites {
+                timestamp_writes: time_this.filter(|_| side_target.is_none()).map(|tm| wgpu::RenderPassTimestampWrites {
                     query_set: &tm.set,
                     // Without scene passes the frame starts here.
                     beginning_of_pass_write_index: passes.is_empty().then_some(0),
@@ -2344,12 +2601,38 @@ impl Renderer {
             });
             rp.set_pipeline(&self.present_pipe);
             rp.set_bind_group(0, &t.present_group, &[]);
-            // The instance index carries the corner radius.
-            let corner = self.corner.max(0.0).round() as u32;
+            // Low 16 bits carry the corner radius; high 16 bits carry the x offset in pixels.
+            let corner = (self.corner.max(0.0).round() as u32).min(0xFFFF);
+            let inst = ((side_w.min(0xFFFF)) << 16) | corner;
+            rp.draw(0..3, inst..inst + 1);
+        }
+        if let Some(side_view) = side_target {
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("present_side"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: side_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                timestamp_writes: time_this.map(|tm| wgpu::RenderPassTimestampWrites {
+                    query_set: &tm.set,
+                    beginning_of_pass_write_index: (passes.is_empty() && target.is_none()).then_some(0),
+                    end_of_pass_write_index: Some(1),
+                }),
+                ..Default::default()
+            });
+            rp.set_pipeline(&self.present_pipe);
+            rp.set_bind_group(0, &t.present_group, &[]);
+            let corner = (self.corner.max(0.0).round() as u32).min(0xFFFF);
             rp.draw(0..3, corner..corner + 1);
         }
+        let timed = time_this.is_some() && (target.is_some() || side_target.is_some());
 
-        if let Some(tm) = time_this {
+        if timed && let Some(tm) = time_this {
             enc.resolve_query_set(&tm.set, 0..2, &tm.resolve, 0);
             enc.copy_buffer_to_buffer(&tm.resolve, 0, &tm.read, 0, 16);
         }
@@ -2359,7 +2642,6 @@ impl Renderer {
         if let Some(i) = slot {
             enc.copy_buffer_to_buffer(&self.stats, 0, &self.readbacks[i].buffer, 0, n_probes as u64 * 8);
         }
-        let timed = time_this.is_some();
         q.submit([enc.finish()]);
 
         let arm = |buffer: &wgpu::Buffer, state: &Arc<AtomicU8>| {
@@ -2376,7 +2658,7 @@ impl Renderer {
             arm(&r.buffer, &r.state);
         }
         if timed && let Some(tm) = &mut self.timing {
-            tm.large = areas.area() >= screen.area() * 0.25;
+            tm.large = large;
             arm(&tm.read, &tm.state);
         }
         self.frame_stats = fs;
@@ -2646,6 +2928,21 @@ mod tests {
             add_capture(&mut caps, Capture { rect: u.reads, first: u.first });
         }
         assert_eq!(caps.len(), 2);
+    }
+
+    #[test]
+    fn l_shaped_glass_does_not_capture_the_empty_middle() {
+        let mut caps = Vec::new();
+        // Bottom floating bar + full-height right sheet meeting at the bottom-right corner.
+        let bar = Px { x0: 400.0, y0: 1950.0, x1: 3250.0, y1: 2272.0 };
+        let sheet = Px { x0: 3200.0, y0: 0.0, x1: 4096.0, y1: 2272.0 };
+        let clear = Px { x0: 3220.0, y0: 20.0, x1: 3320.0, y1: 120.0 };
+        add_capture(&mut caps, Capture { rect: bar, first: 1 });
+        add_capture(&mut caps, Capture { rect: sheet, first: 1 });
+        add_capture(&mut caps, Capture { rect: clear, first: 0 });
+        assert_eq!(caps.len(), 3, "bar, sheet and clear button must stay separate: {caps:?}");
+        let total_px: f32 = caps.iter().map(|c| c.rect.area() / (1u32 << (2 * c.first)) as f32).sum();
+        assert!(total_px < 1_000_000.0, "captured {total_px:.0} px instead of skipping the empty middle");
     }
 
     /// What [`Damage::find`] found, with the glass that reads again.

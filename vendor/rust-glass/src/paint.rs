@@ -111,6 +111,7 @@ const IMAGE: u32 = 3;
 const NV12: u32 = 7;
 const WAVES: u32 = 8;
 pub(crate) const LEANING: u32 = 9;
+pub(crate) const SOFT_IMAGE: u32 = 10;
 const ARC: u32 = 4;
 const LINE: u32 = 5;
 
@@ -149,8 +150,37 @@ pub(crate) struct DrawData {
     pub quality: crate::gpu::Quality,
 }
 
+/// Something that was painted, see [`Context::marks`](crate::Context::marks).
+#[cfg(feature = "marks")]
+#[derive(Clone, Debug)]
+pub struct Mark {
+    /// What it is.
+    pub what: Painted,
+    /// Bounds in points.
+    pub rect: Rect,
+    /// Nothing of it shows outside of this.
+    pub clip: Rect,
+    /// Its opacity, from 0 to 1.
+    pub alpha: f32,
+    /// The layer it is in. Only marks of one layer are in the order they were painted.
+    pub layer: usize,
+}
+/// The kinds of a [`Mark`].
+#[cfg(feature = "marks")]
+#[derive(Clone, Debug)]
+pub enum Painted {
+    /// These words.
+    Text(Rc<str>),
+    /// An icon, by its name.
+    Icon(&'static str),
+    /// A fill, a picture or glass.
+    Cover,
+}
+
 #[derive(Default)]
 pub(crate) struct Paint {
+    #[cfg(feature = "marks")]
+    pub marks: Vec<Mark>,
     pub ppp: f32,
     pub layers: Vec<LayerList>,
     pub data: DrawData,
@@ -178,6 +208,8 @@ fn opposite(c: [f32; 4]) -> [f32; 4] {
 impl Paint {
     pub fn begin(&mut self, ppp: f32) {
         self.ppp = ppp;
+        #[cfg(feature = "marks")]
+        self.marks.clear();
         for l in &mut self.layers {
             l.shapes.clear();
             l.glasses.clear();
@@ -356,9 +388,19 @@ impl Painter<'_> {
         }
     }
 
+    #[cfg(feature = "marks")]
+    fn mark(&mut self, what: Painted, rect: Rect, alpha: f32) {
+        self.paint.marks.push(Mark { what, rect, clip: self.clip, alpha, layer: self.layer })
+    }
+
     fn push(&mut self, mut s: ShapeInst, image: ImageId) {
         if self.hidden || (s.color[3] <= 0.0 && s.color2[3] <= 0.0) {
             return;
+        }
+        #[cfg(feature = "marks")]
+        if matches!(s.kind, RRECT | IMAGE | NV12 | SOFT_IMAGE) && s.stroke == 0.0 && s.soft == 0.0 {
+            let [x0, y0, x1, y1] = s.rect.map(|v| v / self.paint.ppp);
+            self.mark(Painted::Cover, Rect { min: vec2(x0, y0), max: vec2(x1, y1) }, s.color[3].max(s.color2[3]));
         }
         // Pictures and shadows are the same in light and dark.
         if self.paint.negative && s.soft == 0.0 && matches!(s.kind, RRECT | GLYPH | ARC | LINE) {
@@ -542,6 +584,43 @@ impl Painter<'_> {
         self.push(s, image);
     }
 
+    /// Draws an image with progressive vertical blur, top dark scrim, and tint fade in one pass
+    /// by sampling its GPU mipmap pyramid with bicubic filtering.
+    ///
+    /// - `tint`: page tint color (`tint.a` is the overall opacity of the drawn image).
+    /// - `base_blur`, `bottom_blur`: uniform and lower-edge blur radii in points.
+    /// - `blur_start`, `tint_start`: normalized vertical positions (`0..1`) where the bottom blur
+    ///   and bottom tint gradient begin.
+    /// - `fade`: uniform blend (`0..1`) toward `tint.rgb`.
+    /// - `scrim_height`, `scrim_alpha`: top darkening gradient height in points and top opacity.
+    #[allow(clippy::too_many_arguments)]
+    pub fn soft_image(
+        &mut self,
+        rect: Rect,
+        image: ImageId,
+        uv: Rect,
+        tint: Color,
+        base_blur: f32,
+        bottom_blur: f32,
+        blur_start: f32,
+        tint_start: f32,
+        fade: f32,
+        scrim_height: f32,
+        scrim_alpha: f32,
+    ) {
+        if tint.a * self.opacity <= 0.0 {
+            return;
+        }
+        let ppp = self.paint.ppp;
+        let mut s = self.base(rect, tint);
+        s.uv = [uv.min.x, uv.min.y, uv.max.x, uv.max.y];
+        s.color2 = [base_blur.max(0.0) * ppp, bottom_blur.max(0.0) * ppp, blur_start, fade.clamp(0.0, 1.0)];
+        s.radius = [scrim_height.max(0.0) * ppp, scrim_alpha.clamp(0.0, 1.0)];
+        s.power = tint_start;
+        s.kind = SOFT_IMAGE;
+        self.push(s, image);
+    }
+
     /// Turns the fills, gradients, outlines, shadows and images that `f` paints
     /// by `angle` radians to the right, each around its own center. The clip
     /// and the masks stay where they are, and so does everything else.
@@ -599,6 +678,8 @@ impl Painter<'_> {
         if !bounds.expand(margin).intersects(&clip) {
             return;
         }
+        #[cfg(feature = "marks")]
+        self.mark(Painted::Text(l.text.clone()), bounds, c.a.max(colors[1].a) * self.opacity);
         let near = clip.expand(margin);
         // From points in the layout to pixels on the screen.
         let across = |x: f32| (about.x + (pos.x + x - about.x) * scale) * ppp;
@@ -666,6 +747,8 @@ impl Painter<'_> {
         if self.hidden || !Rect::from_center_size(center, Vec2::splat(size)).intersects(&self.clip) {
             return;
         }
+        #[cfg(feature = "marks")]
+        self.mark(Painted::Icon(icon.name()), Rect::from_center_size(center, Vec2::splat(size)), color.a * self.opacity);
         let c = color;
         let want = size * self.paint.ppp;
         // Even pixel sizes; small residual scale while animating.
@@ -768,6 +851,12 @@ impl Painter<'_> {
         }
         if let Some(face) = self.paint.flat {
             return self.flat_glass(g, face);
+        }
+        #[cfg(feature = "marks")]
+        if !self.paint.software {
+            for sh in &g.shapes {
+                self.mark(Painted::Cover, sh.rect, g.presence.min(g.opacity) * self.opacity);
+            }
         }
         let s = self.paint.ppp;
         let m: &Material = &g.material;

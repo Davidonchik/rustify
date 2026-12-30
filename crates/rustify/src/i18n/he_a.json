@@ -5,6 +5,7 @@
  "Already in playlist": "כבר בפלייליסט",
  "Couldn’t check playlist": "לא ניתן לבדוק את הפלייליסט",
  "Don’t add": "לא להוסיף",
+ "Added by": "נוסף על ידי",
  "## What’s new": "## מה חדש",
  ", selected": ", נבחר",
  "0 dB": "0 dB",
@@ -357,7 +358,7 @@
  "Move down": "הזזה למטה",
  "Move to bottom": "הזזה לסוף הרשימה",
  "Move to top": "הזזה לראש הרשימה",
- "Move to:": "העברה אל:",
+ "Move to folder": "העברה לתיקייה",
  "Move up": "הזזה למעלה",
  "Other": "אחר",
  "Pinned": "מוצמד",
@@ -456,5 +457,10 @@
  "Episode / Chapter": "פרק של פודקאסט / ספר",
  "Version {version}  ·  {status}": "גרסה {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "ניקוי המטמון  ·  {size} MB",
- "Source: {sources}": "מקור: {sources}"
+ "Source: {sources}": "מקור: {sources}",
+ "Vinyl": "ויניל",
+ "Pitch follows speed": "הגובה עוקב אחר המהירות",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "הגובה עוקב אחר המהירות. לחץ על ה-BPM שליד שיר בנגן כדי לשנות רק אותו.",
+ "All songs go over into each other": "כל השירים עוברים זה לזה",
+ "Mix all songs": "מיקס לכל השירים"
 }

@@ -33,7 +33,7 @@ impl Desk {
         let a = row(ui, OUTPUT);
         surface(ui, a, 16., 0.);
         ui.painter().icon(vec2(a.left() + 25., a.center().y), 23., Icon::Devices, accent_color());
-        text(ui, sub(a, 47., 0., a.width() - 96., OUTPUT), tr("This computer"), 16., Weight::Bold, WHITE);
+        text_snug(ui, sub(a, 47., 0., a.width() - 96., OUTPUT), tr("This computer"), 16., Weight::Bold, WHITE);
         let Some(devices) = &self.v.outputs else {
             spinner(ui, ui.available().center(), 1.);
             return;

@@ -3138,6 +3138,7 @@ dependencies = [
  "log",
  "pollster",
  "smithay-clipboard",
+ "unicode-script",
  "unicode-segmentation",
  "wgpu",
  "winit",
@@ -3173,7 +3174,7 @@ dependencies = [
 
 [[package]]
 name = "rustify"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
@@ -3207,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-audio"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "claxon",
  "cpal",
@@ -3221,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "rustify-audio",
  "rustify-core",
@@ -3233,7 +3234,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3253,7 +3254,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-player"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "rustify-audio",
  "rustify-core",
@@ -3264,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-proto"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",

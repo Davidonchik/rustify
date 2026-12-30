@@ -1,69 +1,63 @@
-# Rustify 0.2.1
+# Rustify 0.2.2
 
-The first stable version since 0.1.8. It has everything from 0.2.0-alpha.1 and what was added and fixed after it. There is no 0.2.0.
+The biggest update since 0.2.1: a third interface, Listening Activity, themes as whole looks, and many playback, desktop and speed improvements.
 
 ## What’s new
 
-- **Two looks and a gallery of themes:** choose between Spotify and Liquid Glass, and put on themes and color themes that people share. New ones arrive in the gallery without an update of Rustify. You can also make your own in the app and see every change at once.
-- **Mix and songs in another key:** songs of a playlist blend into each other on the beat, with an editor for every transition, and go on into the songs autoplay adds. Any song can play up to 12 semitones higher or lower at the same tempo.
-- **Downloads, lyrics and devices:** keep playlists and albums for offline, and follow the lyrics word by word. Give your devices names, or turn off “Sync with Connect” under Devices to play something else in Rustify than in the Spotify app.
-- **39 languages:** English, Russian, Polish, German and Spanish have company now, from Portuguese for Brazil and for Portugal to Japanese, Turkish, Ukrainian, Arabic and Hindi. Rustify starts in the language of your system, and Settings has the whole list.
+- **Apple Music:** A third look with its own sidebar and pages, a big player with lyrics and queue, light and dark appearance, and an animated previews feed.
+- **Listening Activity:** See what the people you follow are playing on Spotify in a panel next to the page, with a button beside your picture; it updates only while the panel is open in the active window.
+- **Themes as whole looks:** Spotify, Liquid Glass and Apple Music are written in Rust, and every theme keeps its own settings, color theme and element colors; color themes and Custom CSS remain yours to edit and share.
 
-## Interface
+## Interface and themes
 
-- The Spotify version has the sidebar, profiles, now-playing view and scroll bars of the desktop app.
-- Liquid Glass has a player over the whole width, search and navigation above every page, and settings for transparency, blur, refraction, edges and corners.
-- Menus grow out of their button and flow back into it. Covers and lyrics move to their places instead of jumping.
-- DJ is a conversation with ideas to pick from, and its button stops a request that is still running.
-- Every shortcut can be changed, and eight of them can work in other windows on Windows, macOS, X11 and Wayland.
-- Genres and the categories of Browse have pages with their playlists, and a genre in the search results can be played right there.
-- Settings have a search, a zoom level and colors for single elements.
-- Drag an album, a playlist, an artist or a podcast into the library to save it.
-- In Liquid Glass the panel on the right can be made wider and narrower too, and corners follow one set of radii.
-- The new languages are Arabic, Bulgarian, Chinese (simplified and traditional), Croatian, Czech, Danish, Dutch, Estonian, Filipino, Finnish, French, Greek, Hebrew, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Malay, Norwegian, Portuguese (Brazil and Portugal), Romanian, Serbian, Slovak, Swedish, Thai, Turkish, Ukrainian and Vietnamese. If something reads wrong in yours, [tell us](https://github.com/Davidonchik/rustify/issues).
+- Every theme has its own settings on the **Appearance** tab: corners, sizes, glass, refraction, edge highlights, cover color and the options of each version. **Reset theme settings** puts them back.
+- **Colors** keeps a color theme for each theme separately, and element colors belong to the theme in use. A color theme can put a picture behind the window, and **Synthwave 84** joins the gallery.
+- **Themes** now shows refreshed pictures of every version and its settings.
+- Spotify version: window buttons moved into the top bar with the search, and track tables keep their columns readable in narrower windows.
+- Every action in a menu has its own icon.
+- Liked Songs and Your Episodes stay in the library list.
+- Long translations and every script get the room and fonts they need; settings search, menus and dialogs are tidier.
+- Playlists, albums and artists can be dragged into Your Library, and the right panel in Liquid Glass can be resized.
 
-## Music and lyrics
+## Playback
 
-- Lyrics from Spotify and LRCLIB light up by word, by line or as a fill, with overlapping voices, furigana above kanji, and Japanese, Korean and Chinese in Latin letters.
-- Lyrics follow the sound you hear. On Windows they were a tenth of a second ahead of it, also after a click on a line.
-- Lines of lyrics that are timed wrong are put where they are sung when other records of the song agree on it.
-- The player shows tempo, key and the audio format of a song. A part of it can be repeated from A to B.
-- Drop audio files on the window to add them to your library. Tags are read from the files, also in Windows-1251.
-- Damaged music files no longer crash the app, and saved songs open in other players.
-- A broken theme or lyrics of an absurd length no longer freeze the window.
-- Podcasts start with the oldest episode, in an order you can change, and playlists can have a cover of your own.
+- Songs can play at another tempo while keeping their own key, and each song can also be transposed by up to 12 semitones.
+- All songs play as loud as in Spotify’s desktop app, with the levels Loud, Normal and Quiet and a slider curve that matches Spotify.
+- Smart Shuffle mixes similar songs into the shuffled queue, with a switch of its own.
+- Mix works on album pages too, and transitions continue into the songs autoplay adds.
+- A track that is unavailable or gone no longer starts a different or skipped song.
+- Tracks start sooner without sending more requests to Spotify: allowed formats are remembered per account, missing relinks are cached, and audio files are requested while the relink is looked up. Fewer repeated 403 replies and a faster first track.
+- Audio tags, local files, damaged files, Ogg export, Canvas and downloads received fixes from QA reports.
+- Connect no longer floods Spotify when the volume changes on another device, and download exports stop after signing out or changing the proxy.
 
-## Faster and lighter
+## Desktop
 
-- Automatic performance draws fewer frames and simpler glass when motion takes too much of the graphics card or the processor. It is on by default.
-- A window closed to the tray gives its memory back: 2 to 5 MB instead of 114 MB in the Task Manager on the computer we measured.
-- After a driver update or crash the window goes on with a new graphics device.
-
-## Systems
-
-- **Windows:** buttons on the taskbar preview, covers in the media controls, full screen over the taskbar, and a proxy setting that also works on the other systems.
-- **macOS:** covers in Now Playing, a clear title bar, and the sign-in kept in the Keychain.
-- **Linux:** sound through PipeWire and PulseAudio, volume over MPRIS2, the clipboard on Wayland, and Flatpak and Snap packages.
-- Discord can show either Rustify or your usual Spotify activity.
-- Setup, updates, the tray and local files got many fixes from several rounds of testing.
+- **Windows:** the taskbar preview now names the playing song and artist, and has the plus-in-a-circle **Add to Liked Songs** button beside previous, play and next. It turns into a check once the track is liked and is hidden when there is nothing to like.
+- **Windows:** media controls get their covers through the proxy, and the taskbar preview buttons work in every version.
+- **macOS:** Liquid Glass gets its translucent sidebar back without losing frames, lighter window frames, its own app icon and artwork in Now Playing.
+- **Linux:** packaging and the Flatpak/Snap metadata stay in sync with the version; Flatpak, Snap, AUR and Nix builds come from the same release.
+- Release builds use thin LTO and one codegen unit, so the app is smaller and audio decoding faster.
+- MPRIS and lyrics continue updating while another window covers Rustify.
+- Scrolling, playing bars, drawers and transitions use fewer frames and less memory, including on integrated graphics.
+- Discord Rich Presence shows the new logo.
 
 ## Thanks
 
-To everyone whose code is in this version: @aldinal21, @Asnalstan, @carlxwj, @Cynredox, @Erorr40, @InferTop4ik, @Iv44n, @l-limon-l, @nytrek, @spiderkarasXD, @Terru03, @TryCoffee, @xaliazhar and @xxnetme.
+To everyone whose code is in this version: @aldinal21, @ejatapibeda, @FlaZaY29, @Glongq, @holymode, @InferTop4ik, @JCicconi-31, @ludovicthenot, @NotBoru, @nytrek, @TryCoffee and everyone who reported bugs and shared themes.
 
 ## Updating
 
-Choose **Update Now** when prompted or open **Settings → Check for updates**. This works from 0.1.8 and from 0.2.0-alpha.1.
+Choose **Update Now** when prompted or open **Settings → Check for updates**. This works from 0.2.1 and earlier releases with the built-in updater.
 
 ## Downloads
 
 | Platform | Files |
 | --- | --- |
-| Windows x64 | `Rustify-0.2.1-windows-x86_64-Setup.exe` (installer) or `Rustify-0.2.1-windows-x86_64.exe` (portable) |
-| macOS 12+ (Apple Silicon and Intel) | `Rustify-0.2.1-macos-universal.dmg` or `.zip` |
+| Windows x64 | `Rustify-0.2.2-windows-x86_64-Setup.exe` (installer) or `Rustify-0.2.2-windows-x86_64.exe` (portable) |
+| macOS 12+ (Apple Silicon and Intel) | `Rustify-0.2.2-macos-universal.dmg` or `.zip` |
 | Linux x86_64 (glibc 2.39+) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage, Flatpak, Snap, `.tar.gz`, or the standalone binary |
 | NixOS / Nix | `nix run github:Davidonchik/rustify` or `nix profile install github:Davidonchik/rustify` |
 
-The macOS app is ad-hoc signed. See the [macOS guide](https://github.com/Davidonchik/rustify/blob/v0.2.1/MACOS.md#running-on-a-mac) for first-launch instructions.
+The macOS app is ad-hoc signed. See the [macOS guide](https://github.com/Davidonchik/rustify/blob/v0.2.2/MACOS.md#running-on-a-mac) for first-launch instructions.
 
-[Full changelog](https://github.com/Davidonchik/rustify/compare/v0.1.8...v0.2.1) · [License and third-party resources](https://github.com/Davidonchik/rustify/tree/v0.2.1#license-and-third-party-resources)
+[Full changelog](https://github.com/Davidonchik/rustify/compare/v0.2.1...v0.2.2) · [License and third-party resources](https://github.com/Davidonchik/rustify/tree/v0.2.2#license-and-third-party-resources)
