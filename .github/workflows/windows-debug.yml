@@ -1,0 +1,133 @@
+name: Windows portable debug build
+
+# This branch's diagnostic release is intentionally separate from the signed
+# `v*` release workflow. It builds one portable executable with startup logs.
+on:
+  push:
+    branches:
+      - arena/524d8f41-rustify-updates4me
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-portable-debug
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    name: Build and publish portable Windows debug build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build with line information
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C debuginfo=1
+        run: cargo build --locked --release --workspace --features rustify/windows-debug
+
+      - name: Package the portable executable
+        shell: pwsh
+        run: |
+          ./scripts/package-windows.ps1
+          $version = (Select-String '^version = "([^"]+)"' Cargo.toml).Matches[0].Groups[1].Value
+          $exe = "dist/windows/Rustify-$version-windows-x86_64.exe"
+          if (-not (Test-Path $exe)) { throw "Missing portable executable: $exe" }
+          Get-Item $exe
+
+      # A runner may not have a usable GPU or an interactive desktop. Keep the
+      # result as an artifact, but do not hide a build or packaging failure.
+      - name: Smoke launch and capture diagnostics
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $version = (Select-String '^version = "([^"]+)"' Cargo.toml).Matches[0].Groups[1].Value
+          $exe = Join-Path (Resolve-Path "dist/windows").Path "Rustify-$version-windows-x86_64.exe"
+          $log = [IO.Path]::ChangeExtension($exe, '.log')
+          Remove-Item $log -Force -ErrorAction SilentlyContinue
+          $out = Join-Path $env:RUNNER_TEMP 'rustify-debug.stdout.txt'
+          $err = Join-Path $env:RUNNER_TEMP 'rustify-debug.stderr.txt'
+          $report = [Collections.Generic.List[string]]::new()
+          $report.Add("Executable: $exe")
+          $report.Add("Expected log: $log")
+          $p = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          if ($p.WaitForExit(30000)) {
+              $report.Add("Process exited with code $($p.ExitCode) within 30 seconds")
+          } else {
+              $report.Add('Process was still running after 30 seconds; stopping the smoke-test process')
+              $p.Kill()
+              $p.WaitForExit(10000) | Out-Null
+          }
+          $report.Add('--- stderr ---')
+          if (Test-Path $err) { $report.AddRange([string[]]@(Get-Content $err -ErrorAction SilentlyContinue)) }
+          $report.Add('--- diagnostic log ---')
+          if (Test-Path $log) {
+              $report.AddRange([string[]]@(Get-Content $log -ErrorAction SilentlyContinue))
+          } else {
+              $report.Add('No log was created')
+          }
+          $report | Set-Content smoke-report.txt -Encoding utf8
+          Get-Content smoke-report.txt
+          if (-not (Test-Path $log)) { throw 'The debug executable did not create its adjacent log' }
+
+      - name: Save build diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustify-windows-debug-diagnostics
+          path: |
+            smoke-report.txt
+            dist/windows/Rustify-*-windows-x86_64.log
+          if-no-files-found: ignore
+
+      - name: Publish portable prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          name="Rustify-$version-windows-x86_64.exe"
+          exe="dist/windows/$name"
+          tag="windows-$version-debug"
+          readme="Rustify-$version-windows-portable-README.txt"
+          sums="Rustify-$version-windows-portable-SHA256SUMS.txt"
+          test -f "$exe"
+          sha256sum "$exe" > "$sums"
+          cat > "$readme" <<NOTES
+          Rustify $version — portable Windows debug build
+
+          Double-click $name. No installer is required.
+
+          Diagnostics
+          -----------
+          At launch, Rustify creates a log next to the executable with the same
+          name but a .log extension: ${name%.exe}.log
+          If the program crashes, send that log file. Its last lines identify
+          the startup or graphics stage reached; Rust panics and Windows native
+          exceptions are recorded when Windows can report them.
+
+          Close other Rustify windows before launching this copy. Settings are
+          shared with the installed version. This is an unsigned test build, so
+          Windows SmartScreen may ask for More info, then Run anyway.
+
+          Built from commit ${SHA:0:7}.
+          NOTES
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            # Keep the prerelease link stable while its target follows the code.
+            gh api -X PATCH "repos/$REPO/git/refs/tags/$tag" -F sha="$SHA" -F force=true >/dev/null
+            gh release edit "$tag" --repo "$REPO" \
+              --title "Rustify $version Windows portable (debug log)" \
+              --notes-file "$readme" --prerelease --latest=false
+            gh release upload "$tag" "$exe" "$readme" "$sums" --clobber --repo "$REPO"
+          else
+            gh release create "$tag" "$exe" "$readme" "$sums" --repo "$REPO" \
+              --target "$SHA" --title "Rustify $version Windows portable (debug log)" \
+              --notes-file "$readme" --prerelease --latest=false
+          fi
+          echo "Portable debug release: https://github.com/$REPO/releases/tag/$tag"

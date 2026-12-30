@@ -591,7 +591,9 @@ struct Host<A: App> {
 /// Returns an error when the window or the GPU cannot be set up.
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     let start = Instant::now();
+    crate::steps::note("creating the event loop");
     let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
+    crate::steps::note("event loop ready");
     let mut host = Host {
         app,
         ctx: Context::new(),
@@ -671,20 +673,25 @@ impl<A: App> Host<A> {
             },
             None => attrs,
         };
+        crate::steps::note("creating the native window");
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        crate::steps::note("native window created");
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
         fit_on_screen(&window, o.position.is_some());
+        crate::steps::note("native window fitted to the screen");
         Ok((window, access))
     }
 
     fn create(&mut self, el: &ActiveEventLoop) -> Result<Live, String> {
         let (window, access) = self.open_window(el, false, false)?;
+        crate::steps::note("creating the graphics surface and renderer");
         let proxy = self.proxy.clone();
         self.ctx.set_waker(Waker(Arc::new(move || {
             let _ = proxy.send_event(HostEvent::Wake);
         })));
         let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.first_graphics(&window)?;
+        crate::steps::note("graphics surface and renderer ready");
         Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split })
     }
 
@@ -708,6 +715,7 @@ impl<A: App> Host<A> {
         crate::gpu::trace("graphics start");
         let o = &self.options;
         let open = |instance: wgpu::Instance, software: bool| {
+            crate::steps::note(if software { "creating a software graphics surface" } else { "creating a hardware graphics surface" });
             let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
             let gpu = if software {
                 Gpu::new_software(instance, Some(&surface), o.low_power)?
@@ -759,7 +767,9 @@ impl<A: App> Host<A> {
                 Err(_) => open(Gpu::instance(), true)?,
             }
         };
+        crate::steps::note("graphics adapter and device selected");
         let info = gpu.adapter.get_info();
+        crate::steps::note(format!("adapter: {}; backend: {:?}; driver: {}", info.name, info.backend, info.driver));
         self.ctx.paint.software = info.device_type == wgpu::DeviceType::Cpu
             || info.name.contains("Microsoft Basic Render");
         let caps = surface.get_capabilities(&gpu.adapter);
@@ -812,8 +822,10 @@ impl<A: App> Host<A> {
             if !cpu { surface.configure(&gpu.device, &config); }
             self.app.see_through()
         };
+        crate::steps::note(if cpu { "creating the CPU rasterizer" } else { "compiling shaders and render pipelines" });
         let renderer = (!cpu).then(|| Renderer::new(&gpu, format, scene_alpha));
         let raster = cpu.then(crate::raster::Raster::default);
+        crate::steps::note("shader and pipeline creation finished");
         crate::gpu::trace(&format!("graphics ready: {}", gpu.describe()));
         log::info!("rendering on {}", gpu.describe());
         self.ctx.graphics = format!("{}, {:?}, {:?}, driver {} {}", info.name, info.device_type, info.backend, info.driver, info.driver_info).trim_end().trim_end_matches(", driver").into();
