@@ -2,7 +2,7 @@
 //! conversion to playable [`Track`] values. Decoding itself lives in
 //! `rustify-audio::decode_file` (Symphonia: MP3/AAC/FLAC/Ogg/WAV).
 
-use crate::catalog::{AlbumRef, ArtistRef, Track};
+use crate::catalog::{AlbumRef, ArtistRef, ImageSet, ImageSource, Track};
 use crate::error::SpotifyError;
 use crate::lyrics::{parse_lrc, Lyrics};
 use crate::user_data::data_dir;
@@ -115,7 +115,9 @@ impl LocalFile {
                 })
             },
             duration_ms: self.duration_ms,
-            art: Default::default(),
+            art: local_cover_url(&self.path)
+                .map(|url| ImageSet { sources: vec![ImageSource { url, width: None, height: None }] })
+                .unwrap_or_default(),
             color: None,
             playable: self.playable,
             explicit: false,
@@ -524,6 +526,26 @@ pub fn embedded_cover(path: &Path) -> Option<Vec<u8>> {
     rustify_audio::local::probe_embedded_cover(path)
 }
 
+/// The URL a local file's embedded cover is shown under, read from the file itself with no
+/// network request. See [`embedded_cover_for_url`], which reads it back.
+const LOCAL_COVER_PREFIX: &str = "rustify-local-cover:";
+
+pub fn local_cover_url(path: &Path) -> Option<String> {
+    Some(format!("{LOCAL_COVER_PREFIX}{}", path.to_str()?))
+}
+
+/// Reads the bytes behind a [`local_cover_url`]. Refuses anything that is not an absolute path to
+/// a known audio file, the same guard the `rustify-cover:` cache files get.
+pub fn embedded_cover_for_url(url: &str) -> Option<Vec<u8>> {
+    use std::path::Component;
+    let raw = url.strip_prefix(LOCAL_COVER_PREFIX)?;
+    let path = Path::new(raw);
+    if !path.is_absolute() || !is_audio_file(path) || path.components().any(|c| c == Component::ParentDir) {
+        return None;
+    }
+    embedded_cover(path)
+}
+
 /// Reads the lyrics beside a local file with the guarded local-artwork file policy. No network or
 /// folder scan. A file without any lyrics in it does not hide the next one.
 pub fn lyrics(path: &Path) -> Option<Lyrics> {
@@ -592,6 +614,45 @@ mod tests {
         assert_eq!(names(&full), ["Artist", "Title", "Album"]);
         assert_eq!((full.uri, full.duration_ms), (plain.uri, 100), "the history still finds it");
         let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_track_with_an_embedded_cover_gets_a_local_cover_url() {
+        let frame = |id: &[u8], text: &[u8]| [id, &(text.len() as u32 + 1).to_be_bytes(), &[0, 0, 0], text].concat();
+        let apic = [b"\0image/png\0\x03\0".as_slice(), b"synthetic-cover"].concat();
+        let apic = [b"APIC".as_slice(), &(apic.len() as u32).to_be_bytes(), &[0, 0], &apic].concat();
+        let tag = [frame(b"TIT2", b"Title"), apic].concat();
+        let samples = [0u8; 1600];
+        let mut wav = [b"ID3\x03\0\0\0\0\0".as_slice(), &[tag.len() as u8], &tag].concat();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data");
+        wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&samples);
+
+        let dir = std::env::temp_dir().join(format!("rustify-local-cover-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.canonicalize().unwrap().join("Someone - Something.wav");
+        fs::write(&path, &wav).unwrap();
+
+        let file = local_file_from_path(&path, None, &HashSet::new());
+        let track = file.as_track();
+        let url = track.art.sources.first().expect("a local cover URL").url.clone();
+        assert_eq!(url, local_cover_url(&path).unwrap());
+        assert_eq!(embedded_cover_for_url(&url).as_deref(), Some(b"synthetic-cover".as_slice()));
+
+        // A file with no embedded cover keeps the same URL, it just has no bytes behind it.
+        fs::write(&path, &wav[wav.len() - samples.len() - 44..]).unwrap();
+        assert!(embedded_cover_for_url(&url).is_none());
+
+        // Nothing but our own scheme, over an absolute, non-escaping path to an audio file, is read.
+        assert!(embedded_cover_for_url("https://example.com/x.png").is_none(), "wrong scheme");
+        assert!(embedded_cover_for_url(&format!("{LOCAL_COVER_PREFIX}relative/song.wav")).is_none(), "relative path");
+        assert!(embedded_cover_for_url(&format!("{LOCAL_COVER_PREFIX}{}", path.with_extension("txt").display())).is_none(), "not an audio file");
+        let escape = path.parent().unwrap().join("..").join("secret.wav");
+        assert!(embedded_cover_for_url(&format!("{LOCAL_COVER_PREFIX}{}", escape.display())).is_none(), "path escape");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

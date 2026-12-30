@@ -387,7 +387,10 @@ impl Jobs {
                 };
                 Some(slot)
             };
-            let (data, gone, cached) = if let Some(bytes) = themes::bundled(&url).or_else(|| local_cover_bytes(&url)) {
+            let (data, gone, cached) = if let Some(bytes) = themes::bundled(&url)
+                .or_else(|| local_cover_bytes(&url))
+                .or_else(|| rustify_core::local_files::embedded_cover_for_url(&url))
+            {
                 (Some(bytes), false, true)
             } else if let Some(bytes) = cover_cache::load(&url) {
                 (Some(bytes), false, true)
