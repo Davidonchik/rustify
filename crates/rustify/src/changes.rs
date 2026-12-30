@@ -228,7 +228,46 @@ impl Change {
         }
     }
 }
+// A partial response can prove presence, but can't rule out a duplicate.
+fn playlist_contains(page: &serde_json::Value, uri: &str) -> Option<bool> {
+    let items = page.pointer("/contents/items").and_then(|v| v.as_array());
+    let items = items.map(Vec::as_slice).unwrap_or_default();
+    if items.iter().any(|row| row["uri"].as_str() == Some(uri)) {
+        return Some(true);
+    }
+    if page["length"].as_u64() == Some(items.len() as u64)
+        && items.iter().all(|row| row["uri"].is_string())
+    {
+        return Some(false);
+    }
+    None
+}
+
 impl Desk {
+    pub fn request_add(&mut self, ctx: &mut Context, item: LibraryItem, track: Track) {
+        if self.pending.is_some() {
+            ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"));
+            return;
+        }
+        // Another device may have edited even a fully loaded playlist.
+        self.serial += 1;
+        let id = self.serial;
+        let playlist = item.uri.clone();
+        let uri = track.uri.clone();
+        self.popup(ctx, menus::Menu::ConfirmAdd(item, Box::new(track), menus::AddState::Checking(id)));
+        let j = self.jobs.clone();
+        tokio::spawn(async move {
+            let sp = SpClient::new(j.api.clone());
+            let found = match tokio::time::timeout(
+                Duration::from_secs(10), sp.playlist_v2_json(&playlist),
+            ).await {
+                Ok(Ok(page)) => playlist_contains(&page, &uri),
+                _ => None,
+            };
+            j.send(Event::PlaylistChecked(id, found));
+        });
+    }
+
     pub fn change(&mut self, ctx: &mut Context, c: Change) {
         if self.pending.is_some() {
             ctx.toast(Some(Icon::Clock), tr("Wait for the current edit to finish"));
@@ -375,6 +414,26 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn duplicate_check_uses_track_uri_even_at_the_end_of_a_large_playlist() {
+        let mut items = vec![json!({"uri": "spotify:track:other"}); 1904];
+        items.push(json!({"uri": "spotify:track:song", "uid": "row-id"}));
+        let page = json!({"length": 1905, "contents": {"items": items}});
+        assert_eq!(playlist_contains(&page, "spotify:track:song"), Some(true));
+        assert_eq!(playlist_contains(&page, "spotify:track:new"), Some(false));
+        assert_eq!(playlist_contains(&json!({"length": 0}), "spotify:track:new"), Some(false));
+    }
+
+    #[test]
+    fn incomplete_playlist_cannot_rule_out_a_duplicate() {
+        let page = json!({"length": 2, "contents": {"items": [{"uri": "song"}]}});
+        assert_eq!(playlist_contains(&page, "song"), Some(true));
+        assert_eq!(playlist_contains(&page, "other"), None);
+        assert_eq!(playlist_contains(&json!({}), "song"), None);
+    }
+
     #[test]
     fn moving_duplicates_uses_row_ids() {
         let t = Track {
