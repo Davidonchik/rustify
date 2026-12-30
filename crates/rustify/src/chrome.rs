@@ -169,18 +169,19 @@ pub fn native_frame(w: &Window, enabled: bool) {
                 if enabled {
                     let _ = RemoveWindowSubclass(hwnd, Some(full_frame), 2);
                     let _ = SetWindowSubclass(hwnd, Some(test_frame), 1, 0);
-                    // Windows 11 DWM rounds the borderless window corners.
-                    let corner: i32 = 2; // DWMWCP_ROUND
-                    let _ = DwmSetWindowAttribute(
-                        hwnd.0 as isize,
-                        33, // DWMWA_WINDOW_CORNER_PREFERENCE
-                        (&corner as *const i32).cast(),
-                        std::mem::size_of::<i32>() as u32,
-                    );
                 } else {
                     let _ = RemoveWindowSubclass(hwnd, Some(test_frame), 1);
                     let _ = SetWindowSubclass(hwnd, Some(full_frame), 2, 0);
                 }
+                // Windows 11 DWM rounds a borderless window when asked to. Rounding is
+                // wanted on the desktop, not in full screen, where it clips the corners.
+                let corner: i32 = if enabled { 2 } else { 1 }; // DWMWCP_ROUND / DWMWCP_DONOTROUND
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0 as isize,
+                    33, // DWMWA_WINDOW_CORNER_PREFERENCE
+                    (&corner as *const i32).cast(),
+                    std::mem::size_of::<i32>() as u32,
+                );
             }
         }
     }
