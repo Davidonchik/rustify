@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Η εγκατάσταση της ενημέρωσης απέτυχε",
  "Install zenity or kdialog to choose files.": "Εγκατάστησε το zenity ή το kdialog για να επιλέγεις αρχεία.",
  "Couldn’t load this item. Check your connection and try again.": "Η φόρτωση του στοιχείου απέτυχε. Έλεγξε τη σύνδεσή σου και δοκίμασε ξανά.",
+ "Couldn’t play this track. Skipping to the next one.": "Δεν ήταν δυνατή η αναπαραγωγή αυτού του κομματιού. Μετάβαση στο επόμενο.",
  "Couldn’t open Setup.": "Το Setup δεν άνοιξε.",
  "Couldn’t open this page": "Η σελίδα δεν άνοιξε",
  "Couldn’t reach Spotify DJ. Try again.": "Δεν υπάρχει επικοινωνία με τον Spotify DJ. Δοκίμασε ξανά.",

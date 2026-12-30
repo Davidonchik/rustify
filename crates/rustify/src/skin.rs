@@ -145,14 +145,8 @@ pub fn store(skin: Skin) {
 }
 
 fn store_to(path: &std::path::Path, skin: Skin) {
-    let old = user_data::read_settings(path);
-    let mut all = old.as_ref().and_then(|b| serde_json::from_slice::<serde_json::Map<_, _>>(b).ok()).unwrap_or_else(|| {
-        // What cannot be read is kept, like [`Desk::new`] does.
-        if old.is_some() {
-            let _ = std::fs::copy(path, path.with_extension("json.bak"));
-        }
-        Default::default()
-    });
+    let mut all: serde_json::Map<String, serde_json::Value> =
+        user_data::read_json_settings(path).unwrap_or_default();
     all.insert("skin".into(), serde_json::json!(skin));
     let _ = user_data::write_settings(path, serde_json::Value::Object(all).to_string().as_bytes());
 }
@@ -200,6 +194,11 @@ fn a_choice_before_signing_in_keeps_the_other_settings() {
     assert_eq!(serde_json::from_str::<Extras>("{}").unwrap().skin, None, "older settings ask once");
 
     std::fs::write(&path, "{ damaged").unwrap();
+    let backup = path.with_extension("json.bak");
+    std::fs::create_dir(&backup).unwrap();
+    store_to(&path, Skin::Glass);
+    assert_eq!(std::fs::read(&path).unwrap(), b"{ damaged");
+    std::fs::remove_dir(&backup).unwrap();
     store_to(&path, Skin::Glass);
     assert_eq!(std::fs::read(path.with_extension("json.bak")).unwrap(), b"{ damaged");
     let _ = std::fs::remove_dir_all(&dir);

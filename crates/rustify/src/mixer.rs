@@ -1,7 +1,7 @@
 //! Mix: songs of a playlist go over into each other in time. What the listener chooses is kept on
 //! this computer, by playlist and pair of songs; tempo, key and beats come from Spotify.
 use super::*;
-use rustify_core::mix::{plan, Beatmatch, FxStyle, Grid, LoopStyle, Preset, Song, Tempo, Transition};
+use rustify_core::mix::{plan, Beatmatch, FxStyle, Grid, LoopStyle, MixTransition, PlaylistMix, Preset, Song, Tempo, Transition};
 use rustify_player::{Blend, Curve, EqBlend, UpcomingSource};
 
 /// Height a transition takes under its song.
@@ -14,6 +14,8 @@ const RETRY: Duration = Duration::from_secs(30);
 #[serde(default)]
 pub struct Mix {
     pub on: bool,
+    /// The listener turned Mix on or off here, so Spotify's state no longer changes it.
+    pub chosen: bool,
     /// Transitions somebody chose, by [`pair`]. All others are automatic.
     pub pairs: HashMap<String, Transition>,
 }
@@ -275,23 +277,25 @@ pub fn mix_play(ui: &mut Ui, a: Rect, playing: bool, loading: bool) -> bool {
 }
 
 fn mix_button(ui: &mut Ui, a: Rect, on: bool) -> bool {
-    let (r, h) = hit(ui, "mix", a, tr("Mix"));
+    mix_pill(ui, "mix", a, tr("Mix"), tr("Mix"), 1., on)
+}
+
+/// The capsule with the bars and `Mix` in it, at `s` times the usual size.
+pub(crate) fn mix_pill(ui: &mut Ui, key: impl std::hash::Hash, a: Rect, label: &str, text: &str, s: f32, on: bool) -> bool {
+    let (r, h) = hit(ui, key, a, label);
     let b = PressEffect::update(ui.ctx, &r, 1.).rect;
     let mut p = ui.painter();
-    p.fill(b, Corner::Capsule, Color::white(0.1 + 0.08 * h));
+    let fill = if on { accent_color().fade(0.24 + 0.08 * h) } else { Color::white(0.1 + 0.08 * h) };
+    p.fill(b, Corner::Capsule, fill);
     if !on {
         picture::rim(&mut p, b, Corner::Capsule)
     }
-    if on {
-        p.stroke(b.expand(1.), Corner::Capsule, 3., Color::white(0.14));
-        p.stroke(b.shrink(2.), Corner::Capsule, 2., Color::white(0.68));
-    }
     for (dx, dy) in [(16., -2.), (21., 3.), (26., -4.)] {
-        let x = b.left() + dx;
-        p.line(vec2(x, b.center().y - 7.), vec2(x, b.center().y + 7.), 1.2, WHITE);
-        p.fill(Rect::from_center_size(vec2(x, b.center().y + dy), vec2(4., 2.)), 0.5, WHITE);
+        let x = b.left() + dx * s;
+        p.line(vec2(x, b.center().y - 7. * s), vec2(x, b.center().y + 7. * s), 1.2 * s, WHITE);
+        p.fill(Rect::from_center_size(vec2(x, b.center().y + dy * s), vec2(4. * s, 2. * s)), 0.5, WHITE);
     }
-    center(ui, sub(b, 23., 0., b.width() - 23., b.height()), tr("Mix"), 14., Weight::Semibold, WHITE);
+    center(ui, sub(b, 23. * s, 0., b.width() - 23. * s, b.height()), text, 14. * s, Weight::Semibold, WHITE);
     r.clicked()
 }
 
@@ -301,6 +305,7 @@ impl Desk {
     }
     pub fn toggle_mix(&mut self, list: &str) {
         let m = self.extra.mixes.entry(list.into()).or_default();
+        m.chosen = true;
         m.on ^= true;
         let on = m.on;
         if on {
@@ -320,6 +325,14 @@ impl Desk {
             }
         }
         self.save()
+    }
+    /// Takes what Spotify knows of a playlist's Mix, keeping transitions chosen here.
+    pub(crate) fn apply_playlist_mix(&mut self, list: &str, mix: PlaylistMix) -> bool {
+        let changed = merge_playlist_mix(self.extra.mixes.entry(list.into()).or_default(), mix);
+        if changed {
+            self.save();
+        }
+        changed
     }
     pub fn tempo(&self, uri: &str) -> Option<&Tempo> {
         self.mixer.tempos.get(uri)
@@ -403,21 +416,37 @@ impl Desk {
     /// Tells the player how the current song goes over into the next. Also runs while the window
     /// is minimized.
     pub fn mix_tick(&mut self) {
+        let mut learned_bpm = false;
         while let Ok(loaded) = self.mixer.rx.try_recv() {
-            let m = &mut self.mixer;
             match loaded {
-                Loaded::Tempos(Some(all)) => m.tempos.extend(all),
+                Loaded::Tempos(Some(all)) => {
+                    for (uri, tempo) in &all {
+                        learned_bpm |= self.extra.paces.record_bpm(uri, tempo.bpm);
+                    }
+                    self.mixer.tempos.extend(all);
+                }
                 Loaded::Tempos(None) => {
-                    m.asked.clear();
-                    m.retry = Some(Instant::now())
+                    self.mixer.asked.clear();
+                    self.mixer.retry = Some(Instant::now())
                 }
                 Loaded::Grid(uri, Some(grid)) => {
-                    m.grids.insert(uri, Some(Arc::new(grid)));
+                    self.mixer.grids.insert(uri, Some(Arc::new(grid)));
                 }
                 Loaded::Grid(uri, None) => {
-                    m.grids.remove(&uri);
-                    m.retry = Some(Instant::now())
+                    self.mixer.grids.remove(&uri);
+                    self.mixer.retry = Some(Instant::now())
                 }
+            }
+        }
+        if learned_bpm && self.extra.paces.unit == rustify_player::TempoUnit::Bpm {
+            self.player.set_paces(self.extra.paces.clone());
+        }
+        // A target BPM needs the tempo of what plays next before it starts.
+        if self.extra.paces.unit == rustify_player::TempoUnit::Bpm && self.extra.paces.all_bpm.is_some() {
+            let playing = self.local.clone();
+            if let Some(t) = playing.now_playing.as_ref().filter(|t| t.narration.is_none() && t.uri.starts_with("spotify:track:")) {
+                let ahead = playing.upcoming.iter().map(|i| i.track.uri.as_str());
+                self.want_tempos(&t.uri, playing.upcoming.len(), ahead.chain([t.uri.as_str()]));
             }
         }
         // Keep the pair open in the editor ready, even when it is not next in playback.
@@ -616,6 +645,22 @@ impl Desk {
         self.player.send(PlayerCommand::PreviewMix { songs, blend });
     }
 }
+/// Brings in Spotify's Mix state and transitions, leaving what was chosen here in place.
+fn merge_playlist_mix(m: &mut Mix, mix: PlaylistMix) -> bool {
+    let mut changed = false;
+    if mix.mixed && !m.chosen && !m.on {
+        m.on = true;
+        changed = true;
+    }
+    for t in mix.transitions {
+        let key = pair(&t.from, &t.to);
+        if !m.pairs.contains_key(&key) {
+            m.pairs.insert(key, t.transition);
+            changed = true;
+        }
+    }
+    changed
+}
 /// The song that plays, and the one a mixed playlist takes it into. A queued song or repeat wrapping
 /// to the first song gets its full duration. What autoplay brings after the last song goes on as the
 /// playlist did, unless shuffle has taken that out of its order.
@@ -650,6 +695,25 @@ fn a_mix_goes_on_into_autoplay() {
     assert!(next(Context(4), false) && next(Autoplay(0), false) && next(Autoplay(7), false));
     assert!(!next(Context(0), false), "repeat begins the list again");
     assert!(!next(UserQueue(0), false) && !next(Autoplay(0), true));
+}
+#[test]
+fn spotify_mix_brings_transitions_and_respects_local_choices() {
+    let mut m = Mix::default();
+    let remote = Transition { bars: 6, start_ms: [Some(1000), Some(250)], ..Default::default() };
+    let mix = PlaylistMix {
+        mixed: true,
+        transitions: vec![MixTransition { from: "spotify:track:a".into(), to: "spotify:track:b".into(), transition: remote }],
+    };
+    assert!(merge_playlist_mix(&mut m, mix.clone()));
+    assert!(m.on && m.pairs.contains_key("spotify:track:a spotify:track:b"));
+    let local = Transition { bars: 2, ..Default::default() };
+    m.pairs.insert("spotify:track:a spotify:track:b".into(), local);
+    assert!(!merge_playlist_mix(&mut m, mix));
+    assert_eq!(m.pairs["spotify:track:a spotify:track:b"], local);
+    m.on = false;
+    m.chosen = true;
+    assert!(!merge_playlist_mix(&mut m, PlaylistMix { mixed: true, transitions: vec![] }));
+    assert!(!m.on);
 }
 #[test]
 fn a_transition_is_named_by_what_it_does() {

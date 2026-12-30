@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Актуализацията не можа да се инсталира",
  "Install zenity or kdialog to choose files.": "Инсталирайте zenity или kdialog, за да избирате файлове.",
  "Couldn’t load this item. Check your connection and try again.": "Този елемент не можа да се зареди. Проверете връзката си и опитайте отново.",
+ "Couldn’t play this track. Skipping to the next one.": "Песента не можа да се възпроизведе. Продължавам със следващата.",
  "Couldn’t open Setup.": "Инсталаторът не можа да се отвори.",
  "Couldn’t open this page": "Страницата не можа да се отвори",
  "Couldn’t reach Spotify DJ. Try again.": "Няма връзка със Spotify DJ. Опитайте отново.",

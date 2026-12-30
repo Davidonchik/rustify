@@ -26,11 +26,18 @@ const MOST_THEMES: usize = 500;
 const FRESH: f64 = 300.;
 const RETRY: f64 = 30.;
 /// The least width of the card of a theme and of a color theme, and the space between two.
-const CARD: f32 = 300.;
-const TILE: (f32, f32) = (168., 94.);
+const CARD: f32 = 240.;
+const TILE: (f32, f32) = (166., 94.);
 const GAP: f32 = 18.;
+const TILE_GAP: f32 = 12.;
 /// Height of a picture for its width.
 const SHAPE: f32 = 0.625;
+
+/// Keep all three themes side by side in the settings column. On a smaller page even the
+/// color samples and their menu need a whole tile, so allow a single column there too.
+fn columns(w: f32, least: f32, gap: f32) -> usize {
+    ((w + gap) / (least + gap)).floor().max(1.) as usize
+}
 
 /// The themes. Their files only say who made them, and in numbers what [`Look::usual`] is.
 const OFFICIAL: [(&str, Skin, &str); 3] = [
@@ -954,11 +961,15 @@ impl Desk {
     }
     /// The title of the color themes, and at its end whether the gallery is shown too.
     fn color_filter(&mut self, ui: &mut Ui) {
-        section_title(ui, tr("Colors|theme"));
-        let a = ui.available();
-        let a = rect(a.left(), a.top() - 32., a.width(), 32.);
+        let title = tr("Colors|theme");
         let (all, mine) = (tr("All"), tr("Installed"));
         let [wide, narrow] = [mine, all].map(|s| button_width(ui, s, 13., 26., 0.));
+        let w = ui.available_width();
+        let apart = ui.ctx.measure(title, section_size(), Weight::Bold).x + 16. + narrow + 8. + wide > w;
+        section_title(ui, title);
+        let a = if apart { row(ui, 32.) } else { rect(ui.next_pos().x, ui.next_pos().y - 32., w, 32.) };
+        let narrow = narrow.min((w - 8.) * 0.5);
+        let wide = wide.min(w - narrow - 8.);
         if chip(ui, "all", sub(a, a.width() - wide - narrow - 8., 2., narrow, 28.), all, 13., !self.themes.only_mine) {
             self.themes.only_mine = false
         }
@@ -969,7 +980,7 @@ impl Desk {
     fn theme_cards(&mut self, ui: &mut Ui) -> Option<(Rc<Theme>, Act)> {
         let themes = self.themes.official.clone();
         let w = ui.available_width();
-        let cols = ((w + GAP) / (CARD + GAP)).floor().max(1.) as usize;
+        let cols = columns(w, CARD, GAP);
         let cell = (w + GAP) / cols as f32 - GAP;
         let mut act = None;
         for (n, a) in cells(ui, themes.len(), cols, vec2(GAP, 22.), cell * SHAPE + 52.) {
@@ -981,9 +992,9 @@ impl Desk {
     }
     fn color_cards(&mut self, ui: &mut Ui) -> Option<(Rc<Theme>, Act)> {
         let themes = self.themes.listed();
-        let cols = ((ui.available_width() + 12.) / (TILE.0 + 12.)).floor().max(2.) as usize;
+        let cols = columns(ui.available_width(), TILE.0, TILE_GAP);
         let mut act = None;
-        for (n, a) in cells(ui, themes.len() + 1, cols, vec2(12., 12.), TILE.1) {
+        for (n, a) in cells(ui, themes.len() + 1, cols, Vec2::splat(TILE_GAP), TILE.1) {
             if n == themes.len() {
                 self.new_card(ui, a);
                 continue;
@@ -1223,15 +1234,24 @@ impl Desk {
         let (state, facts) = (self.themes.state(&theme, self.in_use(&theme)), self.themes.facts(&theme));
         page_title(ui, theme.title());
         ui.space(4.);
-        let a = row(ui, 24.);
-        let mut x = self.theme_author(ui, a, &theme, state, &facts, 14.);
+        let mut a = row(ui, 24.);
+        let mut x = self.theme_author(ui, a, &theme, state, &facts, 14.) + 14.;
         if theme.is_official() {
-            x += 14. + official_mark(ui, a.min + vec2(x + 14., 0.), false)
+            if x + official_width(ui) > a.width() {
+                ui.space(4.);
+                (a, x) = (row(ui, 24.), 0.)
+            }
+            x += official_mark(ui, a.min + vec2(x, 0.), false) + 14.
         }
         if state.on {
+            let label = tr("In use");
+            if x + 22. + ui.ctx.measure(label, 14., Weight::Semibold).x > a.width() {
+                ui.space(4.);
+                (a, x) = (row(ui, 24.), 0.)
+            }
             let c = accent_color();
-            ui.painter().icon(vec2(a.left() + x + 24., a.center().y), 15., Icon::Check, c);
-            text(ui, sub(a, x + 36., 0., a.width() - x - 36., 24.), tr("In use"), 14., Weight::Semibold, c)
+            ui.painter().icon(vec2(a.left() + x + 9., a.center().y), 15., Icon::Check, c);
+            text(ui, sub(a, x + 22., 0., a.width() - x - 22., 24.), label, 14., Weight::Semibold, c)
         }
         if !theme.about.is_empty() {
             ui.space(12.);
@@ -1301,7 +1321,7 @@ impl Desk {
             let w = full.min(460.);
             let a = row(ui, w * SHAPE);
             let skin = theme.base.or(self.extra.skin).unwrap_or_default();
-            return picture(ui, sub(a, 0., 0., w, a.height()), self.themes.colors(theme), skin);
+            return picture(ui, sub(a, (full - w) * 0.5, 0., w, a.height()), self.themes.colors(theme), skin);
         }
         if self.themes.view.0 != theme.id {
             self.themes.view = (theme.id.clone(), 0, 0, f64::NEG_INFINITY)
@@ -1309,7 +1329,7 @@ impl Desk {
         let (at, before, since) = (self.themes.view.1.min(all.len() - 1), self.themes.view.2.min(all.len() - 1), self.themes.view.3);
         let w = full.min((ui.ctx.screen.height() * 0.6).max(220.) / SHAPE);
         let a = row(ui, w * SHAPE);
-        let a = sub(a, 0., 0., w, a.height());
+        let a = sub(a, (full - w) * 0.5, 0., w, a.height());
         let (r, _) = hit(ui, "picture", a, tr("Next picture"));
         let t = if ui.ctx.theme.reduce_motion { 1. } else { ((ui.ctx.time - since) * 5.).clamp(0., 1.) as f32 };
         let opacity = ui.opacity;
@@ -1326,8 +1346,9 @@ impl Desk {
         let gap = 10.;
         let small = ((w + gap) / all.len() as f32 - gap).min(150.);
         let line = row(ui, small * SHAPE);
+        let left = (full + gap - (small + gap) * all.len() as f32) * 0.5;
         for (n, url) in all.iter().enumerate() {
-            let b = sub(line, n as f32 * (small + gap), 0., small, line.height());
+            let b = sub(line, left + n as f32 * (small + gap), 0., small, line.height());
             let (r, h) = hit(ui, ("small", n), b, &format!("{} {}", tr("Picture"), n + 1));
             let t = ui.ctx.animate_bool(r.id.with("on"), n == at, Tuning::SNAP).clamp(0., 1.);
             self.photo(ui, b, 6., url, false, |ui| ui.painter().fill(b, 6., Color::white(0.06)));
@@ -1424,10 +1445,13 @@ fn copied(ctx: &mut Context, guide: String) {
 fn photo_of(facts: &Facts) -> ImageSet {
     ImageSet { sources: vec![ImageSource { url: facts.avatar.clone(), width: None, height: None }] }
 }
+fn official_width(ui: &mut Ui) -> f32 {
+    ui.ctx.measure(tr("Official"), 12., Weight::Semibold).x + 34.
+}
 /// Marks what comes from the makers of Rustify, on a picture or beside a name. Returns how wide it is.
 fn official_mark(ui: &mut Ui, at: Vec2, on_picture: bool) -> f32 {
     let s = tr("Official");
-    let a = rect(at.x, at.y, ui.ctx.measure(s, 12., Weight::Semibold).x + 34., 24.);
+    let a = rect(at.x, at.y, official_width(ui), 24.);
     let (ground, seal) = if on_picture { (Color::black(0.62), WHITE) } else { (Color::white(0.12), accent_color()) };
     let negative = ui.ctx.negative();
     ui.ctx.set_negative(negative && !on_picture);
@@ -1471,6 +1495,20 @@ fn warn(ui: &mut Ui, s: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gallery_columns_keep_the_color_samples_clear_of_the_menu() {
+        assert_eq!(columns(TEXT, CARD, GAP), OFFICIAL.len());
+        assert_eq!(columns(TEXT, TILE.0, TILE_GAP), 5);
+        for width in 240..=TEXT as usize {
+            let w = width as f32;
+            for (least, gap) in [(CARD, GAP), (TILE.0, TILE_GAP)] {
+                let n = columns(w, least, gap);
+                let cell = (w + gap) / n as f32 - gap;
+                assert!(cell >= least && cell <= w, "width {w}: {n} cells of {cell}");
+            }
+        }
+    }
 
     fn shelf() -> Vec<Rc<Theme>> {
         gallery(&shelf_of_the_repository()).expect("a gallery")

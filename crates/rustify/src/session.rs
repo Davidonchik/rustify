@@ -1,10 +1,93 @@
 use super::*;
+fn trim_connect_tracks(
+    visible: &mut HashMap<String, Track>,
+    mut transfer: Option<&mut HashMap<String, Track>>,
+    near: &HashSet<&String>,
+) {
+    visible.retain(|uri, _| {
+        if near.contains(uri) {
+            return true;
+        }
+        // The worker may already have cached the next reply.
+        if let Some(cache) = &mut transfer {
+            cache.remove(uri);
+        }
+        false
+    });
+}
+
+#[test]
+fn connect_eviction_keeps_the_queue_and_pending_replies() {
+    let mut visible = HashMap::from([
+        ("playing".to_owned(), Track::default()),
+        ("old".to_owned(), Track::default()),
+    ]);
+    let mut transfer = visible.clone();
+    transfer.insert("pending".into(), Track::default());
+    let playing = "playing".to_owned();
+    trim_connect_tracks(&mut visible, Some(&mut transfer), &HashSet::from([&playing]));
+    assert_eq!(visible.len(), 1);
+    assert!(visible.contains_key(&playing));
+    assert_eq!(transfer.len(), 2);
+    assert!(transfer.contains_key(&playing));
+    assert!(transfer.contains_key("pending"));
+}
+
 fn extras_path() -> PathBuf {
     user_data::data_dir().join("interface.json")
 }
 
 /// How long after a change of the Discord settings another one belongs to the same row of them.
 const DISCORD_SETTLES: Duration = Duration::from_secs(2);
+
+// A local track can finish between two polls, even when repeat starts the same song again.
+fn track_finished_since(previous: &mut Option<u64>, current: Option<u64>) -> bool {
+    let last = std::mem::replace(previous, current);
+    matches!((last, current), (Some(a), Some(b)) if a != b)
+}
+
+#[test]
+fn sleep_timer_follows_local_completions_across_polls() {
+    let mut last = Some(7);
+    assert!(!track_finished_since(&mut last, Some(7)), "a manual skip");
+    assert!(track_finished_since(&mut last, Some(8)), "a natural end");
+    assert!(!track_finished_since(&mut last, None), "switched to Connect");
+    assert!(!track_finished_since(&mut last, Some(10)), "back to local playback");
+    assert!(track_finished_since(&mut last, Some(11)));
+}
+
+fn shows_likes(r: &Route) -> bool {
+    r.uri() == LIKED || apple::Place::of(r) == Some(apple::Place::Songs)
+}
+
+impl LikedSync {
+    /// Coalesce rapid tab switches. Only the open collection keeps polling.
+    fn due(&mut self, now: Instant, focused: bool, visible: bool) -> bool {
+        // The first frame already has the startup request.
+        self.requested |= focused && !self.focused && self.checked.is_some();
+        self.focused = focused;
+        if !focused || self.in_flight.is_some() || !(visible || self.requested) {
+            return false;
+        }
+        let seconds = if self.requested { 5 } else { 30 };
+        let wait = Duration::from_secs(seconds << self.failures.min(4));
+        self.checked.is_none_or(|at| now.saturating_duration_since(at) >= wait)
+    }
+
+    fn finished(&mut self, success: bool) {
+        self.checked = Some(Instant::now());
+        self.in_flight = None;
+        self.failures = if success { 0 } else { self.failures.saturating_add(1) };
+    }
+
+    fn accept(&mut self, id: u64, success: bool) -> bool {
+        if self.in_flight != Some(id) {
+            return false;
+        }
+        self.finished(success);
+        true
+    }
+}
 
 fn active_remote_id_in(local_id: &str, disabled: bool, state: &connect::ConnectState, local: &PlayerState) -> Option<String> {
     if disabled || !state.enabled || !state.connected || local.is_playing() || local.audio_loading {
@@ -34,8 +117,59 @@ fn connect_ownership_on_wake_uses_the_current_local_transport() {
     assert!(active_remote_id_in("self", false, &remote, &local).is_none());
 }
 
+impl View {
+    pub fn finish_connect_fetch(&mut self, requested: &[String]) {
+        for uri in requested {
+            self.connect_fetching.remove(uri);
+        }
+    }
+}
+
+#[test]
+fn finishing_one_connect_request_keeps_the_other_pending() {
+    let mut view = View::default();
+    view.connect_fetching.extend(["a".into(), "b".into(), "c".into()]);
+    view.finish_connect_fetch(&["a".into(), "c".into()]);
+    assert_eq!(view.connect_fetching, HashSet::from(["b".into()]));
+    view.finish_connect_fetch(&["b".into()]);
+    assert!(view.connect_fetching.is_empty());
+}
+
 fn restore_for_account(saved: &str, current: &str) -> bool {
     saved.is_empty() || current.is_empty() || saved.eq_ignore_ascii_case(current)
+}
+
+#[derive(Debug, PartialEq)]
+enum MinuteTimer {
+    Waiting,
+    Pause,
+    Done,
+}
+
+fn minute_timer(now: Instant, until: Instant, audio: &PlayerState) -> MinuteTimer {
+    if now < until {
+        MinuteTimer::Waiting
+    } else if audio.is_on() {
+        MinuteTimer::Pause
+    } else {
+        MinuteTimer::Done
+    }
+}
+
+#[test]
+fn the_minute_timer_stops_pending_playback_at_the_deadline() {
+    let now = Instant::now();
+    let mut audio = PlayerState {
+        now_playing: Some(Track::default()),
+        audio_loading: true,
+        paused: false,
+        ..Default::default()
+    };
+    assert_eq!(minute_timer(now, now + Duration::from_secs(1), &audio), MinuteTimer::Waiting);
+    assert_eq!(minute_timer(now, now, &audio), MinuteTimer::Pause);
+    audio.paused = true;
+    assert_eq!(minute_timer(now, now, &audio), MinuteTimer::Done);
+    assert_eq!(minute_timer(now, now, &PlayerState::default()), MinuteTimer::Done);
 }
 
 /// The song to open again next time, and where in it.
@@ -340,22 +474,10 @@ impl Desk {
     }
     pub fn new(s: AuthSession) -> Self {
         let mut prefs = user_data::load_preferences();
-        let mut extra: Extras = match user_data::read_settings(&extras_path()) {
-            Some(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(extra) => extra,
-                Err(_) => {
-                    let _ = std::fs::write(extras_path().with_extension("json.bak"), &bytes);
-                    Extras {
-                        lyric_size: 1,
-                        ..Default::default()
-                    }
-                }
-            },
-            None => Extras {
-                lyric_size: 1,
-                ..Default::default()
-            },
-        };
+        let mut extra: Extras = user_data::read_json_settings(&extras_path()).unwrap_or_else(|| Extras {
+            lyric_size: 1,
+            ..Default::default()
+        });
         if user_data::OWN_NAME.is_some() {
             extra.skin.get_or_insert(Skin::Apple);
         }
@@ -369,6 +491,7 @@ impl Desk {
         }
         themes::convert(&mut extra);
         let discord_migrated = extra.migrate_discord_default();
+        let canvas_migrated = extra.migrate_canvas_default();
         let search_history_migrated = !extra.search_history_v2;
         if search_history_migrated {
             extra.local_recent.clear();
@@ -503,7 +626,7 @@ impl Desk {
             lab: Default::default(),
         };
         d.v.connect = d.connect.snapshot();
-        if language_first || discord_migrated || new_id || search_history_migrated {
+        if language_first || discord_migrated || canvas_migrated || new_id || search_history_migrated {
             d.save();
         }
         if !cfg!(test) {
@@ -695,6 +818,43 @@ impl Desk {
             let _ = user_data::write_settings(&extras_path(), &b);
         }
     }
+    fn check_likes(&mut self, focused: bool) {
+        if !self.v.liked_sync.due(Instant::now(), focused, shows_likes(&self.route)) || self.pending.is_some() {
+            return;
+        }
+        let key = Route::item(LIKED);
+        if self.loading.contains_key(&key) {
+            return;
+        }
+        if let Some(page) = self.pages.get(&key) {
+            self.serial += 1;
+            self.v.liked_sync.in_flight = Some(self.serial);
+            let requested = std::mem::take(&mut self.v.liked_sync.requested);
+            let retry = self.v.liked_sync.failures > 0 && requested;
+            self.jobs.refresh_likes(self.serial, page.clone(), retry);
+        } else {
+            self.reload(key);
+        }
+    }
+    /// The library and Liked Songs can arrive in either order. The count belongs
+    /// to the same snapshot as the rows and the hearts in the player.
+    fn sync_like_count(&mut self) {
+        let Some(Page::List(list)) = self.pages.get(&Route::item(LIKED)).map(AsRef::as_ref) else { return };
+        let count = Some(list.total_tracks);
+        let Some(page) = self.pages.get_mut(&Route::library()) else { return };
+        let Page::Library(lib) = page.as_ref() else { return };
+        let Some(i) = lib.items.iter().position(|i| i.kind == LibraryKind::LikedSongs && i.count != count) else { return };
+        if let Page::Library(lib) = Arc::make_mut(page) {
+            lib.items[i].count = count;
+            self.v.found = Default::default();
+        }
+    }
+    fn accept_likes(&mut self, page: &Page) {
+        if let Page::List(list) = page {
+            self.likes = list.tracks.iter().map(|t| t.uri.clone()).collect();
+            self.v.moods.asked = None;
+        }
+    }
     pub fn reload(&mut self, r: Route) {
         if matches!(r, Route::Themes | Route::Theme(_)) {
             return;
@@ -711,6 +871,10 @@ impl Desk {
             // Made of what is here already, so Spotify is not asked for it.
             self.pages.insert(r, Arc::new(Page::Cards(CardPage::default())));
             return;
+        }
+        if r.uri() == LIKED {
+            self.v.liked_sync.in_flight = None;
+            self.v.liked_sync.requested = false;
         }
         self.serial += 1;
         self.errors.remove(&r);
@@ -748,13 +912,14 @@ impl Desk {
             self.switch(r)
         } else {
             self.v.expanded = false;
+            self.v.liked_sync.requested |= shows_likes(&r);
             self.uncover(&r)
         }
     }
-    /// Closes the lyrics where they lie over the page that opens. In the Apple Music version the settings
-    /// have their switches at the edge that the sheet takes, so they close whatever lies there.
+    /// Closes the lyrics where they lie over the page that opens. In Music the controls of Settings
+    /// and Themes reach the edge that the sheet takes, so both close whatever lies there.
     fn uncover(&mut self, r: &Route) {
-        let settings = css::apple() && *r == Route::Settings;
+        let settings = css::apple() && r.is_local();
         if self.v.pane == Pane::Lyrics && css::spotify() || settings {
             self.v.pane = Pane::None;
             // Not sliding away over the settings.
@@ -774,7 +939,8 @@ impl Desk {
         self.v.apple.line = None;
         self.v.apple.mark = None;
         (self.v.list_look, self.v.list_old) = (None, None);
-        if r.uri() == LIKED || apple::Place::of(&r) == Some(apple::Place::Songs) {
+        if shows_likes(&r) {
+            self.v.liked_sync.requested = true;
             // All songs again, and the page that is left keeps its own until it is gone.
             (self.v.moods.on, self.v.moods.asked) = (None, None)
         }
@@ -847,7 +1013,7 @@ impl Desk {
             // The page that is left stays until the next one is there. One that never came does not
             // take the place of what is still seen.
             if old_page.is_some()
-                || old_route == Route::Settings
+                || old_route.is_local()
                 || apple::Place::of(&old_route).is_some()
                 || self.v.prev_route.is_none()
             {
@@ -1163,6 +1329,7 @@ impl Desk {
             ctx.toast(Some(Icon::Info), tr("Nothing is playing."));
             return;
         };
+        self.v.sleep_finished = self.v.connect_remote.is_empty().then_some(self.audio.finished_serial);
         self.v.sleep = Some(SleepTimer::EndOfTrack { uri });
         ctx.toast(
             Some(Icon::Sleep),
@@ -1522,7 +1689,7 @@ impl Desk {
                             (u.starts_with("spotify:track:") || u.starts_with("spotify:episode:"))
                                 && !self.v.remote_tracks.contains_key(u)
                                 && !self.v.connect_fetching.contains(u)
-                                && !self.v.connect_skipped.contains(u)
+                                && self.v.connect_track_due(u, ctx.time)
                         })
                         .collect();
                     if !uris.is_empty() && ctx.time - self.v.connect_fetch_at >= 0.8 {
@@ -1543,18 +1710,22 @@ impl Desk {
         let mut ended = false;
         match timer {
             SleepTimer::Minutes { until, minutes } => {
-                if Instant::now() >= until {
-                    if self.audio.is_playing() {
+                match minute_timer(Instant::now(), until, &self.audio) {
+                    MinuteTimer::Waiting => self.v.sleep = Some(SleepTimer::Minutes { until, minutes }),
+                    MinuteTimer::Pause => {
                         self.pause_active();
+                        ended = true;
                     }
-                    ended = true;
-                } else {
-                    self.v.sleep = Some(SleepTimer::Minutes { until, minutes });
+                    MinuteTimer::Done => ended = true,
                 }
             }
             SleepTimer::EndOfTrack { uri } => {
                 let now_uri = self.audio.now_playing.as_ref().map(|t| t.uri.clone());
-                if now_uri.as_deref() == Some(uri.as_str()) {
+                let finished = self.v.connect_remote.is_empty().then_some(self.audio.finished_serial);
+                if track_finished_since(&mut self.v.sleep_finished, finished) {
+                    if self.audio.is_on() { self.pause_active() }
+                    ended = true;
+                } else if now_uri.as_deref() == Some(uri.as_str()) {
                     if self.audio.is_playing()
                         && self.audio.duration_ms > 0
                         && self.audio.position_ms + 900 >= self.audio.duration_ms
@@ -1579,20 +1750,13 @@ impl Desk {
         }
     }
     pub fn check_saved(&mut self, u: &str) {
-        if self.v.membership.contains_key(u) || self.pending.is_some() {
+        // `areEntitiesInLibrary` has no playlists: the library list carries them instead.
+        if u.starts_with("spotify:playlist:") {
             return;
         }
-        self.v.membership.insert(u.into(), self.saved(u));
-        let j = self.jobs.clone();
-        let rev = self.v.revision;
-        let u = u.to_string();
-        tokio::spawn(async move {
-            if let Ok(data) = actions::are_in_library(&j.api, std::slice::from_ref(&u)).await {
-                if let Some((_, saved)) = data.first() {
-                    j.send(Event::Saved(u, rev, *saved))
-                }
-            }
-        });
+        if self.v.begin_membership(u) {
+            self.jobs.check_saved(u.into());
+        }
     }
     pub fn scan(&mut self) {
         if !self.v.scanning {
@@ -1862,6 +2026,7 @@ impl Desk {
         self.v.found = Default::default();
         self.pages.clear();
         self.loading.clear();
+        self.v.liked_sync = LikedSync::default();
         self.errors.clear();
         if had_library {
             self.reload(Route::library());
@@ -2097,16 +2262,18 @@ impl Desk {
                     }
                 }
                 Event::Friends(request, result) => self.friends_loaded(request, result),
+                Event::PlaylistMix(uri, Ok(mix)) => {
+                    if self.apply_playlist_mix(&uri, mix) {
+                        ctx.request_repaint();
+                    }
+                }
+                Event::PlaylistMix(_, Err(_)) => (),
                 Event::DjAccess(value) => {
                     if let Some(allowed) = value {
                         self.set_dj_access(allowed);
                     }
                 }
-                Event::Saved(u, rev, value) => {
-                    if rev == self.v.revision {
-                        self.v.membership.insert(u, value);
-                    }
-                }
+                Event::Saved(u, value) => self.v.finish_membership(u, value),
                 Event::SearchMore(r, group, offset, result) => {
                     let key = (r, group);
                     self.v.search_loading.remove(&key);
@@ -2132,11 +2299,24 @@ impl Desk {
                     }
                     ctx.request_repaint();
                 }
+                Event::Likes(id, result) => {
+                    if !self.v.liked_sync.accept(id, result.is_ok()) {
+                        continue;
+                    }
+                    if let Ok(Some(page)) = result {
+                        self.accept_likes(&page);
+                        self.pages.insert(Route::item(LIKED), page);
+                        self.sync_like_count();
+                    }
+                }
                 Event::Page(r, id, result) => {
                     if self.loading.get(&r) != Some(&id) {
                         continue;
                     }
                     self.loading.remove(&r);
+                    if r.uri() == LIKED {
+                        self.v.liked_sync.finished(result.is_ok());
+                    }
                     match result {
                         Ok(p) => {
                             if r == self.route && self.pages.contains_key(&r) && matches!(r, Route::Home(_)) {
@@ -2152,11 +2332,6 @@ impl Desk {
                             ) {
                                 self.check_saved(r.uri())
                             }
-                            if let Page::List(l) = p.as_ref() {
-                                if l.owner != "You" && l.uri != LIKED {
-                                    self.check_saved(&l.uri)
-                                }
-                            }
                             if let Page::Profile(user) = p.as_ref() {
                                 self.art.preload_avatar(ctx, &self.jobs, &user.avatar, self.extra.artwork);
                                 if self.jobs.user != user.username && !user.username.is_empty() {
@@ -2165,9 +2340,7 @@ impl Desk {
                                 }
                             }
                             if r.uri() == LIKED {
-                                if let Page::List(l) = p.as_ref() {
-                                    self.likes = l.tracks.iter().map(|t| t.uri.clone()).collect()
-                                }
+                                self.accept_likes(&p);
                             }
                             if self.pages.len() > 32 {
                                 // The way back is short: those are the last to go.
@@ -2242,7 +2415,18 @@ impl Desk {
                                     c.from = from
                                 }
                             }
+                            let mix_sync = match p.as_ref() {
+                                Page::List(l) if l.uri.starts_with("spotify:playlist:") => Some(l.uri.clone()),
+                                _ => None,
+                            };
+                            let update_count = library || r.uri() == LIKED;
                             self.pages.insert(r, p);
+                            if let Some(uri) = mix_sync {
+                                self.jobs.playlist_mix(uri);
+                            }
+                            if update_count {
+                                self.sync_like_count();
+                            }
                             if any {
                                 self.v.found = Default::default()
                             }
@@ -2381,9 +2565,7 @@ impl Desk {
                 }
                 Event::LibraryFolder(folder, request, result) => {
                     if let Some(menus::Submenu::Pick(pick)) = self.v.submenu.as_mut() {
-                        if pick.request == request
-                            && pick.folder.as_ref().is_some_and(|f| f.uri == folder)
-                        {
+                        if pick.expects(&folder, request) {
                             pick.loading = false;
                             match result {
                                 Ok(items) => {
@@ -2431,23 +2613,32 @@ impl Desk {
                     }
                 }
                 Event::ConnectTracks(requested, tracks) => {
-                    self.v.connect_fetching.clear();
+                    self.v.finish_connect_fetch(&requested);
                     for track in tracks {
-                        self.v.remote_tracks.insert(track.uri.clone(), track);
+                        self.v.record_connect_track(track);
                     }
-                    for uri in requested {
-                        if !self.v.remote_tracks.contains_key(&uri) {
-                            self.v.connect_skipped.insert(uri);
-                        }
-                    }
+                    self.v.retry_missing_tracks(requested, ctx.time);
                     if self.v.remote_tracks.len() > 400 {
                         let playing = self.v.connect.cluster.as_ref().map(|c| &c.player);
                         let near: HashSet<_> = playing.into_iter().flat_map(|p| p.next.iter().chain([&p.track])).map(|t| &t.uri).collect();
-                        self.v.remote_tracks.retain(|uri, _| near.contains(uri));
+                        let mut transfer = self.jobs.tracks.lock().ok();
+                        trim_connect_tracks(&mut self.v.remote_tracks, transfer.as_deref_mut(), &near);
                     }
                 }
                 Event::DownloadProgress(uri, title, done, total) => {
                     self.download_progress(ctx, &uri, &title, done, total);
+                }
+                Event::DownloadRemoved(result) => {
+                    self.v.removing_download = false;
+                    match result {
+                        Ok(Some(manifest)) => {
+                            self.downloads = manifest;
+                            ctx.toast(Some(Icon::Trash), tr("Download removed"));
+                        }
+                        Ok(None) => {}
+                        Err(()) => { ctx.toast(Some(Icon::Warning), tr("Couldn't save the download.")); }
+                    }
+                    ctx.request_repaint();
                 }
                 Event::DownloadDone(uri, outcome) => {
                     self.download_done(ctx, &uri, outcome);
@@ -2527,6 +2718,7 @@ impl Desk {
                 }
             }
         }
+        self.check_likes(ctx.input.focused);
         self.art.trim(ctx);
         self.sync_canvas(ctx);
         self.resolve(ctx);
@@ -2543,6 +2735,12 @@ impl Desk {
                 Some(Icon::Warning),
                 friendly(self.local.error.as_deref().unwrap_or_default()),
             );
+        }
+        if self.local.notice_serial != self.v.notice_serial {
+            self.v.notice_serial = self.local.notice_serial;
+            if let Some(notice) = self.local.notice.as_deref() {
+                ctx.toast(Some(Icon::Warning), friendly(notice));
+            }
         }
         if self.local.finished_serial != self.v.finished {
             self.v.finished = self.local.finished_serial;
@@ -2596,7 +2794,8 @@ impl Desk {
         }
         let can_canvas =
             cfg!(windows) && uri.starts_with("spotify:track:") && !ctx.software_renderer();
-        let panel = (self.v.pane == Pane::Details || self.v.expanded)
+        let song_sheet = self.v.pane == Pane::Queue && self.song_first();
+        let visible = (self.v.pane == Pane::Details || song_sheet || self.v.expanded && self.v.stage.mode == 0)
             && !ctx.software_renderer()
             && !uri.is_empty();
         // Look up Canvas metadata as soon as a track starts, so opening Now Playing does not
@@ -2611,7 +2810,6 @@ impl Desk {
             let token = self.movie.next_token();
             self.movie.meta_task = Some(self.jobs.canvas_meta(uri.to_owned(), token));
         }
-        let visible = panel && (self.v.pane == Pane::Details || self.v.stage.mode == 0);
         if !visible || !self.extra.canvas {
             // Let the closing animation finish and avoid decoding again on a quick reopen.
             if !self.extra.canvas || ctx.time - self.movie.last_visible > 1. {
@@ -2680,6 +2878,39 @@ fn window_title(track: Option<&Track>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{iso, merge_search_history, restore_for_account, same_folder, seek_target, window_title, RecentItem, Track, tr, user_data};
+
+    #[test]
+    fn likes_refresh_on_return_and_only_poll_in_the_open_collection() {
+        use super::{apple, shows_likes, Duration, Instant, LikedSync, Route, LIKED};
+        assert!(shows_likes(&Route::item(LIKED)));
+        assert!(shows_likes(&apple::Place::Songs.route()));
+        assert!(!shows_likes(&Route::home()));
+        let t = Instant::now();
+        let later = |s| t + Duration::from_secs(s);
+        let mut sync = LikedSync { checked: Some(t), focused: true, ..Default::default() };
+        assert!(!sync.due(later(29), true, true));
+        assert!(!sync.due(later(30), true, false));
+        assert!(sync.due(later(30), true, true));
+        assert!(!sync.due(later(31), false, true));
+        assert!(sync.due(later(32), true, false));
+        sync.checked = Some(later(32));
+        assert!(!sync.due(later(33), true, true));
+        assert!(sync.due(later(37), true, true));
+    }
+
+    #[test]
+    fn likes_ignore_old_replies_and_back_off_on_failure() {
+        use super::{Duration, LikedSync};
+        let mut sync = LikedSync { in_flight: Some(2), focused: true, ..Default::default() };
+        assert!(!sync.accept(1, true));
+        assert_eq!(sync.in_flight, Some(2));
+        assert!(sync.accept(2, false));
+        let at = sync.checked.unwrap();
+        assert!(!sync.due(at + Duration::from_secs(30), true, true));
+        assert!(sync.due(at + Duration::from_secs(60), true, true));
+        assert!(!sync.accept(2, true));
+        assert_eq!(sync.failures, 1);
+    }
 
     #[test]
     fn the_window_title_names_the_song_and_artist_like_spotify() {

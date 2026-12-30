@@ -10,6 +10,18 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
+fn playlist_visibility(value: Option<&str>) -> Option<bool> {
+    value?.parse().ok()
+}
+
+#[test]
+fn playlist_visibility_must_be_explicit() {
+    assert_eq!(playlist_visibility(Some("true")), Some(true));
+    assert_eq!(playlist_visibility(Some("false")), Some(false));
+    assert_eq!(playlist_visibility(None), None);
+    assert_eq!(playlist_visibility(Some("flase")), None);
+}
+
 fn write_wav(path: &str, audio: &DecodedAudio) -> std::io::Result<()> {
     use std::io::Write;
     let channels = audio.channels.max(1);
@@ -70,6 +82,24 @@ fn play_ogg_bytes(data: &[u8], seconds: f64) -> Result<(), std::io::Error> {
     }
     println!("finished position_ms={}", player.position_ms());
     Ok(())
+}
+
+fn move_position(value: Option<&str>) -> Option<rustify_core::actions::PlaylistPosition> {
+    use rustify_core::actions::PlaylistPosition;
+    match value? {
+        "top" => Some(PlaylistPosition::Top),
+        "bottom" => Some(PlaylistPosition::Bottom),
+        _ => None,
+    }
+}
+
+#[test]
+fn playlist_moves_need_a_destination() {
+    use rustify_core::actions::PlaylistPosition;
+    assert!(matches!(move_position(Some("top")), Some(PlaylistPosition::Top)));
+    assert!(matches!(move_position(Some("bottom")), Some(PlaylistPosition::Bottom)));
+    assert!(move_position(None).is_none());
+    assert!(move_position(Some("tpo")).is_none());
 }
 
 #[tokio::main]
@@ -552,6 +582,20 @@ async fn main() {
             .await;
             result
         }
+        "playlist-mix" => {
+            let uri = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
+            let sp = SpClient::new(api.clone());
+            let result: Result<(), rustify_core::SpotifyError> = async {
+                let mix = sp.playlist_mix(uri).await?;
+                println!("playlist-mix: mixed={} transitions={}", mix.mixed, mix.transitions.len());
+                for t in mix.transitions.iter().take(10) {
+                    println!("  {} -> {} start={:?} bars={}", t.from, t.to, t.transition.start_ms, t.transition.bars);
+                }
+                Ok(())
+            }
+            .await;
+            result
+        }
         "playlist-full" => {
             let uri = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
             let sp = SpClient::new(api.clone());
@@ -722,10 +766,7 @@ async fn main() {
         "playlist-move" => {
             let playlist = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
             let uid = args.get(2).map(String::as_str).unwrap_or_else(|| usage());
-            let pos = match args.get(3).map(String::as_str).unwrap_or("bottom") {
-                "top" => rustify_core::actions::PlaylistPosition::Top,
-                _ => rustify_core::actions::PlaylistPosition::Bottom,
-            };
+            let pos = move_position(args.get(3).map(String::as_str)).unwrap_or_else(|| usage());
             let result: Result<(), rustify_core::SpotifyError> = async {
                 rustify_core::actions::move_playlist_items(
                     &api,
@@ -742,7 +783,7 @@ async fn main() {
         }
         "playlist-public" => {
             let playlist = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
-            let public = args.get(2).map(|s| s == "true").unwrap_or(true);
+            let public = playlist_visibility(args.get(2).map(String::as_str)).unwrap_or_else(|| usage());
             let username = session.username().unwrap_or_default();
             let result: Result<(), rustify_core::SpotifyError> = async {
                 rustify_core::actions::set_playlist_public(&api, &username, playlist, public)

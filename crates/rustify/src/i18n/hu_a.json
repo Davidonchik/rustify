@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Nem sikerült telepíteni a frissítést",
  "Install zenity or kdialog to choose files.": "Fájlok kiválasztásához telepítsd a zenity vagy a kdialog programot.",
  "Couldn’t load this item. Check your connection and try again.": "Nem sikerült betölteni ezt az elemet. Ellenőrizd a kapcsolatot, és próbáld újra.",
+ "Couldn’t play this track. Skipping to the next one.": "Nem sikerült lejátszani ezt a számot. Ugrás a következőre.",
  "Couldn’t open Setup.": "Nem sikerült megnyitni a telepítőt.",
  "Couldn’t open this page": "Nem sikerült megnyitni ezt az oldalt",
  "Couldn’t reach Spotify DJ. Try again.": "A Spotify DJ nem érhető el. Próbáld újra.",

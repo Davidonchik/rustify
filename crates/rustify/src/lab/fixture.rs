@@ -220,8 +220,6 @@ fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&s
         description: description.into(),
         art: cover.map(art).unwrap_or_default(),
         color: tracks.first().and_then(|t| t.color),
-        members: Vec::new(),
-        added_by: Vec::new(),
         uids: (0..tracks.len()).map(|i| format!("uid{i}")).collect(),
         total_tracks: tracks.len() as u64,
         total_ms: tracks.iter().map(|t| t.duration_ms).sum(),
@@ -229,6 +227,8 @@ fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&s
         feed: if owner == "You" { None } else { feed("playlist", uri) },
         made_for: if owner == "Spotify" { "Mira".into() } else { String::new() },
         public: Some(true),
+        members: Vec::new(),
+        added_by: Vec::new(),
     })
 }
 fn album(id: &str) -> Option<Page> {

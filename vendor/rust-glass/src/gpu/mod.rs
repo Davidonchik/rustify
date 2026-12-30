@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::paint::{ANY_IMAGE, Cmd, DrawData, GShapeInst, GlassInst, ImageId, MaskInst, ShapeInst};
+use crate::paint::{ANY_IMAGE, Cmd, DrawData, GShapeInst, GlassInst, ImageId, MaskInst, SOFT_IMAGE, ShapeInst};
 use crate::text::{ATLAS_SIZE, SPRITE_ATLAS_SIZE, TextEngine};
 
 /// Format of the scene. With its two bits of alpha the scene is opaque.
@@ -992,6 +992,8 @@ struct Level {
     /// The level of the blur chain that the texture starts with: 1 where no glass reads the full size
     /// copy, which would be three quarters of the memory.
     base: u32,
+    /// The first level, for the shaders that sample the chain.
+    _shift: wgpu::Buffer,
     mip_views: Vec<wgpu::TextureView>,
     mip_groups: Vec<wgpu::BindGroup>,
     glass_group: wgpu::BindGroup,
@@ -1035,7 +1037,11 @@ pub struct Renderer {
     queue: wgpu::Queue,
     /// Format of the scene and of the backdrops made of it.
     scene_format: wgpu::TextureFormat,
+    /// Shaders kept for the soft image pipeline, which is made when first needed.
+    shaders: Shaders,
     shape_pipe: wgpu::RenderPipeline,
+    /// Made on first use: older AMD drivers crash while compiling the soft image shader.
+    soft_pipe: Option<wgpu::RenderPipeline>,
     clear_pipe: wgpu::RenderPipeline,
     glass_pipe: wgpu::RenderPipeline,
     half_pipe: wgpu::RenderPipeline,
@@ -1100,11 +1106,23 @@ pub struct Renderer {
     pub corner: f32,
 }
 
+pub(crate) fn trace(line: &str) {
+    let Some(path) = std::env::var_os("RUST_GLASS_STARTUP_TRACE") else { return };
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+        let _ = file.flush();
+    }
+}
+
 fn shader(device: &wgpu::Device, label: &str, src: String) -> wgpu::ShaderModule {
-    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    trace(&format!("shader {label}"));
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(src.into()),
-    })
+    });
+    trace(&format!("shader {label} ok"));
+    module
 }
 
 /// The shaders that draw.
@@ -1143,8 +1161,10 @@ fn pipe(
     topology: wgpu::PrimitiveTopology,
     format: wgpu::TextureFormat,
     blend: Option<wgpu::BlendState>,
+    write_alpha: bool,
 ) -> wgpu::RenderPipeline {
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    trace(&format!("pipeline {label}"));
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
         vertex: wgpu::VertexState {
@@ -1163,17 +1183,25 @@ fn pipe(
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend,
-                // What is opaque stays so when more is painted on it.
-                write_mask: wgpu::ColorWrites::ALL,
+                // The opaque scene keeps its alpha from the clear; the blur chain still writes
+                // it, because glass reads the alpha to tell what is behind the window.
+                write_mask: if format == SCENE_FORMAT && !write_alpha {
+                    wgpu::ColorWrites::COLOR
+                } else {
+                    wgpu::ColorWrites::ALL
+                },
             })],
         }),
         multiview_mask: None,
         cache: None,
-    })
+    });
+    trace(&format!("pipeline {label} ok"));
+    pipeline
 }
 
-/// The pipelines that draw into the scene, whose format they have: shapes, the clear color, glass, blur
-/// and the copy of what lies still. `layouts` are those of shapes, glass and blur.
+/// The pipelines that draw into the scene, whose format they have: shapes, the clear color, glass,
+/// blur and the copy of what lies still. `layouts` are those of shapes, glass and blur. The soft
+/// image pipeline is made separately, when a soft image is first drawn.
 fn scene_pipes(
     device: &wgpu::Device,
     s: &Shaders,
@@ -1183,12 +1211,12 @@ fn scene_pipes(
     use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
     let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
     [
-        pipe(device, "shape", shape, &s.shape, ("vs", "fs"), TriangleStrip, format, over),
+        pipe(device, "shape", shape, &s.shape, ("vs", "fs"), TriangleStrip, format, over, false),
         // Takes the place of what was there, for the clear color.
-        pipe(device, "clear", shape, &s.shape, ("vs", "fs"), TriangleStrip, format, None),
-        pipe(device, "glass", glass, &s.glass, ("vs", "fs"), TriangleStrip, format, over),
-        pipe(device, "blur", blur, &s.blur, ("vs", "fs"), TriangleList, format, None),
-        pipe(device, "bed", blur, &s.blur, ("vs", "copy"), TriangleList, format, None),
+        pipe(device, "clear", shape, &s.shape, ("vs", "fs"), TriangleStrip, format, None, false),
+        pipe(device, "glass", glass, &s.glass, ("vs", "fs"), TriangleStrip, format, over, false),
+        pipe(device, "blur", blur, &s.blur, ("vs", "fs"), TriangleList, format, None, true),
+        pipe(device, "bed", blur, &s.blur, ("vs", "copy"), TriangleList, format, None, false),
     ]
 }
 
@@ -1260,7 +1288,7 @@ impl Renderer {
         );
         let atlas_layout = layout("atlas", &[texture(0, fr), texture(1, fr)]);
         let image_layout = layout("image", &[texture(0, fr)]);
-        let backdrop_layout = layout("backdrop", &[texture(0, fr)]);
+        let backdrop_layout = layout("backdrop", &[texture(0, fr), uniform(1, fr, false)]);
         let blur_layout = layout("blur", &[texture(0, fr), sampler_entry(1, fr)]);
         let stats_layout = layout(
             "stats",
@@ -1270,6 +1298,7 @@ impl Renderer {
                 texture(2, cs),
                 sampler_entry(3, cs),
                 uniform(4, cs, true),
+                uniform(5, cs, false),
             ],
         );
 
@@ -1290,9 +1319,11 @@ impl Renderer {
             TriangleStrip,
             HALF_FORMAT,
             None,
+            true,
         );
         let present_pipe =
-            pipe(&device, "present", &layouts[2], &shaders.blur, ("vs", "present"), TriangleList, output, None);
+            pipe(&device, "present", &layouts[2], &shaders.blur, ("vs", "present"), TriangleList, output, None, true);
+        trace("pipeline stats");
         let stats_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("stats"),
             layout: Some(&pipe_layout(&device, &[&stats_layout])),
@@ -1301,6 +1332,7 @@ impl Renderer {
             compilation_options: Default::default(),
             cache: None,
         });
+        trace("pipeline stats ok");
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("linear"),
@@ -1375,7 +1407,9 @@ impl Renderer {
             device,
             queue,
             scene_format,
+            shaders,
             shape_pipe,
+            soft_pipe: None,
             clear_pipe,
             glass_pipe,
             half_pipe,
@@ -1795,6 +1829,13 @@ impl Renderer {
             view_formats: &[],
         });
         let full = backdrop.create_view(&Default::default());
+        let shift = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("backdrop shift"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue.write_buffer(&shift, 0, bytemuck::bytes_of(&[base as f32, 0.0, 0.0, 0.0]));
         let mip_views: Vec<_> = (0..MIPS - base)
             .map(|i| {
                 backdrop.create_view(&wgpu::TextureViewDescriptor {
@@ -1808,10 +1849,10 @@ impl Renderer {
         let glass_group = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("backdrop"),
             layout: &self.backdrop_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&full),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&full) },
+                wgpu::BindGroupEntry { binding: 1, resource: shift.as_entire_binding() },
+            ],
         });
         let stats_group = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("stats"),
@@ -1829,9 +1870,10 @@ impl Renderer {
                         size: std::num::NonZeroU64::new(std::mem::size_of::<StatInfo>() as u64),
                     }),
                 },
+                wgpu::BindGroupEntry { binding: 5, resource: shift.as_entire_binding() },
             ],
         });
-        let level = Level { backdrop, base, mip_views, mip_groups, glass_group, stats_group };
+        let level = Level { backdrop, base, _shift: shift, mip_views, mip_groups, glass_group, stats_group };
         let t = self.targets.as_mut().expect("targets exist");
         while t.levels.len() <= pass {
             t.levels.push(None);
@@ -2109,8 +2151,14 @@ impl Renderer {
             pipe_layout(&self.device, &[&self.glass_layout, &self.backdrop_layout]),
             pipe_layout(&self.device, &[&self.blur_layout]),
         ];
-        [self.shape_pipe, self.clear_pipe, self.glass_pipe, self.blur_pipe, self.bed_pipe] =
-            scene_pipes(&self.device, &Shaders::new(&self.device), &layouts, format);
+        let [shape_pipe, clear_pipe, glass_pipe, blur_pipe, bed_pipe] =
+            scene_pipes(&self.device, &self.shaders, &layouts, format);
+        self.shape_pipe = shape_pipe;
+        self.clear_pipe = clear_pipe;
+        self.glass_pipe = glass_pipe;
+        self.blur_pipe = blur_pipe;
+        self.bed_pipe = bed_pipe;
+        self.soft_pipe = None;
         self.targets = None;
         self.bed = Bed::default();
         self.damage.valid = false;
@@ -2120,6 +2168,56 @@ impl Renderer {
     #[cfg(target_os = "macos")]
     pub fn has_scene_alpha(&self) -> bool {
         self.scene_format == CLEAR_FORMAT
+    }
+
+    /// Makes the soft image pipeline. Older AMD drivers crash while compiling its shader, so
+    /// pages that never draw a soft image do not ask them to.
+    fn ensure_soft_pipe(&mut self) {
+        if self.soft_pipe.is_some() {
+            return;
+        }
+        let layout = pipe_layout(&self.device, &[&self.shape_layout, &self.atlas_layout, &self.image_layout]);
+        let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let p = pipe(
+            &self.device,
+            "shape soft",
+            &layout,
+            &self.shaders.shape,
+            ("vs", "fs_soft"),
+            wgpu::PrimitiveTopology::TriangleStrip,
+            self.scene_format,
+            over,
+            false,
+        );
+        self.soft_pipe = Some(p);
+    }
+
+    /// Draws shapes, switching to the soft image pipeline for their kind.
+    fn draw_shape_range<'a>(
+        &'a self,
+        rp: &mut wgpu::RenderPass<'a>,
+        shapes: &[ShapeInst],
+        start: u32,
+        end: u32,
+        mode: &mut u8,
+    ) {
+        let mut at = start;
+        while at < end {
+            let soft = shapes[at as usize].kind == SOFT_IMAGE;
+            let mut to = at + 1;
+            while to < end && (shapes[to as usize].kind == SOFT_IMAGE) == soft {
+                to += 1;
+            }
+            let want = if soft { 3 } else { 1 };
+            if *mode != want {
+                *mode = want;
+                rp.set_pipeline(if soft { self.soft_pipe.as_ref().expect("soft image pipeline") } else { &self.shape_pipe });
+                rp.set_bind_group(0, &self.shape_group, &[]);
+                rp.set_bind_group(1, &self.atlas_group, &[]);
+            }
+            rp.draw(0..4, at..to);
+            at = to;
+        }
     }
 
     pub fn render(&mut self, data: &DrawData, target: &wgpu::TextureView, w: u32, h: u32) {
@@ -2138,6 +2236,9 @@ impl Renderer {
         w: u32,
         h: u32,
     ) {
+        if data.shapes.iter().any(|s| s.kind == SOFT_IMAGE) {
+            self.ensure_soft_pipe();
+        }
         if self.found.is_none() {
             self.changed(data, w, h);
         }
@@ -2356,16 +2457,14 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            rp.set_pipeline(&self.shape_pipe);
-            rp.set_bind_group(0, &self.shape_group, &[]);
-            rp.set_bind_group(1, &self.atlas_group, &[]);
+            let mut mode = 0;
             for item in &plan.passes[0].items {
                 let Item::Shapes { start, end, image } = *item else { break };
                 let end = end.min(bedded as u32);
                 let img = self.images.get(&image.0).or_else(|| self.images.get(&ANY_IMAGE.0));
                 if let (true, Some((_, g))) = (start < end, img) {
                     rp.set_bind_group(2, g, &[]);
-                    rp.draw(0..4, start..end);
+                    self.draw_shape_range(&mut rp, &plan.shapes, start, end, &mut mode);
                 }
             }
         }
@@ -2536,16 +2635,10 @@ impl Renderer {
                             if start >= end {
                                 continue;
                             }
-                            if mode != 1 {
-                                mode = 1;
-                                rp.set_pipeline(&self.shape_pipe);
-                                rp.set_bind_group(0, &self.shape_group, &[]);
-                                rp.set_bind_group(1, &self.atlas_group, &[]);
-                            }
                             let img = self.images.get(&image.0).or_else(|| self.images.get(&ANY_IMAGE.0));
                             if let Some((_, g)) = img {
                                 rp.set_bind_group(2, g, &[]);
-                                rp.draw(0..4, start..end);
+                                self.draw_shape_range(&mut rp, &plan.shapes, start, end, &mut mode);
                             }
                         }
                         Item::Glass(index) => {
@@ -2981,6 +3074,32 @@ mod tests {
         let near = find(&frame(570.0)).unwrap();
         assert_eq!(near.dirty, [true]);
         assert!(near.area.x0 <= 570.0 && near.area.x1 >= 620.0, "{:?}", near.area);
+    }
+
+    #[test]
+    fn forgotten_frame_redraws_in_full_and_recaptures_glass() {
+        let screen = Px { x0: 0.0, y0: 0.0, x1: 1024.0, y1: 512.0 };
+        let frame = |x: f32| {
+            let mut d = DrawData { ppp: 1.0, ..Default::default() };
+            shape_at(&mut d, x, 10.0);
+            glass_at(&mut d, 600.0, true);
+            d
+        };
+        let mut damage = Damage::default();
+        let find = |damage: &mut Damage, d: &DrawData| {
+            let found = damage.find(d, &Renderer::plan(d, screen, &mut Grid::default()), screen, |_| true);
+            (!found.is_empty()).then(|| Seen { area: found.bounds(), dirty: damage.dirty.clone() })
+        };
+        find(&mut damage, &frame(100.0));
+        // A frame changes what the glass sees, then is skipped (e.g. occluded).
+        let skipped = find(&mut damage, &frame(570.0)).unwrap();
+        assert_eq!(skipped.dirty, [true]);
+        damage.valid = false;
+        // When the window becomes visible again with the same content, the whole
+        // scene and the glass backdrop are redrawn instead of staying stale.
+        let resumed = find(&mut damage, &frame(570.0)).unwrap();
+        assert_eq!(resumed.area.area(), screen.area());
+        assert_eq!(resumed.dirty, [true]);
     }
 
     #[test]

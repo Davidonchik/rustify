@@ -392,7 +392,7 @@ fn genre_columns(w: f32, gap: f32) -> (usize, f32) {
 fn makes_room(route: &Route, page: Option<&Page>) -> Option<bool> {
     match Place::of(route) {
         Some(place) => Some(place == Place::Songs),
-        None if *route == Route::Settings => Some(false),
+        None if route.is_local() => Some(false),
         None => page.map(|p| matches!(p, Page::Browse(_) | Page::Genre(_) | Page::Search(_) | Page::Artist(_) | Page::Records(_) | Page::Album(_) | Page::List(_) | Page::Track(_) | Page::Show(..) | Page::Episode(_) | Page::Files(_))),
     }
 }
@@ -840,11 +840,11 @@ impl Desk {
             self.errors.retain(|r, _| *r == here || !matches!(r, Route::Item(..)))
         }
         self.v.apple.wants.clear();
-        if self.route == Route::Settings && !self.v.expanded && matches!(self.v.pane, Pane::Lyrics | Pane::Queue) {
+        if self.route.is_local() && !self.v.expanded && matches!(self.v.pane, Pane::Lyrics | Pane::Queue) {
             // Left open in the big player.
             (self.v.pane, self.v.pane_at_once) = (Pane::None, true)
         }
-        let away = self.route == Route::Settings || self.v.expanded || self.v.artist_modal.is_some() || self.mixer.editor.is_some();
+        let away = self.route.is_local() || self.v.expanded || self.v.artist_modal.is_some() || self.mixer.editor.is_some();
         let back = std::mem::replace(&mut self.v.pane_away, away) && !away;
         if let Some(p) = self.v.pane_back.filter(|_| back && self.v.pane == Pane::None) {
             self.v.pane = p
@@ -1638,7 +1638,7 @@ impl Desk {
         let own = Tools { field: 0., gap: 0., share: shares, previews: previews.is_some() }.wide();
         let least = 44. * (searches as u8 + what.is_some() as u8) as f32 + if subject.is_some() { own + 8. } else { 0. };
         let room = right - least - history.right() - 52.;
-        let asks = room >= 36. && !matches!(self.route, Route::Settings | Route::Themes | Route::Theme(_) | Route::Files);
+        let asks = room >= 36. && !self.route.is_local() && self.route != Route::Files;
         // While something is to be found on the page, the search of Spotify makes room for that.
         let gives = if searches && self.v.apple.find_asked { (room - 36.).clamp(0., FIELD - 36.) } else { 0. };
         let (least, fits) = (least + gives, room - gives >= LEAST);
@@ -2297,13 +2297,13 @@ impl Desk {
         let head = sub(a, 0., PILLS + 10., a.width(), 32.);
         self.queue_head_apple(ui, head);
         let list = Rect { min: vec2(a.left(), head.bottom() + 8.), max: a.max };
-        self.queue_tabs(ui, list, |d, ui, tab| {
+        self.queue_tabs(ui, list.expand2(vec2(SCROLL_GUTTER, 0.)), |d, ui, tab| {
             let empty = if tab == 1 { d.nothing_played() } else { d.audio.upcoming.is_empty() };
             if empty {
                 let a = ui.available();
                 center(ui, a, Self::nothing_in(tab), 13., Weight::Regular, Color::white(0.45));
             }
-            ScrollArea::new().id(if tab == 1 { "continue-played" } else { "continue-next" }).fade(6., 28.).show(ui, |ui| d.queue_rows_apple(ui, tab))
+            panel_scroll(ui).id(if tab == 1 { "continue-played" } else { "continue-next" }).fade(6., 28.).show(ui, |ui| d.queue_rows_apple(ui, tab))
         })
     }
     fn nothing_in(tab: u8) -> &'static str {
@@ -2604,8 +2604,8 @@ impl Desk {
         let step = (far / 2.5).min(72.);
         self.transport_apple(ui, [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5].map(|n| m + vec2(n * step, 0.)), [43., 35., 18.], 0.92);
     }
-    /// The heart that keeps a song, `size` points high, as much as `shown` says while it is not kept. On
-    /// a line that is picked it has the color of what else is written there.
+    /// The plus or check that keeps a song, `size` points high, as much as `shown` says while it is
+    /// not kept. On a line that is picked it has the color of what else is written there.
     #[allow(clippy::too_many_arguments)]
     pub fn heart_apple(&mut self, ui: &mut Ui, key: impl Hash, a: Rect, t: &Track, shown: f32, size: f32, color: Option<Color>, sparks: bool) {
         if local_files::is_local_uri(&t.uri) || t.narration.is_some() {
@@ -2614,7 +2614,7 @@ impl Desk {
         let on = self.saved(&t.uri);
         let (r, h) = hit(ui, key, a, if on { tr("Remove from Liked Songs") } else { tr("Add to Liked Songs") });
         let c = if on { color.unwrap_or_else(accent_color) } else { color.unwrap_or_else(|| muted_color().lerp(text_color(), h)).fade(shown.max(h)) };
-        let i = if on { Icon::Heart } else { Icon::HeartOutline };
+        let i = if on { Icon::CheckCircle } else { Icon::PlusCircle };
         if !sparks::draw(ui, r.id, a.center(), size, i, c, color.unwrap_or_else(accent_color)) {
             ui.painter().icon(a.center(), size, i, c)
         }
@@ -2774,7 +2774,7 @@ impl Desk {
                 (false, true) => tr("Saved"),
                 (false, false) => tr("Save"),
             };
-            if round(ui, "save", vec2(x, mid), 36., if saved { Icon::Check } else { Icon::Plus }, label, false) {
+            if round(ui, "save", vec2(x, mid), 36., if saved { Icon::Check } else { Icon::Plus }, label, saved) {
                 let item = LibraryItem { name: name.into(), uri: uri.into(), kind, art: h.art.clone(), ..Default::default() };
                 self.change(ui.ctx, Change::Save(item, !saved))
             }
@@ -2862,7 +2862,7 @@ impl Desk {
         }
         let mut at = vec2(c.left() + wide + 30., c.center().y);
         let saved = self.saved(&e.uri);
-        if round(ui, "save", at, 36., if saved { Icon::Check } else { Icon::Plus }, if saved { tr("Saved") } else { tr("Save") }, false) {
+        if round(ui, "save", at, 36., if saved { Icon::Check } else { Icon::Plus }, if saved { tr("Saved") } else { tr("Save") }, saved) {
             self.like(ui.ctx, &t)
         }
         at.x += STEP;
@@ -4003,10 +4003,11 @@ impl Desk {
             self.v.apple.artist = ALL.into()
         }
         const LINE: f32 = 54.;
-        ui.in_rect("who", Rect { min: vec2(list.left(), TOP - 7.), max: list.max }, |ui| {
+        // The last five points belong to the handle that resizes this column.
+        ui.in_rect("who", Rect { min: vec2(list.left(), TOP - 7.), max: list.max - vec2(6., 0.) }, |ui| {
             ScrollArea::new().id("who").fade(7., 0.).insets(6., BAR.1 + BAR_LIFT + 12.).show_rows(ui, LINE, who.len() + 1, |ui, range| {
                 for n in range {
-                    let b = row(ui, LINE).shrink2(vec2(10., 0.));
+                    let b = row(ui, LINE).shrink2(vec2(SCROLL_GUTTER, 0.));
                     let i = n.checked_sub(1).map(|n| &who[n]);
                     let (uri, name) = i.map_or((ALL, tr("All artists")), |i| (&i.uri, &i.name));
                     if let Some(i) = i {
@@ -4301,7 +4302,7 @@ impl Desk {
             self.popup(ui.ctx, self.card_target(c))
         }
         let saved = self.saved(&c.uri);
-        if saves && round(ui, ("record-save", &c.uri), vec2(b.right() - 81., mid), 25., if saved { Icon::Check } else { Icon::Plus }, if saved { tr("Saved") } else { tr("Save") }, false) {
+        if saves && round(ui, ("record-save", &c.uri), vec2(b.right() - 81., mid), 25., if saved { Icon::Check } else { Icon::Plus }, if saved { tr("Saved") } else { tr("Save") }, saved) {
             let item = LibraryItem { name: c.title.clone(), uri: c.uri.clone(), kind: LibraryKind::Album, art: c.art.clone(), ..Default::default() };
             self.change(ui.ctx, Change::Save(item, !saved))
         }

@@ -230,7 +230,9 @@ pub fn export_file_base(track: &Track) -> String {
         clean.push(ch);
     }
     let clean = clean.trim().trim_end_matches(['.', ' ']).trim();
-    let clean: String = clean.chars().take(120).collect();
+    // Leave room inside 255 bytes for a reserved-name prefix, numbering and .flac.part.
+    let clean: String = clean.char_indices().take(120)
+        .take_while(|(i, ch)| i + ch.len_utf8() <= 230).map(|(_, ch)| ch).collect();
     let clean = clean.trim_end_matches(['.', ' ']).trim();
     let clean = if clean.is_empty() { "Track" } else { clean };
     let stem = clean.split('.').next().unwrap_or(clean).to_ascii_uppercase();
@@ -262,6 +264,23 @@ pub fn export_file_path(dir: &Path, track: &Track, format: u32) -> PathBuf {
         }
         number += 1;
     }
+}
+
+/// A stale partial file must not reserve the song name. Another writer can
+/// still finish the same song while this copy is being written.
+pub fn write_export(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_export_with(path, |file| std::io::Write::write_all(file, data))
+}
+
+fn write_export_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::Builder::new().prefix(".rustify-").suffix(".part").tempfile_in(dir)?;
+    write(tmp.as_file_mut())?;
+    tmp.persist_noclobber(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -393,6 +412,12 @@ impl OfflineManifest {
 
     /// Removes this track's download, including from any saved playlist or album.
     pub fn remove_track_and_unpin(&mut self, uri: &str, cache: &AudioCache) -> bool {
+        if !self.remove_track(uri) { return false }
+        self.unpin_unused(cache, [uri]);
+        true
+    }
+
+    fn remove_track(&mut self, uri: &str) -> bool {
         let mut removed = self.downloaded_tracks.remove(uri);
         self.track_meta.remove(uri);
         for playlist in self.playlists.values_mut() {
@@ -426,9 +451,6 @@ impl OfflineManifest {
             return false;
         }
         self.playlists.retain(|_, playlist| !playlist.tracks.is_empty());
-        if !self.referenced_pin_keys().contains(&AudioCache::pin_key(uri)) {
-            cache.remove_pin(uri);
-        }
         true
     }
 
@@ -437,21 +459,38 @@ impl OfflineManifest {
         uri: &str,
         cache: &AudioCache,
     ) -> Option<OfflinePlaylist> {
-        let key = canonical_uri(uri);
-        let removed = self
-            .playlists
-            .remove(&key)
-            .or_else(|| self.playlists.remove(uri))?;
+        let removed = self.remove_playlist(uri)?;
+        self.unpin_unused(cache, removed.tracks.iter().map(|t| t.uri.as_str()));
+        Some(removed)
+    }
+
+    fn remove_playlist(&mut self, uri: &str) -> Option<OfflinePlaylist> {
+        self.playlists.remove(&canonical_uri(uri)).or_else(|| self.playlists.remove(uri))
+    }
+
+    fn unpin_unused<'a>(&self, cache: &AudioCache, uris: impl IntoIterator<Item = &'a str>) {
         let keep = self.referenced_pin_keys();
-        for track in &removed.tracks {
-            if track.uri.is_empty() {
-                continue;
-            }
-            if !keep.contains(&AudioCache::pin_key(&track.uri)) {
-                cache.remove_pin(&track.uri);
+        for uri in uris {
+            if !uri.is_empty() && !keep.contains(&AudioCache::pin_key(uri)) {
+                cache.remove_pin(uri);
             }
         }
-        Some(removed)
+    }
+
+    /// Keep the previous manifest and its audio if the change cannot be saved.
+    pub fn remove_and_save(&mut self, uri: &str, cache: &AudioCache, path: &Path) -> Result<bool, SpotifyError> {
+        let mut next = self.clone();
+        let removed = if uri.starts_with("spotify:track:") {
+            if !next.remove_track(uri) { return Ok(false) }
+            vec![uri.to_owned()]
+        } else {
+            let Some(list) = next.remove_playlist(uri) else { return Ok(false) };
+            list.tracks.into_iter().map(|t| t.uri).collect()
+        };
+        next.save(path)?;
+        *self = next;
+        self.unpin_unused(cache, removed.iter().map(String::as_str));
+        Ok(true)
     }
 
     fn referenced_pin_keys(&self) -> HashSet<String> {
@@ -748,6 +787,31 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_download_waits_for_the_manifest() {
+        let dir = temp("remove-save");
+        let cache = AudioCache::new(&dir, 1024);
+        let t = track("a", "One");
+        let mut saved = OfflineManifest::default();
+        saved.insert_downloaded_track(&t);
+        let list = "spotify:playlist:p";
+        saved.insert(OfflinePlaylist::from(&page(list, "List", vec![t.clone()])));
+        cache.put_pinned(&t.uri, 1, &[1; 100]).unwrap();
+        let path = dir.join("saved.json");
+        saved.save(&path).unwrap();
+        for uri in [list, t.uri.as_str()] {
+            assert!(saved.remove_and_save(uri, &cache, &path.join("blocked")).is_err());
+            assert!(saved.get(list).is_some() && saved.is_downloaded_track(&t.uri));
+            assert!(cache.is_pinned(&t.uri));
+        }
+        assert!(saved.remove_and_save(list, &cache, &path).unwrap());
+        assert!(cache.is_pinned(&t.uri));
+        assert!(saved.remove_and_save(&t.uri, &cache, &path).unwrap());
+        assert!(!cache.is_pinned(&t.uri));
+        assert!(OfflineManifest::try_load(&path).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn removing_playlist_keeps_shared_pins_and_cleans_orphans() {
         let dir = temp("shared");
         let cache = AudioCache::new(dir.join("audio"), 1024);
@@ -808,6 +872,16 @@ mod tests {
     }
 
     #[test]
+    fn long_export_names_leave_room_for_the_suffix() {
+        let mut t = track("a", &"\u{754c}".repeat(90));
+        t.artist_names.clear();
+        let base = export_file_base(&t);
+        assert!(t.title.starts_with(&base));
+        assert!(!base.is_empty());
+        assert!(format!("{base} (4294967295).flac.part").len() <= 255);
+    }
+
+    #[test]
     fn export_names_are_safe_and_never_overwrite() {
         let dir = temp("export");
         std::fs::create_dir_all(&dir).unwrap();
@@ -827,6 +901,40 @@ mod tests {
         t.artist_names.clear();
         assert_eq!(export_file_base(&t), "_CON");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_interrupted_export_does_not_reserve_the_final_name() {
+        let dir = temp("partial-export");
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = track("a", "Example");
+        let first = export_file_path(&dir, &t, 2);
+        let part = first.with_extension("ogg.part");
+        std::fs::write(&part, b"existing").unwrap();
+        let next = export_file_path(&dir, &t, 2);
+        assert_eq!(first, next);
+        write_export(&next, b"complete").unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"complete");
+        assert_eq!(std::fs::read(&part).unwrap(), b"existing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_exports_clean_up_only_their_own_temporary_file() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.ogg");
+        assert!(write_export_with(&path, |f| {
+            f.write_all(b"partial")?;
+            Err(std::io::Error::other("write failed"))
+        }).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert!(write_export_with(&path, |f| {
+            std::fs::write(&path, b"other")?;
+            f.write_all(b"mine")
+        }).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"other");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

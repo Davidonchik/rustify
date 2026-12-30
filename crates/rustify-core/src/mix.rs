@@ -11,8 +11,24 @@ use std::collections::HashMap;
 const BEATS: u64 = 217;
 const AUDIO_ATTRIBUTES: u64 = 222;
 const WAVEFORM: u64 = 237;
+const MIX_STATE: u64 = 225;
 /// Tracks per request for tempos.
 pub const TEMPO_BATCH: usize = 100;
+
+/// A transition Spotify saved for two neighbouring rows of a mixed playlist.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MixTransition {
+    pub from: String,
+    pub to: String,
+    pub transition: Transition,
+}
+
+/// What Spotify knows of a playlist's Mix: whether it is mixed and the transitions chosen there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlaylistMix {
+    pub mixed: bool,
+    pub transitions: Vec<MixTransition>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tempo {
@@ -107,6 +123,66 @@ fn parse_wave(value: &[u8]) -> Option<Vec<[u8; 3]>> {
         (255. * ratio.powf([0.55, 0.8, 1.8][band])).round() as u8
     };
     Some((0..len).map(|i| [0, 1, 2].map(|band| level(i, band))).collect())
+}
+
+/// Bars that best match the seconds a transition lasts at `bpm`.
+fn bars_for(fade_ms: u64, bpm: f32) -> u8 {
+    let beat = if bpm > 0. { 60_000. / bpm } else { 500. };
+    (fade_ms as f32 / (beat * 4.)).round().clamp(1., 16.) as u8
+}
+
+/// A transition recipe Spotify stores as base64 on the row it starts from.
+fn parse_transition_recipe(recipe: &str) -> Option<MixTransition> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(recipe.trim()).ok()?;
+    let fields = parse_fields(&bytes).ok()?;
+    let timing = parse_fields(first_bytes(&fields, 1)?).ok()?;
+    let float = |n: u32| timing.iter().find(|f| f.num == n && f.wire == 5).and_then(|f| <[u8; 4]>::try_from(f.bytes).ok()).map(f32::from_le_bytes);
+    let text = |n: u32| first_bytes(&timing, n).and_then(|b| std::str::from_utf8(b).ok()).map(str::to_owned);
+    let from = text(10)?;
+    let to = text(11)?;
+    let out_ms = first_varint(&timing, 3)?;
+    let in_ms = first_varint(&timing, 4).unwrap_or(0);
+    let fade_ms = first_varint(&timing, 5)?;
+    let bpm = float(16).filter(|v| v.is_finite() && *v > 0.).unwrap_or(0.);
+    Some(MixTransition {
+        from,
+        to,
+        transition: Transition {
+            bars: bars_for(fade_ms, bpm),
+            start_ms: [Some(out_ms), Some(in_ms)],
+            preset: None,
+            ..Default::default()
+        },
+    })
+}
+
+/// The transition recipes from a playlist read through the `mix` lens.
+fn parse_selected_mix(raw: &[u8]) -> Vec<MixTransition> {
+    let mut out = Vec::new();
+    let Ok(fields) = parse_fields(raw) else { return out };
+    let Some(contents) = first_bytes(&fields, 5).and_then(|c| parse_fields(c).ok()) else { return out };
+    for item in contents.iter().filter(|f| f.num == 3 && f.wire == 2) {
+        let Some(item) = parse_fields(item.bytes).ok() else { continue };
+        let Some(attributes) = first_bytes(&item, 2) else { continue };
+        let Ok(attributes) = parse_fields(attributes) else { continue };
+        for attr in attributes.iter().filter(|f| f.num == 11 && f.wire == 2) {
+            let Some(attr) = parse_fields(attr.bytes).ok() else { continue };
+            let key = first_bytes(&attr, 1).and_then(|b| std::str::from_utf8(b).ok());
+            let value = first_bytes(&attr, 2).and_then(|b| std::str::from_utf8(b).ok());
+            if let (Some("automix.auto_transition_recipe"), Some(value)) = (key, value) {
+                if let Some(transition) = parse_transition_recipe(value) {
+                    out.push(transition);
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_mix_state(value: &[u8]) -> bool {
+    parse_fields(value).ok().and_then(|f| first_varint(&f, 1)) == Some(1)
 }
 
 /// Ready-made transitions Spotify offers under these names.
@@ -462,6 +538,16 @@ pub fn plan(a: &Song, b: &Song, chosen: Option<&Transition>) -> Option<Blend> {
 }
 
 impl SpClient {
+    /// Spotify's Mix of a playlist: whether it is mixed there and the custom transitions.
+    pub async fn playlist_mix(&self, playlist_uri: &str) -> Result<PlaylistMix, SpotifyError> {
+        let raw = self.playlist_v2_mix(playlist_uri).await?;
+        let transitions = parse_selected_mix(&raw);
+        let mixed = match self.extended_metadata(&[playlist_uri], MIX_STATE).await {
+            Ok(state) => entries(&state).ok().is_some_and(|all| all.iter().any(|(_, value)| parse_mix_state(value))),
+            Err(_) => false,
+        };
+        Ok(PlaylistMix { mixed, transitions })
+    }
     /// Beats and waveform of one track. Either may be missing.
     pub async fn grid(&self, uri: &str) -> Result<Grid, SpotifyError> {
         let (uris, mut grid) = ([uri], Grid::default());
@@ -511,6 +597,47 @@ mod tests {
 
     fn blend_kind(b: &Blend) -> (f32, EqBlend) {
         (b.speed, b.eq)
+    }
+
+    #[test]
+    fn playlist_mix_reads_spotify_transitions() {
+        use base64::Engine as _;
+        let mut timing = Vec::new();
+        field_varint(&mut timing, 3, 150_000);
+        field_varint(&mut timing, 4, 250);
+        field_varint(&mut timing, 5, 12_000);
+        field_string(&mut timing, 10, "spotify:track:a");
+        field_string(&mut timing, 11, "spotify:track:b");
+        crate::proto::write_varint(&mut timing, (16 << 3) | 5);
+        timing.extend(120f32.to_le_bytes());
+        let mut preset = Vec::new();
+        field_varint(&mut preset, 1, 3);
+        let mut recipe = Vec::new();
+        field_bytes(&mut recipe, 1, &timing);
+        field_bytes(&mut recipe, 2, &preset);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&recipe);
+        assert!(parse_transition_recipe(&encoded).is_some(), "recipe");
+        let mut attr = Vec::new();
+        field_string(&mut attr, 1, "automix.auto_transition_recipe");
+        field_string(&mut attr, 2, &encoded);
+        let mut attributes = Vec::new();
+        field_bytes(&mut attributes, 11, &attr);
+        let mut item = Vec::new();
+        field_string(&mut item, 1, "spotify:track:a");
+        field_bytes(&mut item, 2, &attributes);
+        let mut contents = Vec::new();
+        field_bytes(&mut contents, 3, &item);
+        let mut selected = Vec::new();
+        field_bytes(&mut selected, 5, &contents);
+        let found = parse_selected_mix(&selected);
+        assert_eq!(found.len(), 1);
+        let t = &found[0];
+        assert_eq!((t.from.as_str(), t.to.as_str()), ("spotify:track:a", "spotify:track:b"));
+        assert_eq!(t.transition.bars, 6);
+        assert_eq!(t.transition.start_ms, [Some(150_000), Some(250)]);
+        assert_eq!(t.transition.preset, None);
+        assert!(parse_mix_state(&[0x08, 0x01]));
+        assert!(!parse_mix_state(&[]));
     }
 
     #[test]

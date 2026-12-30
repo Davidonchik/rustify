@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -176,6 +177,8 @@ pub struct Options {
     pub app_id: String,
     /// Initial size in points. The window is made smaller if the screen is.
     pub size: (f32, f32),
+    /// Outer position in desktop pixels to reopen the window at. `None` centers it on its monitor.
+    pub position: Option<(i32, i32)>,
     /// Smallest size in points.
     pub min_size: (f32, f32),
     /// Wait for the display refresh before showing a frame.
@@ -196,6 +199,75 @@ pub struct Options {
     /// Title bar background for the light and the dark theme. Windows 11
     /// only; elsewhere the system draws the title bar.
     pub title_bar_colors: Option<[Color; 2]>,
+    /// Remembers a graphics driver that takes the program down. Windows only.
+    pub graphics_note: Option<GraphicsNote>,
+}
+
+/// A small file that is there while the graphics start. A driver that crashes ends the program, and
+/// no error comes back to try something else after. The next start finds the file and goes on with
+/// the next way. With another version of the app all of them get their chance again.
+#[derive(Clone, Debug)]
+pub struct GraphicsNote {
+    /// Its folder has to exist.
+    pub file: PathBuf,
+    /// Version of the app, without spaces.
+    pub version: String,
+}
+
+/// The ways to draw on Windows, in the order they are tried.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    Dx12,
+    Vulkan,
+    Software,
+}
+
+impl Way {
+    fn name(self) -> &'static str {
+        match self {
+            Way::Dx12 => "dx12",
+            Way::Vulkan => "vulkan",
+            Way::Software => "software",
+        }
+    }
+}
+
+impl GraphicsNote {
+    /// The way to start with: the one that worked, or the one after the one that did not come back.
+    fn way(&self) -> Way {
+        let text = std::fs::read_to_string(&self.file).unwrap_or_default();
+        let mut words = text.split_whitespace();
+        if words.next() != Some(self.version.as_str()) {
+            return Way::Dx12;
+        }
+        match (words.next(), words.next()) {
+            (Some("dx12"), Some("trying")) | (Some("vulkan"), Some("works")) => Way::Vulkan,
+            (Some("vulkan" | "software"), _) => Way::Software,
+            _ => Way::Dx12,
+        }
+    }
+
+    fn write(&self, way: Way, state: &str) {
+        if let Err(e) = write_through(&self.file, &format!("{} {} {state}\n", self.version, way.name())) {
+            log::warn!("the note about the graphics: {e}");
+        }
+    }
+
+    /// `made` says whether there are graphics now. An error is no crash, so it leaves no note.
+    fn done(&self, way: Way, made: bool) {
+        if made && way != Way::Dx12 {
+            self.write(way, "works");
+        } else {
+            let _ = std::fs::remove_file(&self.file);
+        }
+    }
+}
+
+/// Some drivers take the whole system down, so this waits for the disk.
+fn write_through(file: &Path, text: &str) -> std::io::Result<()> {
+    let mut f = std::fs::File::create(file)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
 }
 
 impl Default for Options {
@@ -204,6 +276,7 @@ impl Default for Options {
             title: "rust-glass".into(),
             app_id: String::new(),
             size: (1180.0, 780.0),
+            position: None,
             min_size: (480.0, 360.0),
             vsync: true,
             low_power: !cfg!(windows),
@@ -211,8 +284,36 @@ impl Default for Options {
             icon: None,
             title_bar_follows_theme: true,
             title_bar_colors: None,
+            graphics_note: None,
         }
     }
+}
+
+#[test]
+fn a_driver_that_crashes_is_not_asked_again() {
+    let file = std::env::temp_dir().join(format!("rust-glass-graphics-{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let note = GraphicsNote { file: file.clone(), version: "1.2.3".into() };
+    // Every start here ends without `done`, as with a crash.
+    for way in [Way::Dx12, Way::Vulkan, Way::Software, Way::Software] {
+        assert_eq!(note.way(), way);
+        note.write(way, "trying");
+    }
+    note.write(Way::Vulkan, "trying");
+    note.done(Way::Vulkan, true);
+    assert_eq!(note.way(), Way::Vulkan, "one that works is kept");
+    let newer = GraphicsNote { version: "1.2.4".into(), ..note.clone() };
+    assert_eq!(newer.way(), Way::Dx12, "another version starts afresh");
+    note.done(Way::Vulkan, false);
+    assert!(!file.exists(), "an error is no crash");
+    note.write(Way::Dx12, "trying");
+    note.done(Way::Dx12, true);
+    assert!(!file.exists(), "nothing to remember when the first way works");
+    for text in ["", "1.2.3", "1.2.3 metal trying", "\u{0}\u{0}"] {
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(note.way(), Way::Dx12, "{text:?}");
+    }
+    let _ = std::fs::remove_file(&file);
 }
 
 /// Events sent to the event loop from other threads.
@@ -352,6 +453,21 @@ fn a_press_does_not_outlive_its_window() {
     assert_eq!(input.modifiers, Modifiers::default());
 }
 
+/// Whether a hidden window is closed (not merely minimized).
+/// On macOS, a miniaturized window also reports `is_visible() == Some(false)`.
+fn is_closed_window(hidden: bool, has_live: bool, visible: Option<bool>, minimized: Option<bool>) -> bool {
+    hidden && (!has_live || (visible == Some(false) && minimized != Some(true)))
+}
+
+#[test]
+fn minimized_macos_window_is_not_treated_as_closed() {
+    assert!(is_closed_window(true, false, None, None));
+    assert!(is_closed_window(true, true, Some(false), Some(false)));
+    assert!(!is_closed_window(true, true, Some(false), Some(true)));
+    assert!(!is_closed_window(true, true, Some(true), Some(true)));
+    assert!(!is_closed_window(false, true, Some(true), Some(false)));
+}
+
 /// How long a window has to be out of sight before its memory is given back.
 const REST_AFTER: Duration = Duration::from_secs(20);
 /// How long the app has to be without a window before all that draws goes.
@@ -434,6 +550,8 @@ struct Host<A: App> {
     app: A,
     ctx: Context,
     options: Options,
+    /// How the graphics are made, also after a lost device.
+    way: Way,
     live: Option<Live>,
     /// Set instead of `live` while the window is hidden on Wayland.
     parked: Option<Parked>,
@@ -478,6 +596,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         app,
         ctx: Context::new(),
         options,
+        way: Way::Dx12,
         live: None,
         parked: None,
         away: None,
@@ -523,6 +642,10 @@ impl<A: App> Host<A> {
             .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
             // Shown after the first frame, so there is no flash.
             .with_visible(false);
+        let attrs = match o.position {
+            Some((x, y)) => attrs.with_position(PhysicalPosition::new(x, y)),
+            None => attrs,
+        };
         #[cfg(target_os = "linux")]
         let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, &o.app_id, &o.app_id);
         let attrs = match &o.icon {
@@ -551,7 +674,7 @@ impl<A: App> Host<A> {
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
-        fit_on_screen(&window);
+        fit_on_screen(&window, o.position.is_some());
         Ok((window, access))
     }
 
@@ -561,11 +684,28 @@ impl<A: App> Host<A> {
         self.ctx.set_waker(Waker(Arc::new(move || {
             let _ = proxy.send_event(HostEvent::Wake);
         })));
-        let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.graphics(&window)?;
+        let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.first_graphics(&window)?;
         Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split })
     }
 
+    fn first_graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
+        // Who chooses a backend by hand wants that one.
+        let by_hand = std::env::var_os("WGPU_BACKEND").is_some();
+        let Some(note) = self.options.graphics_note.clone().filter(|_| cfg!(windows) && !by_hand) else {
+            return self.graphics(window);
+        };
+        self.way = note.way();
+        if self.way != Way::Dx12 {
+            log::warn!("an earlier start ended while the graphics were made, so this one uses {}", self.way.name());
+        }
+        note.write(self.way, "trying");
+        let made = self.graphics(window);
+        note.done(self.way, made.is_ok());
+        made
+    }
+
     fn graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
+        crate::gpu::trace("graphics start");
         let o = &self.options;
         let open = |instance: wgpu::Instance, software: bool| {
             let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
@@ -579,8 +719,16 @@ impl<A: App> Host<A> {
         // Prefer the native DX12 stack on Windows, then Vulkan, then WARP.
         // Some third-party Vulkan drivers crash while creating the device even
         // though DX12 works, so DX12 is the safer default.
-        let (gpu, surface) = if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
-            let dx = open(Gpu::instance_for(wgpu::Backends::DX12), false);
+        let (gpu, surface) = if self.way == Way::Software {
+            // What is left when the drivers crash, so none of them gets a turn.
+            open(Gpu::instance_for(wgpu::Backends::DX12), true)
+                .or_else(|_| open(Gpu::instance_for(wgpu::Backends::VULKAN), true))?
+        } else if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
+            let dx = if self.way == Way::Dx12 {
+                open(Gpu::instance_for(wgpu::Backends::DX12), false)
+            } else {
+                Err("the driver crashed with DX12".into())
+            };
             match dx {
                 Ok((gpu, surface)) if gpu.adapter.get_info().device_type != wgpu::DeviceType::Cpu => {
                     (gpu, surface)
@@ -666,6 +814,7 @@ impl<A: App> Host<A> {
         };
         let renderer = (!cpu).then(|| Renderer::new(&gpu, format, scene_alpha));
         let raster = cpu.then(crate::raster::Raster::default);
+        crate::gpu::trace(&format!("graphics ready: {}", gpu.describe()));
         log::info!("rendering on {}", gpu.describe());
         self.ctx.graphics = format!("{}, {:?}, {:?}, driver {} {}", info.name, info.device_type, info.backend, info.driver, info.driver_info).trim_end().trim_end_matches(", driver").into();
         Ok(Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split })
@@ -985,6 +1134,7 @@ impl<A: App> Host<A> {
                     match acquire(&split.main_surface, &mut split.main_config, &live.gpu.device) {
                         Ok(f) => f,
                         Err(false) => {
+                            renderer.forget();
                             self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
                             return;
                         }
@@ -1002,6 +1152,7 @@ impl<A: App> Host<A> {
                     match acquire(&split.side_surface, &mut split.side_config, &live.gpu.device) {
                         Ok(f) => f,
                         Err(false) => {
+                            renderer.forget();
                             self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
                             return;
                         }
@@ -1058,6 +1209,7 @@ impl<A: App> Host<A> {
                 // Other windows cover all of it. The app goes on at the pace of a minimized one, and
                 // input, a wake or the window coming into view draw at once.
                 C::Occluded => {
+                    renderer.forget();
                     self.wake_at = Some(now + self.app.minimized_interval().unwrap_or(COVERED_INTERVAL));
                     return;
                 }
@@ -1191,8 +1343,13 @@ impl<A: App> Host<A> {
                         }
                     }
                     if let Some(l) = &self.live {
-                        l.window.set_visible(true);
-                        l.window.set_minimized(false);
+                        let minimized = l.window.is_minimized() == Some(true);
+                        if l.window.is_minimized() != Some(false) {
+                            l.window.set_minimized(false);
+                        }
+                        if !(cfg!(target_os = "macos") && minimized) && l.window.is_visible() != Some(true) {
+                            l.window.set_visible(true);
+                        }
                         l.window.focus_window();
                         self.exposed = true;
                         self.redraw = true;
@@ -1560,7 +1717,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             self.wake();
         }
         // Closed, and not only minimized.
-        let closed = hidden && self.live.as_ref().is_none_or(|l| l.window.is_visible() == Some(false));
+        let closed = is_closed_window(
+            hidden,
+            self.live.is_some(),
+            self.live.as_ref().and_then(|l| l.window.is_visible()),
+            self.live.as_ref().and_then(|l| l.window.is_minimized()),
+        );
         if let Some(dt) = self.app.minimized_interval()
             && hidden
         {
@@ -1622,9 +1784,23 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     }
 }
 
-/// Center the window on its monitor, smaller if it would not fit.
-fn fit_on_screen(window: &Window) {
-    let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) else { return };
+/// Center the window on its monitor, or keep a restored position on the monitor it belongs to,
+/// smaller if it would not fit.
+fn fit_on_screen(window: &Window, placed: bool) {
+    let saved = placed.then(|| window.outer_position().ok().map(|p| (p.x, p.y))).flatten();
+    let monitors: Vec<_> = window.available_monitors().collect();
+    let monitor_at = |x: i32, y: i32| {
+        monitors.iter().find(|m| {
+            let (p, s) = (m.position(), m.size());
+            x >= p.x && x < p.x + s.width as i32 && y >= p.y && y < p.y + s.height as i32
+        })
+    };
+    let m = saved
+        .and_then(|(x, y)| monitor_at(x + 32, y + 32).cloned())
+        .or_else(|| window.current_monitor())
+        .or_else(|| window.primary_monitor())
+        .or_else(|| monitors.first().cloned());
+    let Some(m) = m else { return };
     let (area, at) = (m.size(), m.position());
     // Room for a taskbar or dock and the title bar.
     let reserve = (96.0 * m.scale_factor()) as u32;
@@ -1634,9 +1810,21 @@ fn fit_on_screen(window: &Window) {
     if (w, h) != (size.width, size.height) {
         let _ = window.request_inner_size(PhysicalSize::new(w, h));
     }
-    let x = at.x + (area.width.saturating_sub(w) / 2) as i32;
-    let y = at.y + (area.height.saturating_sub(h + reserve / 2) / 3) as i32;
-    window.set_outer_position(PhysicalPosition::new(x, y));
+    if let Some((x, y)) = saved {
+        // Keep the restored window whole on that monitor, clear of a taskbar at the bottom.
+        let outer = window.outer_size();
+        let right = at.x + area.width as i32;
+        let bottom = at.y + area.height.saturating_sub(reserve) as i32;
+        let nx = x.clamp(at.x, (right - outer.width as i32).max(at.x));
+        let ny = y.clamp(at.y, (bottom - outer.height as i32).max(at.y));
+        if (nx, ny) != (x, y) {
+            window.set_outer_position(PhysicalPosition::new(nx, ny));
+        }
+    } else {
+        let x = at.x + (area.width.saturating_sub(w) / 2) as i32;
+        let y = at.y + (area.height.saturating_sub(h + reserve / 2) / 3) as i32;
+        window.set_outer_position(PhysicalPosition::new(x, y));
+    }
 }
 
 #[cfg(target_os = "windows")]

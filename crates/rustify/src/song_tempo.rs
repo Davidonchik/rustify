@@ -2,7 +2,7 @@
 use super::*;
 use crate::transpose::{steps, SongMenu};
 use rust_glass::widgets::popup::popup_at;
-use rustify_player::{Paces, SONG_PACE};
+use rustify_player::{Paces, SONG_PACE, TempoUnit};
 
 /// How much faster or slower, in percent.
 pub fn percent(pace: f32) -> String {
@@ -36,19 +36,27 @@ impl Desk {
     /// The tempo of what plays, next to what opened it: the BPM on the bar or the menu of the player.
     pub fn tempo_menu(&mut self, ctx: &mut Context) {
         let id = Self::tempo_menu_id();
-        const HEIGHT: f32 = 248.;
+        const HEIGHT: f32 = 286.;
         let Some((song, from, at)) = self.song_menu_at(ctx, id, HEIGHT, |v| &mut v.tempo_menu) else { return };
         let own = self.tempo(&song.uri).map(|t| t.bpm).filter(|bpm| bpm.is_finite() && *bpm > 0.);
         let pace = self.extra.paces.of(&song.uri);
-        let every = self.extra.paces.all != 1. && !self.extra.paces.songs.contains_key(&song.uri);
+        let global = match self.extra.paces.unit {
+            TempoUnit::Bpm => self.extra.paces.all_bpm.is_some() || self.extra.paces.all != 1.,
+            TempoUnit::Percent => self.extra.paces.all != 1.,
+        };
+        let every = global && !self.extra.paces.songs.contains_key(&song.uri);
+        let bpm_mode = self.extra.paces.unit == TempoUnit::Bpm && own.is_some();
         // Without a tempo it goes by percent.
-        let base = own.unwrap_or(100.);
-        let (range, now) = (span(base), (base * pace).round());
-        let (mut value, mut all, mut vinyl, mut done) = (now, every, self.extra.paces.vinyl, false);
+        let base = if bpm_mode { own.unwrap() } else { 100. };
+        let now = (base * pace).round();
+        let (mut value, mut all, mut vinyl, mut unit, mut done, mut auto) = (now, every, self.extra.paces.vinyl, self.extra.paces.unit, false, false);
         popup_at(ctx, id, from, Some(at), SongMenu::WIDTH, |ui| {
+            let bpm_now = unit == TempoUnit::Bpm && own.is_some();
+            let base = if bpm_now { own.unwrap() } else { 100. };
+            let range = span(base);
             let line = |ui: &mut Ui, h: f32| row(ui, h).shrink2(vec2(8., 0.));
             let a = line(ui, 48.);
-            let title = if own.is_some() { format!("{now:.0} {}", tr("BPM")) } else { tr("Tempo").to_string() };
+            let title = if bpm_now { format!("{now:.0} {}", tr("BPM")) } else { tr("Tempo").to_string() };
             text(ui, sub(a, 0., 4., a.width() - 70., 24.), &title, 17., Weight::Bold, WHITE);
             let about = match own {
                 Some(own) if pace != 1. => tf("Recorded at {bpm} BPM", &[("bpm", &format!("{own:.0}"))]),
@@ -67,25 +75,33 @@ impl Desk {
             done = r.released || r.changed() && !r.held;
             // The ends, and between them the tempo it was recorded at.
             let marks = sub(a, 0., 36., a.width(), 16.);
-            let unit = if own.is_some() { "" } else { "%" };
-            text(ui, marks, &format!("{:.0}{unit}", range.start()), 11., Weight::Regular, MUTED);
-            center(ui, marks, &format!("{base:.0}{unit}"), 11., Weight::Regular, MUTED);
-            right(ui, marks, &format!("{:.0}{unit}", range.end()), 11., Weight::Regular, MUTED);
+            let suffix = if bpm_now { "" } else { "%" };
+            text(ui, marks, &format!("{:.0}{suffix}", range.start()), 11., Weight::Regular, MUTED);
+            center(ui, marks, &format!("{base:.0}{suffix}"), 11., Weight::Regular, MUTED);
+            right(ui, marks, &format!("{:.0}{suffix}", range.end()), 11., Weight::Regular, MUTED);
             let a = line(ui, 44.);
-            let auto = tr("Auto");
-            let w = button_width(ui, auto, 13., 15., 72.);
-            if chip(ui, "auto", sub(a, 0., 6., w, 32.), auto, 13., pace == 1.) {
-                (value, done) = (base.round(), true)
+            let auto_label = tr("Auto");
+            let w = button_width(ui, auto_label, 13., 15., 72.);
+            if chip(ui, "auto", sub(a, 0., 6., w, 32.), auto_label, 13., pace == 1.) {
+                (value, auto, done) = (base.round(), true, true)
             }
-            let shown = if own.is_some() { format!("{value:.0}") } else { percent(value / 100.) };
+            let shown = if bpm_now { format!("{value:.0}") } else { percent(value / 100.) };
             let names = [tr("A little slower"), tr("A little faster")];
             if let Some(by) = steps(ui, sub(a, a.width() - 116., 5., 116., 34.), &shown, pace != 1., names, [value > *range.start(), value < *range.end()]) {
                 (value, done) = (value + by as f32, true)
             }
+            let a = line(ui, 34.);
+            let half = (a.width() - 6.) * 0.5;
+            if chip(ui, "unit-percent", sub(a, 0., 0., half, 32.), "%", 12.5, unit == TempoUnit::Percent) {
+                unit = TempoUnit::Percent;
+            }
+            if chip(ui, "unit-bpm", sub(a, half + 6., 0., half, 32.), "BPM", 12.5, unit == TempoUnit::Bpm) {
+                unit = TempoUnit::Bpm;
+            }
             let a = line(ui, 40.);
             text(ui, sub(a, 0., 0., a.width() - 60., 40.), tr("For all songs"), 14., Weight::Medium, WHITE);
             let r = ui.in_rect("all", sub(a, a.width() - 52., 6., 52., 28.), |ui| {
-                ui.enabled &= pace != 1.;
+                ui.enabled &= (unit == TempoUnit::Percent || bpm_now || every) && (pace != 1. || every || bpm_now);
                 ui.add(Toggle::new(&mut all).scale(0.86).tint(accent_color()))
             });
             ui.ctx.access_label(r.id, tr("For all songs"));
@@ -97,17 +113,62 @@ impl Desk {
             ui.ctx.access_label(r.id, tr("Pitch follows speed"))
         });
         let uri = song.uri.as_str();
-        if value != now {
-            let pace = pace_for(base, value);
+        if unit != self.extra.paces.unit {
+            done = true;
+            self.change_paces(|p| p.switch_unit(unit, own));
+        } else if auto {
+            done = true;
+            if every {
+                self.change_paces(|p| {
+                    if p.unit == TempoUnit::Bpm && own.is_some() {
+                        p.all_bpm = None;
+                        p.all = 1.;
+                    } else {
+                        p.all = 1.;
+                    }
+                    p.songs.remove(uri);
+                });
+            } else {
+                self.change_paces(|p| p.set(uri, 1.));
+            }
+        } else if value != now {
+            let pace = if bpm_mode { pace_for(base, value) } else { (value / 100.).clamp(*SONG_PACE.start(), *SONG_PACE.end()) };
             // What holds for all songs is changed for all of them.
-            self.change_paces(|p| if every { p.all = pace } else { p.set(uri, pace) })
+            if every {
+                self.change_paces(|p| {
+                    if p.unit == TempoUnit::Bpm && own.is_some() {
+                        p.all_bpm = Some(value);
+                        p.all = 1.;
+                    } else {
+                        p.all = pace;
+                    }
+                    p.songs.remove(uri);
+                })
+            } else {
+                self.change_paces(|p| p.set(uri, pace))
+            }
         } else if all != every {
             done = true;
             self.change_paces(|p| {
-                p.all = if all { pace } else { 1. };
-                p.songs.remove(uri);
-                p.set(uri, pace)
-            })
+                if all {
+                    if p.unit == TempoUnit::Bpm && own.is_some() {
+                        p.all_bpm = Some(value);
+                        p.all = 1.;
+                    } else {
+                        p.all = pace;
+                    }
+                    p.songs.remove(uri);
+                } else if p.unit == TempoUnit::Bpm && own.is_none() {
+                    p.all = 1.;
+                    p.songs.remove(uri);
+                    p.set(uri, pace);
+                } else {
+                    p.all = 1.;
+                    p.all_bpm = None;
+                    p.songs.remove(uri);
+                    p.set(uri, pace);
+                }
+            });
         } else if vinyl != self.extra.paces.vinyl {
             done = true;
             self.change_paces(|p| p.vinyl = vinyl)
@@ -120,14 +181,31 @@ impl Desk {
     /// A tempo for all songs, and a way back for those with one of their own.
     pub fn tempo_settings(&mut self, ui: &mut Ui) {
         if let Some(b) = self.setting(ui, tr("Tempo of all songs")) {
-            let all = self.extra.paces.all;
-            let range = SONG_PACE.start() * 100.0..=SONG_PACE.end() * 100.;
-            let (picked, done) = library::slider_in(ui, b, "paces", tr("Tempo of all songs"), all * 100., range, "%", all != 1.);
-            if let Some(n) = picked {
-                self.change_paces(|p| p.all = n.unwrap_or(100.) / 100.)
-            }
-            if done {
-                self.save()
+            match self.extra.paces.unit {
+                TempoUnit::Percent => {
+                    let all = self.extra.paces.all;
+                    let range = SONG_PACE.start() * 100.0..=SONG_PACE.end() * 100.;
+                    let (picked, done) = library::slider_in(ui, b, "paces", tr("Tempo of all songs"), all * 100., range, "%", all != 1.);
+                    if let Some(n) = picked {
+                        self.change_paces(|p| p.all = n.unwrap_or(100.) / 100.)
+                    }
+                    if done {
+                        self.save()
+                    }
+                }
+                TempoUnit::Bpm => {
+                    let target = self.extra.paces.all_bpm;
+                    let (picked, done) = library::slider_in(ui, b, "paces", tr("Tempo of all songs"), target.unwrap_or(120.), 40.0..=220.0, " BPM", target.is_some());
+                    if let Some(n) = picked {
+                        self.change_paces(|p| {
+                            p.all = 1.;
+                            p.all_bpm = n;
+                        })
+                    }
+                    if done {
+                        self.save()
+                    }
+                }
             }
             if self.v.settings_query.trim().is_empty() {
                 para(ui, tr(if self.extra.paces.vinyl {

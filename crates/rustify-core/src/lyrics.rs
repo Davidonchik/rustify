@@ -109,7 +109,7 @@ fn push_openlyrics_line(lines: &mut Vec<LyricLine>, text: &mut String) {
 /// Parse an OpenLyrics 0.6–0.9 XML song into the plain-line lyrics model.
 /// Chords and comments are presentation metadata and are intentionally omitted.
 pub fn parse_openlyrics(bytes: &[u8]) -> Option<Lyrics> {
-    if bytes.len() > 128 * 1024 || !bytes.windows(5).any(|w| w == b"<song") {
+    if bytes.len() > 128 * 1024 {
         return None;
     }
     let mut reader = Reader::from_reader(bytes);
@@ -127,6 +127,7 @@ pub fn parse_openlyrics(bytes: &[u8]) -> Option<Lyrics> {
             Event::Start(event) => {
                 let qname = event.name();
                 let name = xml_name(qname.as_ref());
+                if !root_seen && name != b"song" { return None }
                 match name {
                     b"song" if !root_seen => {
                         root_seen = true;
@@ -165,6 +166,10 @@ pub fn parse_openlyrics(bytes: &[u8]) -> Option<Lyrics> {
             Event::Text(event) if in_lines && ignored == 0 => {
                 let decoded = event.decode().ok()?;
                 text.push_str(&quick_xml::escape::unescape(&decoded).ok()?);
+            }
+            Event::GeneralRef(event) if in_lines && ignored == 0 => {
+                let reference = format!("&{};", event.decode().ok()?);
+                text.push_str(&quick_xml::escape::unescape(&reference).ok()?);
             }
             Event::CData(event) if in_lines && ignored == 0 => {
                 text.push_str(&String::from_utf8_lossy(event.as_ref()));
@@ -265,7 +270,10 @@ fn split_word_tags(line: &str, line_ms: u64) -> Option<(String, Vec<LyricLine>)>
     while let Some((before, after)) = rest.split_once('<') {
         parts.last_mut()?.words.push_str(before);
         text.push_str(before);
-        let tag = after.split_once('>').and_then(|(tag, next)| Some((parse_lrc_timestamp(tag)?, next)));
+        // The longest time is `1440:00.000`. Looking for the end in the whole rest of the line takes too
+        // long when the line is full of `<`.
+        let end = after.bytes().take(16).position(|b| b == b'>');
+        let tag = end.and_then(|end| Some((parse_lrc_timestamp(&after[..end])?, &after[end + 1..])));
         if let Some((start_ms, next)) = tag {
             parts.push(LyricLine { start_ms, ..Default::default() });
             rest = next;
@@ -296,10 +304,18 @@ pub fn parse_lrc(timed: bool, bytes: &[u8]) -> Option<Lyrics> {
     if bytes.len() > 128 * 1024 {
         return None;
     }
-    if bytes.windows(5).any(|w| w == b"<song") {
-        return parse_openlyrics(bytes);
-    }
     let text = std::str::from_utf8(bytes).ok()?.trim_start_matches('\u{feff}');
+    if text.trim_start().starts_with('<') {
+        let mut reader = Reader::from_reader(text.as_bytes());
+        loop {
+            match reader.read_event() {
+                Ok(Event::Decl(_) | Event::Comment(_) | Event::PI(_) | Event::DocType(_)) => (),
+                Ok(Event::Text(t)) if t.as_ref().iter().all(u8::is_ascii_whitespace) => (),
+                Ok(Event::Start(e)) if xml_name(e.name().as_ref()) == b"song" => return parse_openlyrics(bytes),
+                _ => break,
+            }
+        }
+    }
     let (mut lines, mut plain) = (Vec::new(), Vec::new());
     let mut offset = 0;
     for raw in text.lines().take(MOST_LINES) {
@@ -587,6 +603,12 @@ mod tests {
     }
 
     #[test]
+    fn openlyrics_keeps_named_and_numeric_references() {
+        let xml = b"<song><lyrics><verse><lines>A &amp; B &#33; &#xE9;<comment>&amp;</comment></lines></verse></lyrics></song>";
+        assert_eq!(parse_openlyrics(xml).unwrap().lines[0].words, "A & B ! \u{e9}");
+    }
+
+    #[test]
     fn parses_openlyrics_xml() {
         let xml = br#"<?xml version="1.0"?>
             <song xmlns="http://openlyrics.info/namespace/2009/song" version="0.9" xml:lang="en">
@@ -674,12 +696,35 @@ mod tests {
     }
 
     #[test]
+    fn only_a_song_root_selects_openlyrics() {
+        let xml = br#"<?xml version="1.0"?>
+            <ol:song xmlns:ol="http://openlyrics.info/namespace/2009/song">
+            <ol:lyrics><ol:verse><ol:lines>ABC</ol:lines></ol:verse></ol:lyrics></ol:song>"#;
+        assert_eq!(parse_lrc(false, xml).unwrap().lines[0].words, "ABC");
+        let line = parse_lrc(true, b"[00:01.00]Test <song> 1").unwrap();
+        assert_eq!(line.lines[0].words, "Test <song> 1");
+        assert_eq!(line.lines[0].start_ms, 1000);
+    }
+
+    #[test]
     fn word_tags_of_an_lrc_become_word_timings() {
         let l = parse_lrc(true, "[00:01.00] <00:01.00> Тёмная <00:01.40> ночь <00:02.10>\n[00:03.00]Hel<00:03.30>lo <00:03.60>you".as_bytes()).unwrap();
         assert_eq!((l.lines[0].words.as_str(), l.lines[1].words.as_str()), ("Тёмная ночь", "Hello you"));
         assert_eq!(starts(&l.lines[0]), [(0, 1000, None), ("Тёмная ".len(), 1400, Some(2100))]);
         assert_eq!(starts(&l.lines[1]), [(0, 3000, None), (3, 3300, None), (6, 3600, None)]);
         assert_eq!(precision(&l), 3);
+    }
+
+    #[test]
+    fn a_word_tag_ends_close_to_where_it_begins() {
+        let l = parse_lrc(true, b"[1439:00.000]<1439:00.000>a <1439:01.000>b").unwrap();
+        assert_eq!((l.lines[0].words.as_str(), l.lines[0].syllables.len()), ("a b", 2));
+        let l = parse_lrc(true, "[00:01.00]I <3 you, señor, and here it ends > or not".as_bytes()).unwrap();
+        assert_eq!(l.lines[0].words, "I <3 you, señor, and here it ends > or not");
+        // Well under a second, and over ten when every `<` looks through the whole line.
+        let start = std::time::Instant::now();
+        assert!(split_word_tags(&"<".repeat(1 << 19), 0).is_none());
+        assert!(start.elapsed() < Duration::from_secs(4));
     }
 
     #[test]

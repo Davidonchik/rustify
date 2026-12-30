@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Actualizarea nu a putut fi instalată",
  "Install zenity or kdialog to choose files.": "Instalează zenity sau kdialog pentru a alege fișiere.",
  "Couldn’t load this item. Check your connection and try again.": "Acest element nu a putut fi încărcat. Verifică-ți conexiunea și încearcă din nou.",
+ "Couldn’t play this track. Skipping to the next one.": "Nu s-a putut reda piesa. Trec la următoarea.",
  "Couldn’t open Setup.": "Setup nu a putut fi deschis.",
  "Couldn’t open this page": "Această pagină nu a putut fi deschisă",
  "Couldn’t reach Spotify DJ. Try again.": "Nu se poate contacta Spotify DJ. Încearcă din nou.",

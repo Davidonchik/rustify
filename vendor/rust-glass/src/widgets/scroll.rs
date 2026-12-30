@@ -10,9 +10,8 @@ use crate::geometry::{Rect, Vec2, vec2};
 use crate::material::Corner;
 use crate::paint::Feather;
 use crate::ui::Ui;
-use crate::widgets::press::rubber_band;
 
-/// Scrolling with smooth wheel steps, elastic ends and overlay scroll bars.
+/// Scrolling with smooth wheel steps, elastic trackpad gestures and overlay scroll bars.
 /// Vertical by default; [`Self::horizontal`] lays the content out in a row
 /// and [`Self::both`] scrolls on two axes. `fade` dissolves content at the
 /// edges, which keeps floating glass legible without a solid bar behind it.
@@ -243,6 +242,7 @@ impl ScrollArea {
                 continue;
             }
             if wheel[a] != 0.0 {
+                let before = ax.target;
                 if precise {
                     // It carries the smoothing and inertia of the system, so the page follows it 1:1
                     // from the visible offset, with smooth resistance at the edges.
@@ -264,18 +264,21 @@ impl ScrollArea {
                         }
                     }
                 } else {
-                    ax.target -= wheel[a];
+                    // A wheel sends separate notches. Pulling past the end would
+                    // start a new bounce between every two notches.
+                    ax.target = (ax.target - wheel[a]).clamp(0.0, max[a]);
                 }
-                s.last_move = ui.ctx.time;
-                ui.ctx.add_scroll_energy(wheel[a] * 0.004);
+                if ax.target != before {
+                    s.last_move = ui.ctx.time;
+                    ui.ctx.add_scroll_energy((before - ax.target) * 0.004);
+                }
             }
-            // Past the ends the target gives like rubber while the wheel
-            // turns, and returns at the same speed at any frame rate.
+            // Return after a trackpad gesture or a change in content size.
             let end = ax.target.clamp(0.0, max[a]);
             let over = ax.target - end;
             if over != 0.0 {
-                let over = if wheel[a] != 0.0 {
-                    if precise { over } else { rubber_band(over, limit) }
+                let over = if precise && wheel[a] != 0.0 {
+                    over
                 } else {
                     over * (-dt * RETURN * self.speed).exp()
                 };
@@ -518,13 +521,39 @@ mod tests {
     }
 
     #[test]
-    fn content_pulled_past_its_end_returns_as_fast_at_any_frame_rate() {
+    fn repeated_wheel_steps_stop_at_both_ends() {
+        for (height, end, delta) in [(2000.0, 1700.0, -56.0), (2000.0, 0.0, 56.0), (100.0, 0.0, -56.0)] {
+            let mut ctx = Context::new();
+            for frame in 0..90 {
+                let mut events = vec![Event::PointerMoved(vec2(50.0, 50.0))];
+                // A few frames between notches used to restart the bounce each time.
+                if frame >= 2 && frame % 6 == 2 {
+                    events.push(Event::Scroll(vec2(0.0, delta)));
+                }
+                ctx.begin_frame(vec2(400.0, 300.0), 1.0, frame as f64 / 60.0, &events);
+                region(&mut ctx, "page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                    if frame == 1 {
+                        set_scroll_offset(ui, "scroll", vec2(0.0, end));
+                    }
+                    ScrollArea::new().show(ui, |ui| ui.space(height));
+                    if frame >= 2 {
+                        assert_eq!(scroll_position(ui, "scroll").y, end, "frame {frame}");
+                        assert_eq!(scroll_offset(ui, "scroll").y, end, "frame {frame}");
+                    }
+                });
+                ctx.end_frame();
+            }
+        }
+    }
+
+    #[test]
+    fn trackpad_pull_returns_as_fast_at_any_frame_rate() {
         let gives = [60.0, 540.0].map(|rate: f64| {
             let mut ctx = Context::new();
             let mut most: f32 = 0.0;
             let mut at = [0.0; 2];
             for t in 0..(rate as usize / 2) {
-                let pull = [Event::PointerMoved(vec2(50.0, 50.0)), Event::Scroll(vec2(0.0, 80.0))];
+                let pull = [Event::PointerMoved(vec2(50.0, 50.0)), Event::ScrollPrecise(vec2(0.0, 80.0))];
                 ctx.begin_frame(vec2(400.0, 300.0), 1.0, t as f64 / rate, if t == 2 { &pull } else { &[] });
                 region(&mut ctx, "page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
                     ScrollArea::new().show(ui, |ui| ui.space(2000.0));

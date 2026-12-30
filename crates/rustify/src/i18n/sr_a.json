@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Instaliranje ažuriranja nije uspelo",
  "Install zenity or kdialog to choose files.": "Instalirajte zenity ili kdialog da biste mogli da birate fajlove.",
  "Couldn’t load this item. Check your connection and try again.": "Učitavanje ove stavke nije uspelo. Proverite vezu i probajte ponovo.",
+ "Couldn’t play this track. Skipping to the next one.": "Није могуће репродуковати песму. Прелазим на следећу.",
  "Couldn’t open Setup.": "Otvaranje programa Setup nije uspelo.",
  "Couldn’t open this page": "Otvaranje ove stranice nije uspelo",
  "Couldn’t reach Spotify DJ. Try again.": "Spotify DJ nije dostupan. Probajte ponovo.",

@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Päivityksen asentaminen epäonnistui",
  "Install zenity or kdialog to choose files.": "Asenna zenity tai kdialog, jotta voit valita tiedostoja.",
  "Couldn’t load this item. Check your connection and try again.": "Kohteen lataaminen epäonnistui. Tarkista verkkoyhteytesi ja yritä uudelleen.",
+ "Couldn’t play this track. Skipping to the next one.": "Kappaletta ei voitu toistaa. Siirrytään seuraavaan.",
  "Couldn’t open Setup.": "Asennusohjelman avaaminen epäonnistui.",
  "Couldn’t open this page": "Sivun avaaminen epäonnistui",
  "Couldn’t reach Spotify DJ. Try again.": "Spotify DJ:hin ei saada yhteyttä. Yritä uudelleen.",

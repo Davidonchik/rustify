@@ -2697,7 +2697,21 @@ pub async fn load_artist_first_year(
     min_year(v.pointer("/data/artistUnion/discography/all").unwrap_or(&v))
 }
 
-async fn fetch_tracks_concurrent(api: &ApiClient, uris: &[String]) -> Vec<Track> {
+fn track_lookup(v: &Value, uri: &str) -> Option<Track> {
+    crate::pathfinder::ensure_no_errors(v).ok()?;
+    let data = v.pointer("/data/trackUnion")?;
+    // parse_track supplies a title and assumes playability for missing fields.
+    if data.get("name").and_then(Value::as_str).is_none()
+        && data.pointer("/playability/playable").and_then(Value::as_bool) != Some(false)
+    {
+        return None;
+    }
+    Some(parse_track(data, uri))
+}
+
+/// One result per requested URI in order. A failed request has no result,
+/// while a track Spotify marks as unplayable still has metadata.
+pub async fn load_track_results(api: &ApiClient, uris: &[String]) -> Vec<Option<Track>> {
     let mut tracks: Vec<Option<Track>> = Vec::with_capacity(uris.len());
     for chunk in uris.chunks(12) {
         let mut handles = Vec::new();
@@ -2706,13 +2720,7 @@ async fn fetch_tracks_concurrent(api: &ApiClient, uris: &[String]) -> Vec<Track>
             let uri2 = u.clone();
             handles.push(tokio::spawn(async move {
                 let pf = Pathfinder::new(api2);
-                let res = match pf.get_track(&uri2).await {
-                    Ok(v) => {
-                        let t = v.pointer("/data/trackUnion").unwrap_or(&v);
-                        Some(parse_track(t, &uri2))
-                    }
-                    Err(_) => None,
-                };
+                let res = pf.get_track(&uri2).await.ok().and_then(|v| track_lookup(&v, &uri2));
                 (i, res)
             }));
         }
@@ -2729,6 +2737,11 @@ async fn fetch_tracks_concurrent(api: &ApiClient, uris: &[String]) -> Vec<Track>
         }
     }
     tracks
+}
+
+async fn fetch_tracks_concurrent(api: &ApiClient, uris: &[String]) -> Vec<Track> {
+    load_track_results(api, uris)
+        .await
         .into_iter()
         .enumerate()
         .map(|(i, t)| {
@@ -3022,50 +3035,84 @@ async fn fetch_graphql_playlist_page(
     Ok(page)
 }
 
-async fn fetch_graphql_library_tracks(pf: &Pathfinder) -> Result<Vec<Track>, SpotifyError> {
-    let limit = 500u64;
+/// Offsets count even the rows Spotify can't play in this market. An incomplete
+/// reply must not turn a good copy of Liked Songs into an empty or shorter one.
+fn library_tracks_batch(v: &Value, offset: u64, tracks: &mut Vec<Track>) -> Result<(u64, u64), SpotifyError> {
+    let incomplete = || SpotifyError::Status {
+        status: 200,
+        body: "fetchLibraryTracks returned an incomplete tracks page".into(),
+    };
+    let page = v.pointer("/data/me/library/tracks").ok_or_else(incomplete)?;
+    let total = page.get("totalCount").and_then(Value::as_u64).ok_or_else(incomplete)?;
+    let items = page.get("items").and_then(Value::as_array).ok_or_else(incomplete)?;
+    let next = offset + items.len() as u64;
+    if next > total || (items.is_empty() && offset < total) {
+        return Err(incomplete());
+    }
+    for it in items {
+        let data = it.pointer("/track/data").ok_or_else(incomplete)?;
+        if data.get("__typename").and_then(Value::as_str).ok_or_else(incomplete)? != "Track" {
+            continue;
+        }
+        let fallback = it.pointer("/track/_uri").and_then(Value::as_str).unwrap_or("");
+        let mut track = parse_track(data, fallback);
+        if track.uri.is_empty() {
+            return Err(incomplete());
+        }
+        track.added_at = parse_added_at(it);
+        tracks.push(track);
+    }
+    Ok((next, total))
+}
+
+fn same_likes(previous: &PlaylistPage, first: &PlaylistPage, next: u64) -> bool {
+    previous.total_tracks == first.total_tracks
+        && (next < first.total_tracks || previous.tracks.len() == first.tracks.len())
+        && previous.tracks.len() >= first.tracks.len()
+        && first.tracks.iter().zip(&previous.tracks).all(|(a, b)| a.uri == b.uri && a.added_at == b.added_at)
+}
+
+/// When revisiting a collection, check only the newest rows and the total first.
+/// A like and an unlike on another device can leave the total unchanged.
+async fn fetch_graphql_library_tracks(pf: &Pathfinder, previous: Option<&PlaylistPage>) -> Result<Option<PlaylistPage>, SpotifyError> {
     let mut offset = 0u64;
-    let mut tracks = Vec::new();
+    let mut page = PlaylistPage { uri: COLLECTION_TRACKS_URI.into(), ..Default::default() };
     loop {
+        let limit = if offset == 0 && previous.is_some() { 8 } else { 500 };
         let v = pf
             .web(
                 "fetchLibraryTracks",
                 serde_json::json!({ "offset": offset, "limit": limit }),
             )
             .await?;
-        let page = v
-            .pointer("/data/me/library/tracks")
-            .ok_or_else(|| SpotifyError::Status {
-                status: 200,
-                body: "fetchLibraryTracks returned no tracks page".into(),
-            })?;
-        let items = page
-            .get("items")
-            .and_then(|i| i.as_array())
-            .map(|a| a.as_slice())
-            .unwrap_or(&[]);
-        for it in items {
-            let Some(data) = it.pointer("/track/data") else {
-                continue;
-            };
-            if data.get("__typename").and_then(|t| t.as_str()) != Some("Track") {
-                continue;
-            }
-            let fallback = it
-                .pointer("/track/_uri")
-                .and_then(|u| u.as_str())
-                .unwrap_or("");
-            let mut track = parse_track(data, fallback);
-            track.added_at = parse_added_at(it);
-            tracks.push(track);
+        let (next, total) = library_tracks_batch(&v, offset, &mut page.tracks)?;
+        if offset != 0 && total != page.total_tracks {
+            return Err(SpotifyError::Status { status: 200, body: "Liked Songs changed while paging".into() });
         }
-        let total = page.get("totalCount").and_then(|x| x.as_u64()).unwrap_or(0);
-        offset += items.len() as u64;
-        if items.is_empty() || offset >= total || offset >= 100_000 {
+        page.total_tracks = total;
+        if offset == 0 && previous.is_some_and(|p| same_likes(p, &page, next)) {
+            return Ok(None);
+        }
+        offset = next;
+        if offset >= total || offset >= 100_000 {
             break;
         }
     }
-    Ok(tracks)
+    page.total_ms = page.tracks.iter().map(|t| t.duration_ms).sum();
+    Ok(Some(page))
+}
+
+/// Returns no replacement if the collection still matches. Keep the header
+/// already on screen and leave the offline download alone, even on failure.
+pub async fn refresh_liked_songs(pf: &Pathfinder, previous: &PlaylistPage) -> Result<Option<PlaylistPage>, SpotifyError> {
+    let Some(mut page) = fetch_graphql_library_tracks(pf, Some(previous)).await? else { return Ok(None) };
+    page.title = previous.title.clone();
+    page.description = previous.description.clone();
+    page.owner = previous.owner.clone();
+    page.owner_id = previous.owner_id.clone();
+    page.art = previous.art.clone();
+    page.color = previous.color;
+    Ok(Some(page))
 }
 
 /// Loads playlist metadata + items in one paginated web-player GraphQL query
@@ -3087,18 +3134,15 @@ pub async fn load_liked_songs_for(
     viewer: Option<&str>,
 ) -> Result<PlaylistPage, SpotifyError> {
     let pf = Pathfinder::new(api.clone());
-    let meta_fut = async {
-        let v = sp.playlist_v2_json(LIKED_SONGS_PLAYLIST_ID).await?;
-        Ok::<PlaylistPage, SpotifyError>(parse_playlist_page(&v, COLLECTION_TRACKS_URI))
-    };
-    let (tracks_res, meta_res) = tokio::join!(fetch_graphql_library_tracks(&pf), meta_fut);
-    if let (Ok(tracks), Ok(mut page)) = (tracks_res, meta_res) {
-        page.tracks = tracks;
-        page.total_ms = page.tracks.iter().map(|t| t.duration_ms).sum();
-        page.total_tracks = page.total_tracks.max(page.tracks.len() as u64);
-        if page.art.sources.is_empty() {
-            page.art = liked_songs_art();
-        }
+    let (tracks_res, meta_res) = tokio::join!(
+        fetch_graphql_library_tracks(&pf, None), sp.playlist_v2_json(LIKED_SONGS_PLAYLIST_ID)
+    );
+    if let Ok(Some(tracks)) = tracks_res {
+        // The playlist header may still report yesterday's count, or be unavailable.
+        let mut page = parse_playlist_page(&meta_res.unwrap_or(Value::Null), COLLECTION_TRACKS_URI);
+        page.tracks = tracks.tracks;
+        page.total_ms = tracks.total_ms;
+        page.total_tracks = tracks.total_tracks;
         normalize_playlist_owner(&mut page, viewer);
         return Ok(page);
     }
@@ -4474,6 +4518,20 @@ mod tests {
     }
 
     #[test]
+    fn failed_track_lookups_do_not_become_playable_placeholders() {
+        let uri = "spotify:track:example";
+        let error = json!({"errors":[{"message":"temporary failure"}],"data":{"trackUnion":null}});
+        assert!(track_lookup(&error, uri).is_none());
+        for data in [json!(null), json!({})] {
+            assert!(track_lookup(&json!({"data":{"trackUnion":data}}), uri).is_none());
+        }
+        let blocked = json!({"data":{"trackUnion":{"playability":{"playable":false}}}});
+        assert!(!track_lookup(&blocked, uri).unwrap().playable);
+        let song = json!({"data":{"trackUnion":{"name":"Song"}}});
+        assert_eq!(track_lookup(&song, uri).unwrap().title, "Song");
+    }
+
+    #[test]
     fn parses_get_track_first_and_other_artists() {
         let v = json!({"data": {"trackUnion": {
             "uri": "spotify:track:t1", "name": "Song", "duration": {"totalMilliseconds": 1234},
@@ -4708,6 +4766,44 @@ mod tests {
         assert_eq!(s.length, 50);
         assert_eq!(s.art.pick(300).as_deref(), Some("https://img/d"));
         assert_eq!(s.art.pick(640).as_deref(), Some("https://img/l"));
+    }
+
+    #[test]
+    fn liked_songs_compare_the_newest_tracks_as_well_as_the_count() {
+        let song = |id: &str| Track { uri: id.into(), ..Default::default() };
+        let mut old = PlaylistPage { tracks: vec![song("a"), song("b"), song("c")], total_tracks: 3, ..Default::default() };
+        let mut first = PlaylistPage { tracks: vec![song("a"), song("b")], total_tracks: 3, ..Default::default() };
+        assert!(same_likes(&old, &first, 2));
+        first.total_tracks = 2;
+        assert!(!same_likes(&old, &first, 2), "removed an older track");
+        first.total_tracks = 3;
+        first.tracks[0] = song("new");
+        assert!(!same_likes(&old, &first, 2), "a like and an unlike");
+        old.tracks[0] = song("new");
+        first.tracks[0].added_at = "2026-01-02".into();
+        assert!(!same_likes(&old, &first, 2), "liked the same song again");
+    }
+
+    #[test]
+    fn liked_songs_distinguish_an_empty_collection_from_an_incomplete_reply() {
+        let page = |rows: Value| json!({"data":{"me":{"library":{"tracks":rows}}}});
+        let mut tracks = Vec::new();
+        for bad in [json!({"totalCount":0}), json!({"items":[]}), json!({"totalCount":1,"items":[]}),
+            json!({"totalCount":1,"items":[null]})] {
+            assert!(library_tracks_batch(&page(bad), 0, &mut tracks).is_err());
+        }
+        let empty = page(json!({"totalCount":0,"items":[]}));
+        assert_eq!(library_tracks_batch(&empty, 0, &mut tracks).unwrap(), (0, 0));
+        let start = page(json!({"totalCount":3,"items":[
+            {"track":{"data":{"__typename":"NotFound"}}},
+            {"track":{"_uri":"spotify:track:a","data":{"__typename":"Track"}},"addedAt":{"isoString":"2026-01-02"}}
+        ]}));
+        assert_eq!(library_tracks_batch(&start, 0, &mut tracks).unwrap(), (2, 3));
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].uri, "spotify:track:a");
+        assert_eq!(tracks[0].added_at, "2026-01-02");
+        let stalled = page(json!({"totalCount":3,"items":[]}));
+        assert!(library_tracks_batch(&stalled, 2, &mut tracks).is_err());
     }
 
     #[test]

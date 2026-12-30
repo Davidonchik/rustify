@@ -554,8 +554,13 @@ impl Painter<'_> {
 
     /// Display only the visible luma rectangle of a streamed NV12 surface.
     pub fn video_nv12(&mut self, rect: Rect, image: ImageId, width: u32, height: u32) {
+        self.video_nv12_uv(rect, image, Rect { min: vec2(0., 0.), max: vec2(1., 1.) }, width, height);
+    }
+
+    /// Draws the part `uv` (0 to 1 on both axes) of a streamed NV12 surface into `rect`.
+    pub fn video_nv12_uv(&mut self, rect: Rect, image: ImageId, uv: Rect, width: u32, height: u32) {
         let mut s = self.base(rect, Color::WHITE);
-        s.uv = [0., 0., width as f32, height as f32];
+        s.uv = [uv.min.x * width as f32, uv.min.y * height as f32, uv.max.x * width as f32, uv.max.y * height as f32];
         s.kind = NV12;
         self.push(s, image);
     }

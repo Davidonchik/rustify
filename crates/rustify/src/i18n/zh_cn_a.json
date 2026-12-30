@@ -160,6 +160,7 @@
  "Couldn’t install the update": "无法安装更新",
  "Install zenity or kdialog to choose files.": "请安装 zenity 或 kdialog 以选择文件。",
  "Couldn’t load this item. Check your connection and try again.": "无法加载此项目。请检查网络连接，然后重试。",
+ "Couldn’t play this track. Skipping to the next one.": "无法播放此歌曲。正在跳到下一首。",
  "Couldn’t open Setup.": "无法打开安装程序。",
  "Couldn’t open this page": "无法打开此页面",
  "Couldn’t reach Spotify DJ. Try again.": "无法连接到 Spotify DJ。请重试。",

@@ -1,49 +1,52 @@
-# Rustify 0.2.2
+# Rustify 0.2.3
 
-The biggest update since 0.2.1: a third interface, Listening Activity, themes as whole looks, and many playback, desktop and speed improvements.
+A focused update after 0.2.2: Canvas in every theme, playlist mixes synced from Spotify, tempo targets in BPM, and fixes across playback, Connect, downloads and the interface.
 
 ## What’s new
 
-- **Apple Music:** A third look with its own sidebar and pages, a big player with lyrics and queue, light and dark appearance, and an animated previews feed.
-- **Listening Activity:** See what the people you follow are playing on Spotify in a panel next to the page, with a button beside your picture; it updates only while the panel is open in the active window.
-- **Themes as whole looks:** Spotify, Liquid Glass and Apple Music are written in Rust, and every theme keeps its own settings, color theme and element colors; color themes and Custom CSS remain yours to edit and share.
+- **Canvas in every theme:** the Now Playing view shows the track’s Canvas video behind its header in Spotify, Liquid Glass and Apple Music, with the title and artists over it and a smooth fade into the panel.
+- **Playlist Mix sync:** playlists with Mix enabled on Spotify bring their custom transitions into Rustify, and your own changes stay on this computer.
+- **Tempo targets:** switch every song at once between percent and a target BPM, including from Auto.
+- **Queue and window:** remove songs from the user queue, and Rustify remembers its window size and position between launches.
 
 ## Interface and themes
 
-- Every theme has its own settings on the **Appearance** tab: corners, sizes, glass, refraction, edge highlights, cover color and the options of each version. **Reset theme settings** puts them back.
-- **Colors** keeps a color theme for each theme separately, and element colors belong to the theme in use. A color theme can put a picture behind the window, and **Synthwave 84** joins the gallery.
-- **Themes** now shows refreshed pictures of every version and its settings.
-- Spotify version: window buttons moved into the top bar with the search, and track tables keep their columns readable in narrower windows.
-- Every action in a menu has its own icon.
-- Liked Songs and Your Episodes stay in the library list.
-- Long translations and every script get the room and fonts they need; settings search, menus and dialogs are tidier.
-- Playlists, albums and artists can be dragged into Your Library, and the right panel in Liquid Glass can be resized.
+- The song details view now has the Canvas header, Lyrics preview, a compact About the artist card with follow button, Credits and Next in queue.
+- Liquid Glass stays dark over bright covers instead of turning white on the glass panels.
+- Check marks and plus buttons use each theme’s own symbols everywhere.
+- Scroll bars stay clear of covers and rows, wheel scrolling stops bouncing at list edges, and Themes is aligned with Settings.
+- The active Mix button is highlighted without a glow, the player bar leaves room for the quality line, and the library loading spinner is centered.
+- Hover no longer passes through an overlay to the page below it.
+- macOS finds Xcode 26+ for layered icons and treats miniaturized windows as minimized.
 
-## Playback
+## Playback and Connect
 
-- Songs can play at another tempo while keeping their own key, and each song can also be transposed by up to 12 semitones.
-- All songs play as loud as in Spotify’s desktop app, with the levels Loud, Normal and Quiet and a slider curve that matches Spotify.
-- Smart Shuffle mixes similar songs into the shuffled queue, with a switch of its own.
-- Mix works on album pages too, and transitions continue into the songs autoplay adds.
-- A track that is unavailable or gone no longer starts a different or skipped song.
-- Tracks start sooner without sending more requests to Spotify: allowed formats are remembered per account, missing relinks are cached, and audio files are requested while the relink is looked up. Fewer repeated 403 replies and a faster first track.
-- Audio tags, local files, damaged files, Ogg export, Canvas and downloads received fixes from QA reports.
-- Connect no longer floods Spotify when the volume changes on another device, and download exports stop after signing out or changing the proxy.
+- Tracks that stall while loading are skipped, and the load timeout only counts while waiting for a track.
+- The sleep timer pauses a loading track when it expires, and track endings are caught even between sleep-timer polls.
+- The current position is kept when no next track can play; unplayable tracks are skipped in the upcoming queue.
+- Autoplay joins the queue without a context, shuffle repeat shows each queue position once, and removing queue items works from the user queue.
+- When the last track ends, the playback position is preserved, including when the duration is unknown.
+- Connect keeps a play from disappearing when a song is paused, moved or cut off, evicts stale tracks from the transfer cache, and keeps pending requests and metadata lookups in flight.
+- Failed Connect lookups are retried, refused formats expire, and GraphQL errors and empty replies are rejected.
+- 5.1 audio downmixes now include the center and surround channels.
+- Starting a song while Rustify was hidden restores the window.
+- Playback no longer crashes on AMD GPUs at startup; startup stages are recorded in the GPU trace for crash reports.
 
-## Desktop
+## Downloads, files and fixes
 
-- **Windows:** the taskbar preview now names the playing song and artist, and has the plus-in-a-circle **Add to Liked Songs** button beside previous, play and next. It turns into a check once the track is liked and is hidden when there is nothing to like.
-- **Windows:** media controls get their covers through the proxy, and the taskbar preview buttons work in every version.
-- **macOS:** Liquid Glass gets its translucent sidebar back without losing frames, lighter window frames, its own app icon and artwork in Now Playing.
-- **Linux:** packaging and the Flatpak/Snap metadata stay in sync with the version; Flatpak, Snap, AUR and Nix builds come from the same release.
-- Release builds use thin LTO and one codegen unit, so the app is smaller and audio decoding faster.
-- MPRIS and lyrics continue updating while another window covers Rustify.
-- Scrolling, playing bars, drawers and transitions use fewer frames and less memory, including on integrated graphics.
-- Discord Rich Presence shows the new logo.
-
-## Thanks
-
-To everyone whose code is in this version: @aldinal21, @ejatapibeda, @FlaZaY29, @Glongq, @holymode, @InferTop4ik, @JCicconi-31, @ludovicthenot, @NotBoru, @nytrek, @TryCoffee and everyone who reported bugs and shared themes.
+- Download exports keep Unicode file names within the filename byte limit, publish without replacing another file, and leave partial exports untouched.
+- Removing downloads runs in a worker and saves the manifest before deleting offline audio.
+- The selected download quality is used for cache lookups, and replacing a pinned file keeps the previous copy if the replacement fails.
+- Local files show embedded cover art.
+- OpenLyrics files are identified by their XML root, and XML character references are preserved.
+- Lyrics word endings are found only where a word tag can end.
+- Date added sorting respects UTC offsets and rejects invalid dates.
+- Search continues loading tracks after a video-only page.
+- Library refreshes Liked Songs changed on other devices, rejects incomplete saved status replies, and keeps saved playlist state in the list.
+- Playlist editing keeps the reported total while previewing and keeps contributors with their rows.
+- Settings keep damaged files when their backup fails.
+- The CLI requires an explicit playlist visibility and rejects invalid playlist move destinations.
+- Windows release builds can be signed through SignPath.
 
 ## Updating
 
@@ -53,11 +56,11 @@ Choose **Update Now** when prompted or open **Settings → Check for updates**. 
 
 | Platform | Files |
 | --- | --- |
-| Windows x64 | `Rustify-0.2.2-windows-x86_64-Setup.exe` (installer) or `Rustify-0.2.2-windows-x86_64.exe` (portable) |
-| macOS 12+ (Apple Silicon and Intel) | `Rustify-0.2.2-macos-universal.dmg` or `.zip` |
+| Windows x64 | `Rustify-0.2.3-windows-x86_64-Setup.exe` (installer) or `Rustify-0.2.3-windows-x86_64.exe` (portable) |
+| macOS 12+ (Apple Silicon and Intel) | `Rustify-0.2.3-macos-universal.dmg` or `.zip` |
 | Linux x86_64 (glibc 2.39+) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage, Flatpak, Snap, `.tar.gz`, or the standalone binary |
 | NixOS / Nix | `nix run github:Davidonchik/rustify` or `nix profile install github:Davidonchik/rustify` |
 
-The macOS app is ad-hoc signed. See the [macOS guide](https://github.com/Davidonchik/rustify/blob/v0.2.2/MACOS.md#running-on-a-mac) for first-launch instructions.
+The macOS app is ad-hoc signed. See the [macOS guide](https://github.com/Davidonchik/rustify/blob/v0.2.3/MACOS.md#running-on-a-mac) for first-launch instructions.
 
-[Full changelog](https://github.com/Davidonchik/rustify/compare/v0.2.1...v0.2.2) · [License and third-party resources](https://github.com/Davidonchik/rustify/tree/v0.2.2#license-and-third-party-resources)
+[Full changelog](https://github.com/Davidonchik/rustify/compare/v0.2.2...v0.2.3) · [License and third-party resources](https://github.com/Davidonchik/rustify/tree/v0.2.3#license-and-third-party-resources)

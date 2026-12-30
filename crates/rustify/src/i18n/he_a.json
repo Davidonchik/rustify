@@ -160,6 +160,7 @@
  "Couldn’t install the update": "לא ניתן להתקין את העדכון",
  "Install zenity or kdialog to choose files.": "כדי לבחור קבצים צריך להתקין zenity או kdialog.",
  "Couldn’t load this item. Check your connection and try again.": "לא ניתן לטעון את הפריט הזה. יש לבדוק את החיבור ולנסות שוב.",
+ "Couldn’t play this track. Skipping to the next one.": "לא ניתן להפעיל את הרצועה. עובר לרצועה הבאה.",
  "Couldn’t open Setup.": "לא ניתן לפתוח את תוכנית ההתקנה.",
  "Couldn’t open this page": "לא ניתן לפתוח את הדף הזה",
  "Couldn’t reach Spotify DJ. Try again.": "לא ניתן להגיע ל-Spotify DJ. אפשר לנסות שוב.",

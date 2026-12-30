@@ -1014,6 +1014,73 @@ async fn apple_artists() {
     w.wait().await;
     assert!((line(&w).right() + 10. - edge.x).abs() < 1., "the usual width again");
 }
+/// Another device changed Liked Songs. The fixture is the current collection, and only the
+/// copy already open in Rustify is out of date. Neither visit asks for a manual reload.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn liked_songs_sync_on_open_and_focus() {
+    let mut w = Walk::new(NORMAL).await;
+    w.go(Route::home()).await;
+    let route = Route::item(LIKED);
+    let page = w.desk_ref().pages[&route].clone();
+    let Page::List(current) = page.as_ref() else { panic!("no Liked Songs") };
+    assert_eq!(current.tracks.len(), 64);
+    let added = &current.tracks[0].uri;
+    let removed = fixture::all_tracks().into_iter().find(|t| !w.desk_ref().saved(&t.uri)).unwrap();
+    for opening in [true, false] {
+        let mut old = current.clone();
+        if opening {
+            // A like and an unlike together leave the number of songs unchanged.
+            old.tracks[0] = removed.clone();
+        } else {
+            w.events(&[E::Focus(false)]);
+            assert!(!w.host.ctx.input.focused);
+            old.tracks.remove(0);
+            old.uids.remove(0);
+        }
+        old.total_tracks = old.tracks.len() as u64;
+        old.total_ms = old.tracks.iter().map(|t| t.duration_ms).sum();
+        let d = w.desk();
+        let Page::Library(lib) = Arc::make_mut(d.pages.get_mut(&Route::library()).unwrap()) else { panic!("no library") };
+        let item = lib.items.iter_mut().find(|i| i.kind == LibraryKind::LikedSongs).unwrap();
+        item.count = Some(old.total_tracks);
+        item.subtitle.clear();
+        d.likes = old.tracks.iter().map(|t| t.uri.clone()).collect();
+        d.pages.insert(route.clone(), Arc::new(Page::List(old)));
+        assert!(!d.saved(added));
+        assert_eq!(d.saved(&removed.uri), opening);
+        // Old enough to check on a visit, too fresh for the periodic check.
+        d.v.liked_sync.checked = Some(Instant::now() - Duration::from_secs(6));
+        if opening {
+            d.go(route.clone());
+        } else {
+            w.events(&[E::Focus(true)]);
+        }
+        w.wait().await;
+        let start = Instant::now();
+        while w.desk_ref().v.liked_sync.in_flight.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(5), "the collection is still loading");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            w.frames(3);
+        }
+        let d = w.desk_ref();
+        assert_eq!(d.route, route);
+        let Page::List(list) = d.pages[&route].as_ref() else { panic!("lost Liked Songs") };
+        assert!(list.tracks.iter().map(|t| &t.uri).eq(current.tracks.iter().map(|t| &t.uri)));
+        assert!(d.saved(added) && !d.saved(&removed.uri));
+        assert_eq!(d.library().iter().find(|i| i.kind == LibraryKind::LikedSongs).unwrap().count, Some(64));
+    }
+    // Neither a failed request nor a late reply should replace a good collection.
+    let d = w.desk();
+    let good = d.pages[&route].clone();
+    d.v.liked_sync.in_flight = Some(42);
+    d.jobs.send(Event::Likes(41, Ok(Some(Arc::new(Page::List(PlaylistPage::default()))))));
+    d.jobs.send(Event::Likes(42, Err(())));
+    w.frames(3);
+    assert!(Arc::ptr_eq(&good, &w.desk_ref().pages[&route]));
+    assert!(w.desk_ref().saved(added));
+    assert_eq!(w.desk_ref().v.liked_sync.failures, 1);
+}
 /// The chips above the liked songs show only the songs of a mood, and Play takes those.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -3949,6 +4016,18 @@ async fn suggestion_joins_the_playlist() {
                     continue;
                 }
                 w.save(&shot("offered"));
+                // Over the Canvas as well.
+                let now = w.host.ctx.time;
+                let d = w.desk();
+                d.extra.canvas = true;
+                (d.movie.uri, d.movie.available, d.movie.start, d.movie.last_visible) = (song.uri.clone(), Some(true), 0., now);
+                d.movie.frames = vec![Arc::new(vec![150; (crate::worker::VW * crate::worker::VH) as usize * 3 / 2])];
+                for _ in 0..4 {
+                    step(&mut w, &[]);
+                }
+                assert!(w.desk().canvas_ready() && w.find(&label).is_some(), "{name} {size:?}");
+                w.save(&shot("canvas"));
+                w.desk().movie.frames.clear();
                 w.desk().expand_player();
                 for _ in 0..90 {
                     step(&mut w, &[]);
@@ -4974,6 +5053,28 @@ async fn covers_rise() {
     w.frames(30);
     assert!((rest - play(&w)).abs() < 0.1);
 }
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn tracks_after_a_filtered_search_page() {
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "spotify"), (Skin::Apple, "apple")] {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        for filter in [0, 1] {
+            let route = Route::Search("vera".into());
+            w.go(route.clone()).await;
+            let mut first = SearchData { query: "vera".into(), ..Default::default() };
+            first.next.insert(SearchGroup::Tracks, 0);
+            w.desk().pages.insert(route.clone(), Arc::new(Page::Search(first)));
+            w.desk().v.search_filter = filter;
+            w.wait().await;
+            let Page::Search(s) = w.desk_ref().pages[&route].as_ref() else { panic!() };
+            assert!(!s.tracks.is_empty(), "{tag} filter {filter}");
+            assert!(!s.next.contains_key(&SearchGroup::Tracks));
+            w.save(&format!("filtered-search-{tag}-{filter}"));
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn search_answers_twice() {
@@ -8608,6 +8709,13 @@ async fn a_song_plays_at_another_tempo() {
         w.save(&format!("bpm-{tag}-0"));
         assert!(w.host.ctx.popup_open(Desk::tempo_menu_id()) && !w.host.ctx.popup_open(Desk::key_menu_id()));
         assert!(w.node(&MusicKey::camelot(&tempo.key).expect("a key").name()).is_none(), "no piano here");
+        // In BPM mode the recorded tempo can be the target for all songs right away.
+        w.click(tr("For all songs"));
+        w.wait().await;
+        assert_eq!(w.desk().extra.paces.all_bpm.map(|bpm| bpm.round()), Some(own));
+        w.click(tr("For all songs"));
+        w.wait().await;
+        assert_eq!(w.desk().extra.paces.all_bpm, None);
         for _ in 0..5 {
             w.click(tr("A little faster"));
         }
@@ -8649,11 +8757,11 @@ async fn a_song_plays_at_another_tempo() {
         w.wait().await;
         w.click(tr("For all songs"));
         w.wait().await;
-        let pace = w.desk().extra.paces.all;
-        assert!(pace > 1.2 && w.desk().extra.paces.songs.is_empty());
+        let target = w.desk().extra.paces.all_bpm.expect("a BPM for all songs");
+        assert!(target > own * 1.2 && w.desk().extra.paces.songs.is_empty() && w.desk().extra.paces.all == 1.);
         w.click(tr("Auto"));
         w.wait().await;
-        assert_eq!((w.desk().extra.paces.all, bpm(&mut w)), (1., own));
+        assert_eq!((w.desk().extra.paces.all_bpm, bpm(&mut w)), (None, own));
         w.click(tr("A little slower"));
         w.wait().await;
         assert_eq!((w.desk().extra.paces.all, bpm(&mut w), w.desk().extra.paces.songs.len()), (1., own - 1., 1));
@@ -8694,12 +8802,14 @@ async fn a_song_plays_at_another_tempo() {
         // The other way in, for songs whose tempo nobody knows. It goes by percent.
         w.wait().await;
         w.desk().mixer.tempos.clear();
+        w.desk().extra.paces.bpms.clear();
         w.click(tr("More controls"));
         w.wait().await;
         w.save(&format!("bpm-{tag}-5-more"));
         w.click(tr("Tempo"));
         w.wait().await;
         w.desk().mixer.tempos.clear();
+        w.desk().extra.paces.bpms.clear();
         w.click(tr("Auto"));
         for _ in 0..3 {
             w.click(tr("A little slower"));
@@ -9725,4 +9835,106 @@ async fn a_theme_puts_a_picture_behind_the_window() {
         std::fs::remove_file(folder.join(file)).unwrap()
     }
     css::set_theme(Default::default(), false);
+}
+
+/// The Canvas fills the panel behind the song; without it the square cover comes back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn canvas_views() {
+    fn preview(w: &Walk) -> Rect {
+        let art = w.host.ctx.access_nodes().iter().find(|n| n.label == "Expand player" && n.rect.width() > 200. && n.rect.left() > 1000.).unwrap().rect;
+        let lyrics = w.node("Lyrics preview").expect("the synchronized preview").rect;
+        let about = w.node("About the artist").expect("the artist below the preview").rect;
+        assert!((lyrics.left() - art.left() - 14.4).abs() < 1.);
+        assert!((art.right() - lyrics.right() - 14.4).abs() < 1.);
+        assert!((lyrics.top() - art.bottom() - 87.).abs() < 1.);
+        assert!((about.top() - lyrics.bottom() - 14.4).abs() < 1.);
+        assert!(about.height() < 130., "compact artist portrait");
+        lyrics
+    }
+    fn frames() -> Vec<Arc<Vec<u8>>> {
+        let (w, h) = (crate::worker::VW as usize, crate::worker::VH as usize);
+        let mut f = vec![0u8; w * h * 3 / 2];
+        for y in 0..h {
+            for x in 0..w {
+                let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+                let (dx, dy) = (u - 0.5, v - 0.38);
+                f[y * w + x] = if dx * dx + dy * dy < 0.1 { 235 } else { (24. + 200. * v + 16. * u) as u8 };
+            }
+        }
+        for y in 0..h / 2 {
+            for x in 0..w / 2 {
+                let i = w * h + y * w + x * 2;
+                f[i] = (90. + 120. * x as f32 / (w / 2) as f32) as u8;
+                f[i + 1] = (200. - 110. * y as f32 / (h / 2) as f32) as u8;
+            }
+        }
+        vec![Arc::new(f)]
+    }
+    let mut w = Walk::new((1496, 939)).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+    w.play("water", 1, 74_000, true).await;
+    w.go(list("m_road")).await;
+    w.desk().extra.canvas = true;
+    w.desk().v.pane = Pane::Details;
+    w.wait().await;
+    w.save("canvas-spotify-off");
+    assert!(!w.desk().canvas_ready());
+    let uri = w.desk().audio.now_playing.as_ref().unwrap().uri.clone();
+    let now = w.host.ctx.time;
+    {
+        let d = w.desk();
+        d.movie.uri = uri;
+        d.movie.available = Some(true);
+        d.movie.frames = frames();
+        d.movie.start = 0.;
+        d.movie.last_visible = now;
+    }
+    w.frames(4);
+    assert!(w.desk().canvas_ready());
+    w.save("canvas-spotify-on");
+    let lyrics = preview(&w);
+    w.at(lyrics.center());
+    w.events(&[E::Scroll(vec2(0., -220.))]);
+    w.wait().await;
+    w.save("canvas-spotify-scrolled");
+    assert!(w.node("Lyrics preview").unwrap().rect.top() < lyrics.top() - 100., "scroll the panel over the preview");
+
+    w.at(Vec2::ZERO);
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Glass);
+    w.desk().v.pane = Pane::Details;
+    w.desk().v.expanded = false;
+    w.wait().await;
+    assert!(w.desk().canvas_ready());
+    w.save("canvas-glass-on");
+    preview(&w);
+    w.click("Lyrics preview");
+    assert!(w.desk().v.pane == Pane::Lyrics);
+    w.desk().v.pane = Pane::Details;
+    w.desk().movie.frames.clear();
+    w.frames(2);
+    assert!(!w.desk().canvas_ready());
+    w.save("canvas-glass-off");
+    w.desk().movie.frames = frames();
+    w.desk().movie.start = 0.;
+    w.desk().v.expanded = true;
+    w.frames(40);
+    assert!(w.desk().canvas_ready());
+    w.save("canvas-glass-stage");
+    w.desk().v.expanded = false;
+
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Apple);
+    w.desk().v.pane = Pane::Details;
+    w.wait().await;
+    assert!(w.desk().canvas_ready());
+    w.save("canvas-apple-details");
+    w.desk().v.expanded = true;
+    w.frames(40);
+    w.save("canvas-apple-stage");
+    w.desk().v.expanded = false;
+    w.desk().extra.set_theme_setting("spotify-player", Some(true.into()));
+    w.desk().v.pane = Pane::Queue;
+    w.wait().await;
+    assert!(w.desk().canvas_ready());
+    w.save("canvas-apple-song");
 }

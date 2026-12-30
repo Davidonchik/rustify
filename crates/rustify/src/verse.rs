@@ -155,9 +155,8 @@ impl Desk {
     pub fn verse(&mut self, ui: &mut Ui, a: Rect, song: &Track, pos: u64, big: bool) {
         self.verse_in(ui, a, song, pos, big, None)
     }
-    /// The lines on a card of the color of the cover. The one that is sung goes down to the middle and stays
-    /// there, with what was sung above it. They only follow
-    /// the song, as the wheel is for the page with the card, and can be pressed while the card is `open`.
+    /// The preview starts with the current line. The expandable Apple Music card centers it
+    /// and supports seeking when open.
     pub fn verse_card(&mut self, ui: &mut Ui, a: Rect, song: &Track, pos: u64, open: bool) {
         self.verse_in(ui, a, song, pos, false, Some(open))
     }
@@ -202,6 +201,7 @@ impl Desk {
         ui.ctx.set(wide_id, laid_width);
         // Left aligned on the color of the cover, and what is sung stays white.
         let flat = big && css::spotify();
+        let preview = card.is_some() && !css::apple();
         // Large and on the left, everything but the line that is sung faint.
         let music = big && css::apple();
         // Black text needs a cover that is bright enough, and the big player is dark at the bottom.
@@ -212,7 +212,7 @@ impl Desk {
             (laid_width * 0.062).clamp(26., 46.)
         } else if big {
             (laid_width * 0.045).clamp(29., 64.)
-        } else if card.is_some() {
+        } else if card.is_some() && !preview {
             18.
         } else {
             20.
@@ -221,8 +221,8 @@ impl Desk {
         // How far down the line that is sung stands.
         let full = a.height() - if card.is_some() { 0. } else { 34. };
         let panel = css::apple() && !big;
-        let focus = if card.is_some() { 0.5 } else if music { 0.36 } else if panel { 0.3 } else { 0.5 };
-        let wrap = laid_width * if big { 0.83 } else { 0.90 };
+        let focus = if preview { 0. } else if card.is_some() { 0.5 } else if music { 0.36 } else if panel { 0.3 } else { 0.5 };
+        let wrap = if preview { (laid_width - 12.) / 1.065 } else { laid_width * if big { 0.83 } else { 0.90 } };
         let style = TextStyle::new(size).weight(Weight::Bold).wrap(wrap).align(if centered {
             TextAlign::Center
         } else if l.is_rtl {
@@ -247,7 +247,7 @@ impl Desk {
             let new_view = previous.is_none_or(|(f, _)| f.saturating_add(1) < frame);
             let fresh = lyrics_reappeared(previous, frame, time, playing);
             ui.ctx.set(id.with("last-drawn"), (frame, time));
-            let pad = size * 0.78;
+            let pad = size * if preview { 0.58 } else { 0.78 };
             let voice_gap = size * 0.24;
             let reading = |i: usize| found.as_ref().and_then(|r| r.get(i));
             // The rows and how high they are while they are shown.
@@ -275,8 +275,9 @@ impl Desk {
             // Dots take no room before and after their time.
             let height = |n: usize| if laid[n].0.line.is_some() || active == Some(n) { laid[n].1 } else { 0. };
             let (lead, tail) = if synced { (if css::apple() { fade * 0.3 } else { (b.height() - size - pad).max(0.) * focus }, (b.height() - laid.last().unwrap().1).max(0.) * (1. - focus)) } else { (0., 0.) };
-            // On a card the button is over the last lines.
-            let (lead, tail) = if card.is_some() { (0., 46.) } else { (lead, if panel { b.height() * PANEL_REST } else { tail }) };
+            // The preview can move even the last line to the top. The expandable card
+            // leaves room for its button instead.
+            let (lead, tail) = if preview { (0., b.height()) } else if card.is_some() { (0., 46.) } else { (lead, if panel { b.height() * PANEL_REST } else { tail }) };
             let manual = ui.make_id("manual");
             if card.is_none() && ui.ctx.input.scroll.y != 0. && ui.pointer_in(b) {
                 ui.ctx.set(manual, ui.ctx.time + 3.)
@@ -315,12 +316,14 @@ impl Desk {
                 ui.ctx.set(id.with("last"), (n, metric));
                 ui.ctx.set(manual, 0f64)
             }
-            let mode = if self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
+            let mode = if preview || self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
             let tint = song.color.map(Color::hex).unwrap_or(accent_color()).lerp(WHITE, 0.80);
             let mut next = laid.get(active.map_or(0, |n| n + 1)).map(|r| r.0.from.saturating_sub(now).max(1));
             let mut wake = |ms: u64| next = Some(next.map_or(ms, |n| n.min(ms)));
             // Two bars next to each other, that of the page and one here, are one too many.
-            ScrollArea::new().id("lines").speed(motion::speed(Move::Lyrics)).bars(!css::apple()).height(b.height()).fade(if card.is_some() { 6. } else if css::apple() { fade * 0.5 } else { fade }, if card.is_some() { 44. } else { fade }).show(ui, |ui| {
+            let above = if card.is_some() { 6. } else if css::apple() { fade * 0.5 } else { fade };
+            let below = if preview { 28. } else if card.is_some() { 44. } else { fade };
+            ScrollArea::new().id("lines").speed(motion::speed(Move::Lyrics)).bars(!css::apple() && card.is_none()).height(b.height()).fade(above, below).show(ui, |ui| {
                 ui.spacing = 0.;
                 ui.space(lead);
                 for (n, (line, full)) in laid.iter().enumerate() {
@@ -391,6 +394,9 @@ impl Desk {
                         let distance = ((vr.center().y - b.center().y) / b.height()).abs();
                         let shade = |sung: bool, h: f32| {
                             if let Some(paper) = paper {
+                                if preview {
+                                    return paper.fade(if synced && active.is_some() && !on { 0.55 } else { 1. });
+                                }
                                 paper.fade(if sung { 0.4 } else if synced && active.is_some() { 0.9 } else { 1. }).lerp(WHITE, h * 0.5)
                             } else if !synced {
                                 WHITE
@@ -412,7 +418,7 @@ impl Desk {
                         let at = vec2(left(&main), vr.center().y - height * 0.5);
                         let scale = 1. + if self.extra.reduce { 0. } else { lit * if flat { 0.07 } else if big { 0.12 } else { 0.065 } };
                         let dim = shade(active.is_some_and(|x| n < x), h);
-                        let bright = dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });
+                        let bright = if preview { dim } else { dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) }) };
                         // The last letters settle while the next line begins.
                         if synced && mode != LyricMode::Line && (on || lit > 0.01) {
                             let mut looks = looks(vwords, text, &main, now, l.is_rtl, mode == LyricMode::Word);

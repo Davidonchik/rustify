@@ -6,6 +6,27 @@ use menus::Menu;
 use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position, scroll_to, set_scroll_offset};
 use std::hash::Hash;
 
+fn tracks_exhausted(s: &SearchData) -> bool {
+    s.tracks.is_empty() && !s.next.contains_key(&SearchGroup::Tracks)
+}
+
+#[test]
+fn a_video_only_page_can_still_have_songs_after_it() {
+    let v = serde_json::json!({"data": {"searchV2": {
+        "tracksV2": {"totalCount": 2, "items": [
+            {"item": {"data": {
+                "__typename": "Track", "uri": "spotify:track:v", "name": "Clip",
+                "trackMediaType": "VIDEO"
+            }}}
+        ]}
+    }}});
+    let mut s = rustify_core::catalog::parse_search(&v, "q");
+    assert!(s.tracks.is_empty());
+    assert!(!tracks_exhausted(&s));
+    s.extend(SearchGroup::Tracks, SearchData::default());
+    assert!(tracks_exhausted(&s));
+}
+
 /// Lines of a table get no longer than this on a very wide window.
 const PAGE: f32 = 2200.;
 /// Settings and other pages of text and switches.
@@ -227,6 +248,37 @@ fn playing_now(items: &[RecentItem], song: &str, list: &str) -> Option<usize> {
 pub const PADDLE: Vec2 = vec2(26., 48.);
 pub const PADDLE_EDGE: f32 = 20.;
 
+/// Keep the bar inside the window and clear of panel resize handles. Only search in the
+/// Spotify layout has a margin outside its view.
+fn scroll_page(ui: &mut Ui, scroll: ScrollArea, skin: Skin, search: bool, draw: impl FnOnce(&mut Ui)) {
+    let outside = match skin {
+        Skin::Glass => SCROLL_GUTTER,
+        Skin::Apple => apple::PAD - 3.,
+        Skin::Spotify if search => spotify::SIDE,
+        Skin::Spotify => 0.,
+    };
+    let outer = ui.clip;
+    let edge = ui.max_rect.right() + outside - SCROLL_GUTTER;
+    scroll.bar_inset(-outside).show(ui, |ui| {
+        if skin == Skin::Apple {
+            ui.clip.min.x = outer.left();
+            ui.clip.max.x = outer.right();
+        }
+        // Shelves run up to the clip, including partial covers. On glass they stop at the
+        // column itself, leaving a little room for focus rings and selected theme outlines.
+        ui.clip.max.x = ui.clip.right().min(if skin == Skin::Glass { edge + 4. } else { edge });
+        draw(ui)
+    })
+}
+
+fn shelf_bleed(ui: &Ui, skin: Skin) -> (f32, f32) {
+    if skin == Skin::Glass {
+        return (0., 0.);
+    }
+    let x = ui.next_pos().x;
+    (x - ui.clip.left(), ui.clip.right() - x - ui.available_width())
+}
+
 /// How the tile of a genre is laid out in the Music version, in the proportions of Spotify. `k` is 1 except
 /// on the narrowest pages, see [`Desk::genre_cells`].
 #[derive(Clone, Copy)]
@@ -300,7 +352,8 @@ impl Desk {
                 _ => (),
             },
         };
-        if *route == Route::Settings {
+        // Settings, Themes and the editor share a column, including their headings and tabs.
+        if route.is_local() {
             return ui.with_max_width(TEXT, draw);
         }
         let most = if covers { f32::MAX } else if matches!(p, Some(Page::Episode(_))) { TEXT } else { PAGE };
@@ -423,7 +476,7 @@ impl Desk {
         let search = matches!(route, Route::Search(q) if !q.is_empty());
         let key = (route.clone(), if search { self.v.search_filter } else { 0 });
         let column = if css::spotify() && !search {
-            if *route == Route::Settings {
+            if route.is_local() {
                 area.width() - 48.
             } else {
                 spotify::page_column(area.width())
@@ -454,17 +507,8 @@ impl Desk {
             if column > 0. {
                 scroll = scroll.content_width(column);
             }
-            if css::apple() {
-                // At the edge of the window, not on the covers.
-                scroll = scroll.bar_inset(3. - apple::PAD);
-            }
-            let outer = ui.clip;
-            scroll.show(ui, |ui| {
+            scroll_page(ui, scroll, self.extra.skin.unwrap_or_default(), search, |ui| {
                 ui.spacing = 10.;
-                if css::apple() {
-                    // The scroll area ends a little before the edges that the shelves reach.
-                    (ui.clip.min.x, ui.clip.max.x) = (outer.left(), outer.right())
-                }
                 self.page(ui, route, p)
             });
             position = scroll_position(ui, "page").y;
@@ -963,7 +1007,7 @@ impl Desk {
                 follow_w = w;
                 pressed
             } else if words {
-                pill(ui, "save", mid(x, save_w, 36.), label, Some(i), false)
+                pill(ui, "save", mid(x, save_w, 36.), label, Some(i), saved)
             } else {
                 icon(ui, "save", mid(x, side, side), i, label, saved)
             };
@@ -1895,7 +1939,7 @@ impl Desk {
                 .into_iter()
                 .filter(|k| !k.1.is_empty())
                 .collect();
-                if s.top.is_none() && s.tracks.is_empty() && kinds.is_empty() {
+                if s.top.is_none() && tracks_exhausted(s) && kinds.is_empty() {
                     return self.no_results(ui);
                 }
                 let shown = if self.best_beside(ui.available_width()) && s.top.is_some() {
@@ -1923,12 +1967,15 @@ impl Desk {
                             art,
                         },
                     );
-                    self.search_more(ui, &route, s, SearchGroup::Tracks);
                 }
+                self.search_more(ui, &route, s, SearchGroup::Tracks);
             }
             1 => {
-                if s.tracks.is_empty() {
+                if tracks_exhausted(s) {
                     return self.empty_filter(ui, filter);
+                }
+                if s.tracks.is_empty() {
+                    return self.search_more(ui, &route, s, SearchGroup::Tracks);
                 }
                 section_title(ui, tr("Tracks"));
                 ui.space(8.);
@@ -2246,10 +2293,7 @@ impl Desk {
             return false;
         }
         ui.space(if css::apple() { 22. } else { 17. });
-        // Up to the glass on both sides, where the scroll area of the page ends.
-        let (x, clip) = (ui.next_pos().x, ui.clip);
-        let rest = if css::spotify() || css::apple() { 0. } else { 6. };
-        let bleed = (x - clip.left() - rest, clip.right() - x - ui.available_width() - rest);
+        let bleed = shelf_bleed(ui, self.extra.skin.unwrap_or_default());
         ui.spacing = 8.;
         let near = self.strip(ui, title, subtitle, cards, w, bleed, all);
         ui.spacing = 0.;
@@ -2575,16 +2619,17 @@ impl Desk {
         inside(ui, a) && !ui.ctx.input.pointer.is_some_and(above)
     }
     /// Spotify has a plus there instead.
-    pub fn heart_spotify(&mut self, ui: &mut Ui, key: impl Hash, a: Rect, t: &Track, shown: f32) {
+    pub fn heart_spotify(&mut self, ui: &mut Ui, key: impl Hash, a: Rect, t: &Track, shown: f32, on_canvas: bool) {
         if local_files::is_local_uri(&t.uri) || t.narration.is_some() {
             return;
         }
         let on = self.saved(&t.uri);
         let (r, h) = hit(ui, key, a, if on { tr("Remove from Liked Songs") } else { tr("Add to Liked Songs") });
-        let c = if on { accent_color() } else { muted_color().lerp(text_color(), h).fade(shown.max(h)) };
+        let c = if on { accent_color() } else if on_canvas { Color::WHITE } else { muted_color().lerp(text_color(), h).fade(shown.max(h)) };
         let i = if on { Icon::CheckCircle } else { Icon::PlusCircle };
-        if !sparks::draw(ui, r.id, a.center(), 18., i, c, accent_color()) {
-            ui.painter().icon(a.center(), 18., i, c)
+        let size = if on_canvas { 21.6 } else { 18. };
+        if !sparks::draw(ui, r.id, a.center(), size, i, c, accent_color()) {
+            ui.painter().icon(a.center(), size, i, c)
         }
         if r.clicked() {
             // The player at the bottom stays quiet. This one is in the panel.
@@ -2594,6 +2639,7 @@ impl Desk {
             self.like(ui.ctx, t)
         }
     }
+    /// Every theme marks a liked song with a plus or a check inside a circle, as Spotify does.
     pub fn heart(&mut self, ui: &mut Ui, key: impl Hash, a: Rect, t: &Track, shown: f32) {
         if local_files::is_local_uri(&t.uri) || t.narration.is_some() {
             return;
@@ -2601,17 +2647,7 @@ impl Desk {
         if css::apple() {
             return self.heart_apple(ui, key, a, t, shown, 15., None, true);
         }
-        if css::spotify() {
-            return self.heart_spotify(ui, key, a, t, shown);
-        }
-        let on = self.saved(&t.uri);
-        let (r, h) = hit(ui, key, a, if on { tr("Remove from Liked Songs") } else { tr("Add to Liked Songs") });
-        let c = if on { PINK.fade(0.86 + 0.14 * h) } else { muted_color().lerp(WHITE, h).fade(shown.max(h)) };
-        let d = press(ui, &r);
-        ui.painter().icon(a.center(), 17. + h * 1.5 - d * 3., Icon::Heart, c);
-        if r.clicked() {
-            self.like(ui.ctx, t)
-        }
+        self.heart_spotify(ui, key, a, t, shown, false);
     }
     /// Artist names as links. Returns whether one of them took a right click.
     pub fn artist_line(&mut self, ui: &mut Ui, id: Id, a: Rect, t: &Track, size: f32) -> bool {
@@ -3009,6 +3045,41 @@ fn a_day_reads_like_one() {
     assert_eq!(day("2024-01-31", true), "January 31, 2024");
     assert_eq!(day("2026-13-02", false), "");
     assert_eq!(day("", true), "");
+}
+#[test]
+fn page_bars_drag_beside_tracks_and_partial_covers() {
+    use rust_glass::input::Event::{PointerDown, PointerMoved, PointerUp};
+    for (skin, search, margin, bar) in [
+        (Skin::Glass, false, 0., 12.),
+        (Skin::Spotify, false, 48., 0.),
+        (Skin::Spotify, true, 0., 24.),
+        (Skin::Apple, false, 0., 32.),
+    ] {
+        let mut ctx = Context::new();
+        let area = rect(100., 0., 420., 300.);
+        let right = area.right() + bar;
+        let mut y = 0.;
+        let mut first = None;
+        let events = [None, Some(PointerMoved(vec2(right - 4., 25.))), Some(PointerDown),
+            Some(PointerMoved(vec2(right - 4., 140.))), Some(PointerUp)];
+        for (frame, event) in events.iter().enumerate() {
+            ctx.theme.scroll_bars = frame != 0;
+            ctx.begin_frame(vec2(640., 300.), 1.25, frame as f64 / 60., event.as_slice());
+            region(&mut ctx, "content", area, |ui| {
+                ui.clip = area.expand2(vec2(bar, 0.));
+                let scroll = ScrollArea::new().content_width(area.width() - 2. * margin);
+                scroll_page(ui, scroll, skin, search, |ui| {
+                    let bleed = shelf_bleed(ui, skin);
+                    let track = row(ui, 1200.);
+                    assert!(track.right() + bleed.1 <= right - 10., "{skin:?} {search}");
+                    assert_eq!(*first.get_or_insert(track.width()), track.width());
+                });
+                y = scroll_offset(ui, "scroll").y;
+            });
+            ctx.end_frame();
+        }
+        assert!(y > 100., "{skin:?} {search}: {y}");
+    }
 }
 #[test]
 fn the_flying_cover_lands_where_the_head_draws_it() {

@@ -9,7 +9,7 @@ mod preview;
 mod paces;
 mod transpose;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
-pub use paces::{Paces, SONG_PACE};
+pub use paces::{Paces, SONG_PACE, TempoUnit};
 pub use transpose::{Transpose, MAX_TRANSPOSE};
 
 use loader::{Load, Loaded, Loader};
@@ -24,6 +24,12 @@ use rustify_core::{loudness::Levels, ApiClient, AudioCache, AuthSession, Loudnes
 /// How many consecutive license-restricted tracks auto-advance may skip before
 /// stopping with the last error.
 const MAX_AUTO_SKIPS: u8 = 8;
+/// How long a track may take to deliver enough audio to start before it is
+/// reported as unplayable and skipped when the player chose it.
+const TRACK_LOAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long playback may stand still, with no progress from the decoder, before the
+/// track is treated as stalled and the player moves on.
+const PLAYBACK_STALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long before a blend the next song is fetched, and how long before its decoder starts.
 const BLEND_FETCH_MS: u64 = 20_000;
@@ -39,6 +45,10 @@ fn stream_title(track: &Track) -> String {
 
 fn license_restricted(err: &SpotifyError) -> bool {
     matches!(err, SpotifyError::Status { status, .. } if *status == 403)
+}
+
+fn load_timed_out(err: &SpotifyError) -> bool {
+    matches!(err, SpotifyError::Io(e) if e.kind() == std::io::ErrorKind::TimedOut)
 }
 
 /// Typical tracks are decoded from memory so disk contention cannot stall the
@@ -83,7 +93,8 @@ async fn resolve_track_uri(sp: &SpClient, uri: &str) -> String {
     if let Some(resolved) = known_relink(uri) {
         return resolved;
     }
-    let resolved = sp.resolved_track_uri(uri).await;
+    // Without an answer nothing is kept, so the next try asks again.
+    let Ok(resolved) = sp.resolved_track_uri(uri).await else { return uri.to_string() };
     if let Ok(mut guard) = relinked_uris().lock() {
         // A track that needs no relink stays without one for this run.
         guard.insert(uri.to_string(), resolved.clone().unwrap_or_else(|| uri.to_string()));
@@ -174,6 +185,9 @@ pub struct PlayerState {
     pub empty_next_serial: u64,
     pub error_serial: u64,
     pub error: Option<String>,
+    /// A short message about a track that was skipped, such as after it took too long to load.
+    pub notice_serial: u64,
+    pub notice: Option<String>,
     pub format_label: String,
     /// Audio format number of the stream that is playing, when known.
     pub stream_format: Option<u32>,
@@ -222,6 +236,8 @@ impl Default for PlayerState {
             empty_next_serial: 0,
             error_serial: 0,
             error: None,
+            notice_serial: 0,
+            notice: None,
             format_label: String::new(),
             stream_format: None,
             sample_rate: 0,
@@ -336,6 +352,8 @@ pub enum PlayerCommand {
     PlayUpcoming(usize),
     /// Moves a track within the user queue, context order or autoplay tail.
     MoveUpcoming { from: usize, to: usize },
+    /// Removes an item of the user queue at this index of the published `upcoming` snapshot.
+    RemoveUpcoming(usize),
     AppendDj { revision: u64, tracks: Vec<Track> },
     SkipDjSpeech(bool),
     /// How fast podcasts are played.
@@ -554,6 +572,10 @@ impl Player {
 
     pub fn move_upcoming(&self, from: usize, to: usize) {
         self.send(PlayerCommand::MoveUpcoming { from, to });
+    }
+
+    pub fn remove_upcoming(&self, index: usize) {
+        self.send(PlayerCommand::RemoveUpcoming(index));
     }
 
     pub fn stop(&self) {
@@ -979,6 +1001,7 @@ impl QueueModel {
             }
         }
         let len = self.context_tracks.len();
+        let current = self.context_index;
         for _ in 0..len.max(1) {
             let Some(idx) = self.next_context_index(auto) else {
                 break;
@@ -992,6 +1015,13 @@ impl QueueModel {
                     self.autoplay_current = None;
                     return Some(track.clone());
                 }
+            }
+        }
+        // Previous should start from the last song played, even after skipping an unavailable tail.
+        self.context_index = current;
+        if self.shuffle && self.shuffle_order.get(self.shuffle_pos) != Some(&current) {
+            if let Some(pos) = self.shuffle_order.iter().position(|&i| i == current) {
+                self.shuffle_pos = pos;
             }
         }
         while self.autoplay_next < self.autoplay_tracks.len() {
@@ -1146,9 +1176,11 @@ impl QueueModel {
     /// Upcoming list: user queue first, then context order (respecting shuffle
     /// and repeat-context wrapping).
     pub fn upcoming(&self, limit: usize) -> Vec<UpcomingItem> {
+        let plays = |t: &Track| t.is_playable() && !self.is_blocked(t);
+        let in_context = |t: &Track| plays(t) && !(self.skip_dj_speech && t.narration.is_some());
         let mut out = Vec::new();
         for (i, t) in self.up_next.iter().enumerate() {
-            if self.is_blocked(t) {
+            if !plays(t) {
                 continue;
             }
             if out.len() >= limit {
@@ -1160,15 +1192,12 @@ impl QueueModel {
             });
         }
         let len = self.context_tracks.len();
-        if len == 0 {
-            return out;
-        }
         if self.shuffle && self.shuffle_order.len() == len {
             let mut n = self.shuffle_pos + 1;
             while n < len && out.len() < limit {
                 let idx = self.shuffle_order[n];
                 if let Some(t) = self.context_tracks.get(idx) {
-                    if !self.is_blocked(t) {
+                    if in_context(t) {
                         out.push(UpcomingItem {
                             source: UpcomingSource::Context(idx),
                             track: t.clone(),
@@ -1178,11 +1207,12 @@ impl QueueModel {
                 n += 1;
             }
             if self.repeat == RepeatMode::Context {
+                // The rest of this pass is already in the preview.
                 let mut n = 0;
-                while n < len && out.len() < limit {
+                while n <= self.shuffle_pos && n < len && out.len() < limit {
                     let idx = self.shuffle_order[n];
                     if let Some(t) = self.context_tracks.get(idx) {
-                        if !self.is_blocked(t) {
+                        if in_context(t) {
                             out.push(UpcomingItem {
                                 source: UpcomingSource::Context(idx),
                                 track: t.clone(),
@@ -1194,10 +1224,7 @@ impl QueueModel {
             }
         } else {
             for idx in self.context_index + 1..len {
-                if self.skip_dj_speech && self.context_tracks[idx].narration.is_some() {
-                    continue;
-                }
-                if self.is_blocked(&self.context_tracks[idx]) {
+                if !in_context(&self.context_tracks[idx]) {
                     continue;
                 }
                 if out.len() >= limit {
@@ -1209,12 +1236,12 @@ impl QueueModel {
                 });
             }
             if self.repeat == RepeatMode::Context {
-                for idx in 0..=self.context_index.min(len - 1) {
+                for idx in 0..len.min(self.context_index + 1) {
                     if out.len() >= limit {
                         break;
                     }
                     if let Some(t) = self.context_tracks.get(idx) {
-                        if self.is_blocked(t) {
+                        if !in_context(t) {
                             continue;
                         }
                         out.push(UpcomingItem {
@@ -1229,7 +1256,7 @@ impl QueueModel {
             let mut idx = self.autoplay_next;
             while idx < self.autoplay_tracks.len() && out.len() < limit {
                 if let Some(t) = self.autoplay_tracks.get(idx) {
-                    if !self.is_blocked(t) {
+                    if plays(t) {
                         out.push(UpcomingItem {
                             source: UpcomingSource::Autoplay(idx),
                             track: t.clone(),
@@ -1325,6 +1352,19 @@ impl QueueModel {
             }
             _ => false,
         }
+    }
+
+    /// Drops one song of the user queue. Context and autoplay songs stay.
+    pub fn remove_upcoming(&mut self, upcoming_index: usize) -> bool {
+        let items = self.upcoming(usize::MAX);
+        let Some(UpcomingItem { source: UpcomingSource::UserQueue(i), .. }) = items.get(upcoming_index) else {
+            return false;
+        };
+        if *i >= self.up_next.len() {
+            return false;
+        }
+        self.up_next.remove(*i);
+        true
     }
 
     /// Selects an item from the current upcoming snapshot by index.
@@ -1423,6 +1463,7 @@ struct Engine {
     /// The pending track was chosen by playback finishing, not by a user action.
     pending_auto: bool,
     auto_skips: u8,
+    load_timeout: Duration,
     dj_levels: Vec<f32>,
     device_losses: Vec<Instant>,
     coming: Option<ComingSong>,
@@ -1491,6 +1532,7 @@ impl Engine {
             paces: Paces::default(),
             pending_auto: false,
             auto_skips: 0,
+            load_timeout: TRACK_LOAD_TIMEOUT,
             dj_levels: Vec::new(),
             device_losses: Vec::new(),
             coming: None,
@@ -1939,6 +1981,7 @@ impl Engine {
         &mut self,
         load: &Load,
     ) -> Option<Result<Loaded, SpotifyError>> {
+        let started = Instant::now();
         loop {
             if self.drain_during_load() {
                 return None;
@@ -1946,7 +1989,41 @@ impl Engine {
             if let Some(res) = load.wait(Duration::from_millis(15)) {
                 return Some(res);
             }
+            // Only time spent waiting for this track to start counts: a prefetch that
+            // was early, or a download kept while paused, must not use up the timeout.
+            if started.elapsed() >= self.load_timeout {
+                self.release_load(None);
+                return Some(Err(SpotifyError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "track load timed out",
+                ))));
+            }
         }
+    }
+
+    /// Moves on from a track whose audio stopped arriving. Returns false when there
+    /// is nowhere to go, so the caller reports the error.
+    fn skip_stalled(&mut self, pos: u64) -> bool {
+        let Some(track) = self.state.now_playing.clone() else { return false };
+        let Some(next) = self.skip_broken(true, &track) else { return false };
+        self.release_load(None);
+        self.announce_skip();
+        self.end_blend();
+        self.state.playing = false;
+        self.state.paused = false;
+        self.state.position_ms = pos;
+        self.pending = Some(next);
+        self.pending_auto = true;
+        self.player = None;
+        self.publish();
+        true
+    }
+
+    /// Tells the UI that the current song was skipped while the next one loads.
+    fn announce_skip(&mut self) {
+        self.state.notice = Some("Skipped track: took too long to load".into());
+        self.state.notice_serial = self.state.notice_serial.wrapping_add(1);
+        self.publish();
     }
 
     /// Picks the track after one that cannot be played. Only for tracks the
@@ -2256,10 +2333,14 @@ impl Engine {
             match opened {
                 Some(Ok((format, decoder))) => self.play_stream(track, format, decoder),
                 Some(Err(e)) => {
-                    // A license-restricted track must not halt auto-advance:
+                    // A license-restricted or stalled track must not halt auto-advance:
                     // skip it and try the following queue/autoplay entry.
-                    if license_restricted(&e) || !track.playable {
+                    let timed_out = load_timed_out(&e);
+                    if license_restricted(&e) || !track.playable || timed_out {
                         if let Some(next) = self.skip_broken(auto, &track) {
+                            if timed_out {
+                                self.announce_skip();
+                            }
                             track = next;
                             continue 'load;
                         }
@@ -2741,6 +2822,12 @@ impl Engine {
                     self.publish();
                 }
             }
+            PlayerCommand::RemoveUpcoming(i) => {
+                if self.queue.remove_upcoming(i) {
+                    self.sync_queue_state();
+                    self.publish();
+                }
+            }
             PlayerCommand::Stop => {
                 self.pending = None;
                 self.defer_seek(None, false);
@@ -2831,6 +2918,8 @@ impl Engine {
 
     fn run_active(&mut self, mut duration_ms: u64) {
         let mut warmed = false;
+        let mut last_pos = 0u64;
+        let mut moved_at = Instant::now();
         loop {
             // Drain pending commands.
             loop {
@@ -3068,6 +3157,9 @@ impl Engine {
                     let interrupted = self.active.as_ref().and_then(|l| l.interrupted());
                     // A broken stream or cache file must not keep downloading.
                     self.release_load(None);
+                    if self.skip_stalled(pos) {
+                        return;
+                    }
                     let error = match interrupted {
                         Some(reason) => format!("Playback error: {reason}"),
                         None => {
@@ -3148,6 +3240,23 @@ impl Engine {
                 }
                 self.player = None;
                 return;
+            }
+            if self.state.playing && !self.state.paused {
+                if pos != last_pos {
+                    last_pos = pos;
+                    moved_at = Instant::now();
+                } else if moved_at.elapsed() >= PLAYBACK_STALL_TIMEOUT {
+                    if self.skip_stalled(pos) {
+                        return;
+                    }
+                    self.release_load(None);
+                    self.fail("Playback error: audio stopped loading".into());
+                    self.defer_seek(Some(pos), false);
+                    return;
+                }
+            } else {
+                last_pos = pos;
+                moved_at = Instant::now();
             }
             let mut changed = self.state.position_ms != pos;
             self.state.position_ms = pos;
@@ -3487,6 +3596,21 @@ mod tests {
     }
 
     #[test]
+    fn previous_after_an_unplayable_tail() {
+        for shuffle in [false, true] {
+            let mut q = QueueModel::new();
+            q.set_context("ctx".into(), "c".into(), vec![track("a"), track("b"), track("c")], 0);
+            q.set_shuffle(shuffle);
+            let last = if shuffle { q.shuffle_order[2] } else { 2 };
+            q.context_tracks[last].playable = false;
+            let current = q.next_track(true).unwrap();
+            assert!(q.next_track(true).is_none());
+            assert_eq!(q.current_track().unwrap().uri, current.uri);
+            assert_eq!(q.previous_track().unwrap().title, "a");
+        }
+    }
+
+    #[test]
     fn user_queue_wins_over_context() {
         let mut q = QueueModel::new();
         q.set_context("ctx".into(), "c".into(), vec![track("a"), track("b")], 0);
@@ -3518,6 +3642,21 @@ mod tests {
         assert!(q.next_track(true).is_none());
         seen.sort();
         assert_eq!(seen, (0..8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn shuffle_repeat_previews_one_pass() {
+        let mut q = QueueModel::new();
+        q.set_shuffle(true);
+        q.set_context("ctx".into(), "c".into(), vec![track("a"), track("b"), track("c")], 0);
+        q.repeat = RepeatMode::Context;
+        for _ in 0..3 {
+            let mut shown = titles(&q);
+            shown.sort();
+            assert_eq!(shown, ["a", "b", "c"]);
+            assert_eq!(q.upcoming(1).len(), 1);
+            q.next_track(true).unwrap();
+        }
     }
 
     /// A shuffled list of `n` songs, named by their numbers, that wants suggestions.
@@ -3740,6 +3879,40 @@ mod tests {
     }
 
     #[test]
+    fn remove_upcoming_drops_only_user_queue_items() {
+        let mut q = QueueModel::new();
+        q.set_context("ctx".into(), "c".into(), vec![track("a"), track("b"), track("c")], 0);
+        q.add_to_queue(track("u1"));
+        q.add_to_queue(track("u2"));
+        q.append_autoplay(vec![track("x")]);
+        let titles = |q: &QueueModel| q.upcoming(usize::MAX).into_iter().map(|u| u.track.title).collect::<Vec<_>>();
+        assert_eq!(titles(&q), ["u1", "u2", "b", "c", "x"]);
+        assert!(q.remove_upcoming(1));
+        assert_eq!(titles(&q), ["u1", "b", "c", "x"]);
+        assert!(!q.remove_upcoming(1), "context");
+        assert!(!q.remove_upcoming(3), "autoplay");
+        assert!(!q.remove_upcoming(9), "out of range");
+        assert_eq!(titles(&q), ["u1", "b", "c", "x"]);
+        assert!(q.remove_upcoming(0));
+        assert!(!q.remove_upcoming(0), "context");
+        assert_eq!(titles(&q), ["b", "c", "x"]);
+        assert!(q.up_next.is_empty());
+    }
+
+    #[test]
+    fn upcoming_skips_the_same_unplayable_tracks_as_next() {
+        let mut q = QueueModel::new();
+        let unavailable = Track { playable: false, ..track("unavailable") };
+        q.set_context("ctx".into(), "c".into(), vec![track("a"), unavailable.clone(), track("b")], 0);
+        q.add_to_queue(unavailable);
+        q.append_autoplay(vec![Track { playable: false, ..track("other") }, track("c")]);
+        assert_eq!(titles(&q), ["b", "c"]);
+        for _ in 0..2 {
+            assert_eq!(q.upcoming(1)[0].track.uri, q.next_track(true).unwrap().uri);
+        }
+    }
+
+    #[test]
     fn select_upcoming_user_and_context() {
         let mut q = QueueModel::new();
         q.set_context("ctx".into(), "c".into(), vec![track("a"), track("b"), track("c")], 0);
@@ -3752,6 +3925,19 @@ mod tests {
         let picked = q.select_upcoming(1).unwrap(); // after removal upcoming = b, c
         assert_eq!(picked.title, "c");
         assert_eq!(q.context_index, 2);
+    }
+
+    #[test]
+    fn autoplay_is_visible_without_a_context() {
+        let mut q = QueueModel::new();
+        q.append_autoplay(vec![track("a")]);
+        q.add_to_queue(track("first"));
+        assert_eq!(titles(&q), ["first", "a"]);
+        assert_eq!(q.upcoming(1).len(), 1);
+        assert_eq!(q.next_track(true).unwrap().title, "first");
+        assert_eq!(q.next_track(true).unwrap().title, "a");
+        q.repeat = RepeatMode::Context;
+        assert!(q.upcoming(1).is_empty());
     }
 
     #[test]
@@ -4314,6 +4500,16 @@ mod blends {
     }
 
     #[test]
+    fn the_sleep_timer_can_pause_a_loading_track() {
+        let (mut engine, tx, load) = loading();
+        assert!(engine.state.is_on() && !engine.state.is_playing());
+        tx.send(PlayerCommand::SetPaused(true)).unwrap();
+        assert!(engine.wait_for_load(&load).is_none());
+        assert!(engine.state.paused && !engine.state.is_on());
+        assert!(engine.pending.is_none());
+    }
+
+    #[test]
     fn pausing_a_loading_track_holds_it_and_pausing_again_continues() {
         let (mut engine, tx, load) = loading();
         engine.pending_seek = Some(5000);
@@ -4361,6 +4557,16 @@ mod blends {
     }
 
     #[test]
+    fn a_relink_that_could_not_be_asked_for_is_asked_again() {
+        // Without a token the request fails before it is sent.
+        let sp = SpClient::new(ApiClient::new(""));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let uri = "spotify:track:no-answer";
+        assert_eq!(rt.block_on(resolve_track_uri(&sp, uri)), uri);
+        assert_eq!(known_relink(uri), None);
+    }
+
+    #[test]
     fn a_song_that_is_gone_is_not_another_one() {
         // Two seconds of silence, 8 kHz mono.
         let mut wav = b"RIFF".to_vec();
@@ -4378,6 +4584,89 @@ mod blends {
         assert!(!is_other_song(&song(false, 0), &audio));
         // One that plays as itself is left alone.
         assert!(!is_other_song(&song(true, 180_000), &audio));
+    }
+
+    #[test]
+    fn a_timed_out_automatic_track_is_skipped_and_announced() {
+        let (mut engine, _tx) = engine();
+        engine.load_timeout = Duration::from_millis(60);
+        let a = track("a");
+        let mut b = track("b");
+        b.uri = "local:file:b".into();
+        engine.queue.auto_advance = true;
+        engine.queue.set_context("list".into(), "spotify:album:x".into(), vec![a.clone(), b], 0);
+        let load = engine.loader.stalled(&a.uri);
+        engine.active = Some(load);
+        engine.pending_auto = true;
+        engine.start_pending(a);
+        assert_eq!(engine.state.notice_serial, 1);
+        assert!(engine.state.notice.as_deref().is_some_and(|n| n.starts_with("Skipped track")));
+        assert_eq!(engine.auto_skips, 2, "both the stalled and the broken local track were skipped");
+        assert!(engine.state.error.is_some());
+    }
+
+    #[test]
+    fn a_stalled_track_moves_to_the_next_song() {
+        let (mut engine, _tx) = engine();
+        engine.queue.auto_advance = true;
+        let (a, b) = (track("a"), track("b"));
+        engine.queue.set_context("list".into(), "spotify:album:x".into(), vec![a.clone(), b], 0);
+        engine.state.now_playing = Some(a);
+        engine.state.playing = true;
+        assert!(engine.skip_stalled(12_000));
+        assert_eq!(engine.state.notice_serial, 1);
+        assert!(engine.state.notice.as_deref().is_some_and(|n| n.starts_with("Skipped track")));
+        assert_eq!(engine.pending.as_ref().unwrap().title, "b");
+        assert!(engine.pending_auto && !engine.state.playing);
+    }
+
+    #[test]
+    fn a_timed_out_track_the_user_picked_reports_its_error() {
+        let (mut engine, _tx) = engine();
+        engine.load_timeout = Duration::from_millis(60);
+        let a = track("a");
+        engine.queue.auto_advance = true;
+        engine.queue.set_context("list".into(), "spotify:album:x".into(), vec![a.clone(), track("b")], 0);
+        let load = engine.loader.stalled(&a.uri);
+        engine.active = Some(load);
+        engine.start_pending(a);
+        assert_eq!(engine.state.notice_serial, 0);
+        assert!(engine.state.error.as_deref().is_some_and(|e| e.contains("track load timed out")));
+        assert_eq!(engine.state.now_playing.as_ref().unwrap().title, "a");
+        assert_eq!(engine.queue.peek_next().unwrap().title, "b", "a manual pick is not skipped");
+    }
+
+    #[test]
+    fn stopping_or_pausing_a_stalled_load_does_not_skip_the_track() {
+        let (mut stopped, stop_tx) = engine();
+        stopped.load_timeout = Duration::from_millis(60);
+        let a = track("a");
+        stopped.queue.auto_advance = true;
+        stopped.queue.set_context("list".into(), "spotify:album:x".into(), vec![a.clone(), track("b")], 0);
+        let load = stopped.loader.stalled(&a.uri);
+        stopped.active = Some(load);
+        stopped.pending_auto = true;
+        stop_tx.send(PlayerCommand::Stop).unwrap();
+        stopped.start_pending(a.clone());
+        assert_eq!(stopped.state.notice_serial, 0);
+        assert!(stopped.state.error.is_none());
+        assert!(stopped.state.now_playing.is_some() && !stopped.state.audio_loading && !stopped.state.playing);
+        assert_eq!(stopped.auto_skips, 0);
+
+        let (mut paused, pause_tx) = engine();
+        paused.load_timeout = Duration::from_millis(60);
+        paused.queue.auto_advance = true;
+        paused.queue.set_context("list".into(), "spotify:album:x".into(), vec![a.clone(), track("b")], 0);
+        let load = paused.loader.stalled(&a.uri);
+        paused.active = Some(load);
+        paused.pending_auto = true;
+        pause_tx.send(PlayerCommand::TogglePause).unwrap();
+        paused.start_pending(a);
+        assert_eq!(paused.state.notice_serial, 0);
+        assert!(paused.state.error.is_none());
+        assert!(paused.state.paused && !paused.state.audio_loading);
+        assert_eq!(paused.auto_skips, 0);
+        assert!(paused.active.is_some(), "a paused download goes on");
     }
 
     #[test]

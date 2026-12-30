@@ -127,6 +127,8 @@ struct Rustify {
     stored_zoom: i8,
     stored_reduce: bool,
     stored_skin: Option<Skin>,
+    /// Size and position of the main window as last left, before the account session is ready.
+    window_place: (Option<[f32; 2]>, Option<[i32; 2]>),
     mini: mini::MiniWindow,
 }
 /// The smallest window the layout is made for, in points.
@@ -137,6 +139,15 @@ const USUAL: f32 = 1.07;
 /// their resolution, but only about half as fast: 1.15 for QHD and 1.41 for 4K without scaling.
 fn display_scale(points: f32) -> f32 {
     (points / 1080.).sqrt().clamp(1., 1.5)
+}
+/// The saved inner size of the main window in points, at least the smallest layout size.
+fn window_size(saved: Option<[f32; 2]>) -> (f32, f32) {
+    let usual = (1340. * USUAL, 844. * USUAL);
+    let Some([w, h]) = saved else { return usual };
+    if !w.is_finite() || !h.is_finite() {
+        return usual;
+    }
+    (w.clamp(MIN_SIZE.0, 10_000.), h.clamp(MIN_SIZE.1, 10_000.))
 }
 fn signed_out() -> PathBuf {
     user_data::data_dir().join("signed-out")
@@ -199,11 +210,15 @@ impl Rustify {
         if quit {
             ctx.host_commands.push(HostCommand::Close);
         } else if show {
-            let there = self.on_screen();
+            let reveal = reveal_on_show(
+                self.window.is_some(),
+                self.window.as_ref().and_then(|w| w.is_visible()),
+                self.window.as_ref().and_then(|w| w.is_minimized()),
+            );
             ctx.show_window();
             tray::set_visible(true);
-            if there {
-                // A click in the Dock only brings it to the front.
+            if !reveal {
+                // An open or minimized window keeps its painted content; only bring it forward.
             } else if let Some(d) = self.desk.as_mut() {
                 d.v.transition = Transition::Reveal;
                 d.v.transition_at = -1.;
@@ -220,8 +235,47 @@ impl Rustify {
             tray::set_visible(false);
         }
     }
+    /// Keeps the last normal size and position of the main window in memory for this session.
+    fn track_window(&mut self) {
+        let Some(w) = self.window.as_deref() else { return };
+        if self.mini.active() || w.is_minimized() == Some(true) || w.is_maximized() || w.fullscreen().is_some() {
+            return;
+        }
+        let scale = w.scale_factor().max(0.25);
+        let s = w.inner_size().to_logical::<f32>(scale);
+        if s.width < MIN_SIZE.0 - 2. || s.height < MIN_SIZE.1 - 2. {
+            return;
+        }
+        let place = (Some([s.width, s.height]), w.outer_position().ok().map(|p| [p.x, p.y]));
+        if self.window_place == place {
+            return;
+        }
+        self.window_place = place;
+        if let Some(d) = self.desk.as_mut() {
+            d.extra.window_size = place.0;
+            d.extra.window_pos = place.1;
+        }
+    }
+    /// Saves the size and position of the main window, unless the mini player or a maximized
+    /// state is what is on screen.
+    fn remember_window(&mut self) {
+        self.track_window();
+        if let Some(d) = self.desk.as_mut() {
+            d.extra.window_size = self.window_place.0;
+            d.extra.window_pos = self.window_place.1;
+        } else if self.window_place.0.is_some() {
+            let path = user_data::data_dir().join("interface.json");
+            let mut extra: Extras = user_data::read_json_settings(&path).unwrap_or_default();
+            extra.window_size = self.window_place.0;
+            extra.window_pos = self.window_place.1;
+            if let Ok(bytes) = serde_json::to_vec(&extra) {
+                let _ = user_data::write_settings(&path, &bytes);
+            }
+        }
+    }
     /// Everything that is quick. The slow rest is in `closed`, once the window is gone.
     fn shutdown(&mut self) {
+        self.remember_window();
         if let Some(d) = self.desk.as_mut() {
             d.save();
             d.player.stop();
@@ -534,6 +588,8 @@ impl App for Rustify {
         self.sync_tray_visibility();
         let window = self.window.clone();
         if let Some(d) = &mut self.desk {
+            // While minimized the window can lose and regain focus between two frames.
+            d.v.liked_sync.focused = false;
             let a = d.player.snapshot();
             d.poll_remote_ab_minimized(&a);
             d.local = a.clone();
@@ -659,6 +715,7 @@ impl App for Rustify {
                 chrome::match_skin(w)
             }
         }
+        self.track_window();
         let mut drew_mini = false;
         let window_active = !self.mini.active() && self.window.as_ref().is_some_and(|w| w.has_focus());
         if let Some(d) = self.desk.as_mut() {
@@ -801,12 +858,16 @@ impl App for Rustify {
             ctx.request_repaint();
             return false;
         }
+        self.remember_window();
         let minimize = self.desk.as_ref().is_none_or(|d| {
             d.extra.close_behavior == CloseBehavior::MinimizeToTray
                 && !d.updater.installed
                 && !d.updater.restarting()
         });
         if tray::enabled() && !tray::exiting() && minimize {
+            if let Some(d) = self.desk.as_mut() {
+                d.save();
+            }
             ctx.hide_window();
             tray::set_visible(false);
             return false;
@@ -878,8 +939,13 @@ fn run_app() -> Result<(), String> {
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
         stored_skin: stored.as_ref().and_then(|e| e.skin).or(user_data::OWN_NAME.map(|_| Skin::Apple)),
+        window_place: (
+            stored.as_ref().and_then(|e| e.window_size),
+            stored.as_ref().and_then(|e| e.window_pos),
+        ),
         mini: mini::MiniWindow::default(),
     };
+    let size = window_size(app.window_place.0);
     let result = run(
         Options {
             #[cfg(windows)]
@@ -887,8 +953,11 @@ fn run_app() -> Result<(), String> {
             title: user_data::OWN_NAME.unwrap_or(tr("Rustify")).into(),
             app_id: APP_ID.into(),
             icon: Some(icons::chosen().picture(64)),
-            size: (1340. * USUAL, 844. * USUAL),
+            size,
+            position: app.window_place.1.map(|[x, y]| (x, y)),
             min_size: MIN_SIZE,
+            #[cfg(windows)]
+            graphics_note: Some(graphics_note()),
             ..Default::default()
         },
         app,
@@ -898,6 +967,14 @@ fn run_app() -> Result<(), String> {
     rt.shutdown_timeout(Duration::from_millis(250));
     drop(instance);
     result
+}
+
+/// Shared with Setup, so that what one of them learned about the driver helps the other.
+#[cfg(windows)]
+fn graphics_note() -> rust_glass::GraphicsNote {
+    let dir = user_data::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    rust_glass::GraphicsNote { file: dir.join("graphics.txt"), version: updater::CURRENT_VERSION.into() }
 }
 
 fn report_startup_error(error: &str) {
@@ -926,6 +1003,24 @@ fn report_startup_error(error: &str) {
     eprintln!("Rustify couldn’t start: {error}");
 }
 
+/// Whether showing the window should replay the entrance fade.
+/// A minimized window still has its painted content while unminimizing, even on macOS
+/// where `NSWindow.isVisible` is `false` while miniaturized.
+fn reveal_on_show(has_window: bool, visible: Option<bool>, minimized: Option<bool>) -> bool {
+    minimized != Some(true) && (!has_window || visible == Some(false))
+}
+
+#[test]
+fn only_hidden_windows_replay_the_reveal_on_show() {
+    assert!(reveal_on_show(false, None, None));
+    assert!(reveal_on_show(true, Some(false), Some(false)));
+    assert!(reveal_on_show(true, Some(false), None));
+    assert!(!reveal_on_show(true, Some(false), Some(true)), "macOS miniaturized window");
+    assert!(!reveal_on_show(true, Some(true), Some(true)));
+    assert!(!reveal_on_show(true, Some(true), Some(false)));
+    assert!(!reveal_on_show(true, None, None));
+}
+
 #[test]
 fn larger_monitors_get_a_larger_interface() {
     let at = |points: f32| (display_scale(points) * 100.).round() / 100.;
@@ -935,9 +1030,27 @@ fn larger_monitors_get_a_larger_interface() {
     assert_eq!(at(8640.), 1.5);
 }
 
+#[test]
+fn a_saved_window_size_is_kept_within_reasonable_bounds() {
+    let usual = (1340. * USUAL, 844. * USUAL);
+    assert_eq!(window_size(None), usual);
+    assert_eq!(window_size(Some([1000., 700.])), (1000., 700.));
+    assert_eq!(window_size(Some([100., 50.])), MIN_SIZE);
+    assert_eq!(window_size(Some([20_000., 20_000.])), (10_000., 10_000.));
+    assert_eq!(window_size(Some([f32::NAN, 700.])), usual);
+}
+
 fn main() {
     native::tune_allocator();
     let _ = i18n::init_for_launch();
+    if std::env::var_os("RUST_GLASS_STARTUP_TRACE").is_none() {
+        let path = user_data::data_dir().join("gpu-startup.log");
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&path, "");
+        std::env::set_var("RUST_GLASS_STARTUP_TRACE", &path);
+    }
     if let Err(error) = run_app() {
         report_startup_error(&error);
     }

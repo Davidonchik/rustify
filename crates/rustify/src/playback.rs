@@ -165,6 +165,10 @@ impl Movie {
         }
     }
     pub fn draw(&mut self, ui: &mut Ui, a: Rect, corner: f32, playing: bool) {
+        self.draw_with(ui, a, corner, playing, 0.5, rust_glass::paint::Feather::default())
+    }
+    /// Vertical alignment of the portrait crop: 0 keeps the top, 0.5 centers the frame.
+    pub fn draw_with(&mut self, ui: &mut Ui, a: Rect, corner: f32, playing: bool, align_y: f32, feather: rust_glass::paint::Feather) {
         if self.frames.is_empty() {
             return;
         }
@@ -188,10 +192,21 @@ impl Movie {
             self.last = idx
         }
         if let Some(id) = self.tex {
+            let uv = canvas_uv(a, align_y);
             let mut p = ui.painter();
-            let mask = p.add_mask(a, corner, false, Default::default());
-            p.with_mask(mask, |p| p.video_nv12(a, id, VW, VH))
+            let mask = p.add_mask(a, corner, false, feather);
+            p.with_mask(mask, |p| p.video_nv12_uv(a, id, uv, VW, VH))
         }
+    }
+}
+fn canvas_uv(a: Rect, align_y: f32) -> Rect {
+    let (want, have) = (a.width() / a.height().max(1.), VW as f32 / VH as f32);
+    if want > have {
+        let h = have / want;
+        rect(0., (1. - h) * align_y, 1., h)
+    } else {
+        let w = want / have;
+        rect((1. - w) * 0.5, 0., w, 1.)
     }
 }
 fn displayed_progress(position_ms: u64, duration_ms: u64, seek: Option<f32>) -> f32 {
@@ -283,7 +298,7 @@ impl TempoBlock {
         }
     }
     /// With `live` the tempo and the key can be pressed. Returns which one was.
-    fn draw(&self, ui: &mut Ui, key: impl Hash, right: f32, outer: Rect, live: bool) -> Option<TempoPart> {
+    fn draw(&self, ui: &mut Ui, key: impl Hash, right: f32, outer: Rect, live: bool, remote: bool) -> Option<TempoPart> {
         let (bpm_a, key_a) = self.rects(outer, right);
         let first = bpm_a.or(key_a)?;
         let block = bpm_a.zip(key_a).map_or(first, |(a, b)| Rect {
@@ -306,8 +321,8 @@ impl TempoBlock {
             let grown = |a: Rect, up: f32, down: f32| Rect { min: a.min - vec2(4., up), max: a.max + vec2(4., down) };
             let gap = CHIP_GAP * 0.5;
             for (n, (part, a, menu, hint)) in [
-                (TempoPart::Bpm, bpm_a.map(|a| grown(a, 5., gap)), Desk::tempo_menu_id(), tr("Change the tempo")),
-                (TempoPart::Key, key_a.map(|a| grown(sub(a, -self.shift_w, 0., a.width() + self.shift_w, a.height()), gap, 5.)), Desk::key_menu_id(), tr("Change the key")),
+                (TempoPart::Bpm, bpm_a.map(|a| grown(a, 5., gap)), Desk::tempo_menu_id(), if remote { tr("Not available while connected to this device") } else { tr("Change the tempo") }),
+                (TempoPart::Key, key_a.map(|a| grown(sub(a, -self.shift_w, 0., a.width() + self.shift_w, a.height()), gap, 5.)), Desk::key_menu_id(), if remote { tr("Not available while connected to this device") } else { tr("Change the key") }),
             ]
             .into_iter()
             .enumerate()
@@ -343,6 +358,11 @@ impl TempoBlock {
         }
         pressed
     }
+}
+/// The pill of the Mix button next to repeat in the transport, `k` times its usual size.
+fn transport_mix_size(ui: &mut Ui, k: f32) -> Vec2 {
+    let text = ui.ctx.measure(tr("Mix"), 14. * k, Weight::Semibold).x;
+    vec2(text + 40. * k, 34. * k)
 }
 /// A narrower player puts the seek line on a row of its own.
 pub const SMALL_BAR: f32 = 640.;
@@ -620,6 +640,15 @@ impl Desk {
         .then(|| quality_line(&self.audio.format_label))
         .flatten();
         let three = (format_line.is_some() || old_format.is_some()) && a.height() >= size * 3.05;
+        let format_width = if three {
+            [format_line.as_ref(), old_format.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|(line, _)| ui.ctx.measure(line, size * 0.74, Weight::Regular).x)
+                .fold(0., f32::max)
+        } else {
+            0.
+        };
         fn name(t: &Track) -> &str {
             if t.title.is_empty() {
                 tr("Untitled")
@@ -642,7 +671,7 @@ impl Desk {
                 t.artists.iter().map(|ar| ui.ctx.measure(&ar.name, by_size, Weight::Regular).x).sum::<f32>()
                     + sep * (t.artists.len() - 1) as f32
             };
-            title.max(artists + if t.explicit { 24. } else { 0. }).ceil()
+            title.max(artists + if t.explicit { 24. } else { 0. }).max(format_width).ceil()
         };
         let can_like = !local_files::is_local_uri(&t.uri) && t.narration.is_none();
         // A suggestion of Smart Shuffle has the button for its playlist after the heart. The tempo makes
@@ -707,7 +736,7 @@ impl Desk {
                 ui.clip = clip.intersect(outer);
                 if let Some((b, at)) = tempo_at {
                     ui.opacity = base * x;
-                    b.draw(ui, "tempo", at + 26. * (1. - x) * self.v.bar_sign, outer, false);
+                    b.draw(ui, "tempo", at + 26. * (1. - x) * self.v.bar_sign, outer, false, false);
                 }
                 let old_tempo = old.as_ref().and_then(|s| self.tempo(&s.uri).cloned());
                 let old_at = old.as_ref().zip(old_tempo).and_then(|(s, t)| {
@@ -718,7 +747,7 @@ impl Desk {
                 });
                 if let Some((b, at)) = old_at {
                     ui.opacity = base * (1. - x);
-                    b.draw(ui, ("tempo", "old"), at, outer, false);
+                    b.draw(ui, ("tempo", "old"), at, outer, false, false);
                 }
             }
             (ui.clip, ui.opacity) = (clip, base);
@@ -757,14 +786,19 @@ impl Desk {
         }
         ui.clip = clip.intersect(outer);
         if let Some((b, at)) = tempo_at {
-            let live = self.movable().is_some();
-            let pressed = b.draw(ui, "tempo", at, outer, live);
+            let live = self.adjustable().is_some();
+            let remote = self.remote_target().is_some();
+            let pressed = b.draw(ui, "tempo", at, outer, live, remote);
             let (bpm, chip) = b.rects(outer, at);
             for (part, rect, id, menu) in [(TempoPart::Bpm, bpm, Self::tempo_menu_id(), &mut self.v.tempo_menu), (TempoPart::Key, chip, Self::key_menu_id(), &mut self.v.key_menu)] {
                 let Some(rect) = rect.filter(|_| live) else { continue };
                 if pressed == Some(part) {
-                    menu.on_bar();
-                    ui.ctx.toggle_popup(id)
+                    if remote {
+                        ui.ctx.toast(Some(Icon::Info), tr("Not available while connected to this device"));
+                    } else {
+                        menu.on_bar();
+                        ui.ctx.toggle_popup(id)
+                    }
                 }
                 menu.follow(rect, Corner::Radius(4.))
             }
@@ -797,32 +831,33 @@ impl Desk {
         };
         let flat = css::spotify();
         let (shuffle, shuffles) = self.shuffle_look(true);
-        let mix_on = self.extra.global_mix.on;
         for (dx, i, label, on, shown) in [
             (-104f32, shuffle, shuffles, a.shuffle, !dj),
             (-54., Icon::Backward, tr("Previous"), false, true),
             (54., Icon::Forward, tr("Next"), false, true),
             (104., repeat, repeats, !dj && a.repeat != RepeatMode::Off, !dj || speaks),
-            (154., Icon::Crossfade, tr("Mix all songs"), mix_on, !dj),
         ] {
             let drawn = match i {
                 Icon::Backward if flat && !css::see_through() => Icon::SkipBack,
                 Icon::Forward if flat && !css::see_through() => Icon::SkipForward,
                 i => i,
             };
-            let b = Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k));
-            if i == Icon::Crossfade {
-                self.v.mix_button = b;
-            }
-            if shown && icon(ui, dx as i32, b, drawn, label, on) {
+            if shown && icon(ui, dx as i32, Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k)), drawn, label, on) {
                 match i {
                     Icon::Shuffle | Icon::SmartShuffle => self.toggle_shuffle_active(),
                     Icon::Backward => self.skip(-1),
                     Icon::Forward => self.skip(1),
                     Icon::Music => self.dj_skip_speech(ui.ctx),
-                    Icon::Crossfade => ui.ctx.toggle_popup(Self::mix_menu_id()),
                     _ => self.cycle_repeat_active(),
                 }
+            }
+        }
+        if !dj {
+            let size = transport_mix_size(ui, k);
+            let b = rect(mid.x + (123. + 4.) * k, mid.y - size.y * 0.5, size.x, size.y);
+            self.v.mix_button = b;
+            if mixer::mix_pill(ui, "mix-all", b, tr("Mix all songs"), tr("Mix"), k, self.extra.global_mix.on) {
+                ui.ctx.toggle_popup(Self::mix_menu_id())
             }
         }
     }
@@ -874,12 +909,14 @@ impl Desk {
         // The transport is in the middle, unless that leaves no room for a short track line.
         let track = 84.;
         let mid = (w * 0.5).max(track + 150. + 12. + mid_w * 0.5);
+        let k = 0.86;
         self.track_line_tempo(ui, sub(a, track, 20., mid - mid_w * 0.5 - 12. - track, 48.), 14.5, tempo.as_ref());
-        self.transport(ui, vec2(a.left() + mid, a.top() + 30.), 0.86);
+        self.transport(ui, vec2(a.left() + mid, a.top() + 30.), k);
         if !speaking {
             self.progress(ui, sub(a, mid - mid_w * 0.5, 47., mid_w, 32.));
         }
-        let (tools, spare) = Tool::fitting(w - 10. - mid - mid_w * 0.5 - 12., dj);
+        let transport_right = if dj { mid_w * 0.5 } else { ((123. + 4.) * k + transport_mix_size(ui, k).x).max(mid_w * 0.5) };
+        let (tools, spare) = Tool::fitting(w - 10. - mid - transport_right - 12., dj);
         let loud = tools.contains(&Tool::Volume);
         let mut x = w - 10.;
         for tool in Tool::FROM_THE_RIGHT.into_iter().filter(|t| tools.contains(t)) {
@@ -926,8 +963,8 @@ impl Desk {
             self.v.expanded = true;
             return;
         }
-        // Over the settings there is no room for the sheet in Music. They open on the main page then.
-        if css::apple() && self.route == Route::Settings && !self.v.expanded && matches!(pane, Pane::Lyrics | Pane::Queue) {
+        // No room for a sheet over Settings or Themes in Music. Open it on the main page instead.
+        if css::apple() && self.route.is_local() && !self.v.expanded && matches!(pane, Pane::Lyrics | Pane::Queue) {
             self.go(Route::home());
             self.v.pane = Pane::None
         }
@@ -1018,16 +1055,28 @@ impl Desk {
             if audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) && ui.add(MenuItem::new(tr("Song options")).icon(Icon::Music)).clicked() {
                 (close, song) = (true, true)
             }
-            if let Some(t) = self.movable() {
-                let shift = self.extra.transpose.of(&t.uri);
+            if let Some(t) = self.adjustable() {
+                let uri = t.uri.clone();
+                let remote = self.remote_target().is_some();
+                let shift = self.extra.transpose.of(&uri);
                 let shown = if shift == 0 { String::new() } else { transpose::signed(shift) };
                 if ui.add(MenuItem::new(tr("Key")).icon(Icon::Piano).shortcut(&shown)).clicked() {
-                    (close, key) = (true, true)
+                    if remote {
+                        ui.ctx.toast(Some(Icon::Info), tr("Not available while connected to this device"));
+                        close = true;
+                    } else {
+                        (close, key) = (true, true)
+                    }
                 }
-                let pace = self.extra.paces.of(&t.uri);
+                let pace = self.extra.paces.of(&uri);
                 let shown = if pace == 1. { String::new() } else { song_tempo::percent(pace) };
                 if ui.add(MenuItem::new(tr("Tempo")).icon(Icon::Metronome).shortcut(&shown)).clicked() {
-                    (close, tempo) = (true, true)
+                    if remote {
+                        ui.ctx.toast(Some(Icon::Info), tr("Not available while connected to this device"));
+                        close = true;
+                    } else {
+                        (close, tempo) = (true, true)
+                    }
                 }
             }
             if width < SMALL_BAR {
@@ -1102,10 +1151,14 @@ impl Desk {
         }
     }
     /// The column on the right: queue, lyrics, song details, devices, audio output.
-    pub fn inspector(&mut self, ui: &mut Ui) {
+    pub fn inspector(&mut self, ui: &mut Ui, panel: Rect) {
         ui.spacing = 12.;
         let pane = self.v.last_pane;
         let a = row(ui, 36.);
+        // Paint the Canvas under the glass tabs, keeping them available while scrolling.
+        if pane == Pane::Details {
+            self.now_panel(ui, panel, a.bottom() + ui.spacing - panel.top());
+        }
         let tabs = [Pane::Queue, Pane::Lyrics, Pane::Details];
         let w = a.width() - 44.;
         if let Some(at) = tabs.iter().position(|p| *p == pane) {
@@ -1131,7 +1184,7 @@ impl Desk {
         }
         match pane {
             Pane::Queue => self.queue(ui),
-            Pane::Details => self.details(ui),
+            Pane::Details => (),
             Pane::Connect => self.connect_pane(ui),
             Pane::AudioOutput => self.devices(ui),
             _ => match self.audio.now_playing.clone() {
@@ -1179,6 +1232,7 @@ impl Desk {
         clear: bool,
     ) {
         let flat = css::spotify();
+        let user_queue = id == "queue-user";
         if flat {
             let b = sidebar::side_title(ui, label, 52.);
             let more = tr("Clear");
@@ -1302,17 +1356,16 @@ impl Desk {
         for (entry, r) in entries.iter().zip(responses.iter()) {
             let t = &entry.item.track;
             let clicked = r.clicked() && (still || !r.released);
+            let menu = if user_queue { Menu::queued(t.clone(), entry.snapshot) } else { Menu::track(t.clone(), None) };
             if r.rect.intersects(&ui.clip) {
-                self.v
-                    .right_targets
-                    .push((r.rect, Menu::track(t.clone(), None)));
+                self.v.right_targets.push((r.rect, menu.clone()));
             }
-            let menu = flat && clicked && sidebar::pressed_menu(ui, r.rect);
+            let more = flat && clicked && sidebar::pressed_menu(ui, r.rect);
             // The keyboard and screen readers play at once.
             let on_cover = !r.released || ui.ctx.input.pointer.is_some_and(|p| queue_cover(r.rect).contains(p));
             if picks && clicked && !r.double_clicked && !on_cover {
                 self.v.apple.line = Some((id.into(), entry.key.clone(), entry.snapshot))
-            } else if (clicked || picks && r.double_clicked) && !menu {
+            } else if (clicked || picks && r.double_clicked) && !more {
                 if self.remote_target().is_some() {
                     ui.ctx.toast(
                         Some(Icon::Info),
@@ -1322,8 +1375,8 @@ impl Desk {
                     self.player.play_upcoming(entry.snapshot)
                 }
             }
-            if r.secondary_clicked || menu {
-                self.popup(ui.ctx, Menu::track(t.clone(), None))
+            if r.secondary_clicked || more {
+                self.popup(ui.ctx, menu)
             }
         }
     }
@@ -1333,7 +1386,7 @@ impl Desk {
             state(ui, Icon::Queue, tr("Nothing up next"), tr("Right-click a song to queue it"), None);
             return;
         }
-        ScrollArea::new().id("next").fade(6., 28.).show(ui, |ui| {
+        panel_scroll(ui).id("next").fade(6., 28.).show(ui, |ui| {
             ui.spacing = 2.;
             self.queue_groups(ui)
         })
@@ -1410,6 +1463,14 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn canvas_fills_the_panel_from_the_top_without_stretching() {
+        let panel = rect(0., 0., 420., 547.);
+        let uv = canvas_uv(panel, 0.);
+        assert_eq!((uv.left(), uv.right(), uv.top()), (0., 1., 0.));
+        assert!((uv.height() * VH as f32 * panel.width() / VW as f32 - panel.height()).abs() < 0.01);
+        assert_eq!(canvas_uv(panel, 0.5).center(), vec2(0.5, 0.5));
+    }
     #[test]
     fn lyric_boundaries() {
         let mut l = lyrics::Lyrics::default();

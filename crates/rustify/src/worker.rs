@@ -35,14 +35,18 @@ pub enum ExportOutcome {
 pub enum Event {
     Outputs(Vec<(String, String)>),
     Account(String, String),
-    Saved(String, u64, bool),
+    Saved(String, Option<bool>),
     Page(Route, u64, Result<Arc<Page>, &'static str>),
+    /// An unchanged collection needs no new page. A failed check keeps the last good one.
+    Likes(u64, Result<Option<Arc<Page>>, ()>),
     /// `Err(true)` if the server does not have the picture. The bool is true
     /// when the bytes came from a local/disk cache and should show without a fade.
     Art(String, Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>, bool),
     SearchMore(Route, SearchGroup, u64, Result<SearchData, &'static str>),
     Canvas(String, u64, Result<Option<canvas::CanvasInfo>, ()>),
     Movie(String, u64, Vec<Arc<Vec<u8>>>),
+    /// Spotify's Mix of a playlist: whether it is mixed there and its chosen transitions.
+    PlaylistMix(String, Result<rustify_core::mix::PlaylistMix, &'static str>),
     History(Option<Vec<RecentItem>>),
     /// The chips above the liked songs, and the tags of some of those songs.
     Moods(Vec<rustify_core::moods::Mood>),
@@ -69,9 +73,10 @@ pub enum Event {
     /// The sound of a preview by its address.
     Clip(String, Option<Vec<u8>>),
     Readings(String, Vec<rustify_core::readings::LineReading>),
-    ConnectTracks(Vec<String>, Vec<Track>),
+    ConnectTracks(Vec<String>, Vec<(String, Track)>),
     DownloadProgress(String, String, usize, usize),
     DownloadDone(String, DownloadOutcome),
+    DownloadRemoved(Result<Option<OfflineManifest>, ()>),
     ExportProgress(u64, String, usize, usize),
     ExportDone(u64, ExportOutcome),
     ProfileSaved(String, String, Result<(), ()>),
@@ -102,6 +107,14 @@ pub struct Jobs {
 impl Jobs {
     pub fn send(&self, event: Event) {
         let _ = self.tx.send(event);
+    }
+    pub fn check_saved(&self, uri: String) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let result = in_time(actions::are_in_library(&j.api, std::slice::from_ref(&uri))).await;
+            let saved = result.and_then(|rows| rows.first().map(|(_, value)| *value));
+            j.send(Event::Saved(uri, saved));
+        });
     }
     /// Changes the display name of the signed-in listener.
     pub fn set_profile_name(&self, username: String, name: String) {
@@ -215,10 +228,38 @@ impl Jobs {
             j.send(Event::Page(r, id, data));
         });
     }
+    pub fn refresh_likes(&self, id: u64, previous: Arc<Page>, retry: bool) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let Page::List(list) = previous.as_ref() else { return j.send(Event::Likes(id, Err(()))) };
+            #[cfg(feature = "lab")]
+            if let Some(page) = lab::fixture::page(&Route::item(LIKED)).await {
+                return j.send(Event::Likes(id, page.map(|p| Some(Arc::new(p))).map_err(|_| ())));
+            }
+            // On a return after a failure, try the usual playlist fallback too.
+            // Never replace a live collection with an older offline download.
+            if retry {
+                let result = in_time(j.fetch_online(&Route::item(LIKED))).await;
+                return j.send(Event::Likes(id, result.map(|p| Some(Arc::new(p))).ok_or(())));
+            }
+            let pf = Pathfinder::new(j.api.clone());
+            let result = in_time(refresh_liked_songs(&pf, list)).await
+                .ok_or(()).map(|p| p.map(|l| Arc::new(Page::List(l))));
+            j.send(Event::Likes(id, result));
+        });
+    }
     pub fn search_more(&self, r: Route, query: String, group: SearchGroup, offset: u64) {
         let j = self.clone();
         tokio::spawn(async move {
             let pf = Pathfinder::new(j.api.clone());
+            #[cfg(feature = "lab")]
+            if let Some(page) = lab::fixture::page(&r).await {
+                let more = match page {
+                    Ok(Page::Search(s)) => Ok(s),
+                    _ => Err(tr("Request timed out. Try again.")),
+                };
+                return j.send(Event::SearchMore(r, group, offset, more));
+            }
             let data = tokio::time::timeout(
                 Duration::from_secs(40),
                 load_search_page(&pf, &query, group, offset),
@@ -513,6 +554,19 @@ impl Jobs {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::PickedCover(playlist, native::pick_image())));
     }
+    pub fn playlist_mix(&self, uri: String) {
+        #[cfg(feature = "lab")]
+        if lab::fixture::active() {
+            self.send(Event::PlaylistMix(uri, Err("fixture")));
+            return;
+        }
+        let j = self.clone();
+        tokio::spawn(async move {
+            let sp = SpClient::new(j.api.clone());
+            let mix = sp.playlist_mix(&uri).await.map_err(|_| "playlist mix");
+            j.send(Event::PlaylistMix(uri, mix));
+        });
+    }
     pub fn export_tracks(
         &self,
         id: u64,
@@ -710,23 +764,23 @@ impl Jobs {
                 .filter(|u| u.starts_with("spotify:track:"))
                 .cloned()
                 .collect();
-            if !tracks.is_empty() {
-                out.extend(
-                    load_tracks(&j.api, &tracks)
-                        .await
-                        .into_iter()
-                        .filter(|t| t.playable && t.title != "Unavailable track"),
-                );
+            let results = load_track_results(&j.api, &tracks).await;
+            for (uri, result) in tracks.into_iter().zip(results) {
+                if let Some(track) = result {
+                    out.push((uri, track));
+                }
             }
             let pf = Pathfinder::new(j.api.clone());
             for uri in uris.iter().filter(|u| u.starts_with("spotify:episode:")) {
                 if let Ok(ep) = podcast::load_episode(&pf, uri).await {
-                    out.push(ep.as_track());
+                    out.push((uri.clone(), ep.as_track()));
                 }
             }
             if let Ok(mut cache) = j.tracks.lock() {
-                for track in &out {
-                    cache.insert(track.uri.clone(), track.clone());
+                for (uri, track) in &out {
+                    if track.playable {
+                        cache.insert(uri.clone(), track.clone());
+                    }
                 }
             }
             j.send(Event::ConnectTracks(uris, out));
@@ -762,6 +816,17 @@ impl Jobs {
             j.send(Event::Movie(u, token, frames));
         })
     }
+    pub fn remove_download(&self, uri: String, mut manifest: OfflineManifest) {
+        let j = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let cache = AudioCache::default_dir();
+            let result = manifest.remove_and_save(&uri, &cache, &OfflineManifest::default_path())
+                .map(|removed| removed.then_some(manifest))
+                .map_err(|_| ());
+            j.send(Event::DownloadRemoved(result));
+        });
+    }
+
     pub fn download_playlist(
         &self,
         uri: String,
@@ -851,7 +916,7 @@ async fn download_playlist_job(
             return DownloadOutcome::Cancelled;
         }
         if !cache.is_pinned(track_uri) {
-            let result = wait_or_cancel(download_track(&sp, cache, track_uri), cancel).await;
+            let result = wait_or_cancel(download_track(&sp, cache, track_uri, quality), cancel).await;
             match result {
                 None => return DownloadOutcome::Cancelled,
                 Some(Err(e)) => {
@@ -908,7 +973,7 @@ async fn export_tracks_job(
         if idx > 0 {
             j.send(Event::ExportProgress(id, title.clone(), idx, total));
         }
-        match wait_or_cancel(export_track(&sp, &cache, &track, &dir), cancel).await {
+        match wait_or_cancel(export_track(&sp, &cache, &track, &dir, quality), cancel).await {
             None => return ExportOutcome::Cancelled,
             Some(Ok(_)) => {
                 saved += 1;
@@ -941,6 +1006,7 @@ async fn export_track(
     cache: &AudioCache,
     track: &Track,
     dir: &std::path::Path,
+    quality: AudioQuality,
 ) -> Result<PathBuf, SpotifyError> {
     if !track.playable
         || track.uri.is_empty()
@@ -955,23 +1021,19 @@ async fn export_track(
     let resolved = sp
         .resolved_track_uri(&track.uri)
         .await
+        .ok()
+        .flatten()
         .unwrap_or_else(|| track.uri.clone());
     let cached = cache
-        .get(&track.uri)
-        .or_else(|| (resolved != track.uri).then(|| cache.get(&resolved)).flatten());
+        .get_for_download(&track.uri, quality)
+        .or_else(|| (resolved != track.uri).then(|| cache.get_for_download(&resolved, quality)).flatten());
     let (format, data) = match cached {
         Some(v) => v,
         None => sp.fetch_decrypted_ogg(&resolved).await?,
     };
     let data = rustify_core::downloads::playable_ogg(&data);
     let path = rustify_core::downloads::export_file_path(dir, track, format);
-    let ext = rustify_core::downloads::audio_extension(format);
-    let tmp = path.with_extension(format!("{ext}.part"));
-    std::fs::write(&tmp, data)?;
-    if let Err(e) = std::fs::rename(&tmp, &path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.into());
-    }
+    rustify_core::downloads::write_export(&path, data)?;
     Ok(path)
 }
 
@@ -990,16 +1052,19 @@ async fn download_track(
     sp: &SpClient,
     cache: &AudioCache,
     track_uri: &str,
+    quality: AudioQuality,
 ) -> Result<(), SpotifyError> {
     let resolved = sp
         .resolved_track_uri(track_uri)
         .await
+        .ok()
+        .flatten()
         .unwrap_or_else(|| track_uri.to_string());
-    if let Some((format, data)) = cache.get(track_uri) {
+    if let Some((format, data)) = cache.get_for_download(track_uri, quality) {
         return cache.put_pinned(track_uri, format, rustify_core::downloads::playable_ogg(&data));
     }
     if resolved != track_uri {
-        if let Some((format, data)) = cache.get(&resolved) {
+        if let Some((format, data)) = cache.get_for_download(&resolved, quality) {
             return cache.put_pinned(track_uri, format, rustify_core::downloads::playable_ogg(&data));
         }
     }

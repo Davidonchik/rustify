@@ -754,6 +754,7 @@ pub struct Extras {
     pub discord_migrated: bool,
     pub discord_source: DiscordSource,
     pub canvas: bool,
+    pub canvas_migrated: bool,
     pub reduce: bool,
     /// The library is folded to covers.
     pub compact: bool,
@@ -781,6 +782,12 @@ pub struct Extras {
     pub artists_width: f32,
     /// Width the listener gave the library. 0 is the usual one.
     pub library_width: f32,
+    /// Inner size of the main window in points, saved when it closes.
+    #[serde(default)]
+    pub window_size: Option<[f32; 2]>,
+    /// Outer top-left of the main window in screen pixels, saved with its size.
+    #[serde(default)]
+    pub window_pos: Option<[i32; 2]>,
     /// From before every theme had settings of its own, like `plain`, `theme_background` and `glass`.
     /// [`themes::convert`] puts them there.
     #[serde(skip_serializing)]
@@ -972,6 +979,16 @@ impl Extras {
         self.discord = true;
         true
     }
+    /// Canvas is on by default in every theme. Existing configs predate the marker and
+    /// migrate once; turning the switch off afterwards is preserved.
+    pub fn migrate_canvas_default(&mut self) -> bool {
+        if self.canvas_migrated {
+            return false;
+        }
+        self.canvas_migrated = true;
+        self.canvas = true;
+        true
+    }
     /// Keeps what was removed from the history out of it. The last 500 are remembered.
     pub fn hide_recent(&mut self, uris: Vec<String>) {
         self.hidden_recent.retain(|u| !uris.contains(u));
@@ -1003,6 +1020,14 @@ impl Extras {
 }
 pub type Pages = HashMap<Route, Arc<Page>>;
 #[derive(Default)]
+pub struct LikedSync {
+    pub checked: Option<Instant>,
+    pub in_flight: Option<u64>,
+    pub focused: bool,
+    pub requested: bool,
+    pub failures: u32,
+}
+#[derive(Default)]
 pub struct View {
     pub apple: apple::State,
     pub card_seq: u64,
@@ -1016,7 +1041,8 @@ pub struct View {
     /// Songs that recommendations are not made from. `None` until a menu asked for them.
     pub ignored: Option<HashSet<String>>,
     pub moods: Moods,
-    pub revision: u64,
+    checking_membership: HashSet<String>,
+    pub liked_sync: LikedSync,
     pub radio_seq: u64,
     /// The radio of an artist or a song that was asked for: the playlist by what it is made from.
     pub radios: HashMap<String, String>,
@@ -1167,6 +1193,7 @@ pub struct View {
     pub page_targets: usize,
     pub create_add_track: Option<Arc<[Track]>>,
     pub sleep: Option<SleepTimer>,
+    pub sleep_finished: Option<u64>,
     pub credits: Option<credits::Modal>,
     pub cover_view: Option<cover_view::CoverView>,
     pub logout: bool,
@@ -1181,6 +1208,7 @@ pub struct View {
     /// The settings could not be written the last time.
     pub unsaved: bool,
     pub error_serial: u64,
+    pub notice_serial: u64,
     pub empty_next_serial: u64,
     pub finished: u64,
     pub saved_at: f64,
@@ -1280,6 +1308,7 @@ pub struct View {
     pub remote_tracks: HashMap<String, Track>,
     pub connect_fetching: HashSet<String>,
     pub connect_skipped: HashSet<String>,
+    pub connect_retry: HashMap<String, f64>,
     pub connect_fetch_at: f64,
     pub connect_remote: String,
     pub connect_prefetched: String,
@@ -1298,12 +1327,44 @@ pub struct View {
     pub export_queue: Vec<offline::ExportRequest>,
     pub export_seq: u64,
     pub pending_download_pick: Option<offline::ExportPick>,
+    pub removing_download: bool,
     /// Track selection mode in the song table.
     pub selecting: bool,
     pub selection_uri: String,
     pub selected_tracks: HashSet<String>,
     pub selection_anchor: Option<usize>,
 }
+impl View {
+    pub fn begin_membership(&mut self, uri: &str) -> bool {
+        !self.membership.contains_key(uri) && self.checking_membership.insert(uri.into())
+    }
+
+    pub fn finish_membership(&mut self, uri: String, saved: Option<bool>) {
+        self.checking_membership.remove(&uri);
+        if let Some(value) = saved {
+            // A local edit of this item takes precedence over an earlier lookup.
+            self.membership.entry(uri).or_insert(value);
+        }
+    }
+}
+
+#[test]
+fn membership_checks_retry_and_respect_edits_to_the_same_item() {
+    let mut v = View::default();
+    assert!(v.begin_membership("a"));
+    assert!(!v.begin_membership("a"));
+    v.finish_membership("a".into(), None);
+    assert!(!v.membership.contains_key("a"));
+    assert!(v.begin_membership("a"));
+    assert!(v.begin_membership("b"));
+    v.membership.insert("b".into(), false);
+    v.finish_membership("a".into(), Some(true));
+    v.finish_membership("b".into(), Some(true));
+    assert!(v.membership["a"]);
+    assert!(!v.membership["b"]);
+    assert!(!v.begin_membership("a"));
+}
+
 /// An endless list on the search page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ListKind {
@@ -1311,6 +1372,45 @@ pub enum ListKind {
     /// Covers close to `wish` wide, `gap` apart.
     Cards { wish: f32, gap: f32 },
 }
+impl View {
+    pub fn record_connect_track(&mut self, (uri, track): (String, Track)) {
+        self.connect_retry.remove(&uri);
+        if track.playable {
+            self.remote_tracks.insert(uri, track);
+        } else {
+            self.connect_skipped.insert(uri);
+        }
+    }
+
+    pub fn retry_missing_tracks(&mut self, requested: Vec<String>, now: f64) {
+        self.connect_retry.retain(|_, until| *until > now);
+        for uri in requested {
+            if !self.remote_tracks.contains_key(&uri) && !self.connect_skipped.contains(&uri) {
+                self.connect_retry.insert(uri, now + 60.);
+            }
+        }
+    }
+
+    pub fn connect_track_due(&self, uri: &str, now: f64) -> bool {
+        !self.connect_skipped.contains(uri)
+            && self.connect_retry.get(uri).is_none_or(|until| now >= *until)
+    }
+}
+
+#[test]
+fn only_failed_connect_lookups_are_retried() {
+    let mut view = View::default();
+    view.record_connect_track(("blocked".into(), Track { playable: false, ..Default::default() }));
+    view.retry_missing_tracks(vec!["blocked".into(), "missing".into()], 5.);
+    assert!(!view.connect_track_due("blocked", 100.));
+    assert!(!view.connect_track_due("missing", 64.));
+    assert!(view.connect_track_due("missing", 65.));
+    let song = Track { title: "Unavailable track".into(), playable: true, ..Default::default() };
+    view.record_connect_track(("missing".into(), song));
+    assert!(view.remote_tracks.contains_key("missing"));
+    assert!(view.connect_retry.is_empty());
+}
+
 impl ListKind {
     /// Items in a row and the height of a row, in a list this wide.
     pub fn rows(self, width: f32) -> (usize, f32) {
@@ -1421,6 +1521,8 @@ pub fn friendly(e: &str) -> &'static str {
         tr("Check your audio output device and try again.")
     } else if e.contains("local file") {
         tr("File unavailable. Rescan your music folders.")
+    } else if e.starts_with("Skipped track") {
+        tr("Couldn’t play this track. Skipping to the next one.")
     } else {
         tr("Couldn’t load this item. Check your connection and try again.")
     }
@@ -1428,28 +1530,20 @@ pub fn friendly(e: &str) -> &'static str {
 /// Order of the places in the library column. Pages slide in from the side they are on.
 
 fn parse_iso_seconds(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    if b.len() < 19 {
-        return None;
-    }
-    let num = |start: usize, len: usize| -> Option<i64> {
-        std::str::from_utf8(&b[start..start + len]).ok()?.parse().ok()
-    };
-    let (y, m, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
-    let (hh, mm, ss) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
-        return None;
-    }
-    Some(days_from_civil(y, m, d) * 86_400 + hh * 3_600 + mm * 60 + ss)
+    Some(rustify_core::friends::parse_iso_ms(s)?.div_euclid(1000))
 }
 
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = y - i64::from(m <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+#[test]
+fn added_times_use_the_offset_and_calendar_date() {
+    let utc = parse_iso_seconds("2026-01-01T10:00:00Z");
+    assert_eq!(utc, Some(1767261600));
+    assert_eq!(parse_iso_seconds("2026-01-01T12:00:00.250+02:00"), utc);
+    assert_eq!(parse_iso_seconds("2026-01-01T06:30:00-03:30"), utc);
+    assert_eq!(parse_iso_seconds("1969-12-31T23:59:59.500Z"), Some(-1));
+    assert!(parse_iso_seconds("2024-02-29T00:00:00Z").is_some());
+    assert!(parse_iso_seconds("2026-02-29T00:00:00Z").is_none());
+    assert!(parse_iso_seconds("2026-04-31T00:00:00Z").is_none());
+    assert!(parse_iso_seconds("2026-01-01T12:00:00+02:60").is_none());
 }
 
 fn civil_from_days(z: i64) -> (i64, i64, i64) {
@@ -1653,6 +1747,22 @@ mod tests {
         let mut legacy: Extras = serde_json::from_str("{\"discord\":false}").unwrap();
         assert!(legacy.migrate_discord_default());
         assert!(legacy.discord);
+    }
+    #[test]
+    fn canvas_defaults_on_with_one_time_opt_out() {
+        let mut fresh = Extras::default();
+        assert!(!fresh.canvas_migrated && !fresh.canvas);
+        assert!(fresh.migrate_canvas_default());
+        assert!(fresh.canvas);
+        assert!(!fresh.migrate_canvas_default());
+        fresh.canvas = false;
+        let mut restored: Extras =
+            serde_json::from_slice(&serde_json::to_vec(&fresh).unwrap()).unwrap();
+        assert!(!restored.migrate_canvas_default());
+        assert!(!restored.canvas);
+        let mut legacy: Extras = serde_json::from_str("{\"canvas\":false}").unwrap();
+        assert!(legacy.migrate_canvas_default());
+        assert!(legacy.canvas);
     }
     #[test]
     fn discord_shows_one_activity_at_a_time() {

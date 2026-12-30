@@ -28,6 +28,8 @@ pub enum Menu {
     /// The shorter one of the sheet with the song that plays and of the liked songs, in the order that
     /// Spotify has. On the page of an artist it has a bit more, and does not lead there.
     Short(Box<Track>, Option<String>),
+    /// A song of the user queue, at its index in the published `upcoming` snapshot.
+    Queued(Box<Track>, usize),
     /// The one of a record on the page of an artist and in the lists of songs, as in Spotify.
     Record(Box<LibraryItem>),
     Artist {
@@ -81,6 +83,9 @@ impl Menu {
     pub fn track(t: Track, src: Option<(String, String)>) -> Self {
         Self::Song(Box::new(t), src)
     }
+    pub fn queued(t: Track, index: usize) -> Self {
+        Self::Queued(Box::new(t), index)
+    }
     pub fn artist(artist: ArtistRef) -> Self {
         Self::Artist {
             uri: artist.uri,
@@ -107,6 +112,7 @@ impl Menu {
                     .unwrap_or_default()
             ),
             Short(t, by) => format!("short:{}:{}", t.uri, by.is_some()),
+            Queued(t, i) => format!("queued:{}:{i}", t.uri),
             Record(i) => format!("record:{}", i.uri),
             Artist { uri, .. } => format!("artist:{uri}"),
             Library(i) => format!("library:{}", i.uri),
@@ -155,6 +161,22 @@ pub struct PickState {
     pub error: Option<&'static str>,
 }
 impl PickState {
+    fn open_folder(&mut self, folder: LibraryItem, serial: &mut u64) {
+        // The picker can close and reopen while a request is still in flight.
+        *serial += 1;
+        self.request = *serial;
+        self.folder = Some(folder);
+        self.items = None;
+        self.loading = true;
+        self.error = None;
+        self.query.clear();
+        self.focus = true;
+    }
+
+    pub fn expects(&self, folder: &str, request: u64) -> bool {
+        self.request == request && self.folder.as_ref().is_some_and(|f| f.uri == folder)
+    }
+
     fn new(tracks: Arc<[Track]>) -> Self {
         Self {
             tracks,
@@ -167,6 +189,19 @@ impl PickState {
             error: None,
         }
     }
+}
+
+#[test]
+fn reopening_the_same_folder_rejects_the_first_reply() {
+    let mut serial = 0;
+    let folder = LibraryItem { uri: "folder".into(), ..Default::default() };
+    let mut first = PickState::new(Arc::from([]));
+    first.open_folder(folder.clone(), &mut serial);
+    let mut second = PickState::new(Arc::from([]));
+    second.open_folder(folder, &mut serial);
+    assert!(!second.expects("folder", first.request));
+    assert!(!second.expects("another", second.request));
+    assert!(second.expects("folder", second.request));
 }
 
 pub enum Submenu {
@@ -330,6 +365,7 @@ enum Do {
     PlayTrack,
     Queue(bool),
     QueueAll(Arc<[Track]>),
+    RemoveUpcoming(usize),
     Edit(String),
     Pin(String, bool),
     Sleep(SleepChoice),
@@ -462,6 +498,8 @@ pub fn opened_from(ctx: &mut Context, a: Rect) -> bool {
 
 const ROW_H: f32 = 38.;
 const MENU_PAD: f32 = 10.;
+// Bubble clips one point inside its border. Leave the full width of every menu item to its label.
+const MENU_BAR: f32 = 1. - MENU_PAD;
 const DIVIDER_H: f32 = 9.;
 const MENU_TEXT: f32 = 14.5;
 /// From the edge of a row to its label, past the icon or the mark.
@@ -485,7 +523,7 @@ enum PickAction {
 
 impl Desk {
     pub fn popup(&mut self, ctx: &mut Context, menu: Menu) {
-        if matches!(&menu, Menu::Song(t, _) | Menu::Short(t, _) if t.narration.is_some()) {
+        if matches!(&menu, Menu::Song(t, _) | Menu::Short(t, _) | Menu::Queued(t, _) if t.narration.is_some()) {
             self.open_dj();
             return;
         }
@@ -964,6 +1002,15 @@ impl Desk {
                     );
                 }
             }
+            Queued(t, index) => {
+                let mut song = self.options(&Song(t.clone(), None), ctx);
+                let at = song.len().min(2);
+                song.insert(
+                    at,
+                    Entry::new(Icon::Trash, tr("Remove from queue"), Do::RemoveUpcoming(*index)).danger(),
+                );
+                list = song
+            }
             Artist { uri, name } => {
                 let following = self.saved(uri);
                 list.push(Entry::new(
@@ -1300,7 +1347,7 @@ impl Desk {
                 if self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_none()) {
                     list.push(Entry::new(Icon::Music, tr("Song options"), Do::SongOptions))
                 }
-                if let Some(t) = self.movable() {
+                if let Some(t) = self.adjustable() {
                     let shift = self.extra.transpose.of(&t.uri);
                     let entry = Entry::new(Icon::Piano, tr("Key"), Do::Key);
                     list.push(if shift == 0 { entry } else { entry.hint(transpose::signed(shift)) });
@@ -1411,7 +1458,7 @@ impl Desk {
             let need = words.fold(0., f32::max) + MENU_INDENT + 18. + 2. * MENU_PAD;
             let least = match m {
                 _ if css::apple() => 200.,
-                Song(..) | Short(..) | Record(_) | Artist { .. } => 286.,
+                Song(..) | Short(..) | Queued(..) | Record(_) | Artist { .. } => 286.,
                 _ => 278.,
             };
             need.clamp(least, 420.)
@@ -1522,23 +1569,6 @@ impl Desk {
             (Submenu::Order(a), SubKind::Order(b)) => a == b,
             (Submenu::Share(a), SubKind::Share(b)) => a == b,
             _ => false,
-        }
-    }
-
-    fn open_pick_folder(&mut self, folder: LibraryItem, request: u64) {
-        if let Some(Submenu::Pick(pick)) = self.v.submenu.as_mut() {
-            pick.folder = Some(folder);
-            pick.items = None;
-            pick.loading = true;
-            pick.error = None;
-            pick.query.clear();
-            pick.request = request;
-            pick.focus = true;
-        }
-        if let Some(Submenu::Pick(pick)) = self.v.submenu.as_ref() {
-            if let Some(folder) = &pick.folder {
-                self.jobs.library_folder(folder.uri.clone(), request);
-            }
         }
     }
 
@@ -1858,7 +1888,7 @@ impl Desk {
                             para(ui, tr("No editable playlists. Create one in Your Library."));
                         }
                         let indent = if entries.iter().any(|e| e.marked || e.icon.is_some()) { MENU_INDENT } else { PLAIN_INDENT };
-                        ScrollArea::new().show(ui, |ui| {
+                        ScrollArea::new().bar_inset(MENU_BAR).show(ui, |ui| {
                             ui.spacing = 0.;
                             for (n, entry) in entries.into_iter().enumerate() {
                                 if n > 0 && entry.divider {
@@ -2075,13 +2105,11 @@ impl Desk {
                     self.v.menu = Some(m);
                 }
                 PickAction::OpenFolder(folder) => {
-                    let request = if let Some(Submenu::Pick(pick)) = self.v.submenu.as_mut() {
-                        pick.request += 1;
-                        pick.request
-                    } else {
-                        1
-                    };
-                    self.open_pick_folder(folder, request);
+                    if let Some(Submenu::Pick(pick)) = self.v.submenu.as_mut() {
+                        let uri = folder.uri.clone();
+                        pick.open_folder(folder, &mut self.serial);
+                        self.jobs.library_folder(uri, pick.request);
+                    }
                     self.v.menu = Some(m);
                 }
                 PickAction::Add(item, tracks) => {
@@ -2159,9 +2187,15 @@ impl Desk {
                         self.popup_from(ctx, Menu::track(t, None), self.v.menu_anchor)
                     }
                 }
+                Do::Key if self.remote_target().is_some() => {
+                    ctx.toast(Some(Icon::Info), tr("Not available while connected to this device"));
+                }
                 Do::Key => {
                     self.v.key_menu = transpose::SongMenu::from_more(self.v.more);
                     ctx.set_popup(Self::key_menu_id(), true)
+                }
+                Do::Tempo if self.remote_target().is_some() => {
+                    ctx.toast(Some(Icon::Info), tr("Not available while connected to this device"));
                 }
                 Do::Tempo => {
                     self.v.tempo_menu = transpose::SongMenu::from_more(self.v.more);
@@ -2199,7 +2233,7 @@ impl Desk {
                     }
                 }
                 Do::PlayTrack => {
-                    if let Song(t, _) | Short(t, _) = m {
+                    if let Song(t, _) | Short(t, _) | Queued(t, _) = m {
                         if self.track_blocked(&t) {
                             ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
                         } else {
@@ -2216,7 +2250,7 @@ impl Desk {
                     ctx.toast(Some(Icon::Queue), tr("Added to queue"))
                 }
                 Do::Queue(next) => {
-                    if let Song(t, _) | Short(t, _) = m {
+                    if let Song(t, _) | Short(t, _) | Queued(t, _) = m {
                         if self.track_blocked(&t) {
                             ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
                         } else if next {
@@ -2226,6 +2260,13 @@ impl Desk {
                             self.queue_track_active(&t, false);
                             ctx.toast(Some(Icon::Queue), tr("Added to queue"));
                         }
+                    }
+                }
+                Do::RemoveUpcoming(index) => {
+                    if self.remote_target().is_some() {
+                        ctx.toast(Some(Icon::Info), tr("Queue is controlled on the active device."));
+                    } else {
+                        self.player.remove_upcoming(index);
                     }
                 }
                 Do::Sleep(choice) => match choice {
@@ -2352,7 +2393,7 @@ impl Desk {
                     submenu_label_row(ui, tr("No artists listed"));
                     return None;
                 }
-                ScrollArea::new().id("artists").show(ui, |ui| {
+                ScrollArea::new().id("artists").bar_inset(MENU_BAR).show(ui, |ui| {
                     ui.spacing = 0.;
                     let mut open = None;
                     for (n, ar) in artists.iter().enumerate() {
@@ -2500,6 +2541,7 @@ impl Desk {
                 let mut action = None;
                 ScrollArea::new()
                     .id("pick-list")
+                    .bar_inset(MENU_BAR)
                     .height(list_h)
                     .fade(6., 14.)
                     .show(ui, |ui| {

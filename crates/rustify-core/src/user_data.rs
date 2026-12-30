@@ -233,6 +233,21 @@ pub fn read_settings(path: &Path) -> Option<Vec<u8>> {
     read.ok()
 }
 
+/// Keep the original until a damaged settings file has been backed up.
+pub fn read_json_settings<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let bytes = read_settings(path)?;
+    match serde_json::from_slice(&bytes) {
+        Ok(value) => Some(value),
+        Err(_) => {
+            if let Err(e) = fs::write(path.with_extension("json.bak"), &bytes) {
+                eprintln!("{} is left alone: {e}", path.display());
+                UNREAD.lock().unwrap_or_else(|e| e.into_inner()).push(path.into());
+            }
+            None
+        }
+    }
+}
+
 /// Replaces a settings file in one step.
 pub fn write_settings(path: &Path, bytes: &[u8]) -> Result<(), SpotifyError> {
     if UNREAD.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == path) {
@@ -248,13 +263,7 @@ pub fn write_settings(path: &Path, bytes: &[u8]) -> Result<(), SpotifyError> {
 }
 
 pub fn load_preferences_from(path: &Path) -> Preferences {
-    let Some(bytes) = read_settings(path) else {
-        return Preferences::default();
-    };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        let _ = fs::write(path.with_extension("json.bak"), &bytes);
-        Preferences::default()
-    })
+    read_json_settings(path).unwrap_or_default()
 }
 
 pub fn load_preferences() -> Preferences {
@@ -393,6 +402,24 @@ mod tests {
         save_preferences_to(&path, &Preferences::default()).unwrap();
         assert_eq!(fs::read(path.with_extension("json.bak")).unwrap(), b"kept");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_backup_protects_the_original_until_a_successful_read() {
+        let dir = std::env::temp_dir().join(format!("rustify-backup-{}", std::process::id()));
+        let path = dir.join("prefs.json");
+        let backup = path.with_extension("json.bak");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(&path, "{ damaged").unwrap();
+        let prefs = load_preferences_from(&path);
+        assert!(save_preferences_to(&path, &prefs).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{ damaged");
+
+        fs::remove_dir(&backup).unwrap();
+        let prefs = load_preferences_from(&path);
+        save_preferences_to(&path, &prefs).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), b"{ damaged");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

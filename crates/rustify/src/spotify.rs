@@ -69,7 +69,7 @@ fn slab(id: &str, a: Rect) -> Panel {
     Panel::new(id, a).padding(0.).corner(corner()).material(plain)
 }
 /// How round the panels are. What is on them comes close to their corners.
-fn corner() -> f32 {
+pub(super) fn corner() -> f32 {
     css::active().radius.map_or(if css::see_through() { 14. } else { 8. }, |r| r.min(24.))
 }
 
