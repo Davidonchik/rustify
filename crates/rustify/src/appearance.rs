@@ -47,6 +47,7 @@ pub fn settings_of(skin: Skin) -> &'static [Setting] {
         Skin::Glass => glass::SETTINGS,
         Skin::Spotify => spotify::SETTINGS,
         Skin::Apple => apple::SETTINGS,
+        Skin::CrimsonGlass => crimson_glass::SETTINGS,
     }
 }
 

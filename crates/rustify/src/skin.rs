@@ -76,6 +76,15 @@ fn preview_dark(ui: &mut Ui, a: Rect, skin: Skin) {
             p.fill(at(47.3, 49.8, 5.4, 5.4), Corner::Capsule, Color::WHITE);
             p.fill(at(78., 51.8, 15., 1.4), 1., line);
         }
+        Skin::CrimsonGlass => {
+            p.fill(a, 6., Color::hex(0x09090d));
+            p.fill(at(0., 0., 22., 50.), 4., Color::white(0.06));
+            p.fill(at(7.5, 6.5, 7., 7.), Corner::Capsule, Color::hex(0xff2e4c));
+            p.fill(at(32., 4., 36., 5.), Corner::Capsule, Color::white(0.14));
+            p.fill(at(26., 14., 54., 18.), 4., Color::white(0.08));
+            p.fill(at(0., 51., 84., 9.), 2., Color::white(0.08));
+            p.fill(at(0., 51., 34., 1.5), 0., Color::hex(0xff2e4c));
+        }
     }
 }
 /// Width of one of the versions in `w`.
@@ -97,6 +106,7 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
             Skin::Spotify => tr("Looks like the desktop app. Lightest on the GPU."),
             Skin::Glass => tr("Blurred glass over the artwork."),
             Skin::Apple => tr("Looks like Music on a Mac."),
+            Skin::CrimsonGlass => tr("Stream-first glass layout with a collapsible rail."),
         };
         let (r, h) = hit_line(ui, ("skin", n), b, name);
         if let Some(node) = ui.ctx.access_edit(r.id) {

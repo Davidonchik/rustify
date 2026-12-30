@@ -219,7 +219,7 @@ impl Desk {
         show_news
     }
     /// Blurred artwork behind everything.
-    fn backdrop(&mut self, ctx: &mut Context, g: ImageId) {
+    pub(super) fn backdrop(&mut self, ctx: &mut Context, g: ImageId) {
         // While a page loads there is no telling what it looks like, so all stays as it was.
         if self.pages.contains_key(&self.route) && self.v.wall_route.as_ref() != Some(&self.route) {
             self.v.wall_route = Some(self.route.clone())
@@ -292,6 +292,8 @@ impl Desk {
             self.spotify_layout(ctx)
         } else if css::apple() {
             self.apple_layout(ctx)
+        } else if css::crimson_glass() {
+            self.crimson_glass_layout(ctx, g)
         } else {
             self.backdrop(ctx, g);
             if self.extra.theme_choice("background") == "From the theme" {
@@ -303,7 +305,7 @@ impl Desk {
         #[cfg(feature = "lab")]
         self.tuner(ctx);
     }
-    fn layout(&mut self, ctx: &mut Context) {
+    pub(super) fn layout(&mut self, ctx: &mut Context) {
         self.drop_pane(ctx);
         let (t, s) = (self.look, ctx.screen);
         let gap = t.gap;

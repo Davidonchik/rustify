@@ -256,6 +256,7 @@ fn scroll_page(ui: &mut Ui, scroll: ScrollArea, skin: Skin, search: bool, draw: 
         Skin::Apple => apple::PAD - 3.,
         Skin::Spotify if search => spotify::SIDE,
         Skin::Spotify => 0.,
+        Skin::CrimsonGlass => 0.,
     };
     let outer = ui.clip;
     let edge = ui.max_rect.right() + outside - SCROLL_GUTTER;

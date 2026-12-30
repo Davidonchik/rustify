@@ -26,7 +26,7 @@ const MOST_THEMES: usize = 500;
 const FRESH: f64 = 300.;
 const RETRY: f64 = 30.;
 /// The least width of the card of a theme and of a color theme, and the space between two.
-const CARD: f32 = 240.;
+const CARD: f32 = 175.;
 const TILE: (f32, f32) = (166., 94.);
 const GAP: f32 = 18.;
 const TILE_GAP: f32 = 12.;
@@ -40,10 +40,11 @@ fn columns(w: f32, least: f32, gap: f32) -> usize {
 }
 
 /// The themes. Their files only say who made them, and in numbers what [`Look::usual`] is.
-const OFFICIAL: [(&str, Skin, &str); 3] = [
+const OFFICIAL: [(&str, Skin, &str); 4] = [
     ("spotify", Skin::Spotify, include_str!("../../../themes/spotify.css")),
     ("liquid-glass", Skin::Glass, include_str!("../../../themes/liquid-glass.css")),
     ("apple-music", Skin::Apple, include_str!("../../../themes/apple-music.css")),
+    ("crimson-glass", Skin::CrimsonGlass, include_str!("../../../themes/crimson-glass.css")),
 ];
 /// Pictures of Apple Music for as long as the gallery has none of it. The test `pictures_of_the_themes` takes them.
 const MUSIC: [&[u8]; 7] = [
