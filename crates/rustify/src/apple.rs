@@ -122,7 +122,7 @@ pub struct State {
     /// The page shows only the songs that are liked.
     pub loved: bool,
     /// Which kind of records was picked for an artist, by the page.
-    kinds: HashMap<Route, &'static str>,
+    pub(crate) kinds: HashMap<Route, &'static str>,
     /// The artist picked on the page of artists.
     artist: String,
     /// Those that were picked before, to go back to, and those to go forward to. The page itself is as

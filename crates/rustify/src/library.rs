@@ -1798,6 +1798,9 @@ impl Desk {
         if self.setting_switch(ui, tr("Auto-advance"), self.audio.auto_advance) {
             self.player.set_auto_advance(!self.audio.auto_advance)
         }
+        if self.setting_switch(ui, tr("AutoPlay"), self.audio.autoplay) {
+            self.player.set_autoplay(!self.audio.autoplay)
+        }
         ui.enabled = enabled;
         if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
             self.extra.canvas ^= true;

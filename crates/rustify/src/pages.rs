@@ -346,7 +346,13 @@ impl Desk {
                 Page::Episode(e) => self.episode(ui, e),
                 Page::User(u) => self.user(ui, route, u),
                 Page::Cards(c) => self.cards_page(ui, route, c),
-                Page::Records(a) => self.discography(ui, a),
+                Page::Records(a) => {
+                    if css::apple() {
+                        self.discography(ui, a)
+                    } else {
+                        self.discography_glass(ui, a)
+                    }
+                }
                 Page::Genre(g) => self.genre_page(ui, g),
                 Page::Files(ts) => self.files(ui, ts),
                 _ => (),
@@ -611,9 +617,10 @@ impl Desk {
                     section_title(ui, tr("Popular"));
                     self.some_rows(ui, h.rows, 5)
                 }
-                self.shelf_strip(ui, "Albums", &a.albums);
-                self.shelf_strip(ui, "Singles & EPs", &a.singles);
-                self.shelf_strip(ui, "Compilations", &a.compilations);
+                let all = Some((Route::Records(a.uri.clone()), 0));
+                self.shelf_strip_to(ui, "Albums", None, &a.albums, self.look.card, all.clone());
+                self.shelf_strip_to(ui, "Singles & EPs", None, &a.singles, self.look.card, all.clone());
+                self.shelf_strip_to(ui, "Compilations", None, &a.compilations, self.look.card, all);
                 let bio = strip_html(&a.bio);
                 if !bio.is_empty() {
                     ui.space(24.);
@@ -2271,6 +2278,41 @@ impl Desk {
             }
             d.card_play(ui, r.id, a, c, h)
         })
+    }
+    /// All records of an artist with kind filters, for the Spotify and Liquid Glass looks.
+    fn discography_glass(&mut self, ui: &mut Ui, a: &ArtistPage) {
+        ui.spacing = 0.;
+        page_title(ui, tr("Discography"));
+        ui.space(2.);
+        let line = row(ui, 22.);
+        text(ui, line, &a.name, 14., Weight::Medium, MUTED);
+        ui.space(12.);
+        let last = a.latest.as_ref();
+        let popular: Vec<&Card> = last
+            .into_iter()
+            .chain(a.popular.iter().filter(|c| last.is_none_or(|l| l.uri != c.uri)))
+            .collect();
+        let kinds: [(&'static str, Vec<&Card>); 4] = [
+            ("Popular releases", popular),
+            ("Albums", a.albums.iter().collect()),
+            ("Singles & EPs", a.singles.iter().collect()),
+            ("Compilations", a.compilations.iter().collect()),
+        ];
+        let kinds: Vec<(&'static str, Vec<&Card>)> = kinds.into_iter().filter(|(_, cards)| !cards.is_empty()).collect();
+        if kinds.is_empty() {
+            state(ui, Icon::Music, tr("Nothing in this category yet"), tr("Check back later"), None);
+            return;
+        }
+        let route = Route::Records(a.uri.clone());
+        let on = self.v.apple.kinds.get(&route)
+            .and_then(|kind| kinds.iter().position(|(label, _)| *label == *kind))
+            .unwrap_or(0);
+        let labels: Vec<&str> = kinds.iter().map(|(label, _)| tr(label)).collect();
+        let picked = self.choices(ui, "records-kinds", &labels, on).unwrap_or(on);
+        self.v.apple.kinds.insert(route, kinds[picked].0);
+        let cards: Vec<Card> = kinds[picked].1.iter().map(|card| (*card).clone()).collect();
+        ui.space(16.);
+        self.card_grid(ui, &cards);
     }
     pub fn shelf_strip(&mut self, ui: &mut Ui, title: &str, cards: &[Card]) -> bool {
         self.shelf_strip_with(ui, title, None, cards)
