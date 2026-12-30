@@ -244,7 +244,7 @@ impl Jobs {
             // On a return after a failure, try the usual playlist fallback too.
             // Never replace a live collection with an older offline download.
             if retry {
-                let result = in_time(j.fetch_online(&Route::item(LIKED))).await;
+                let result = in_time(j.fetch_online(&Route::item(LIKED), |_| {})).await;
                 return j.send(Event::Likes(id, result.map(|p| Some(Arc::new(p))).ok_or(())));
             }
             let pf = Pathfinder::new(j.api.clone());
