@@ -293,7 +293,7 @@ impl Desk {
         } else if css::apple() {
             self.apple_layout(ctx)
         } else if css::crimson_glass() {
-            self.crimson_glass_layout(ctx)
+            self.crimson_glass_layout(ctx, g)
         } else {
             self.backdrop(ctx, g);
             if self.extra.theme_choice("background") == "From the theme" {

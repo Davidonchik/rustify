@@ -15,9 +15,8 @@ impl Desk {
     /// Main layout entry point for Crimson Glass, called from `shell.rs`.
     /// Uses the full Liquid Glass layout engine so every page, library view,
     /// player bar, queue, lyrics, settings, and overlay works identically.
-    pub fn crimson_glass_layout(&mut self, ctx: &mut Context) {
+    pub fn crimson_glass_layout(&mut self, ctx: &mut Context, g: ImageId) {
         let screen = ctx.screen;
-        let g = self.extra.glass();
         self.backdrop(ctx, g);
         if self.extra.theme_switch("ambient-glow") {
             let glow = css::active().bg_glow.unwrap_or_else(|| accent_color().alpha(0.18));
