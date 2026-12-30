@@ -123,7 +123,7 @@ impl Desk {
             );
 
             let pad = 12.;
-            let mut y = area.min.y + 12.;
+            let mut y = area.min.y + 38.;
 
             // Top row: hamburger toggle + geometric emblem + wordmark
             let toggle_rect = Rect::from_min_size(vec2(area.min.x + pad, y), vec2(32., 32.));
@@ -317,7 +317,14 @@ impl Desk {
             let filled = Rect::from_min_size(area.min, vec2(area.width() * frac, 3.));
             ui.painter().fill(filled, 0., accent_color());
 
-            // Left: Play/Pause button
+            // Left: Previous, Play/Pause, Next
+            let prev_rect = Rect::from_center_size(vec2(area.min.x + 34., area.center().y), vec2(32., 32.));
+            let (pr, _) = hit_line(ui, "cg_prev", prev_rect, tr("Previous"));
+            ui.painter().icon(prev_rect.center(), 16., Icon::ChevronLeft, text_color());
+            if pr.clicked() {
+                self.player.previous();
+            }
+
             let play_rect = Rect::from_center_size(vec2(area.min.x + 76., area.center().y), vec2(40., 40.));
             let (resp, _) = hit_line(ui, "cg_play_pause", play_rect, tr("Play or pause"));
             ui.painter().fill(
@@ -325,8 +332,41 @@ impl Desk {
                 Corner::Capsule,
                 css::active().play_bg.unwrap_or_else(accent_color),
             );
+            let play_col = css::active().play_color.unwrap_or(Color::WHITE);
+            let play_icon = if self.audio.playing { Icon::Pause } else { Icon::Play };
+            ui.painter().icon(play_rect.center(), 18., play_icon, play_col);
             if resp.clicked() {
                 self.toggle();
+            }
+
+            let next_rect = Rect::from_center_size(vec2(area.min.x + 118., area.center().y), vec2(32., 32.));
+            let (nr, _) = hit_line(ui, "cg_next", next_rect, tr("Next"));
+            ui.painter().icon(next_rect.center(), 16., Icon::ChevronRight, text_color());
+            if nr.clicked() {
+                self.player.next();
+            }
+
+            // Center: Now playing title & artist
+            if let Some(track) = self.audio.now_playing.as_ref() {
+                let cx = area.center().x;
+                paint_text(ui, vec2(cx - 120., area.center().y - 14.), &track.title, 13.5, text_color());
+                paint_text(ui, vec2(cx - 120., area.center().y + 3.), &track.artist_names, 12., muted_color());
+            }
+
+            // Right: Lyrics, Queue
+            let mut rx = area.max.x - 28.;
+            for (id, icon, label, pane) in [
+                ("cg_queue", Icon::Queue, tr("Queue"), Pane::Queue),
+                ("cg_lyrics", Icon::Lyrics, tr("Lyrics"), Pane::Lyrics),
+            ] {
+                let r = Rect::from_center_size(vec2(rx, area.center().y), vec2(32., 32.));
+                let (resp, _) = hit_line(ui, id, r, label);
+                let active = self.v.pane == pane;
+                ui.painter().icon(r.center(), 16., icon, if active { accent_color() } else { muted_color() });
+                if resp.clicked() {
+                    self.v.pane = if active { Pane::None } else { pane };
+                }
+                rx -= 38.;
             }
         });
     }
