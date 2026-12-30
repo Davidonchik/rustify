@@ -408,6 +408,37 @@ fn what_was_asked_for_is_on_until_the_player_tells_of_it() {
     assert!(starts.is_over(&PlayerState { error_serial: 2, ..old.clone() }, soon), "it failed");
     assert!(starts.is_over(&old, Duration::from_secs(3)), "nothing came");
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum PlayStart {
+    Track(usize),
+    Shuffle,
+}
+
+pub(crate) fn is_playlist(uri: &str) -> bool {
+    uri == LIKED || uri.starts_with("spotify:playlist:")
+}
+
+impl PlayStart {
+    fn list(uri: &str, shuffle: bool) -> Self {
+        if shuffle && is_playlist(uri) {
+            Self::Shuffle
+        } else {
+            Self::Track(0)
+        }
+    }
+}
+
+#[test]
+fn play_shuffles_only_playlists_and_liked_songs() {
+    use PlayStart::*;
+    assert_eq!(PlayStart::list("spotify:playlist:a", true), Shuffle);
+    assert_eq!(PlayStart::list(LIKED, true), Shuffle);
+    assert_eq!(PlayStart::list("spotify:playlist:a", false), Track(0));
+    assert_eq!(PlayStart::list("spotify:album:a", true), Track(0));
+    assert_eq!(PlayStart::list("spotify:show:a", true), Track(0));
+}
+
 /// The order of a list before the listener picks one.
 fn usual_sort(liked: bool) -> PlaylistSortSetting {
     if liked { PlaylistSortSetting::new(PlaylistSort::Added) } else { PlaylistSortSetting::default() }
@@ -1454,9 +1485,9 @@ impl Desk {
             self.set_shuffle_active(!self.audio.shuffle)
         }
     }
-    /// Symbol and name of the button for that. `on` is whether it belongs to what plays.
-    pub fn shuffle_look(&self, on: bool) -> (Icon, &'static str) {
-        if on && self.audio.smart_shuffle { (Icon::SmartShuffle, tr("Smart Shuffle")) } else { (Icon::Shuffle, tr("Shuffle")) }
+    /// A button that starts a new shuffled queue always shows plain Shuffle.
+    pub fn shuffle_look(&self, controls_player: bool) -> (Icon, &'static str) {
+        if controls_player && self.audio.smart_shuffle { (Icon::SmartShuffle, tr("Smart Shuffle")) } else { (Icon::Shuffle, tr("Shuffle")) }
     }
     pub fn set_shuffle_active(&mut self, on: bool) {
         if let Some(id) = self.remote_target().map(str::to_owned) {
@@ -1900,7 +1931,13 @@ impl Desk {
             at: Instant::now(),
         })
     }
+    pub fn start_list(&mut self, label: &str, uri: &str, ts: &[Track]) {
+        self.start_from(label, uri, ts, PlayStart::list(uri, self.audio.shuffle))
+    }
     pub fn start(&mut self, label: &str, uri: &str, ts: &[Track], idx: usize) {
+        self.start_from(label, uri, ts, PlayStart::Track(idx))
+    }
+    fn start_from(&mut self, label: &str, uri: &str, ts: &[Track], from: PlayStart) {
         if ts.is_empty() {
             return;
         }
@@ -1921,8 +1958,14 @@ impl Desk {
         if tracks.is_empty() {
             return;
         }
-        // By place, not by song: a list may have the same one twice.
-        let start = ts.iter().take(idx).filter(|t| !self.track_blocked(t)).count().min(tracks.len() - 1);
+        let start = match from {
+            PlayStart::Shuffle => rustify_player::shuffle_start(tracks.len()),
+            // By place, not by song: a list may have the same one twice.
+            PlayStart::Track(idx) => ts.iter().take(idx)
+                .filter(|t| !self.track_blocked(t))
+                .count()
+                .min(tracks.len() - 1),
+        };
         self.expect_start(label, uri, &tracks[start]);
         let first = tracks[start].uri.clone();
         self.player
@@ -2103,9 +2146,9 @@ impl Desk {
         } else if let Some(p) = self.pages.get(&Route::item(LIKED)).cloned() {
             if let Page::List(l) = p.as_ref() {
                 let ts = self.playlist_tracks_ordered(l);
-                self.start(&l.title, &l.uri, &ts, 0)
+                self.start_list(&l.title, &l.uri, &ts)
             } else if let Some((l, u, ts)) = p.playback() {
-                self.start(l, u, ts, 0)
+                self.start_list(l, u, ts)
             }
         }
     }
@@ -2171,7 +2214,7 @@ impl Desk {
                 self.v.restore = Some(other)
             }
         } else if let Some((l, u, ts)) = data.filter(|x| !x.2.is_empty()) {
-            self.start(&l, &u, &ts, 0)
+            self.start_list(&l, &u, &ts)
         } else {
             ctx.toast(
                 Some(Icon::Info),

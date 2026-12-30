@@ -963,14 +963,15 @@ impl Desk {
                 play(ui, "context", mid(0., z, z), on && self.audio.is_playing(), on && self.audio.audio_loading)
             };
             if pressed {
-                if on { self.toggle() } else { self.start(name, uri, ts, 0) }
+                if on { self.toggle() } else { self.start_list(name, uri, ts) }
             }
             x = z + if flat { 20. } else { 14. };
             // Episodes have an order, and one song has nothing to shuffle.
             if ts.len() > 1 && !uri.starts_with("spotify:show:") {
-                let (i, label) = self.shuffle_look(on);
-                if icon(ui, "random", mid(x - 4., side, side), i, label, on && self.audio.shuffle) {
-                    if on {
+                let controls_player = on || session::is_playlist(uri);
+                let (i, label) = self.shuffle_look(controls_player);
+                if icon(ui, "random", mid(x - 4., side, side), i, label, controls_player && self.audio.shuffle) {
+                    if controls_player {
                         self.toggle_shuffle_active()
                     } else if flat && self.mixes(uri) {
                         self.request_mix_action(mixer::MixAction::ShuffleList(name.into(), uri.into(), ts.to_vec(), ui.ctx.frame as usize % ts.len()), ui.ctx);

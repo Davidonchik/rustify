@@ -2747,9 +2747,10 @@ impl Desk {
         let mut x = a.left() + 18.;
         if count > 0 {
             if random {
-                let (i, label) = self.shuffle_look(on);
-                if round(ui, "random", vec2(x, mid), 36., i, label, on && self.audio.shuffle) {
-                    if on {
+                let controls_player = on || session::is_playlist(uri);
+                let (i, label) = self.shuffle_look(controls_player);
+                if round(ui, "random", vec2(x, mid), 36., i, label, controls_player && self.audio.shuffle) {
+                    if controls_player {
                         self.toggle_shuffle_active()
                     } else {
                         self.player.set_shuffle(true);
@@ -2760,7 +2761,7 @@ impl Desk {
             }
             x -= 18.;
             if capsule(ui, "context", rect(x, a.top(), play_w, 36.), label, if playing { Icon::Pause } else { Icon::Play }) {
-                if on { self.toggle() } else { self.start(name, uri, shown().as_deref().unwrap_or(raw), 0) }
+                if on { self.toggle() } else { self.start_list(name, uri, shown().as_deref().unwrap_or(raw)) }
             }
             x += play_w + gap + 18.
         }

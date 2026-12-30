@@ -3943,6 +3943,36 @@ async fn apple_tools_open() {
     w.wait().await;
     assert_ne!(w.desk().audio.shuffle, was)
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn playlist_shuffle_keeps_the_current_track() {
+    for (skin, name) in Skin::ALL {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let before = w.desk().audio.clone();
+        w.go(list("m_late")).await;
+        for (label, expected) in [
+            ("Shuffle", (true, false)),
+            ("Shuffle", (true, true)),
+            ("Smart Shuffle", (false, false)),
+        ] {
+            let button = w.top(label);
+            assert!(button.y < NORMAL.1 as f32 / 2., "{name}: missing playlist button");
+            w.press(button);
+            w.wait().await;
+            let audio = &w.desk().audio;
+            assert_eq!((audio.shuffle, audio.smart_shuffle), expected, "{name}");
+            assert_eq!(audio.context_uri, before.context_uri, "{name}");
+            assert_eq!(audio.playback_generation, before.playback_generation, "{name}");
+            assert!(audio.paused, "{name}");
+            if audio.smart_shuffle {
+                w.save(&format!("playlist-shuffle-{}", name.replace(' ', "-").to_lowercase()));
+            }
+        }
+    }
+}
+
 /// The button goes from shuffle to Smart Shuffle and off again, and what that brings has a mark.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
