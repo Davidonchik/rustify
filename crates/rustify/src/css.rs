@@ -220,11 +220,36 @@ impl CustomTheme {
             ..Default::default()
         }
     }
+    fn crimson_glass() -> Self {
+        Self {
+            bg_top: Some(Color::hex(0x09090d)),
+            bg_bottom: Some(Color::hex(0x030305)),
+            bg_glow: Some(Color::rgba(1., 0.18, 0.30, 0.18)),
+            accent: Some(Color::hex(0xff2e4c)),
+            text: Some(Color::hex(0xffffff)),
+            muted: Some(Color::hex(0xb3b8c2)),
+            faint: Some(Color::hex(0x7c828f)),
+            ink: Some(Color::hex(0xffffff)),
+            button_bg: Some(Color::white(0.08)),
+            button_hover_bg: Some(Color::white(0.15)),
+            button_border: Some(Color::white(0.10)),
+            button_active_bg: Some(Color::hex(0xffffff)),
+            button_active_color: Some(Color::hex(0x050507)),
+            play_bg: Some(Color::hex(0xff2e4c)),
+            play_color: Some(Color::hex(0xffffff)),
+            icon_color: Some(Color::hex(0xe2e5ec)),
+            icon_hover_bg: Some(Color::white(0.12)),
+            surface_bg: Some(Color::white(0.05)),
+            surface_border: Some(Color::white(0.08)),
+            ..Default::default()
+        }
+    }
     fn of(skin: Skin) -> Self {
         match skin {
             Skin::Glass => Self::default(),
             Skin::Spotify => Self::spotify(),
             Skin::Apple => Self::apple(),
+            Skin::CrimsonGlass => Self::crimson_glass(),
         }
     }
     /// On the way to another theme. What neither of them names stays as the usual glass has it.
@@ -425,6 +450,11 @@ pub fn set_picture_missing(on: bool) {
 /// Whether the Apple Music version of the interface is drawn.
 pub fn apple() -> bool {
     SKIN.get() == Skin::Apple
+}
+
+/// Whether the Crimson Glass version of the interface is drawn.
+pub fn crimson_glass() -> bool {
+    SKIN.get() == Skin::CrimsonGlass
 }
 
 pub fn set_skin(skin: Skin) {

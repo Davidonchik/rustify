@@ -1,0 +1,17 @@
+/**
+ * @name Crimson Glass
+ * @author Mi1ku
+ * @description Stream-first layout with a collapsible left rail, centered floating search, mood chips, dense 3x4 quick-pick grids, and a full-width glass dock over a deep near-black canvas.
+ * @version 1.0.0
+ * @base crimson-glass
+ */
+:root {
+  --radius: 14px;
+  --button-radius: 20px;
+  --cover-radius: 8px;
+  --gap: 10px;
+  --library-width: 240px;
+  --row-height: 52px;
+  --cover-size: 176px;
+  --cover-space: 16px;
+}

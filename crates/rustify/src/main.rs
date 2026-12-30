@@ -10,6 +10,7 @@ mod connect;
 mod cover_cache;
 mod cover_view;
 mod credits;
+mod crimson_glass;
 mod css;
 mod debug_info;
 mod device_names;
