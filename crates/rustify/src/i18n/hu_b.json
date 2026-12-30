@@ -988,4 +988,9 @@
  "No listening activity": "Nincs zenehallgatási tevékenység",
  "What the people you follow play on Spotify shows here.": "Itt jelenik meg, mit hallgatnak a Spotifyon azok, akiket követsz.",
  "now": "most"
+,
+ "Get mix": "Mix betöltése",
+ "Mix loaded from Spotify": "Mix betöltve a Spotifyról",
+ "No mix in Spotify for this playlist": "Ennek a lejátszólistának nincs mixe a Spotifyon",
+ "Couldn’t load the mix from Spotify": "Nem sikerült betölteni a mixet a Spotifyról"
 }

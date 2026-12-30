@@ -988,4 +988,9 @@
  "No listening activity": "Dinleme etkinliği yok",
  "What the people you follow play on Spotify shows here.": "Takip ettiğin kişilerin Spotify'da çaldıkları burada görünür.",
  "now": "şimdi"
+,
+ "Get mix": "Mixi getir",
+ "Mix loaded from Spotify": "Mix Spotify'dan getirildi",
+ "No mix in Spotify for this playlist": "Bu çalma listesinin Spotify'da mixi yok",
+ "Couldn’t load the mix from Spotify": "Mix Spotify'dan getirilemedi"
 }

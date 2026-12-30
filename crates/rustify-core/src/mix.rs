@@ -185,6 +185,15 @@ fn parse_mix_state(value: &[u8]) -> bool {
     parse_fields(value).ok().and_then(|f| first_varint(&f, 1)) == Some(1)
 }
 
+/// A playlist is mixed when Spotify says so, or when it has stored transitions. The second
+/// covers accounts where the mix-state lookup gives nothing while the playlist read still has them.
+fn playlist_mix_of(raw: &[u8], state: Option<&[u8]>) -> PlaylistMix {
+    let transitions = parse_selected_mix(raw);
+    let mixed = !transitions.is_empty()
+        || state.and_then(|s| entries(s).ok()).is_some_and(|all| all.iter().any(|(_, value)| parse_mix_state(value)));
+    PlaylistMix { mixed, transitions }
+}
+
 /// Ready-made transitions Spotify offers under these names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -541,12 +550,8 @@ impl SpClient {
     /// Spotify's Mix of a playlist: whether it is mixed there and the custom transitions.
     pub async fn playlist_mix(&self, playlist_uri: &str) -> Result<PlaylistMix, SpotifyError> {
         let raw = self.playlist_v2_mix(playlist_uri).await?;
-        let transitions = parse_selected_mix(&raw);
-        let mixed = match self.extended_metadata(&[playlist_uri], MIX_STATE).await {
-            Ok(state) => entries(&state).ok().is_some_and(|all| all.iter().any(|(_, value)| parse_mix_state(value))),
-            Err(_) => false,
-        };
-        Ok(PlaylistMix { mixed, transitions })
+        let state = self.extended_metadata(&[playlist_uri], MIX_STATE).await.ok();
+        Ok(playlist_mix_of(&raw, state.as_deref()))
     }
     /// Beats and waveform of one track. Either may be missing.
     pub async fn grid(&self, uri: &str) -> Result<Grid, SpotifyError> {
@@ -638,6 +643,9 @@ mod tests {
         assert_eq!(t.transition.preset, None);
         assert!(parse_mix_state(&[0x08, 0x01]));
         assert!(!parse_mix_state(&[]));
+        let from_transitions = playlist_mix_of(&selected, None);
+        assert!(from_transitions.mixed && from_transitions.transitions.len() == 1);
+        assert!(!playlist_mix_of(&[], None).mixed);
     }
 
     #[test]

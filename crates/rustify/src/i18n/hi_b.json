@@ -988,4 +988,9 @@
  "No listening activity": "कोई सुनने की ऐक्टिविटी नहीं",
  "What the people you follow play on Spotify shows here.": "जिन लोगों को आप फ़ॉलो करते हैं, वे Spotify पर क्या चलाते हैं, वह यहाँ दिखेगा.",
  "now": "अभी"
+,
+ "Get mix": "मिक्स लाएँ",
+ "Mix loaded from Spotify": "मिक्स Spotify से लोड हुआ",
+ "No mix in Spotify for this playlist": "इस प्लेलिस्ट में Spotify पर कोई मिक्स नहीं है",
+ "Couldn’t load the mix from Spotify": "Spotify से मिक्स लोड नहीं हो सका"
 }

@@ -988,4 +988,9 @@
  "No listening activity": "אין פעילות האזנה",
  "What the people you follow play on Spotify shows here.": "כאן יופיע מה שמנגנים ב-Spotify האנשים שבמעקב שלך.",
  "now": "עכשיו"
+,
+ "Get mix": "טען מיקס",
+ "Mix loaded from Spotify": "המיקס נטען מ-Spotify",
+ "No mix in Spotify for this playlist": "אין מיקס לפלייליסט הזה ב-Spotify",
+ "Couldn’t load the mix from Spotify": "לא ניתן לטעון את המיקס מ-Spotify"
 }

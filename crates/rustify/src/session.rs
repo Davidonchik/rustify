@@ -2262,12 +2262,21 @@ impl Desk {
                     }
                 }
                 Event::Friends(request, result) => self.friends_loaded(request, result),
-                Event::PlaylistMix(uri, Ok(mix)) => {
-                    if self.apply_playlist_mix(&uri, mix) {
+                Event::PlaylistMix(uri, manual, Ok(mix)) => {
+                    let has_mix = mix.mixed || !mix.transitions.is_empty();
+                    if self.apply_playlist_mix(&uri, mix, manual) {
                         ctx.request_repaint();
                     }
+                    if manual {
+                        if has_mix {
+                            ctx.toast(Some(Icon::Check), tr("Mix loaded from Spotify"));
+                        } else {
+                            ctx.toast(Some(Icon::Info), tr("No mix in Spotify for this playlist"));
+                        }
+                    }
                 }
-                Event::PlaylistMix(_, Err(_)) => (),
+                Event::PlaylistMix(_, true, Err(_)) => ctx.toast(Some(Icon::Warning), tr("Couldn’t load the mix from Spotify")),
+                Event::PlaylistMix(_, false, Err(_)) => (),
                 Event::DjAccess(value) => {
                     if let Some(allowed) = value {
                         self.set_dj_access(allowed);

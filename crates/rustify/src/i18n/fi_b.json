@@ -988,4 +988,9 @@
  "No listening activity": "Ei kuuntelutietoja",
  "What the people you follow play on Spotify shows here.": "Tässä näkyy, mitä seuraamasi ihmiset kuuntelevat Spotifyssa.",
  "now": "nyt"
+,
+ "Get mix": "Hae mix",
+ "Mix loaded from Spotify": "Mix haettu Spotifysta",
+ "No mix in Spotify for this playlist": "Tällä soittolistalla ei ole mixiä Spotifyssa",
+ "Couldn’t load the mix from Spotify": "Mixin hakeminen Spotifysta epäonnistui"
 }

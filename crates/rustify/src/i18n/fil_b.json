@@ -988,4 +988,9 @@
  "No listening activity": "Walang aktibidad sa pakikinig",
  "What the people you follow play on Spotify shows here.": "Dito lalabas kung ano ang pinapatugtog sa Spotify ng mga taong fina-follow mo.",
  "now": "ngayon"
+,
+ "Get mix": "Kunin ang mix",
+ "Mix loaded from Spotify": "Na-load ang mix mula sa Spotify",
+ "No mix in Spotify for this playlist": "Walang mix ang playlist na ito sa Spotify",
+ "Couldn’t load the mix from Spotify": "Hindi ma-load ang mix mula sa Spotify"
 }

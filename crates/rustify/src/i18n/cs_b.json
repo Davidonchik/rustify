@@ -988,4 +988,9 @@
  "No listening activity": "Žádná aktivita poslechu",
  "What the people you follow play on Spotify shows here.": "Tady se zobrazí, co na Spotify poslouchají lidé, které sleduješ.",
  "now": "teď"
+,
+ "Get mix": "Načíst mix",
+ "Mix loaded from Spotify": "Mix načten ze Spotify",
+ "No mix in Spotify for this playlist": "Tento playlist nemá ve Spotify mix",
+ "Couldn’t load the mix from Spotify": "Mix ze Spotify se nepodařilo načíst"
 }

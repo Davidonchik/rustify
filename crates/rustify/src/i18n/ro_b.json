@@ -988,4 +988,9 @@
  "No listening activity": "Nicio activitate de ascultare",
  "What the people you follow play on Spotify shows here.": "Aici apare ce ascultă pe Spotify persoanele pe care le urmărești.",
  "now": "acum"
+,
+ "Get mix": "Încarcă mixul",
+ "Mix loaded from Spotify": "Mix încărcat din Spotify",
+ "No mix in Spotify for this playlist": "Acest playlist nu are un mix în Spotify",
+ "Couldn’t load the mix from Spotify": "Nu s-a putut încărca mixul din Spotify"
 }

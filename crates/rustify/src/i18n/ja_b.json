@@ -988,4 +988,9 @@
  "No listening activity": "再生アクティビティはありません",
  "What the people you follow play on Spotify shows here.": "フォローしている人がSpotifyで再生している内容がここに表示されます。",
  "now": "たった今"
+,
+ "Get mix": "ミックスを取得",
+ "Mix loaded from Spotify": "Spotify からミックスを読み込みました",
+ "No mix in Spotify for this playlist": "このプレイリストには Spotify にミックスがありません",
+ "Couldn’t load the mix from Spotify": "Spotify からミックスを読み込めませんでした"
 }

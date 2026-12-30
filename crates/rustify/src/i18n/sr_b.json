@@ -988,4 +988,9 @@
  "No listening activity": "Nema aktivnosti slušanja",
  "What the people you follow play on Spotify shows here.": "Ovde se prikazuje šta na Spotifyju slušaju osobe koje pratite.",
  "now": "sada"
+,
+ "Get mix": "Učitaj miks",
+ "Mix loaded from Spotify": "Miks učitan sa Spotifyja",
+ "No mix in Spotify for this playlist": "Ova plejlista nema miks na Spotifyju",
+ "Couldn’t load the mix from Spotify": "Nije moguće učitati miks sa Spotifyja"
 }

@@ -988,4 +988,9 @@
  "No listening activity": "Ingen lyssningsaktivitet",
  "What the people you follow play on Spotify shows here.": "Här visas vad personer du följer spelar på Spotify.",
  "now": "nu"
+,
+ "Get mix": "Hämta mix",
+ "Mix loaded from Spotify": "Mix hämtad från Spotify",
+ "No mix in Spotify for this playlist": "Den här spellistan har ingen mix på Spotify",
+ "Couldn’t load the mix from Spotify": "Det gick inte att hämta mix från Spotify"
 }

@@ -988,4 +988,9 @@
  "No listening activity": "ไม่มีกิจกรรมการฟัง",
  "What the people you follow play on Spotify shows here.": "สิ่งที่คนที่คุณติดตามเล่นบน Spotify จะแสดงที่นี่",
  "now": "ตอนนี้"
+,
+ "Get mix": "โหลดมิกซ์",
+ "Mix loaded from Spotify": "โหลดมิกซ์จาก Spotify แล้ว",
+ "No mix in Spotify for this playlist": "เพลย์ลิสต์นี้ไม่มีมิกซ์ใน Spotify",
+ "Couldn’t load the mix from Spotify": "ไม่สามารถโหลดมิกซ์จาก Spotify ได้"
 }

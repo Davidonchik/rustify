@@ -988,4 +988,9 @@
  "No listening activity": "Няма активност на слушане",
  "What the people you follow play on Spotify shows here.": "Тук се показва какво слушат в Spotify хората, които следвате.",
  "now": "сега"
+,
+ "Get mix": "Вземи микса",
+ "Mix loaded from Spotify": "Миксът е зареден от Spotify",
+ "No mix in Spotify for this playlist": "Този плейлист няма микс в Spotify",
+ "Couldn’t load the mix from Spotify": "Миксът не можа да се зареди от Spotify"
 }

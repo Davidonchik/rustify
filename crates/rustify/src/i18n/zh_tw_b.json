@@ -988,4 +988,9 @@
  "No listening activity": "沒有收聽動態",
  "What the people you follow play on Spotify shows here.": "你追蹤的人在 Spotify 上播放的內容會顯示在這裡。",
  "now": "剛剛"
+,
+ "Get mix": "取得混音",
+ "Mix loaded from Spotify": "已從 Spotify 載入混音",
+ "No mix in Spotify for this playlist": "此播放清單在 Spotify 中沒有混音",
+ "Couldn’t load the mix from Spotify": "無法從 Spotify 載入混音"
 }

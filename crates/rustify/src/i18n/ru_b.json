@@ -986,4 +986,9 @@
  "No listening activity": "Нет активности друзей",
  "What the people you follow play on Spotify shows here.": "Здесь будет то, что слушают в Spotify люди, на которых вы подписаны.",
  "now": "сейчас"
+,
+ "Get mix": "Взять микс",
+ "Mix loaded from Spotify": "Микс загружен из Spotify",
+ "No mix in Spotify for this playlist": "В Spotify нет микса для этого плейлиста",
+ "Couldn’t load the mix from Spotify": "Не удалось загрузить микс из Spotify"
 }

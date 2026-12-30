@@ -45,8 +45,9 @@ pub enum Event {
     SearchMore(Route, SearchGroup, u64, Result<SearchData, &'static str>),
     Canvas(String, u64, Result<Option<canvas::CanvasInfo>, ()>),
     Movie(String, u64, Vec<Arc<Vec<u8>>>),
-    /// Spotify's Mix of a playlist: whether it is mixed there and its chosen transitions.
-    PlaylistMix(String, Result<rustify_core::mix::PlaylistMix, &'static str>),
+    /// Spotify's Mix of a playlist: its URI, whether the listener pressed the button, and the
+    /// mix state with its chosen transitions.
+    PlaylistMix(String, bool, Result<rustify_core::mix::PlaylistMix, &'static str>),
     History(Option<Vec<RecentItem>>),
     /// The chips above the liked songs, and the tags of some of those songs.
     Moods(Vec<rustify_core::moods::Mood>),
@@ -555,16 +556,23 @@ impl Jobs {
         tokio::task::spawn_blocking(move || j.send(Event::PickedCover(playlist, native::pick_image())));
     }
     pub fn playlist_mix(&self, uri: String) {
+        self.read_playlist_mix(uri, false)
+    }
+    /// Reads the playlist's mix again because the listener pressed the button on the page.
+    pub fn sync_playlist_mix(&self, uri: String) {
+        self.read_playlist_mix(uri, true)
+    }
+    fn read_playlist_mix(&self, uri: String, manual: bool) {
         #[cfg(feature = "lab")]
         if lab::fixture::active() {
-            self.send(Event::PlaylistMix(uri, Err("fixture")));
+            self.send(Event::PlaylistMix(uri, manual, Err("fixture")));
             return;
         }
         let j = self.clone();
         tokio::spawn(async move {
             let sp = SpClient::new(j.api.clone());
             let mix = sp.playlist_mix(&uri).await.map_err(|_| "playlist mix");
-            j.send(Event::PlaylistMix(uri, mix));
+            j.send(Event::PlaylistMix(uri, manual, mix));
         });
     }
     pub fn export_tracks(

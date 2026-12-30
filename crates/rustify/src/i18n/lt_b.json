@@ -988,4 +988,9 @@
  "No listening activity": "Klausymosi veiklos nėra",
  "What the people you follow play on Spotify shows here.": "Čia rodoma, ką Spotify klausosi žmonės, kuriuos sekate.",
  "now": "dabar"
+,
+ "Get mix": "Įkelti mikšį",
+ "Mix loaded from Spotify": "Mikšis įkeltas iš Spotify",
+ "No mix in Spotify for this playlist": "Šis grojaraštis neturi mikšio Spotify",
+ "Couldn’t load the mix from Spotify": "Nepavyko įkelti mikšio iš Spotify"
 }

@@ -988,4 +988,9 @@
  "No listening activity": "لا يوجد نشاط استماع",
  "What the people you follow play on Spotify shows here.": "ما يشغّله على Spotify الأشخاص الذين تتابعهم يظهر هنا.",
  "now": "الآن"
+,
+ "Get mix": "جلب المكس",
+ "Mix loaded from Spotify": "تم تحميل المكس من Spotify",
+ "No mix in Spotify for this playlist": "لا يوجد مكس لقائمة التشغيل هذه في Spotify",
+ "Couldn’t load the mix from Spotify": "تعذر تحميل المكس من Spotify"
 }

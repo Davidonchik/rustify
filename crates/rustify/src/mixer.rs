@@ -326,10 +326,23 @@ impl Desk {
         }
         self.save()
     }
-    /// Takes what Spotify knows of a playlist's Mix, keeping transitions chosen here.
-    pub(crate) fn apply_playlist_mix(&mut self, list: &str, mix: PlaylistMix) -> bool {
-        let changed = merge_playlist_mix(self.extra.mixes.entry(list.into()).or_default(), mix);
+    /// Takes what Spotify knows of a playlist's Mix, keeping transitions chosen here. A press of
+    /// the button on the page replaces them with Spotify's stored mix instead.
+    pub(crate) fn apply_playlist_mix(&mut self, list: &str, mix: PlaylistMix, replace: bool) -> bool {
+        let before = self.mixes(list);
+        let changed = if replace {
+            replace_playlist_mix(self.extra.mixes.entry(list.into()).or_default(), mix)
+        } else {
+            merge_playlist_mix(self.extra.mixes.entry(list.into()).or_default(), mix)
+        };
         if changed {
+            if !before && self.mixes(list) {
+                // The mixed playlist plays in its own order, as Spotify does when Mix is turned on.
+                self.player.set_shuffle(false);
+                if !list.starts_with("spotify:album:") {
+                    self.extra.playlist_sort.insert(list.into(), PlaylistSortSetting::new(PlaylistSort::Custom));
+                }
+            }
             self.save();
         }
         changed
@@ -498,13 +511,23 @@ impl Desk {
     pub fn mix_beside(&mut self, ui: &mut Ui, uri: &str) -> bool {
         let a = self.v.head_actions;
         let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
-        if !css::spotify() || a.width() < w {
+        let sync = uri.starts_with("spotify:playlist:");
+        let gap = 8.;
+        let sw = if sync { ui.ctx.measure(tr("Get mix"), 14., Weight::Semibold).x + 51. } else { 0. };
+        let need = w + if sync { gap + sw } else { 0. };
+        if !css::spotify() || a.width() < need {
             return false;
         }
         if mix_button(ui, sub(a, 0., (a.height() - 32.) * 0.5, w, 32.), self.mixes(uri)) {
             self.request_mix_action(MixAction::Toggle(uri.into()), ui.ctx)
         }
-        self.v.head_actions.min.x += w + 12.;
+        if sync {
+            let rect = sub(a, w + gap, (a.height() - 32.) * 0.5, sw, 32.);
+            if pill(ui, "mix-sync", rect, tr("Get mix"), Some(Icon::Refresh), false) {
+                self.jobs.sync_playlist_mix(uri.into());
+            }
+        }
+        self.v.head_actions.min.x += need + 12.;
         true
     }
     /// Albums have no playlist sort row to hold Mix when the header is narrow.
@@ -535,9 +558,27 @@ impl Desk {
     /// `above` already, see [`Self::mix_beside`].
     pub fn mix_tools(&mut self, ui: &mut Ui, l: &PlaylistPage, own: bool, above: bool) {
         let on = self.mixes(&l.uri);
+        let sync = l.uri.starts_with("spotify:playlist:");
         if !css::spotify() {
             let a = self.v.head_actions;
             let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
+            let gap = 8.;
+            let sw = ui.ctx.measure(tr("Get mix"), 14., Weight::Semibold).x + 51.;
+            if sync {
+                // The order box and its arrow take up to 278 points on the other end of this line.
+                let side = 286.;
+                if a.width() >= side + w + gap + sw {
+                    let rect = sub(a, a.width() - w - gap - sw, 1., sw, 36.);
+                    if pill(ui, "mix-sync", rect, tr("Get mix"), Some(Icon::Refresh), false) {
+                        self.jobs.sync_playlist_mix(l.uri.clone());
+                    }
+                } else if a.width() >= side + w + gap + 36. {
+                    let rect = sub(a, a.width() - w - gap - 36., 1., 36., 36.);
+                    if icon(ui, "mix-sync", rect, Icon::Refresh, tr("Get mix"), false) {
+                        self.jobs.sync_playlist_mix(l.uri.clone());
+                    }
+                }
+            }
             if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Crossfade), on) {
                 self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx)
             }
@@ -548,7 +589,13 @@ impl Desk {
         }
         let a = row(ui, 32.);
         let mut x = 0.;
-        for (n, (i, label, shown)) in [(Icon::Plus, tr("Add"), own), (Icon::Crossfade, tr("Mix"), !above), (Icon::Pencil, tr("Name & details"), own)].into_iter().enumerate() {
+        let tools = [
+            (Icon::Plus, tr("Add"), own),
+            (Icon::Crossfade, tr("Mix"), !above),
+            (Icon::Refresh, tr("Get mix"), sync && !above),
+            (Icon::Pencil, tr("Name & details"), own),
+        ];
+        for (n, (i, label, shown)) in tools.into_iter().enumerate() {
             if !shown {
                 continue;
             }
@@ -562,6 +609,7 @@ impl Desk {
                         self.go(Route::Search(String::new()))
                     }
                     1 => self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx),
+                    2 => self.jobs.sync_playlist_mix(l.uri.clone()),
                     _ => self.popup(ui.ctx, menus::Menu::Edit { uri: l.uri.clone(), name: l.title.clone(), desc: l.description.clone(), folder: false }),
                 }
             }
@@ -648,7 +696,7 @@ impl Desk {
 /// Brings in Spotify's Mix state and transitions, leaving what was chosen here in place.
 fn merge_playlist_mix(m: &mut Mix, mix: PlaylistMix) -> bool {
     let mut changed = false;
-    if mix.mixed && !m.chosen && !m.on {
+    if (mix.mixed || !mix.transitions.is_empty()) && !m.chosen && !m.on {
         m.on = true;
         changed = true;
     }
@@ -658,6 +706,28 @@ fn merge_playlist_mix(m: &mut Mix, mix: PlaylistMix) -> bool {
             m.pairs.insert(key, t.transition);
             changed = true;
         }
+    }
+    changed
+}
+/// Replaces the local Mix with Spotify's: its state and every stored transition. An empty answer
+/// leaves what is here, so a playlist that is not mixed in Spotify does not wipe it.
+fn replace_playlist_mix(m: &mut Mix, mix: PlaylistMix) -> bool {
+    if !mix.mixed && mix.transitions.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    if !m.on {
+        m.on = true;
+        changed = true;
+    }
+    if m.chosen {
+        m.chosen = false;
+        changed = true;
+    }
+    let fresh: HashMap<String, Transition> = mix.transitions.into_iter().map(|t| (pair(&t.from, &t.to), t.transition)).collect();
+    if m.pairs != fresh {
+        m.pairs = fresh;
+        changed = true;
     }
     changed
 }
@@ -714,6 +784,25 @@ fn spotify_mix_brings_transitions_and_respects_local_choices() {
     m.chosen = true;
     assert!(!merge_playlist_mix(&mut m, PlaylistMix { mixed: true, transitions: vec![] }));
     assert!(!m.on);
+}
+#[test]
+fn get_mix_replaces_local_pairs_with_spotify() {
+    let mut m = Mix::default();
+    let local = Transition { bars: 2, ..Default::default() };
+    m.pairs.insert("spotify:track:a spotify:track:b".into(), local);
+    m.on = false;
+    m.chosen = true;
+    let remote = Transition { bars: 6, start_ms: [Some(1000), Some(250)], ..Default::default() };
+    let mix = PlaylistMix {
+        mixed: true,
+        transitions: vec![MixTransition { from: "spotify:track:a".into(), to: "spotify:track:b".into(), transition: remote }],
+    };
+    assert!(replace_playlist_mix(&mut m, mix.clone()));
+    assert!(m.on && !m.chosen);
+    assert_eq!(m.pairs["spotify:track:a spotify:track:b"], remote);
+    assert!(!replace_playlist_mix(&mut m, mix), "the same mix changes nothing");
+    assert!(!replace_playlist_mix(&mut m, PlaylistMix::default()), "an empty answer leaves local state");
+    assert!(m.on && m.pairs.contains_key("spotify:track:a spotify:track:b"));
 }
 #[test]
 fn a_transition_is_named_by_what_it_does() {

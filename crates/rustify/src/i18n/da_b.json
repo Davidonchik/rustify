@@ -988,4 +988,9 @@
  "No listening activity": "Ingen lytteaktivitet",
  "What the people you follow play on Spotify shows here.": "Det, som folk, du følger, afspiller på Spotify, vises her.",
  "now": "nu"
+,
+ "Get mix": "Hent mix",
+ "Mix loaded from Spotify": "Mix hentet fra Spotify",
+ "No mix in Spotify for this playlist": "Denne playliste har ingen mix på Spotify",
+ "Couldn’t load the mix from Spotify": "Kunne ikke hente mix fra Spotify"
 }

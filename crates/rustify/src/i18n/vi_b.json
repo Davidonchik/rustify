@@ -988,4 +988,9 @@
  "No listening activity": "Chưa có hoạt động nghe",
  "What the people you follow play on Spotify shows here.": "Những gì người bạn theo dõi đang phát trên Spotify sẽ hiện ở đây.",
  "now": "vừa xong"
+,
+ "Get mix": "Tải mix",
+ "Mix loaded from Spotify": "Đã tải mix từ Spotify",
+ "No mix in Spotify for this playlist": "Playlist này không có mix trên Spotify",
+ "Couldn’t load the mix from Spotify": "Không thể tải mix từ Spotify"
 }
