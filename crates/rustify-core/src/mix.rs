@@ -134,27 +134,202 @@ fn bars_for(fade_ms: u64, bpm: f32) -> u8 {
 /// A transition recipe Spotify stores as base64 on the row it starts from.
 fn parse_transition_recipe(recipe: &str) -> Option<MixTransition> {
     use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(recipe.trim()).ok()?;
+    let text = recipe.trim();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(text)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(text.trim_end_matches('=')))
+        .ok()?;
     let fields = parse_fields(&bytes).ok()?;
     let timing = parse_fields(first_bytes(&fields, 1)?).ok()?;
-    let float = |n: u32| timing.iter().find(|f| f.num == n && f.wire == 5).and_then(|f| <[u8; 4]>::try_from(f.bytes).ok()).map(f32::from_le_bytes);
     let text = |n: u32| first_bytes(&timing, n).and_then(|b| std::str::from_utf8(b).ok()).map(str::to_owned);
     let from = text(10)?;
     let to = text(11)?;
-    let out_ms = first_varint(&timing, 3)?;
-    let in_ms = first_varint(&timing, 4).unwrap_or(0);
-    let fade_ms = first_varint(&timing, 5)?;
-    let bpm = float(16).filter(|v| v.is_finite() && *v > 0.).unwrap_or(0.);
-    Some(MixTransition {
-        from,
-        to,
-        transition: Transition {
-            bars: bars_for(fade_ms, bpm),
-            start_ms: [Some(out_ms), Some(in_ms)],
-            preset: None,
+    let mut transition = transition_recipe(&bytes)?;
+    if transition.bars == 0 {
+        let fade_ms = first_varint(&timing, 5).unwrap_or(0);
+        let bpm = timing.iter().find(|f| f.num == 16 && f.wire == 5)
+            .and_then(|f| <[u8; 4]>::try_from(f.bytes).ok())
+            .map(f32::from_le_bytes)
+            .filter(|v| v.is_finite() && *v > 0.)
+            .unwrap_or(0.);
+        transition.bars = if fade_ms > 0 { bars_for(fade_ms, bpm) } else { 8 };
+    }
+    Some(MixTransition { from, to, transition })
+}
+
+/// The preset, styles and timing of a stored transition recipe, without its from and to tracks.
+fn transition_recipe(raw: &[u8]) -> Option<Transition> {
+    let fields = parse_fields(raw).ok()?;
+    let overlap = first_bytes(&fields, 1).and_then(|b| parse_fields(b).ok());
+    let preset = first_bytes(&fields, 2).and_then(|b| parse_fields(b).ok());
+    let Some(preset_id) = preset.as_ref().and_then(|p| first_varint(p, 1)) else {
+        // "No transition" has no preset: a plain track change, never a blend.
+        return Some(Preset::NoTransition.transition());
+    };
+    let Some(overlap) = overlap else { return None };
+    let Some(preset) = preset else { return None };
+    let is_overridden = preset.iter().any(|f| (3..=17).contains(&f.num));
+    let named = named_preset(preset_id).filter(|_| !is_overridden);
+    let (volume, eq, filter, effect) = preset_styles(preset_id);
+    let mut t = match named {
+        Some(p) => p.transition(),
+        None => Transition {
+            volume: volume_style(volume),
+            eq: eq_style(eq),
+            filter: filter_style(filter),
+            effect: fx_style(effect),
             ..Default::default()
         },
+    };
+    let override_of = |field: u32| -> Option<u64> {
+        let f = preset.iter().find(|f| f.num == field && f.wire == 2)?;
+        first_varint(&parse_fields(f.bytes).ok()?, 1)
+    };
+    if let Some(id) = override_of(3) {
+        t.volume = volume_style(id);
+    }
+    if let Some(id) = override_of(4) {
+        t.eq = eq_style(id);
+    }
+    if let Some(id) = override_of(5) {
+        t.filter = filter_style(id);
+    }
+    if let Some(id) = override_of(12) {
+        t.effect = fx_style(id);
+    }
+    if let Some(id) = override_of(16) {
+        t.looping = looping_style(id);
+    }
+    let start_a = first_varint(&overlap, 3).filter(|v| *v > 0);
+    let start_b = first_varint(&overlap, 4).unwrap_or(0);
+    let preset_type = first_varint(&preset, 2).unwrap_or(0);
+    let beatmatched = first_varint(&overlap, 9) == Some(1) || matches!(preset_type, 3 | 4);
+    t.beatmatch = match first_varint(&fields, 5) {
+        Some(0) => Beatmatch::Auto,
+        Some(1) => Beatmatch::Off,
+        Some(2) => Beatmatch::On,
+        _ if beatmatched => Beatmatch::On,
+        _ => Beatmatch::Off,
+    };
+    t.bars = first_varint(&overlap, 8).unwrap_or(0).min(u8::MAX as u64) as u8;
+    t.start_ms = [start_a, Some(start_b)];
+    Some(t)
+}
+
+/// The named preset a stored id stands for; internal ids show as Custom here.
+fn named_preset(id: u64) -> Option<Preset> {
+    Some(match id {
+        1 => Preset::Fade,
+        2 => Preset::Blend,
+        3 => Preset::Rise,
+        4 => Preset::Melt,
+        11 => Preset::Slam,
+        17 => Preset::Wave,
+        20 => Preset::Dissolve,
+        21 => Preset::Surge,
+        22 => Preset::Afterglow,
+        _ => return None,
     })
+}
+
+/// Volume, EQ, filter and effect style ids each preset expands to on Spotify.
+fn preset_styles(id: u64) -> (u64, u64, u64, u64) {
+    match id {
+        1 => (6, 4, 0, 0),
+        2 => (7, 1, 0, 0),
+        3 => (7, 10, 13, 0),
+        4 => (5, 4, 7, 0),
+        5 => (9, 4, 6, 0),
+        6 => (7, 10, 13, 0),
+        7 => (5, 1, 0, 0),
+        8 => (9, 4, 6, 0),
+        9 => (10, 4, 5, 0),
+        10 => (7, 4, 7, 0),
+        11..=15 => (1, 0, 0, 0),
+        16 => (9, 10, 0, 0),
+        17 => (7, 4, 11, 0),
+        18 => (9, 4, 10, 0),
+        19 => (7, 4, 11, 0),
+        20 => (9, 10, 14, 5),
+        21 => (9, 10, 14, 3),
+        22 => (6, 4, 0, 1),
+        _ => (6, 4, 0, 0),
+    }
+}
+
+fn volume_style(id: u64) -> VolumeBlend {
+    match id {
+        1 => VolumeBlend::Cut,
+        2 => VolumeBlend::Linear,
+        3 => VolumeBlend::SlowInFastOut,
+        4 | 10 => VolumeBlend::CutInFadeOut,
+        5 => VolumeBlend::FadeInFadeOut,
+        6 => VolumeBlend::Smooth,
+        7 => VolumeBlend::Overlap,
+        8 => VolumeBlend::Switcheroo,
+        9 => VolumeBlend::FadeInCutOut,
+        11 => VolumeBlend::FadeInFastOut,
+        _ => VolumeBlend::Smooth,
+    }
+}
+
+fn eq_style(id: u64) -> EqBlend {
+    match id {
+        0 => EqBlend::None,
+        1 | 7 | 8 | 9 => EqBlend::EqSwap,
+        2 | 11 => EqBlend::BassSwapAtStart,
+        3 | 4 => EqBlend::BassSwap,
+        10 => EqBlend::BassSwapAtEnd,
+        12 => EqBlend::BassCuts,
+        13 => EqBlend::NoBass,
+        14 => EqBlend::StartFadeOut,
+        15 => EqBlend::BassFadeOut,
+        _ => EqBlend::None,
+    }
+}
+
+fn filter_style(id: u64) -> FilterBlend {
+    match id {
+        5 => FilterBlend::HighPassIn,
+        6 => FilterBlend::HighPass,
+        7 => FilterBlend::HighPassInHighPass,
+        9 => FilterBlend::LowPassIn,
+        10 => FilterBlend::LowPass,
+        11 => FilterBlend::LowPassInLowPass,
+        12 => FilterBlend::HighPassInLowPass,
+        13 => FilterBlend::LowPassInHighPass,
+        14 => FilterBlend::HighPassHalf,
+        15 => FilterBlend::NoiseOutEnd,
+        _ => FilterBlend::None,
+    }
+}
+
+fn fx_style(id: u64) -> FxStyle {
+    match id {
+        1 => FxStyle::ReverbOutCentre,
+        2 => FxStyle::ReverbCutEnd,
+        3 => FxStyle::ReverbOutEnd,
+        4 => FxStyle::EchoHalfCutEnd,
+        5 => FxStyle::EchoHalfOutEnd,
+        6 => FxStyle::Echo3QCutEnd,
+        7 => FxStyle::Echo3QOutEnd,
+        8 => FxStyle::DelayHalfCutEnd,
+        9 => FxStyle::Delay3QCutEnd,
+        10 => FxStyle::Echo1CutEnd,
+        11 => FxStyle::Echo1OutEnd,
+        _ => FxStyle::None,
+    }
+}
+
+fn looping_style(id: u64) -> LoopStyle {
+    match id {
+        1 => LoopStyle::TwoBeat,
+        2 => LoopStyle::FourBeat,
+        3 => LoopStyle::EightBeat,
+        4 => LoopStyle::SixteenBeat,
+        5 => LoopStyle::HalvingEnd,
+        8 => LoopStyle::OneBeat,
+        _ => LoopStyle::None,
+    }
 }
 
 /// The transition recipes from a playlist read through the `mix` lens.
@@ -635,9 +810,69 @@ mod tests {
         assert_eq!((t.from.as_str(), t.to.as_str()), ("spotify:track:a", "spotify:track:b"));
         assert_eq!(t.transition.bars, 6);
         assert_eq!(t.transition.start_ms, [Some(150_000), Some(250)]);
-        assert_eq!(t.transition.preset, None);
+        assert_eq!(t.transition.preset, Some(Preset::Rise));
         assert!(parse_mix_state(&[0x08, 0x01]));
         assert!(!parse_mix_state(&[]));
+    }
+
+    fn recipe(preset: Option<u64>, overrides: &[(u32, u64)], beatmatched: bool) -> String {
+        use base64::Engine as _;
+        let mut overlap = Vec::new();
+        field_varint(&mut overlap, 3, 140_000);
+        field_varint(&mut overlap, 4, 1_500);
+        field_varint(&mut overlap, 5, 5_000);
+        field_varint(&mut overlap, 8, 4);
+        if beatmatched {
+            field_varint(&mut overlap, 9, 1);
+        }
+        field_string(&mut overlap, 10, "spotify:track:a");
+        field_string(&mut overlap, 11, "spotify:track:b");
+        let mut raw = Vec::new();
+        field_bytes(&mut raw, 1, &overlap);
+        if let Some(id) = preset {
+            let mut p = Vec::new();
+            field_varint(&mut p, 1, id);
+            field_varint(&mut p, 2, if beatmatched { 3 } else { 1 });
+            for (field, id) in overrides {
+                let mut o = Vec::new();
+                field_varint(&mut o, 1, *id);
+                field_bytes(&mut p, *field, &o);
+            }
+            field_bytes(&mut raw, 2, &p);
+        }
+        base64::engine::general_purpose::STANDARD.encode(raw)
+    }
+
+    #[test]
+    fn stored_spotify_recipes_keep_presets_styles_and_beats() {
+        let rise = parse_transition_recipe(&recipe(Some(3), &[], false)).unwrap();
+        assert_eq!(rise.from, "spotify:track:a");
+        assert_eq!(rise.to, "spotify:track:b");
+        assert_eq!(rise.transition.preset, Some(Preset::Rise));
+        assert_eq!(rise.transition.start_ms, [Some(140_000), Some(1_500)]);
+        assert_eq!(rise.transition.bars, 4);
+        assert_eq!(rise.transition.beatmatch, Beatmatch::Off);
+        let base = Preset::Rise.transition();
+        assert_eq!((rise.transition.volume, rise.transition.eq, rise.transition.filter), (base.volume, base.eq, base.filter));
+
+        let wave = parse_transition_recipe(&recipe(Some(17), &[], true)).unwrap();
+        assert_eq!(wave.transition.preset, Some(Preset::Wave));
+        assert_eq!(wave.transition.beatmatch, Beatmatch::On);
+
+        let custom = parse_transition_recipe(&recipe(Some(1), &[(4, 15), (5, 9)], false)).unwrap();
+        assert_eq!(custom.transition.preset, None, "a changed preset shows as Custom");
+        assert_eq!((custom.transition.eq, custom.transition.filter), (EqBlend::BassFadeOut, FilterBlend::LowPassIn));
+
+        let none = parse_transition_recipe(&recipe(None, &[], false)).unwrap();
+        assert_eq!(none.transition.preset, Some(Preset::NoTransition));
+
+        let internal = parse_transition_recipe(&recipe(Some(19), &[], true)).unwrap();
+        assert_eq!(internal.transition.preset, None);
+        assert_eq!((internal.transition.volume, internal.transition.eq, internal.transition.filter), (VolumeBlend::Overlap, EqBlend::BassSwap, FilterBlend::LowPassInLowPass));
+
+        let unknown = parse_transition_recipe(&recipe(Some(99), &[], false)).unwrap();
+        assert_eq!(unknown.transition.preset, None);
+        assert!(parse_transition_recipe("not base64!").is_none());
     }
 
     #[test]
