@@ -531,7 +531,7 @@ impl Desk {
                 if !locked {
                     let wheel = ui.scroll_wheel(ui.make_id("volume-wheel"), b, false, true);
                     if wheel.y != 0.0 {
-                        let next = (v + wheel.y / 56.0 * 0.05).clamp(0.0, 1.0);
+                        let next = (v + wheel.y / 56.0 * 0.01).clamp(0.0, 1.0);
                         if next != v {
                             v = next;
                             changed = true;

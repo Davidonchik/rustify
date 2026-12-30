@@ -1976,7 +1976,7 @@ impl Desk {
             ui.opacity = opacity;
             let mut to = to;
             if ui.ctx.shows_focus(ui.make_id("volume")) {
-                for (key, step) in [(Key::Left, -0.05), (Key::Right, 0.05)] {
+                for (key, step) in [(Key::Left, -0.01), (Key::Right, 0.01)] {
                     if ui.ctx.input.take_key(key) {
                         to = Some((self.audio.volume + step).clamp(0., 1.))
                     }
@@ -2009,7 +2009,7 @@ impl Desk {
         let zone = Self::loud_zone(a, t > 0.5);
         let wheel = ui.scroll_wheel(ui.make_id("loud-wheel"), zone, false, true);
         if wheel.y != 0. {
-            self.set_volume_active((self.audio.volume + wheel.y / 56. * 0.05).clamp(0., 1.))
+            self.set_volume_active((self.audio.volume + wheel.y / 56. * 0.01).clamp(0., 1.))
         }
     }
     fn bar_apple(&mut self, ui: &mut Ui, a: Rect) {
@@ -2532,7 +2532,7 @@ impl Desk {
             }
             let wheel = ui.scroll_wheel(ui.make_id("stage-vol-wheel"), vol_pill, false, true);
             if wheel.y != 0. {
-                self.set_volume_active((self.audio.volume + wheel.y / 56. * 0.05).clamp(0., 1.))
+                self.set_volume_active((self.audio.volume + wheel.y / 56. * 0.01).clamp(0., 1.))
             }
 
             // Bottom-right Liquid Glass segmented toggle pill: [ Lyrics | Queue ].
