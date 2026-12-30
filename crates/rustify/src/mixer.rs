@@ -661,15 +661,16 @@ fn merge_playlist_mix(m: &mut Mix, mix: PlaylistMix) -> bool {
     }
     changed
 }
-/// The song that plays, and the one a mixed playlist takes it into. A queued song or repeat wrapping
-/// to the first song gets its full duration. What autoplay brings after the last song goes on as the
-/// playlist did, unless shuffle has taken that out of its order.
+/// The song that plays, and the one a mixed playlist takes it into. A queued song or a song from
+/// the context mixes like the next row of the list. Repeat wrapping to the first song gets its
+/// full duration. What autoplay brings after the last song goes on as the playlist did, unless
+/// shuffle has taken that out of its order.
 fn next_in_mix(audio: &PlayerState) -> Option<(&Track, &Track)> {
     let next = audio.upcoming.iter().find(|i| i.track.is_playable())?;
     let follows = match next.source {
         UpcomingSource::Context(n) => n == audio.context_index + 1,
         UpcomingSource::Autoplay(_) => !audio.shuffle,
-        UpcomingSource::UserQueue(_) => false,
+        UpcomingSource::UserQueue(_) => true,
     };
     audio.now_playing.as_ref().zip(follows.then_some(&next.track))
 }
@@ -694,7 +695,8 @@ fn a_mix_goes_on_into_autoplay() {
     };
     assert!(next(Context(4), false) && next(Autoplay(0), false) && next(Autoplay(7), false));
     assert!(!next(Context(0), false), "repeat begins the list again");
-    assert!(!next(UserQueue(0), false) && !next(Autoplay(0), true));
+    assert!(next(UserQueue(0), false) && next(UserQueue(2), true), "queued songs play in order");
+    assert!(!next(Autoplay(0), true));
 }
 #[test]
 fn spotify_mix_brings_transitions_and_respects_local_choices() {
