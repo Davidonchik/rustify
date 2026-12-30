@@ -889,6 +889,8 @@ fn run_app() -> Result<(), String> {
             icon: Some(icons::chosen().picture(64)),
             size: (1340. * USUAL, 844. * USUAL),
             min_size: MIN_SIZE,
+            #[cfg(windows)]
+            graphics_note: Some(graphics_note()),
             ..Default::default()
         },
         app,
@@ -898,6 +900,14 @@ fn run_app() -> Result<(), String> {
     rt.shutdown_timeout(Duration::from_millis(250));
     drop(instance);
     result
+}
+
+/// Shared with Setup, so that what one of them learned about the driver helps the other.
+#[cfg(windows)]
+fn graphics_note() -> rust_glass::GraphicsNote {
+    let dir = user_data::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    rust_glass::GraphicsNote { file: dir.join("graphics.txt"), version: updater::CURRENT_VERSION.into() }
 }
 
 fn report_startup_error(error: &str) {

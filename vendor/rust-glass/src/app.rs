@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -196,6 +197,75 @@ pub struct Options {
     /// Title bar background for the light and the dark theme. Windows 11
     /// only; elsewhere the system draws the title bar.
     pub title_bar_colors: Option<[Color; 2]>,
+    /// Remembers a graphics driver that takes the program down. Windows only.
+    pub graphics_note: Option<GraphicsNote>,
+}
+
+/// A small file that is there while the graphics start. A driver that crashes ends the program, and
+/// no error comes back to try something else after. The next start finds the file and goes on with
+/// the next way. With another version of the app all of them get their chance again.
+#[derive(Clone, Debug)]
+pub struct GraphicsNote {
+    /// Its folder has to exist.
+    pub file: PathBuf,
+    /// Version of the app, without spaces.
+    pub version: String,
+}
+
+/// The ways to draw on Windows, in the order they are tried.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    Dx12,
+    Vulkan,
+    Software,
+}
+
+impl Way {
+    fn name(self) -> &'static str {
+        match self {
+            Way::Dx12 => "dx12",
+            Way::Vulkan => "vulkan",
+            Way::Software => "software",
+        }
+    }
+}
+
+impl GraphicsNote {
+    /// The way to start with: the one that worked, or the one after the one that did not come back.
+    fn way(&self) -> Way {
+        let text = std::fs::read_to_string(&self.file).unwrap_or_default();
+        let mut words = text.split_whitespace();
+        if words.next() != Some(self.version.as_str()) {
+            return Way::Dx12;
+        }
+        match (words.next(), words.next()) {
+            (Some("dx12"), Some("trying")) | (Some("vulkan"), Some("works")) => Way::Vulkan,
+            (Some("vulkan" | "software"), _) => Way::Software,
+            _ => Way::Dx12,
+        }
+    }
+
+    fn write(&self, way: Way, state: &str) {
+        if let Err(e) = write_through(&self.file, &format!("{} {} {state}\n", self.version, way.name())) {
+            log::warn!("the note about the graphics: {e}");
+        }
+    }
+
+    /// `made` says whether there are graphics now. An error is no crash, so it leaves no note.
+    fn done(&self, way: Way, made: bool) {
+        if made && way != Way::Dx12 {
+            self.write(way, "works");
+        } else {
+            let _ = std::fs::remove_file(&self.file);
+        }
+    }
+}
+
+/// Some drivers take the whole system down, so this waits for the disk.
+fn write_through(file: &Path, text: &str) -> std::io::Result<()> {
+    let mut f = std::fs::File::create(file)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
 }
 
 impl Default for Options {
@@ -211,8 +281,36 @@ impl Default for Options {
             icon: None,
             title_bar_follows_theme: true,
             title_bar_colors: None,
+            graphics_note: None,
         }
     }
+}
+
+#[test]
+fn a_driver_that_crashes_is_not_asked_again() {
+    let file = std::env::temp_dir().join(format!("rust-glass-graphics-{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let note = GraphicsNote { file: file.clone(), version: "1.2.3".into() };
+    // Every start here ends without `done`, as with a crash.
+    for way in [Way::Dx12, Way::Vulkan, Way::Software, Way::Software] {
+        assert_eq!(note.way(), way);
+        note.write(way, "trying");
+    }
+    note.write(Way::Vulkan, "trying");
+    note.done(Way::Vulkan, true);
+    assert_eq!(note.way(), Way::Vulkan, "one that works is kept");
+    let newer = GraphicsNote { version: "1.2.4".into(), ..note.clone() };
+    assert_eq!(newer.way(), Way::Dx12, "another version starts afresh");
+    note.done(Way::Vulkan, false);
+    assert!(!file.exists(), "an error is no crash");
+    note.write(Way::Dx12, "trying");
+    note.done(Way::Dx12, true);
+    assert!(!file.exists(), "nothing to remember when the first way works");
+    for text in ["", "1.2.3", "1.2.3 metal trying", "\u{0}\u{0}"] {
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(note.way(), Way::Dx12, "{text:?}");
+    }
+    let _ = std::fs::remove_file(&file);
 }
 
 /// Events sent to the event loop from other threads.
@@ -434,6 +532,8 @@ struct Host<A: App> {
     app: A,
     ctx: Context,
     options: Options,
+    /// How the graphics are made, also after a lost device.
+    way: Way,
     live: Option<Live>,
     /// Set instead of `live` while the window is hidden on Wayland.
     parked: Option<Parked>,
@@ -478,6 +578,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         app,
         ctx: Context::new(),
         options,
+        way: Way::Dx12,
         live: None,
         parked: None,
         away: None,
@@ -561,8 +662,24 @@ impl<A: App> Host<A> {
         self.ctx.set_waker(Waker(Arc::new(move || {
             let _ = proxy.send_event(HostEvent::Wake);
         })));
-        let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.graphics(&window)?;
+        let Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split } = self.first_graphics(&window)?;
         Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, access, ime: None, #[cfg(target_os = "macos")] split })
+    }
+
+    fn first_graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
+        // Who chooses a backend by hand wants that one.
+        let by_hand = std::env::var_os("WGPU_BACKEND").is_some();
+        let Some(note) = self.options.graphics_note.clone().filter(|_| cfg!(windows) && !by_hand) else {
+            return self.graphics(window);
+        };
+        self.way = note.way();
+        if self.way != Way::Dx12 {
+            log::warn!("an earlier start ended while the graphics were made, so this one uses {}", self.way.name());
+        }
+        note.write(self.way, "trying");
+        let made = self.graphics(window);
+        note.done(self.way, made.is_ok());
+        made
     }
 
     fn graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
@@ -579,8 +696,16 @@ impl<A: App> Host<A> {
         // Prefer the native DX12 stack on Windows, then Vulkan, then WARP.
         // Some third-party Vulkan drivers crash while creating the device even
         // though DX12 works, so DX12 is the safer default.
-        let (gpu, surface) = if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
-            let dx = open(Gpu::instance_for(wgpu::Backends::DX12), false);
+        let (gpu, surface) = if self.way == Way::Software {
+            // What is left when the drivers crash, so none of them gets a turn.
+            open(Gpu::instance_for(wgpu::Backends::DX12), true)
+                .or_else(|_| open(Gpu::instance_for(wgpu::Backends::VULKAN), true))?
+        } else if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
+            let dx = if self.way == Way::Dx12 {
+                open(Gpu::instance_for(wgpu::Backends::DX12), false)
+            } else {
+                Err("the driver crashed with DX12".into())
+            };
             match dx {
                 Ok((gpu, surface)) if gpu.adapter.get_info().device_type != wgpu::DeviceType::Cpu => {
                     (gpu, surface)
