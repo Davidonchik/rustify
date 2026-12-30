@@ -806,6 +806,12 @@ pub struct Extras {
     /// Draws every frame in full, however busy the graphics card is.
     pub no_tune: bool,
     pub close_behavior: CloseBehavior,
+    /// Traffic lights like those of macOS stand in for the window buttons that Rustify draws.
+    #[serde(default)]
+    pub traffic_lights: bool,
+    /// Those are at the left end, as on a Mac.
+    #[serde(default)]
+    pub window_buttons_left: bool,
     #[serde(skip_serializing)]
     pub plain: bool,
     pub output: Option<String>,
@@ -960,6 +966,10 @@ pub const EQ_PRESETS: &[(&str, [f32; EQ_BANDS])] = &[
     ("Vocal Booster", [-1.0, -2.0, 0.0, 3.0, 3.0, 2.0]),
 ];
 impl Extras {
+    /// Whether the window buttons are traffic lights, and whether those are at the left end.
+    pub fn window_buttons(&self) -> (bool, bool) {
+        (self.traffic_lights, self.window_buttons_left)
+    }
     /// Rich Presence is on by default now that Rustify ships a built-in Discord
     /// application. Existing configs predate the marker and migrate once;
     /// turning the toggle off afterwards is preserved.

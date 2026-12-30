@@ -1860,6 +1860,29 @@ impl Desk {
         }
         #[cfg(not(windows))]
         if !searching { group(ui, tr("Window")); }
+        // macOS has its own, which stay where they are.
+        if chrome::own_frame() {
+            let lights = tr("Traffic light window buttons");
+            if let Some(b) = self.setting(ui, lights) {
+                if toggle_in(ui, b, lights, self.extra.traffic_lights) {
+                    self.extra.traffic_lights ^= true;
+                    self.save();
+                    ui.ctx.request_repaint()
+                }
+            }
+        }
+        // Only the lights can change ends.
+        if chrome::own_frame() && self.extra.traffic_lights {
+            let ends = [tr("Left|side"), tr("Right|side")];
+            if let Some(b) = self.setting_of(ui, tr("Window button position"), &ends) {
+                let mut end = !self.extra.window_buttons_left as usize;
+                if ui.in_rect("button-position", b, |ui| ui.add(Segmented::new(&mut end, &ends).width(b.width()))).changed() {
+                    self.extra.window_buttons_left = end == 0;
+                    self.save();
+                    ui.ctx.request_repaint()
+                }
+            }
+        }
         let minimize = self.extra.close_behavior == CloseBehavior::MinimizeToTray;
         if self.setting_switch(ui, tr("Close button should minimize the Rustify window"), minimize) {
             self.extra.close_behavior = if minimize { CloseBehavior::Quit } else { CloseBehavior::MinimizeToTray };
