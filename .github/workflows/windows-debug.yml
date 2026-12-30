@@ -1,7 +1,7 @@
 name: Windows portable debug build
 
-# This branch's diagnostic release is intentionally separate from the signed
-# `v*` release workflow. It builds one portable executable with startup logs.
+# Cross-build on Ubuntu so a stalled Windows runner pool does not block the
+# diagnostic release. The resulting file is a Windows PE executable.
 on:
   push:
     branches:
@@ -13,71 +13,57 @@ permissions:
 
 jobs:
   portable:
-    name: Build and publish portable Windows debug build
-    runs-on: windows-2022
+    name: Cross-build portable Windows debug executable
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build with line information
-        shell: pwsh
+      - name: Install the MinGW Windows toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64 binutils-mingw-w64
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "$(command -v x86_64-w64-mingw32-windres)" "$HOME/.local/bin/windres"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build the Windows executable
         env:
-          RUSTFLAGS: -C debuginfo=1
-        run: cargo build --locked --release --workspace --features rustify/windows-debug
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-C debuginfo=1 -C target-feature=+crt-static"
+          RUSTIFY_COMMIT: ${{ github.sha }}
+        run: cargo build --locked --release --target x86_64-pc-windows-gnu -p rustify --features windows-debug
 
       - name: Package the portable executable
-        shell: pwsh
+        shell: bash
         run: |
-          ./scripts/package-windows.ps1
-          $version = (Select-String '^version = "([^"]+)"' Cargo.toml).Matches[0].Groups[1].Value
-          $exe = "dist/windows/Rustify-$version-windows-x86_64.exe"
-          if (-not (Test-Path $exe)) { throw "Missing portable executable: $exe" }
-          Get-Item $exe
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p dist/windows
+          cp target/x86_64-pc-windows-gnu/release/Rustify.exe "dist/windows/Rustify-$version-windows-x86_64.exe"
+          test -s "dist/windows/Rustify-$version-windows-x86_64.exe"
+          x86_64-w64-mingw32-objdump -f "dist/windows/Rustify-$version-windows-x86_64.exe" | head -20
 
-      # A runner may not have a usable GPU or an interactive desktop. Keep the
-      # result as an artifact, but do not hide a build or packaging failure.
-      - name: Smoke launch and capture diagnostics
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          $version = (Select-String '^version = "([^"]+)"' Cargo.toml).Matches[0].Groups[1].Value
-          $exe = Join-Path (Resolve-Path "dist/windows").Path "Rustify-$version-windows-x86_64.exe"
-          $log = [IO.Path]::ChangeExtension($exe, '.log')
-          Remove-Item $log -Force -ErrorAction SilentlyContinue
-          $out = Join-Path $env:RUNNER_TEMP 'rustify-debug.stdout.txt'
-          $err = Join-Path $env:RUNNER_TEMP 'rustify-debug.stderr.txt'
-          $report = [Collections.Generic.List[string]]::new()
-          $report.Add("Executable: $exe")
-          $report.Add("Expected log: $log")
-          $p = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-          if ($p.WaitForExit(30000)) {
-              $report.Add("Process exited with code $($p.ExitCode) within 30 seconds")
-          } else {
-              $report.Add('Process was still running after 30 seconds; stopping the smoke-test process')
-              $p.Kill()
-              $p.WaitForExit(10000) | Out-Null
-          }
-          $report.Add('--- stderr ---')
-          if (Test-Path $err) { $report.AddRange([string[]]@(Get-Content $err -ErrorAction SilentlyContinue)) }
-          $report.Add('--- diagnostic log ---')
-          if (Test-Path $log) {
-              $report.AddRange([string[]]@(Get-Content $log -ErrorAction SilentlyContinue))
-          } else {
-              $report.Add('No log was created')
-          }
-          $report | Set-Content smoke-report.txt -Encoding utf8
-          Get-Content smoke-report.txt
-          if (-not (Test-Path $log)) { throw 'The debug executable did not create its adjacent log' }
-
-      - name: Save build diagnostics
+      - name: Save the executable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rustify-windows-debug-diagnostics
-          path: |
-            smoke-report.txt
-            dist/windows/Rustify-*-windows-x86_64.log
-          if-no-files-found: ignore
+          name: rustify-windows-portable-debug
+          path: dist/windows/*.exe
+
+      - name: Check for missing MinGW runtime dependencies
+        shell: bash
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          exe="dist/windows/Rustify-$version-windows-x86_64.exe"
+          x86_64-w64-mingw32-objdump -p "$exe" | grep 'DLL Name' || true
+          if x86_64-w64-mingw32-objdump -p "$exe" | grep -Ei 'DLL Name: (libgcc|libwinpthread|libstdc++)'; then
+            echo "This executable needs MinGW runtime DLLs; refusing to publish a broken single-file package" >&2
+            exit 1
+          fi
 
       - name: Publish portable prerelease
         shell: bash
@@ -112,10 +98,9 @@ jobs:
           shared with the installed version. This is an unsigned test build, so
           Windows SmartScreen may ask for More info, then Run anyway.
 
-          Built from commit ${SHA:0:7}.
+          Built from commit ${SHA:0:7} with the MinGW cross-toolchain.
           NOTES
           if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-            # Keep the prerelease link stable while its target follows the code.
             gh api -X PATCH "repos/$REPO/git/refs/tags/$tag" -F sha="$SHA" -F force=true >/dev/null
             gh release edit "$tag" --repo "$REPO" \
               --title "Rustify $version Windows portable (debug log)" \
