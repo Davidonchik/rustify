@@ -257,16 +257,17 @@ impl Desk {
             self.progress(ui, sub(a, -4., 112., w + 8., 32.));
         }
         self.transport(ui, vec2(a.center().x, a.top() + 176.), (w / 400.).clamp(0.72, 1.1));
-        let y = 220.;
-        self.volume(ui, sub(a, -6., y + 1., (w - 128.).min(170.), 34.));
+        let y = 212.;
+        let tool = |n: f32| sub(a, w - 44. - n * 44., y, 36., 36.);
+        self.volume(ui, sub(a, -6., y + 1., (w - 140.).min(170.), 34.));
         let words = self.v.stage.mode == 1;
-        if icon(ui, "stage-words", sub(a, w - 108., y, 36., 36.), Icon::Lyrics, tr("Lyrics"), words) {
+        if icon(ui, "stage-words", tool(2.), Icon::Lyrics, tr("Lyrics"), words) {
             self.show_mode(if words { 0 } else { 1 })
         }
-        if icon(ui, "stage-next", sub(a, w - 72., y, 36., 36.), Icon::MusicQueue, tr("Queue"), self.v.pane == Pane::Queue) {
+        if icon(ui, "stage-next", tool(1.), Icon::MusicQueue, tr("Queue"), self.v.pane == Pane::Queue) {
             self.flip(Pane::Queue)
         }
-        self.more_button(ui, sub(a, w - 36., y, 36., 36.), true)
+        self.more_button(ui, tool(0.), true)
     }
     /// Song details on the Apple Music sheet.
     pub fn details(&mut self, ui: &mut Ui) {
