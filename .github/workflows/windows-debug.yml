@@ -11,10 +11,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: windows-portable-debug
-  cancel-in-progress: true
-
 jobs:
   portable:
     name: Build and publish portable Windows debug build
