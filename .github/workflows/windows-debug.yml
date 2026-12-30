@@ -94,7 +94,7 @@ jobs:
           readme="Rustify-$version-windows-portable-README.txt"
           sums="Rustify-$version-windows-portable-SHA256SUMS.txt"
           test -f "$exe"
-          sha256sum "$exe" > "$sums"
+          (cd dist/windows && sha256sum "$name") > "$sums"
           cat > "$readme" <<NOTES
           Rustify $version — portable Windows debug build
 
