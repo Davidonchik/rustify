@@ -8,7 +8,7 @@ pub enum Change {
     Follow(String, bool),
     Pin(String, bool),
     Create(String, bool),
-    Edit(String, String, String),
+    Edit(String, String, Option<String>),
     Public(String, bool),
     Delete(String),
     Add(String, Arc<[Track]>),
@@ -89,8 +89,8 @@ impl Change {
                     &u,
                     actions::PlaylistMetadataUpdate {
                         name: Some(&n),
-                        description: (!d.is_empty()).then_some(d.as_str()),
-                        clear_description: d.is_empty(),
+                        description: d.as_deref().filter(|s| !s.is_empty()),
+                        clear_description: matches!(d.as_deref(), Some("")),
                     },
                 )
                 .await?
@@ -197,7 +197,9 @@ impl Change {
                     }
                     Edit(_, n, d) => {
                         l.title = n.clone();
-                        l.description = d.clone()
+                        if let Some(d) = d {
+                            l.description = d.clone()
+                        }
                     }
                     Add(_, ts) => {
                         for t in ts.iter() {
@@ -394,13 +396,16 @@ mod tests {
     #[test]
     fn editing_a_playlist_preserves_unlisted_entries() {
         let mut p = Page::List(PlaylistPage {
+            description: "old".into(),
             tracks: vec![Track::default()],
             uids: vec!["a".into()],
             total_tracks: 2,
             ..Default::default()
         });
-        Edit("p".into(), "New".into(), String::new()).preview(&mut p, false);
-        assert!(matches!(&p, Page::List(l) if l.total_tracks == 2));
+        Edit("p".into(), "New".into(), None).preview(&mut p, false);
+        assert!(matches!(&p, Page::List(l) if l.total_tracks == 2 && l.description == "old"));
+        Edit("p".into(), "New".into(), Some("new".into())).preview(&mut p, false);
+        assert!(matches!(&p, Page::List(l) if l.description == "new"));
         Remove("p".into(), "a".into()).preview(&mut p, false);
         assert!(matches!(&p, Page::List(l) if l.total_tracks == 1));
     }

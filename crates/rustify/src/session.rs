@@ -60,6 +60,84 @@ fn shows_likes(r: &Route) -> bool {
     r.uri() == LIKED || apple::Place::of(r) == Some(apple::Place::Songs)
 }
 
+/// A playlist that other people can change: a collaboration, or one owned by someone else.
+/// Spotify's own lists and Liked Songs are left out so only shared lists are polled.
+fn shared_playlist(l: &PlaylistPage) -> bool {
+    l.uri.starts_with("spotify:playlist:")
+        && (l.members.len() > 1
+            || (!l.owner.is_empty()
+                && !matches!(l.owner.as_str(), "You" | "Unknown" | "Spotify")))
+}
+
+fn same_art(a: &ImageSet, b: &ImageSet) -> bool {
+    a.sources.len() == b.sources.len()
+        && a.sources.iter().zip(&b.sources).all(|(x, y)| {
+            x.url == y.url && x.width == y.width && x.height == y.height
+        })
+}
+
+/// Whether a freshly read page has nothing new to show.
+fn same_playlist(a: &PlaylistPage, b: &PlaylistPage) -> bool {
+    a.title == b.title
+        && a.description == b.description
+        && a.owner == b.owner
+        && a.owner_id == b.owner_id
+        && a.color == b.color
+        && a.total_tracks == b.total_tracks
+        && a.total_ms == b.total_ms
+        && a.uids == b.uids
+        && a.members == b.members
+        && a.added_by == b.added_by
+        && a.made_for == b.made_for
+        && a.public == b.public
+        && same_art(&a.art, &b.art)
+        && a.tracks.len() == b.tracks.len()
+        && a.tracks.iter().zip(&b.tracks).all(|(x, y)| {
+            x.uri == y.uri
+                && x.title == y.title
+                && x.artist_names == y.artist_names
+                && x.duration_ms == y.duration_ms
+                && x.added_at == y.added_at
+                && x.playable == y.playable
+                && x.explicit == y.explicit
+                && x.color == y.color
+                && same_art(&x.art, &y.art)
+                && x.album.as_ref().map(|a| (a.uri.as_str(), a.name.as_str()))
+                    == y.album.as_ref().map(|a| (a.uri.as_str(), a.name.as_str()))
+        })
+}
+
+impl PlaylistSync {
+    /// Whether the open shared playlist is due for another read. The first read waits one
+    /// interval after the playlist opens, so opening it does not load it twice.
+    fn due(&mut self, now: Instant, focused: bool, uri: Option<&str>) -> bool {
+        if uri != Some(self.uri.as_str()) {
+            self.uri = uri.unwrap_or_default().to_string();
+            self.checked = Some(now);
+            self.in_flight = None;
+            self.failures = 0;
+            return false;
+        }
+        if !focused || uri.is_none() || self.in_flight.is_some() {
+            return false;
+        }
+        let wait = Duration::from_secs(20).saturating_mul(1 << self.failures.min(4));
+        self.checked.is_none_or(|at| now.saturating_duration_since(at) >= wait)
+    }
+    fn finished(&mut self, success: bool) {
+        self.checked = Some(Instant::now());
+        self.in_flight = None;
+        self.failures = if success { 0 } else { self.failures.saturating_add(1) };
+    }
+    fn accept(&mut self, uri: &str, id: u64, success: bool) -> bool {
+        if self.in_flight != Some(id) || self.uri != uri {
+            return false;
+        }
+        self.finished(success);
+        true
+    }
+}
+
 impl LikedSync {
     /// Coalesce rapid tab switches. Only the open collection keeps polling.
     fn due(&mut self, now: Instant, focused: bool, visible: bool) -> bool {
@@ -835,6 +913,47 @@ impl Desk {
         } else {
             self.reload(key);
         }
+    }
+    /// Re-reads the open shared playlist while the window has focus. Other pages and
+    /// non-shared playlists are not polled.
+    fn check_playlist_refresh(&mut self, focused: bool) {
+        let shared = match (&self.route, self.pages.get(&self.route).map(AsRef::as_ref)) {
+            (Route::Item(_, _), Some(Page::List(l))) if shared_playlist(l) => Some(l.uri.clone()),
+            _ => None,
+        };
+        if !self.v.playlist_sync.due(Instant::now(), focused, shared.as_deref())
+            || self.pending.is_some()
+            || self.loading.contains_key(&self.route)
+        {
+            return;
+        }
+        let Some(uri) = shared else { return };
+        self.serial += 1;
+        let id = self.serial;
+        self.v.playlist_sync.in_flight = Some(id);
+        self.jobs.refresh_playlist(uri, id);
+    }
+    fn accept_playlist_refresh(&mut self, ctx: &mut Context, uri: String, fresh: Arc<Page>) {
+        let route = match &self.route {
+            Route::Item(u, _) if u == &uri => self.route.clone(),
+            _ => return,
+        };
+        if self.pending.is_some() || self.loading.contains_key(&route) {
+            return;
+        }
+        let Page::List(new) = fresh.as_ref() else { return };
+        let changed = matches!(self.pages.get(&route).map(AsRef::as_ref),
+            Some(Page::List(old)) if !same_playlist(old, new));
+        if !changed {
+            return;
+        }
+        let mut page = fresh;
+        if !self.extra.playlist_covers.is_empty() {
+            apply_playlist_covers(Arc::make_mut(&mut page), &self.extra.playlist_covers);
+        }
+        self.pages.insert(route, page);
+        self.jobs.playlist_mix(uri);
+        ctx.request_repaint();
     }
     /// The library and Liked Songs can arrive in either order. The count belongs
     /// to the same snapshot as the rows and the hearts in the player.
@@ -2027,6 +2146,7 @@ impl Desk {
         self.pages.clear();
         self.loading.clear();
         self.v.liked_sync = LikedSync::default();
+        self.v.playlist_sync = PlaylistSync::default();
         self.errors.clear();
         if had_library {
             self.reload(Route::library());
@@ -2309,6 +2429,14 @@ impl Desk {
                         self.sync_like_count();
                     }
                 }
+                Event::PlaylistRefresh(uri, id, result) => {
+                    if !self.v.playlist_sync.accept(&uri, id, result.is_ok()) {
+                        continue;
+                    }
+                    if let Ok(page) = result {
+                        self.accept_playlist_refresh(ctx, uri, page);
+                    }
+                }
                 Event::Page(r, id, result) => {
                     if self.loading.get(&r) != Some(&id) {
                         continue;
@@ -2369,6 +2497,7 @@ impl Desk {
                                                 uri: l.uri.clone(),
                                                 name: l.title.clone(),
                                                 desc: l.description.clone(),
+                                                original_desc: l.description.clone(),
                                                 folder: false,
                                             },
                                         );
@@ -2390,6 +2519,13 @@ impl Desk {
                                 self.v.loading_since = None;
                             }
                             let mut p = p;
+                            if let Page::List(l) = p.as_ref() {
+                                if self.v.playlist_sync.uri == l.uri {
+                                    self.v.playlist_sync.checked = Some(Instant::now());
+                                    self.v.playlist_sync.in_flight = None;
+                                    self.v.playlist_sync.failures = 0;
+                                }
+                            }
                             if !self.extra.playlist_covers.is_empty() {
                                 apply_playlist_covers(Arc::make_mut(&mut p), &self.extra.playlist_covers);
                             }
@@ -2719,6 +2855,7 @@ impl Desk {
             }
         }
         self.check_likes(ctx.input.focused);
+        self.check_playlist_refresh(ctx.input.focused);
         self.art.trim(ctx);
         self.sync_canvas(ctx);
         self.resolve(ctx);
@@ -2910,6 +3047,58 @@ mod tests {
         assert!(sync.due(at + Duration::from_secs(60), true, true));
         assert!(!sync.accept(2, true));
         assert_eq!(sync.failures, 1);
+    }
+
+    #[test]
+    fn shared_playlists_only_poll_while_open_and_focused() {
+        use super::{same_playlist, shared_playlist, Duration, Instant, PlaylistMember, PlaylistPage, PlaylistSync};
+        let page = |owner: &str, members: usize| PlaylistPage {
+            uri: "spotify:playlist:p".into(),
+            owner: owner.into(),
+            members: vec![PlaylistMember::default(); members],
+            ..Default::default()
+        };
+        assert!(shared_playlist(&page("You", 2)), "a collaboration");
+        assert!(shared_playlist(&page("Anna", 1)), "a list owned by someone else");
+        assert!(!shared_playlist(&page("You", 1)));
+        assert!(!shared_playlist(&page("Spotify", 1)));
+        assert!(!shared_playlist(&PlaylistPage {
+            uri: "spotify:collection:tracks".into(),
+            owner: "Anna".into(),
+            ..Default::default()
+        }));
+        let a = PlaylistPage {
+            uri: "spotify:playlist:p".into(),
+            description: "one".into(),
+            tracks: vec![Track { uri: "spotify:track:a".into(), title: "A".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let mut b = a.clone();
+        assert!(same_playlist(&a, &b));
+        b.description = "two".into();
+        assert!(!same_playlist(&a, &b));
+        b = a.clone();
+        b.tracks[0].title = "B".into();
+        assert!(!same_playlist(&a, &b));
+        let t = Instant::now();
+        let uri = Some("spotify:playlist:p");
+        let mut sync = PlaylistSync::default();
+        assert!(!sync.due(t, true, uri), "opening starts the wait");
+        assert!(!sync.due(t + Duration::from_secs(19), true, uri));
+        assert!(!sync.due(t + Duration::from_secs(20), false, uri), "not while unfocused");
+        assert!(sync.due(t + Duration::from_secs(20), true, uri));
+        sync.in_flight = Some(7);
+        assert!(!sync.due(t + Duration::from_secs(45), true, uri), "one read at a time");
+        assert!(!sync.accept("spotify:playlist:other", 7, true));
+        assert!(sync.accept("spotify:playlist:p", 7, false));
+        assert_eq!(sync.failures, 1);
+        let at = sync.checked.unwrap();
+        assert!(!sync.due(at + Duration::from_secs(20), true, uri), "a failure waits longer");
+        assert!(sync.due(at + Duration::from_secs(40), true, uri));
+        sync.in_flight = Some(8);
+        assert!(!sync.due(at + Duration::from_secs(80), true, None));
+        assert_eq!(sync.uri, "");
+        assert!(!sync.accept("spotify:playlist:p", 8, true), "a reply after leaving is stale");
     }
 
     #[test]

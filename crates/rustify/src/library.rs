@@ -1526,6 +1526,7 @@ impl Desk {
                     self.pages.retain(|r, _| matches!(r, Route::Profile | Route::Library(_)));
                     self.loading.clear();
                     self.v.liked_sync = LikedSync::default();
+                    self.v.playlist_sync = PlaylistSync::default();
                     self.errors.clear();
                     self.reload(Route::library());
                     ui.ctx.request_repaint();

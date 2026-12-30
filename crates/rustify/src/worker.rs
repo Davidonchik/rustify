@@ -39,6 +39,8 @@ pub enum Event {
     Page(Route, u64, Result<Arc<Page>, &'static str>),
     /// An unchanged collection needs no new page. A failed check keeps the last good one.
     Likes(u64, Result<Option<Arc<Page>>, ()>),
+    /// An open shared playlist was read again, with the request number for its uri.
+    PlaylistRefresh(String, u64, Result<Arc<Page>, &'static str>),
     /// `Err(true)` if the server does not have the picture. The bool is true
     /// when the bytes came from a local/disk cache and should show without a fade.
     Art(String, Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>, bool),
@@ -246,6 +248,20 @@ impl Jobs {
             let result = in_time(refresh_liked_songs(&pf, list)).await
                 .ok_or(()).map(|p| p.map(|l| Arc::new(Page::List(l))));
             j.send(Event::Likes(id, result));
+        });
+    }
+    /// Reads an open shared playlist again without the spinner or the offline copy.
+    pub fn refresh_playlist(&self, uri: String, id: u64) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                return j.send(Event::PlaylistRefresh(uri, id, Err("fixture")));
+            }
+            let result = in_time(j.fetch_online(&Route::Item(uri.clone(), 0))).await
+                .map(Arc::new)
+                .ok_or("playlist refresh");
+            j.send(Event::PlaylistRefresh(uri, id, result));
         });
     }
     pub fn search_more(&self, r: Route, query: String, group: SearchGroup, offset: u64) {

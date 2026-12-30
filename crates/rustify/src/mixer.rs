@@ -562,7 +562,7 @@ impl Desk {
                         self.go(Route::Search(String::new()))
                     }
                     1 => self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx),
-                    _ => self.popup(ui.ctx, menus::Menu::Edit { uri: l.uri.clone(), name: l.title.clone(), desc: l.description.clone(), folder: false }),
+                    _ => self.popup(ui.ctx, menus::Menu::Edit { uri: l.uri.clone(), name: l.title.clone(), desc: l.description.clone(), original_desc: l.description.clone(), folder: false }),
                 }
             }
             x += w + 8.

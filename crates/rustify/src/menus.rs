@@ -17,6 +17,7 @@ pub enum Menu {
         uri: String,
         name: String,
         desc: String,
+        original_desc: String,
         folder: bool,
     },
     Delete(String, String),
@@ -742,6 +743,7 @@ impl Desk {
                             uri: String::new(),
                             name: String::new(),
                             desc: String::new(),
+                            original_desc: String::new(),
                             folder,
                         }),
                     ))
@@ -1076,6 +1078,7 @@ impl Desk {
                         uri: i.uri.clone(),
                         name: i.name.clone(),
                         desc: String::new(),
+                        original_desc: String::new(),
                         folder: true,
                     }),
                 ));
@@ -1743,6 +1746,7 @@ impl Desk {
                         uri,
                         name,
                         desc,
+                        original_desc,
                         folder,
                     } => {
                         let create = uri.is_empty();
@@ -1772,14 +1776,15 @@ impl Desk {
                         if buttons(ui, a, if create { tr("Create") } else { tr("Save") }, Tone::Main, &mut close)
                             && valid
                         {
+                            let description = if create || *folder || desc.trim() == original_desc.trim() {
+                                None
+                            } else {
+                                Some(desc.trim().into())
+                            };
                             selected = Some(Do::Change(if create {
                                 Change::Create(name.trim().into(), *folder)
                             } else {
-                                Change::Edit(
-                                    uri.clone(),
-                                    name.trim().into(),
-                                    desc.trim().into(),
-                                )
+                                Change::Edit(uri.clone(), name.trim().into(), description)
                             }))
                         }
                     }
@@ -2134,6 +2139,7 @@ impl Desk {
                             uri: String::new(),
                             name: String::new(),
                             desc: String::new(),
+                            original_desc: String::new(),
                             folder: false,
                         },
                     );
@@ -2224,6 +2230,7 @@ impl Desk {
                                 uri: u,
                                 name: p.title.clone(),
                                 desc: p.description.clone(),
+                                original_desc: p.description.clone(),
                                 folder: false,
                             },
                         )
