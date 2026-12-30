@@ -235,6 +235,12 @@ pub fn sides(l: &lyrics::Lyrics) -> Vec<Side> {
     l.lines.iter().map(|x| if x.group { Side::Full } else if x.voice == main { Side::Left } else { Side::Right }).collect()
 }
 
+/// Whether the lyrics say themselves which vocals are backing ones, as Apple Music's do. Lines of
+/// theirs that overlap are leads, each on its own, and not a second voice.
+pub fn marks_backing(l: &lyrics::Lyrics) -> bool {
+    l.provider.as_deref() == Some("lrc.red") || l.lines.iter().any(|x| x.background.is_some() || !x.voice.is_empty())
+}
+
 /// The words of the backing vocals of line `n`, if it has them.
 pub fn backing_words(l: &lyrics::Lyrics, n: usize, duration: u64) -> Option<Vec<Word>> {
     let line = &l.lines[n];
@@ -275,6 +281,7 @@ pub fn rows(l: &lyrics::Lyrics, duration: u64) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::with_capacity(l.lines.len() + 4);
     let sides = sides(l);
     let duet = sides.iter().any(|s| *s != Side::Full);
+    let marked = marks_backing(l);
     let mut end = 0;
     let n = l.lines.len();
     let mut i = 0;
@@ -307,7 +314,7 @@ pub fn rows(l: &lyrics::Lyrics, duration: u64) -> Vec<Row> {
                 next += 1;
             }
         }
-        while !duet && next < n {
+        while !marked && next < n {
             let y = &l.lines[next];
             if silent(&y.words) {
                 break;
@@ -449,6 +456,18 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert_eq!((r[0].also.len(), r[0].backing.len(), r[0].backing[0].0, r[0].sung_until()), (0, 1, 0, 6000));
         assert!(r[1].backing.is_empty());
+    }
+
+    #[test]
+    fn overlapping_lines_of_apples_lyrics_are_not_a_second_voice() {
+        let mut l = lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), provider: Some("lrc.red".into()), ..Default::default() };
+        // Each begins before the one before it has ended.
+        l.lines = (0..4).map(|n| 1000 + n * 1000).map(|at| lyrics::LyricLine { end_ms: Some(at + 1500), ..line("la", at, vec![cue(0, at, Some(at + 1500))]) }).collect();
+        let shape = |l: &lyrics::Lyrics| rows(l, 10_000).iter().map(|r| (r.line, r.also.len())).collect::<Vec<_>>();
+        assert_eq!(shape(&l), [(Some(0), 0), (Some(1), 0), (Some(2), 0), (Some(3), 0)]);
+        // Without marks the overlap is all there is to tell a second voice by.
+        l.provider = None;
+        assert_eq!(shape(&l), [(Some(0), 3)]);
     }
 
     #[test]

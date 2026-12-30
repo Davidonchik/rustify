@@ -7,7 +7,7 @@ use rust_glass::{
 };
 use rustify_core::readings::{self, LineReading};
 use std::rc::Rc;
-use sung::{look_of, looks, rest, rows, sides, Row, Side};
+use sung::{look_of, looks, marks_backing, rest, rows, sides, Row, Side};
 
 /// Kana above the words, in em of the line.
 const RUBY: f32 = 0.42;
@@ -359,10 +359,9 @@ impl Desk {
             let fade = (b.height() * 0.22).min(size * 2.7);
             // Backing vocals come in when their line does.
             let begun = |j: usize| !synced || now >= l.lines[j].start_ms;
-            // A line can be sung on past the next one, with two singers or backing vocals.
-            let still = |n: usize| {
-                synced && active.is_some_and(|a| n < a && a - n <= 4) && (duet || !laid[n].0.backing.is_empty()) && laid[n].0.sung_until() > now
-            };
+            // Where backing vocals are marked, a line can be sung on past the beginning of the next one.
+            let marked = marks_backing(l);
+            let still = |n: usize| synced && marked && active.is_some_and(|a| n < a && a - n <= 4) && laid[n].0.sung_until() > now;
             let stack = |n: usize, shown: &dyn Fn(usize, bool) -> f32| {
                 let (row, heights) = &laid[n];
                 stack_voices(voices(row).zip(heights).map(|((j, backing, _), h)| (column_of(j), *h, shown(j, backing))), voice_gap)

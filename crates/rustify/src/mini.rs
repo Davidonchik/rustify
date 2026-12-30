@@ -671,7 +671,7 @@ fn marker_start(ab:rustify_player::AbRepeat)->Option<u64> {
 }
 
 fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
-    use crate::sung::{look_of, looks, rest, rows as sung_rows, sides, Side};
+    use crate::sung::{look_of, looks, marks_backing, rest, rows as sung_rows, sides, Side};
     use crate::verse::{stack_voices, voice_text, voices, BACKING_ALPHA, BACKING_SIZE};
     use rust_glass::{accessibility::Role,widgets::scroll::{scroll_to,set_scroll_offset}};
     use std::rc::Rc;
@@ -723,6 +723,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
         let small_style=TextStyle{size:17.*0.72,weight:Weight::Semibold,..style};
         let (pad,voice_gap)=(12.,17.*0.24);
         let side=sides(l);
+        let marked=marks_backing(l);
         // Too narrow for two columns, so the singers of a duet only keep to their sides.
         let on_right=|j:usize|(side[j]!=Side::Full).then(||(side[j]==Side::Right)!=l.is_rtl);
         let style_of=|j:usize,backing:bool,lead:bool|{
@@ -768,8 +769,8 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
         ScrollArea::new().id("mini-lyric-lines").speed(motion::speed(Move::Lyrics)).height(b.height()).fade(8.,8.).show(ui,|ui|{
             ui.spacing=0.;ui.space(lead);
             for (ri,entry) in rows.iter().enumerate(){
-                // A line can be sung on past the next one, with two singers or backing vocals.
-                let still=active.is_some_and(|a|ri<a&&a-ri<=4)&&(!entry.backing.is_empty()||side.iter().any(|s|*s!=Side::Full))&&entry.sung_until()>now;
+                // Where backing vocals are marked, a line can be sung on past the beginning of the next one.
+                let still=active.is_some_and(|a|ri<a&&a-ri<=4)&&marked&&entry.sung_until()>now;
                 let on=synced&&(active==Some(ri)||still);
                 let lit=ui.ctx.animate_bool(id.with(("focus",ri)),on,motion::tune(Move::Lyrics, Tuning::new(0.42,0.86))).clamp(0.,1.);
                 let opened:Vec<(usize,f32)>=entry.backing.iter().map(|(j,_)|(*j,ui.ctx.animate_bool(id.with(("back",*j)),begun(*j),motion::tune(Move::Lyrics,Tuning::new(0.42,0.86))).clamp(0.,1.))).collect();
