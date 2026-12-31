@@ -1,0 +1,295 @@
+name: Windows portable and Setup build
+
+# Cross-build on Ubuntu so a stalled Windows runner pool does not block the
+# diagnostic build. A separate Windows job runs both exact artifacts and must
+# pass before the release jobs publish them.
+# Rust 1.101 uses native TLS on windows-gnu. Ubuntu's older GNU ld can emit
+# HIGHLOW relocations into TLS instructions, which Windows then corrupts during
+# ASLR. Keep MinGW GCC for its library and entry-point setup, but direct it to
+# Rust's bundled LLD instead of that unsupported linker combination.
+on:
+  push:
+    branches:
+      - arena/524d8f41-rustify-updates4me
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  portable:
+    name: Cross-build Windows portable and Setup executables
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install the MinGW Windows toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64 binutils-mingw-w64
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "$(command -v x86_64-w64-mingw32-windres)" "$HOME/.local/bin/windres"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build the Windows executable
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-C debuginfo=1 -C target-feature=+crt-static"
+          RUSTIFY_COMMIT: ${{ github.sha }}
+          CARGO_TERM_COLOR: never
+        run: |
+          set -o pipefail
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          rust_lld_dir="$(rustc --print sysroot)/lib/rustlib/$host/bin/gcc-ld"
+          if [ ! -e "$rust_lld_dir/ld.lld" ]; then
+            echo "Rust's bundled LLD was not found at $rust_lld_dir/ld.lld" >&2
+            exit 1
+          fi
+          original_ld="$RUNNER_TEMP/mingw-ld.original"
+          sudo cp -a /usr/bin/x86_64-w64-mingw32-ld "$original_ld"
+          restore_ld() {
+            sudo cp -a --remove-destination "$original_ld" /usr/bin/x86_64-w64-mingw32-ld
+          }
+          trap restore_ld EXIT
+          sudo ln -sf "$rust_lld_dir/ld.lld" /usr/bin/x86_64-w64-mingw32-ld
+          probe=$(x86_64-w64-mingw32-gcc -fuse-ld=lld -Wl,--version 2>&1)
+          printf '%s\n' "$probe"
+          if ! printf '%s\n' "$probe" | grep -q 'LLD' || printf '%s\n' "$probe" | grep -q 'GNU ld'; then
+            printf '%s\n' "$probe" | sed 's/^/::error::/'
+            echo "::error::MinGW GCC did not select Rust's bundled LLD" >&2
+            exit 1
+          fi
+          echo "Using Rust LLD through the MinGW GCC driver: $rust_lld_dir/ld.lld"
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="$CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS -C link-arg=-fno-use-linker-plugin"
+          cargo build --locked --release --target x86_64-pc-windows-gnu -p rustify --features windows-debug --message-format short 2>&1 | tee "$RUNNER_TEMP/rustify-build.log"
+
+      - name: Report compiler diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/rustify-build.log"
+          if [ -f "$log" ]; then
+            grep -E 'error(\[|:)|lld:|unable to find|undefined (reference|symbol)|cannot find|collect2:|ld:|note: some arguments|-->' "$log" | head -120 | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
+              printf '::error::%s\n' "$line"
+            done
+          fi
+
+      - name: Package portable and Setup executables
+        shell: bash
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p dist/windows
+          portable="dist/windows/Rustify-$version-windows-x86_64.exe"
+          setup="dist/windows/Rustify-$version-windows-x86_64-Setup.exe"
+          cp target/x86_64-pc-windows-gnu/release/Rustify.exe "$portable"
+          cp "$portable" "$setup"
+          # Setup removes this trailer when it installs the portable payload.
+          printf '%s' 'Rustify.Setup.v1' >> "$setup"
+          test -s "$portable"
+          test -s "$setup"
+          python3 - "$portable" "$setup" <<'PY'
+          from pathlib import Path
+          import sys
+
+          portable, setup = (Path(arg) for arg in sys.argv[1:])
+          trailer = b"Rustify.Setup.v1"
+          if len(trailer) != 16:
+              raise SystemExit("the Setup trailer must be 16 bytes")
+          if setup.read_bytes() != portable.read_bytes() + trailer:
+              raise SystemExit("Setup must contain the exact portable payload plus its trailer")
+          print(f"Verified Setup payload: {setup}")
+          PY
+          x86_64-w64-mingw32-objdump -f "$portable" | head -20
+          x86_64-w64-mingw32-objdump -f "$setup" | head -20
+
+      - name: Reject corrupt executable relocations
+        shell: bash
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          for exe in \
+            "dist/windows/Rustify-$version-windows-x86_64.exe" \
+            "dist/windows/Rustify-$version-windows-x86_64-Setup.exe"; do
+            if ! output=$(python3 scripts/check-windows-pe-relocations.py "$exe" 2>&1); then
+              printf '%s\n' "$output" | sed 's/%/%25/g; s/\r/%0D/g; s/^/::error::/'
+              exit 1
+            fi
+            printf '%s\n' "$output"
+          done
+
+      - name: Save the executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustify-windows-portable-debug
+          path: dist/windows/*.exe
+
+      - name: Check for missing MinGW runtime dependencies
+        shell: bash
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          for exe in \
+            "dist/windows/Rustify-$version-windows-x86_64.exe" \
+            "dist/windows/Rustify-$version-windows-x86_64-Setup.exe"; do
+            x86_64-w64-mingw32-objdump -p "$exe" | grep 'DLL Name' || true
+            if x86_64-w64-mingw32-objdump -p "$exe" | grep -Ei 'DLL Name: (libgcc|libwinpthread|libstdc++)'; then
+              echo "This executable needs MinGW runtime DLLs; refusing to publish a broken single-file package" >&2
+              exit 1
+            fi
+          done
+
+  smoke:
+    name: Run the exact portable and Setup executables on Windows
+    needs: portable
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustify-windows-portable-debug
+          path: dist/windows
+
+      - name: Smoke-test both executables and beside-executable logs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String '^version = "([^"]+)"' (Join-Path $env:GITHUB_WORKSPACE 'Cargo.toml')).Matches[0].Groups[1].Value
+          $exe = Join-Path $env:GITHUB_WORKSPACE "dist/windows/Rustify-$version-windows-x86_64.exe"
+          $script = Join-Path $env:GITHUB_WORKSPACE 'scripts/smoke-windows-portable.ps1'
+          pwsh -NoProfile -File $script -ExePath $exe
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          $setup = Join-Path $env:GITHUB_WORKSPACE "dist/windows/Rustify-$version-windows-x86_64-Setup.exe"
+          pwsh -NoProfile -File $script -ExePath $setup -Setup
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Save the smoke-test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustify-windows-portable-smoke-log
+          path: dist/windows/*.log
+          if-no-files-found: warn
+
+  publish:
+    name: Publish the Windows portable prerelease
+    needs: smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustify-windows-portable-debug
+          path: dist/windows
+
+      - name: Publish portable prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          name="Rustify-$version-windows-x86_64.exe"
+          exe="dist/windows/$name"
+          tag="windows-$version-debug"
+          readme="Rustify-$version-windows-portable-README.txt"
+          sums="Rustify-$version-windows-portable-SHA256SUMS.txt"
+          test -f "$exe"
+          (cd dist/windows && sha256sum "$name") > "$sums"
+          cat > "$readme" <<NOTES
+          Rustify $version — portable Windows debug build
+
+          Double-click $name. No installer is required.
+
+          Diagnostics
+          -----------
+          At launch, Rustify appends to a log next to the executable with the same
+          name but a .log extension: ${name%.exe}.log
+          Each launch has a PID and executable header; console output is redirected
+          to this file in the debug build. If the program crashes, send that log file.
+          Its last lines identify the startup or graphics stage reached; Rust panics
+          and Windows native exceptions are recorded when Windows can report them.
+          Native exception records include the fault address and CPU context.
+
+          The exact executable was run on a Windows GitHub runner. The smoke test
+          reached its first UI frame, closed normally, and verified this log.
+
+          Close other Rustify windows before launching this copy. Settings are
+          shared with the installed version. This is an unsigned test build, so
+          Windows SmartScreen may ask for More info, then Run anyway.
+
+          Built from commit ${SHA:0:7} with the MinGW cross-toolchain and
+          Rust's LLD linker. LLD avoids the old GNU ld TLS/ASLR relocation bug
+          that could corrupt this executable at startup.
+          NOTES
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$REPO/git/refs/tags/$tag" -F sha="$SHA" -F force=true >/dev/null
+            gh release edit "$tag" --repo "$REPO" \
+              --target "$SHA" \
+              --title "Rustify $version Windows portable (debug log)" \
+              --notes-file "$readme" --prerelease --latest=false
+            gh release upload "$tag" "$exe" "$readme" "$sums" --clobber --repo "$REPO"
+          else
+            gh release create "$tag" "$exe" "$readme" "$sums" --repo "$REPO" \
+              --target "$SHA" --title "Rustify $version Windows portable (debug log)" \
+              --notes-file "$readme" --prerelease --latest=false
+          fi
+          echo "Portable debug release: https://github.com/$REPO/releases/tag/$tag"
+
+  fix-publish:
+    name: Publish Windows fix with Setup and portable
+    needs: smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustify-windows-portable-debug
+          path: dist/windows
+
+      - name: Publish the setup and portable fix prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          portable_name="Rustify-$version-windows-x86_64.exe"
+          setup_name="Rustify-$version-windows-x86_64-Setup.exe"
+          portable="dist/windows/$portable_name"
+          setup="dist/windows/$setup_name"
+          test -f "$portable"
+          test -f "$setup"
+          tag="windows-$version-fix"
+          readme="Rustify-$version-windows-fix-README.txt"
+          sums="Rustify-$version-windows-fix-SHA256SUMS.txt"
+          {
+            cat WINDOWS_FIX_RELEASE.md
+            printf '\nBuilt from commit %s with the forced-LLD MinGW toolchain.\n' "${SHA:0:7}"
+          } > "$readme"
+          (cd dist/windows && sha256sum "$portable_name" "$setup_name") > "$sums"
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$REPO/git/refs/tags/$tag" -F sha="$SHA" -F force=true >/dev/null
+            gh release edit "$tag" --repo "$REPO" \
+              --target "$SHA" \
+              --title "Rustify $version Windows fix (Setup and portable)" \
+              --notes-file "$readme" --prerelease --latest=false
+            gh release upload "$tag" "$portable" "$setup" "$readme" "$sums" --clobber --repo "$REPO"
+          else
+            gh release create "$tag" "$portable" "$setup" "$readme" "$sums" --repo "$REPO" \
+              --target "$SHA" --title "Rustify $version Windows fix (Setup and portable)" \
+              --notes-file "$readme" --prerelease --latest=false
+          fi
+          echo "Windows fix release: https://github.com/$REPO/releases/tag/$tag"

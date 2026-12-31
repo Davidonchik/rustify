@@ -1,4 +1,7 @@
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(windows, not(debug_assertions), not(feature = "windows-debug")),
+    windows_subsystem = "windows"
+)]
 mod appearance;
 mod apple;
 mod apple_devices;
@@ -61,6 +64,7 @@ mod sparks;
 #[cfg(test)]
 mod smoke;
 mod spotify;
+mod startup_log;
 mod themes;
 mod toolbar;
 mod song_tempo;
@@ -690,6 +694,18 @@ impl App for Rustify {
         }
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
+        #[cfg(feature = "windows-debug")]
+        {
+            static FIRST_FRAME: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(true);
+            if FIRST_FRAME.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                debug_trace(format!("first UI frame completed in {} ms", info.ui_ms.round()));
+                if smoke_test_requested() {
+                    debug_trace("smoke test: first UI frame reached; closing");
+                    ctx.host_commands.push(HostCommand::Close);
+                }
+            }
+        }
         ctx.request_repaint_after(Duration::from_millis(400));
         ctx.text.set_locale(i18n::current().glyphs());
         if self.measure_display() {
@@ -845,6 +861,11 @@ impl App for Rustify {
         }
     }
     fn close_requested(&mut self, ctx: &mut Context) -> bool {
+        #[cfg(feature = "windows-debug")]
+        if smoke_test_requested() {
+            debug_trace("smoke test: close requested");
+            return true;
+        }
         if self.mini.active()
             && !tray::exiting()
             && self.desk.as_ref().is_none_or(|d| !d.updater.installed && !d.updater.restarting())
@@ -880,11 +901,27 @@ impl App for Rustify {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const APP_ID: &str = "io.github.davidonchik.Rustify";
 
+/// The CI-only switch lets the portable executable finish after its first frame.
+#[cfg(feature = "windows-debug")]
+fn smoke_test_requested() -> bool {
+    std::env::var_os("RUSTIFY_SMOKE_TEST").is_some()
+}
+
+/// A no-op in normal builds, and a flushed log line in the Windows debug build.
+fn debug_trace(step: impl AsRef<str>) {
+    #[cfg(feature = "windows-debug")]
+    startup_log::trace(step);
+    #[cfg(not(feature = "windows-debug"))]
+    let _ = step;
+}
+
 fn run_app() -> Result<(), String> {
     #[cfg(windows)]
     if let Some(result) = setup::startup() {
+        debug_trace("Windows setup handler returned");
         return result;
     }
+    debug_trace("Windows setup check completed");
     let handoff = std::env::args_os()
         .skip(1)
         .any(|arg| arg.to_str() == Some("--replace-instance"));
@@ -901,16 +938,26 @@ fn run_app() -> Result<(), String> {
     let background = startup != autostart::Mode::Off;
     #[cfg(not(windows))]
     let background = false;
+    debug_trace("checking for another Rustify instance");
     let instance = match instance::acquire(handoff, background) {
-        instance::Start::First(guard) => guard,
-        instance::Start::Existing => return Ok(()),
+        instance::Start::First(guard) => {
+            debug_trace("single-instance guard acquired");
+            guard
+        }
+        instance::Start::Existing => {
+            debug_trace("another Rustify instance is already running");
+            return Ok(());
+        }
     };
+    debug_trace("creating the async runtime");
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
+    debug_trace("async runtime ready");
     let entered = rt.enter();
+    debug_trace("reading saved interface settings");
     let mut stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
@@ -946,6 +993,7 @@ fn run_app() -> Result<(), String> {
         mini: mini::MiniWindow::default(),
     };
     let size = window_size(app.window_place.0);
+    debug_trace("opening the main window and graphics renderer");
     let result = run(
         Options {
             #[cfg(windows)]
@@ -962,6 +1010,7 @@ fn run_app() -> Result<(), String> {
         },
         app,
     );
+    debug_trace("main window event loop returned");
     drop(entered);
     // Dropping the runtime would wait for a running file scan or an open folder dialog.
     rt.shutdown_timeout(Duration::from_millis(250));
@@ -978,6 +1027,7 @@ fn graphics_note() -> rust_glass::GraphicsNote {
 }
 
 fn report_startup_error(error: &str) {
+    debug_trace(format!("startup error: {error}"));
     let dir = user_data::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join("startup-error.log"), format!("{error}\n"));
@@ -1041,8 +1091,14 @@ fn a_saved_window_size_is_kept_within_reasonable_bounds() {
 }
 
 fn main() {
+    #[cfg(feature = "windows-debug")]
+    startup_log::init();
+    debug_trace("program started");
     native::tune_allocator();
+    debug_trace("allocator tuned");
     let _ = i18n::init_for_launch();
+    debug_trace("translations ready");
+    #[cfg(not(feature = "windows-debug"))]
     if std::env::var_os("RUST_GLASS_STARTUP_TRACE").is_none() {
         let path = user_data::data_dir().join("gpu-startup.log");
         if let Some(dir) = path.parent() {
@@ -1053,6 +1109,11 @@ fn main() {
     }
     if let Err(error) = run_app() {
         report_startup_error(&error);
+    }
+    debug_trace("program ended");
+    #[cfg(feature = "windows-debug")]
+    if let Some(path) = startup_log::path() {
+        eprintln!("Rustify diagnostic log: {}", path.display());
     }
 }
 

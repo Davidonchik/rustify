@@ -93,6 +93,7 @@ impl Gpu {
         low_power: bool,
         force_fallback_adapter: bool,
     ) -> Result<Self, String> {
+        crate::steps::note("requesting a graphics adapter");
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: if low_power {
                 wgpu::PowerPreference::LowPower
@@ -106,7 +107,9 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics adapter: {e}"))?;
+        crate::steps::note(format!("graphics adapter: {}", adapter.get_info().name));
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        crate::steps::note("requesting a graphics device");
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
             required_features: features,
@@ -116,6 +119,7 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics device: {e}"))?;
+        crate::steps::note("graphics device ready");
         let lost = Arc::new(AtomicBool::new(false));
         let flag = lost.clone();
         device.set_device_lost_callback(move |reason, message| {
@@ -1223,6 +1227,7 @@ fn scene_pipes(
 impl Renderer {
     /// With `see_through` the clear color keeps its opacity, down to the window.
     pub fn new(gpu: &Gpu, output: wgpu::TextureFormat, see_through: bool) -> Self {
+        crate::steps::note("renderer construction started");
         let scene_format = if see_through { CLEAR_FORMAT } else { SCENE_FORMAT };
         let device = gpu.device.clone();
         let queue = gpu.queue.clone();
@@ -1469,6 +1474,7 @@ impl Renderer {
         if let Some(clear) = r.images.remove(&clear.0) {
             r.images.insert(ANY_IMAGE.0, clear);
         }
+        crate::steps::note("renderer construction finished");
         r
     }
 
