@@ -121,7 +121,7 @@ fn mix(step: usize, len: usize) -> Vec<Track> {
     (0..len).map(|i| all[(i * step + step) % all.len()].clone()).collect()
 }
 fn card(uri: String, kind: EntityKind, title: &str, subtitle: &str, cover: &str) -> Card {
-    Card { uri, kind, title: title.into(), subtitle: subtitle.into(), art: art(cover), color: None, round: kind == EntityKind::Artist, track: None }
+    Card { uri, kind, title: title.into(), subtitle: subtitle.into(), release_date: String::new(), art: art(cover), color: None, round: kind == EntityKind::Artist, track: None }
 }
 fn album_card(a: &Record) -> Card {
     card(format!("spotify:album:{}", a.0), EntityKind::Album, a.1, &artist_ref(a.2).name, a.0)
@@ -135,6 +135,29 @@ fn list_card(p: &(&str, &str, &str, &str)) -> Card {
 fn show_card(id: &str, name: &str, by: &str) -> Card {
     card(format!("spotify:show:{id}"), EntityKind::Other, name, by, id)
 }
+fn whats_new_fixture() -> Vec<Card> {
+    let release = |id: &str, kind: &str, day: &str| {
+        let album = ALBUMS.iter().find(|a| a.0 == id).expect("album in the fixture");
+        Card { subtitle: format!("{kind} \u{2022} {}", artist_ref(album.2).name), release_date: day.into(), ..album_card(album) }
+    };
+    let episode = Card {
+        uri: "spotify:episode:fixture-1".into(),
+        kind: EntityKind::Other,
+        title: "The Last Crossing".into(),
+        subtitle: "Episode \u{2022} Night Ferry".into(),
+        release_date: "2026-12-29T00:00:00Z".into(),
+        art: art("ferry"),
+        color: None,
+        round: false,
+        track: None,
+    };
+    vec![
+        episode,
+        release("water", "Album", "2026-12-26T00:00:00Z"),
+        release("arcade", "Single", "2026-06-18T00:00:00Z"),
+        release("lime", "EP", "2025-11-07T00:00:00Z"),
+    ]
+}
 fn home(facet: &str) -> HomeData {
     let chips = [("", "All"), ("music-chip", "Music"), ("podcasts-chip", "Podcasts"), ("audiobooks-chip", "Audiobooks")]
         .map(|(id, label)| HomeChip { id: id.into(), label: label.into() })
@@ -144,7 +167,7 @@ fn home(facet: &str) -> HomeData {
     let sections = match facet {
         "podcasts-chip" => vec![section("Your shows", shows)],
         "audiobooks-chip" => Vec::new(),
-        WHATS_NEW => vec![section("", ALBUMS.iter().filter(|a| a.4 == "2026").map(|a| Card { subtitle: format!("{} · December 25", album_card(a).subtitle), ..album_card(a) }).collect())],
+        WHATS_NEW => vec![section("", whats_new_fixture())],
         _ => vec![
             section("", vec![
                 Card { art: ImageSet::default(), ..card(LIKED.into(), EntityKind::Playlist, "Liked Songs", "64 songs", "") },
@@ -221,6 +244,8 @@ fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&s
         art: cover.map(art).unwrap_or_default(),
         color: tracks.first().and_then(|t| t.color),
         uids: (0..tracks.len()).map(|i| format!("uid{i}")).collect(),
+        members: Vec::new(),
+        added_by: Vec::new(),
         total_tracks: tracks.len() as u64,
         total_ms: tracks.iter().map(|t| t.duration_ms).sum(),
         tracks,
@@ -475,7 +500,21 @@ fn build(r: &Route) -> Option<Page> {
             Some(Page::Cards(CardPage { title: s.title, cards: s.cards, ..Default::default() }))
         }
         Route::Section(_) => Some(Page::Cards(CardPage { title: "Whole shelf".into(), cards: ALBUMS.iter().map(album_card).chain(PLAYLISTS.iter().map(list_card)).collect(), ..Default::default() })),
-        Route::Shelf(_, shelf) => Some(Page::Cards(CardPage { title: pages::shelf_title(*shelf, "Vera Lund"), cards: ARTISTS.iter().map(artist_card).collect(), ..Default::default() })),
+        Route::Shelf(u, shelf) => {
+            let cards = match shelf {
+                ArtistShelf::Albums | ArtistShelf::Singles | ArtistShelf::Compilations => match item(u) {
+                    Some(Page::Artist(a)) => match shelf {
+                        ArtistShelf::Albums => a.albums,
+                        ArtistShelf::Singles => a.singles,
+                        ArtistShelf::Compilations => a.compilations,
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                },
+                _ => ARTISTS.iter().map(artist_card).collect(),
+            };
+            Some(Page::Cards(CardPage { title: pages::shelf_title(*shelf, "Vera Lund"), cards, ..Default::default() }))
+        }
         Route::Records(u) => match item(u) {
             Some(Page::Artist(a)) => Some(Page::Records(a)),
             _ => None,

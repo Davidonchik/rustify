@@ -987,5 +987,15 @@
  "Check your connection and try again.": "โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
  "No listening activity": "ไม่มีกิจกรรมการฟัง",
  "What the people you follow play on Spotify shows here.": "สิ่งที่คนที่คุณติดตามเล่นบน Spotify จะแสดงที่นี่",
- "now": "ตอนนี้"
+ "now": "ตอนนี้",
+ "New releases": "ผลงานใหม่",
+ "What's New": "มีอะไรใหม่",
+ "The latest releases from artists, podcasts, and shows you follow.": "ผลงานล่าสุดจากศิลปิน พอดแคสต์ และรายการที่คุณติดตาม",
+ "Clear filters": "ล้างตัวกรอง",
+ "Nothing new in music": "ไม่มีอะไรใหม่ในเพลง",
+ "Follow your favorite artists and we'll keep you updated on them.": "ติดตามศิลปินที่คุณชอบ แล้วเราจะคอยอัปเดตให้คุณ",
+ "Nothing new in podcasts": "ไม่มีอะไรใหม่ในพอดแคสต์",
+ "Follow your favorite podcasts and we'll keep you updated on them.": "ติดตามพอดแคสต์ที่คุณชอบ แล้วเราจะคอยอัปเดตให้คุณ",
+ "We don't have any updates for you yet": "เรายังไม่มีการอัปเดตสำหรับคุณ",
+ "When there's news, we'll post it here. Follow your favorite artists and podcasts to stay updated on them too.": "เมื่อมีข่าวสาร เราจะโพสต์ไว้ที่นี่ ติดตามศิลปินและพอดแคสต์ที่คุณชอบเพื่อรับข่าวสารอยู่เสมอ"
 }

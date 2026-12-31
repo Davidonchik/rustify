@@ -43,6 +43,7 @@ mod memory;
 mod menus;
 mod motion;
 mod native;
+mod notifications;
 mod offline;
 mod pace;
 mod pages;
@@ -720,6 +721,7 @@ impl App for Rustify {
         let window_active = !self.mini.active() && self.window.as_ref().is_some_and(|w| w.has_focus());
         if let Some(d) = self.desk.as_mut() {
             d.friends.focused = window_active;
+            d.new_releases.focused = window_active;
         }
         if self.skin().is_none() {
             if let Some(d) = self.desk.as_mut() {
@@ -1092,6 +1094,7 @@ struct Desk {
     movie: playback::Movie,
     mixer: mixer::Mixer,
     friends: friends::FriendsState,
+    new_releases: notifications::NewReleases,
     themes: themes::Themes,
     picture: picture::Picture,
     updater: updater::Updater,

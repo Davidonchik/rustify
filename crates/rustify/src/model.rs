@@ -883,6 +883,9 @@ pub struct Extras {
     pub search_history_v2: bool,
     #[serde(default)]
     pub hidden_recent: Vec<String>,
+    /// New releases of followed artists that were already shown, the latest 500.
+    #[serde(default)]
+    pub whats_new_seen: Vec<String>,
     #[serde(default)]
     pub blocked_artists: Vec<String>,
     pub eq_enabled: bool,
@@ -995,6 +998,24 @@ impl Extras {
         self.hidden_recent.extend(uris);
         let over = self.hidden_recent.len().saturating_sub(500);
         self.hidden_recent.drain(..over);
+    }
+    /// Remembers new releases as seen, keeping what was already there and the latest 500. Returns
+    /// whether anything new was added.
+    pub fn mark_whats_new_seen(&mut self, uris: impl IntoIterator<Item = String>) -> bool {
+        let mut added = false;
+        for uri in uris {
+            if uri.is_empty() || self.whats_new_seen.contains(&uri) {
+                continue;
+            }
+            self.whats_new_seen.push(uri);
+            added = true;
+        }
+        let over = self.whats_new_seen.len().saturating_sub(500);
+        if over > 0 {
+            self.whats_new_seen.drain(..over);
+            added = true;
+        }
+        added
     }
     /// How loud all songs are played.
     pub fn normalized(&self) -> Option<VolumeLevel> {
@@ -1603,6 +1624,54 @@ pub fn format_added_at(iso: &str) -> String {
     tf(&ago_key(lang, n, unit), &[("count", &n.to_string())])
 }
 
+/// How long a release is dated by how long ago it came out, rather than by its day.
+const RELEASE_RELATIVE: i64 = 30 * 86_400;
+
+/// The day of a release as What's New shows it: `4 days ago` within a month, otherwise `Jun 18`
+/// or, in another year, `Jun 18, 2025`.
+pub fn format_release_date(iso: &str) -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    release_date_at(iso, now, i18n::current())
+}
+
+fn release_date_at(iso: &str, now: i64, lang: Language) -> String {
+    let Some(ts) = parse_iso_seconds(iso) else {
+        return String::new();
+    };
+    let diff = (now - ts).max(0);
+    let word = |key: &str| -> String { i18n::lookup(lang, key).unwrap_or_else(|| key.split('|').next().unwrap_or(key)).to_owned() };
+    if diff < 60 {
+        return word("Just now");
+    }
+    let (n, unit) = if diff < 3_600 {
+        (diff / 60, "minute")
+    } else if diff < 86_400 {
+        (diff / 3_600, "hour")
+    } else if diff < 7 * 86_400 {
+        (diff / 86_400, "day")
+    } else if diff < RELEASE_RELATIVE {
+        (diff / (7 * 86_400), "week")
+    } else {
+        let (y, m, d) = civil_from_days(ts.div_euclid(86_400));
+        let (this_year, ..) = civil_from_days(now.div_euclid(86_400));
+        let year = (y != this_year).then(|| y.to_string());
+        if lang == Language::English {
+            const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            let day = format!("{} {}", MONTHS[(m - 1) as usize], d);
+            return match year {
+                Some(y) => format!("{day}, {y}"),
+                None => day,
+            };
+        }
+        return i18n::format_date(year.as_deref(), m as usize, d as usize);
+    };
+    word(&ago_key(lang, n, unit)).replace("{count}", &n.to_string())
+}
+
 pub fn sidebar_index(route: &Route) -> Option<usize> {
     match route {
         Route::Home(_) => Some(0),
@@ -1630,6 +1699,7 @@ pub fn as_card(t: &Track) -> Card {
         kind: EntityKind::Track,
         title: t.title.clone(),
         subtitle: t.artist_names.clone(),
+        release_date: String::new(),
         art: t.art.clone(),
         color: t.color,
         round: false,
@@ -1776,6 +1846,25 @@ mod tests {
         assert!(!e.own_presence() && e.private_session());
     }
     #[test]
+    fn seen_new_releases_are_saved_and_bounded() {
+        let mut e: Extras = serde_json::from_str("{}").unwrap();
+        assert!(e.whats_new_seen.is_empty());
+        let uris: Vec<String> = (0..510).map(|n| format!("spotify:album:{n}")).collect();
+        assert!(e.mark_whats_new_seen(uris));
+        assert_eq!(e.whats_new_seen.len(), 500);
+        assert_eq!(e.whats_new_seen.first().map(String::as_str), Some("spotify:album:10"));
+        assert_eq!(e.whats_new_seen.last().map(String::as_str), Some("spotify:album:509"));
+        // What is already there is not added twice, and the list stays in order.
+        assert!(!e.mark_whats_new_seen(vec!["spotify:album:509".into()]));
+        assert!(e.mark_whats_new_seen(vec!["spotify:album:new".into(), "spotify:album:new".into()]));
+        assert_eq!(e.whats_new_seen.last().map(String::as_str), Some("spotify:album:new"));
+        assert_eq!(e.whats_new_seen.iter().filter(|u| *u == "spotify:album:new").count(), 1);
+        let restored: Extras = serde_json::from_slice(&serde_json::to_vec(&e).unwrap()).unwrap();
+        assert_eq!(restored.whats_new_seen, e.whats_new_seen);
+        let old: Extras = serde_json::from_str("{\"history\":[]}").unwrap();
+        assert!(old.whats_new_seen.is_empty());
+    }
+    #[test]
     fn links() {
         assert_eq!(
             Route::link("https://open.spotify.com/intl-de/album/abcdef?si=x"),
@@ -1870,6 +1959,22 @@ mod tests {
         x.remember("12");
         assert_eq!(x.history.len(), 10);
         assert_eq!(x.history[0], "12");
+    }
+    #[test]
+    fn release_days_read_like_spotify() {
+        let now = parse_iso_seconds("2026-12-30T12:00:00Z").unwrap();
+        let at = |iso: &str| release_date_at(iso, now, Language::English);
+        assert_eq!(at("2026-12-30T11:59:30Z"), "Just now");
+        assert_eq!(at("2026-12-30T11:55:00Z"), "5 minutes ago");
+        assert_eq!(at("2026-12-30T09:00:00Z"), "3 hours ago");
+        assert_eq!(at("2026-12-26T12:00:00Z"), "4 days ago");
+        assert_eq!(at("2026-12-17T12:00:00Z"), "1 week ago");
+        assert_eq!(at("2026-06-18T00:00:00Z"), "Jun 18");
+        assert_eq!(at("2025-06-18T00:00:00Z"), "Jun 18, 2025");
+        // A month ago is already a day, and a future date does not count down.
+        assert_eq!(at("2026-11-30T12:00:00Z"), "Nov 30");
+        assert_eq!(at("2027-01-01T00:00:00Z"), "Just now");
+        assert_eq!(at("not a date"), "");
     }
 }
 /// What can be done with another listener.

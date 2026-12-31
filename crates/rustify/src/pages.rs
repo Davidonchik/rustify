@@ -38,6 +38,8 @@ const TIGHT_HEAD: f32 = 112.;
 const MOODS_LAST: Duration = Duration::from_secs(3600);
 /// Height of a compact card.
 const ENTRY: f32 = 58.;
+/// Height of a card in a list.
+const LIST_ROW: f32 = 64.;
 /// Below this width a page gives its covers up to keep names readable.
 pub const TIGHT: f32 = 440.;
 /// How long the parts of a page take to change places, and when the old one has left.
@@ -200,7 +202,7 @@ pub fn is_liked(uri: &str) -> bool {
 fn inside(ui: &Ui, a: Rect) -> bool {
     ui.pointer_in(a)
 }
-fn fallback(c: &Card) -> Icon {
+pub(crate) fn fallback(c: &Card) -> Icon {
     if is_liked(&c.uri) { Icon::Heart } else { Icon::Music }
 }
 /// How a card rises below the pointer in Liquid Glass. The other themes only light it up or darken it.
@@ -319,6 +321,9 @@ impl GenreTile {
 /// What the page of a shelf of an artist is called.
 pub fn shelf_title(shelf: ArtistShelf, name: &str) -> String {
     match shelf {
+        ArtistShelf::Albums => tr("Albums").into(),
+        ArtistShelf::Singles => tr("Singles & EPs").into(),
+        ArtistShelf::Compilations => tr("Compilations").into(),
         ArtistShelf::AppearsOn => tr("Appears on").into(),
         ArtistShelf::Related => tr("Similar artists").into(),
         ArtistShelf::Featuring => tf("Featuring {artist}", &[("artist", name)]),
@@ -611,9 +616,14 @@ impl Desk {
                     section_title(ui, tr("Popular"));
                     self.some_rows(ui, h.rows, 5)
                 }
-                self.shelf_strip(ui, "Albums", &a.albums);
-                self.shelf_strip(ui, "Singles & EPs", &a.singles);
-                self.shelf_strip(ui, "Compilations", &a.compilations);
+                for (title, shelf, cards) in [
+                    ("Albums", ArtistShelf::Albums, &a.albums),
+                    ("Singles & EPs", ArtistShelf::Singles, &a.singles),
+                    ("Compilations", ArtistShelf::Compilations, &a.compilations),
+                ] {
+                    let all = Route::Shelf(a.uri.clone(), shelf);
+                    self.shelf_strip_to(ui, title, None, cards, self.look.card, Some((all, cards.len())));
+                }
                 let bio = strip_html(&a.bio);
                 if !bio.is_empty() {
                     ui.space(24.);
@@ -1273,6 +1283,9 @@ impl Desk {
         if css::apple() {
             return self.home_apple(ui, route, p);
         }
+        if id == WHATS_NEW {
+            return self.new_releases_page(ui, route, p);
+        }
         let h = match p {
             Some(Page::Home(h)) => Some(h),
             _ => None,
@@ -1537,7 +1550,7 @@ impl Desk {
             for (n, b) in self.grid_cells(ui, group.len(), w, cols, vec2(12., 8.), |_| ENTRY) {
                 let i = &group[n];
                 let round = i.kind == EntityKind::Artist;
-                let c = Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), art: i.art.clone(), color: i.color, round, track: None };
+                let c = Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), release_date: String::new(), art: i.art.clone(), color: i.color, round, track: None };
                 self.entry(ui, before + n, b, &c, now == Some(before + n))
             }
             before += group.len();
@@ -2238,6 +2251,60 @@ impl Desk {
             // It rises into its place there.
             let rise = if flat { 8. * (1. - shown) } else { 0. };
             d.card_play(ui, r.id, sub(b, w - z - 9., w - z - 9. + rise, z, z).translate(up), c, shown)
+        })
+    }
+    /// Cards one per line, with their cover, name and one grey line.
+    pub fn card_list(&mut self, ui: &mut Ui, cards: &[Card]) {
+        if cards.is_empty() {
+            return;
+        }
+        let w = self.grid_width(ui);
+        let apple = css::apple();
+        let gap = vec2(0., if apple { 0. } else { 4. });
+        for (i, b) in self.grid_cells(ui, cards.len(), w, 1, gap, |_| LIST_ROW) {
+            let c = &cards[i];
+            let on = self.audio.is_context_active(&c.uri);
+            self.list_row(ui, i, b, c, on, i + 1 == cards.len());
+        }
+        ui.space(if apple { 24. } else { 20. });
+    }
+    /// A card as one line of a list. `last` leaves out the line under the last one in Music.
+    fn list_row(&mut self, ui: &mut Ui, n: usize, b: Rect, c: &Card, on: bool, last: bool) {
+        let flat = css::spotify();
+        let apple = css::apple();
+        let art = sub(b, 8., (b.height() - 52.) * 0.5, 52., 52.);
+        let text_x = 74.;
+        let button = 36.;
+        self.card(ui, ("list", n, &c.uri), b, c, self.card_target(c), (art, c.round), |d, ui, r, h| {
+            let down = press(ui, r);
+            if flat {
+                ui.painter().fill(b, 4., Color::white(0.1 * h + 0.05 * down));
+            } else if apple {
+                ui.painter().fill(b.shrink2(vec2(0., 1.)), 6., Color::white(0.07 * h + 0.04 * down));
+                if !last {
+                    ui.painter().fill(sub(b, text_x - 10., b.height() - 0.5, b.width() - text_x + 4., 1.), 0., Color::white(0.1))
+                }
+            } else {
+                ui.painter().fill(b, 12., Color::white(0.06 + 0.06 * h + 0.05 * down));
+            }
+            d.cover(ui, art, &c.art, c.round, fallback(c));
+            let y = b.height() * 0.5;
+            let a = sub(b, b.width() - button - 10., y - button * 0.5, button, button);
+            let text_w = (a.left() - text_x - 12.).max(40.);
+            let (size, weight) = match (flat, apple) {
+                (true, _) => (15., Weight::Regular),
+                (_, true) => (14.5, Weight::Medium),
+                _ => (14.5, Weight::Semibold),
+            };
+            text(ui, sub(b, text_x, y - 19., text_w, 22.), item_title(&c.uri, &c.title), size, weight, if on { accent_color() } else { WHITE });
+            text(ui, sub(b, text_x, y + 2., text_w, 18.), &i18n::subtitle(&strip_html(&c.subtitle)), 12.5, Weight::Regular, MUTED);
+            if on && h < 0.99 {
+                let old = ui.opacity;
+                ui.opacity *= 1. - h;
+                bars(ui, a.center(), 15., d.audio.is_on());
+                ui.opacity = old;
+            }
+            d.card_play(ui, r.id, a, c, h)
         })
     }
     /// A compact card: cover, name, one grey line. It is the `n`-th on its page, where the same
@@ -3100,6 +3167,7 @@ fn card_library_item_accepts_only_saveable_kinds() {
         kind: EntityKind::Other,
         title: "Title".into(),
         subtitle: subtitle.into(),
+        release_date: String::new(),
         art: ImageSet::default(),
         color: None,
         round: false,

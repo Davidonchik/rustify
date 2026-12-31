@@ -94,6 +94,8 @@ pub enum Event {
         u64,
         Result<Vec<rustify_core::friends::FriendActivity>, rustify_core::friends::FriendsError>,
     ),
+    /// The albums of the artists followed, newest first, with the request number it answers.
+    NewReleases(u64, Result<Vec<String>, &'static str>),
 }
 #[derive(Clone)]
 pub struct Jobs {
@@ -311,11 +313,8 @@ impl Jobs {
         let user = (!self.user.is_empty()).then_some(self.user.as_str());
         Ok(match r {
             Route::Home(f) if f == WHATS_NEW => {
-                let cards = load_whats_new(&pf).await?.into_iter().map(|(c, stamp)| {
-                    let day = pages::day(&stamp, false);
-                    Card { subtitle: [c.subtitle.as_str(), &day].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "), ..c }
-                });
-                let all = HomeSection { cards: cards.collect(), ..Default::default() };
+                let cards = load_whats_new(&pf).await?;
+                let all = HomeSection { cards, ..Default::default() };
                 Page::Home(HomeData { sections: vec![all], ..Default::default() })
             }
             Route::Home(f) => {
@@ -387,8 +386,8 @@ impl Jobs {
                 Page::Cards(CardPage { title: s.title, subtitle: s.subtitle, cards: s.cards, cut: s.cut, from: None })
             }
             Route::Shelf(u, shelf) => {
-                let (name, cards) = load_artist_shelf(&pf, u, *shelf).await?;
-                Page::Cards(CardPage { title: pages::shelf_title(*shelf, &name), cards, ..Default::default() })
+                let (name, cards, cut) = load_artist_shelf(&pf, u, *shelf).await?;
+                Page::Cards(CardPage { title: pages::shelf_title(*shelf, &name), cards, cut, ..Default::default() })
             }
             Route::Cards(_) | Route::Themes | Route::Theme(_) => {
                 return Err(SpotifyError::Status {
@@ -515,6 +514,29 @@ impl Jobs {
             }
             let grid = sp.grid(&uri).await.ok();
             let _ = tx.send(mixer::Loaded::Grid(uri, grid));
+        });
+    }
+    /// Reads the new releases of the artists followed, off the render loop.
+    pub fn new_releases(&self, request: u64) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                let result = match lab::fixture::page(&Route::Home(WHATS_NEW.into())).await {
+                    Some(Ok(Page::Home(h))) => Ok(h.sections.into_iter().flat_map(|s| s.cards).map(|c| c.uri).collect()),
+                    Some(Ok(_)) => Ok(Vec::new()),
+                    Some(Err(e)) => Err(friendly(&e.to_string())),
+                    None => Err(tr("Couldn’t open this page")),
+                };
+                return j.send(Event::NewReleases(request, result));
+            }
+            let pf = Pathfinder::new(j.api.clone());
+            let result = tokio::time::timeout(PATIENCE, load_whats_new(&pf))
+                .await
+                .map_err(|_| tr("Request timed out. Try again."))
+                .and_then(|x| x.map_err(|e| friendly(&e.to_string())))
+                .map(|cards| cards.into_iter().map(|c| c.uri).collect());
+            j.send(Event::NewReleases(request, result));
         });
     }
     /// Reads what friends are listening to, off the render loop.

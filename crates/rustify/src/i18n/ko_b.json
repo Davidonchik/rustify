@@ -987,5 +987,15 @@
  "Check your connection and try again.": "연결 상태를 확인하고 다시 시도하세요.",
  "No listening activity": "청취 활동 없음",
  "What the people you follow play on Spotify shows here.": "팔로우하는 사람들이 Spotify에서 재생하는 내용이 여기에 표시됩니다.",
- "now": "방금"
+ "now": "방금",
+ "New releases": "새 발매작",
+ "What's New": "새로운 소식",
+ "The latest releases from artists, podcasts, and shows you follow.": "팔로우하는 아티스트, 팟캐스트, 쇼의 최신 릴리스.",
+ "Clear filters": "필터 지우기",
+ "Nothing new in music": "음악에 새로운 소식이 없습니다",
+ "Follow your favorite artists and we'll keep you updated on them.": "좋아하는 아티스트를 팔로우하면 업데이트를 알려드립니다.",
+ "Nothing new in podcasts": "팟캐스트에 새로운 소식이 없습니다",
+ "Follow your favorite podcasts and we'll keep you updated on them.": "좋아하는 팟캐스트를 팔로우하면 업데이트를 알려드립니다.",
+ "We don't have any updates for you yet": "아직 업데이트가 없습니다",
+ "When there's news, we'll post it here. Follow your favorite artists and podcasts to stay updated on them too.": "새 소식이 있으면 여기에 게시합니다. 좋아하는 아티스트와 팟캐스트를 팔로우해 업데이트를 받아보세요."
 }

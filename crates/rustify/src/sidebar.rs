@@ -365,7 +365,7 @@ impl Desk {
     }
     /// The menu of one of those.
     pub fn played_menu(&self, i: &RecentItem) -> Menu {
-        self.card_target(&Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), art: i.art.clone(), color: i.color, round: false, track: None })
+        self.card_target(&Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), release_date: String::new(), art: i.art.clone(), color: i.color, round: false, track: None })
     }
     fn played_view(&mut self, ui: &mut Ui) {
         let items = self.played_items();

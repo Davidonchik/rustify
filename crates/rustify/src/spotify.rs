@@ -352,8 +352,8 @@ impl Desk {
             // The picture of the listener stands before the buttons of the window.
             let me = w - chrome::buttons(ui.ctx, self.v.fullscreen).width() - 8. - PLACE;
             let names = [0, 1, 2].map(|n| n as f32 * (PLACE + APART) + Self::named_place(ui, n)).into_iter().fold(0., f32::max);
-            // Listening activity sits left of the picture, and the places stop before it.
-            let edge = me - 8. - 36. - 8.;
+            // New releases and listening activity sit left of the picture, and the places stop before them.
+            let edge = me - 8. - 36. - 8. - 36. - 8.;
             // In the middle, and shorter where that leaves no room for the names on its other side. In a
             // small window it goes to the left, and in the smallest there is room for the pictures alone.
             let usual = (w * 0.36).clamp(220., 474.);
@@ -379,6 +379,7 @@ impl Desk {
             ui.painter().fill(round, Corner::Capsule, card_color());
             self.me(ui, round.shrink(8.));
             self.friends_button(ui, sub(a, me - 44., 14., 36., 36.));
+            self.new_releases_button(ui, sub(a, me - 88., 14., 36., 36.));
             let x = x + 56. + field + 8.;
             self.top_places(ui, sub(a, x, 8., (edge - x).max(PLACE), PLACE))
         })

@@ -161,6 +161,8 @@ struct SideEntry {
     route: Route,
     /// The entry of the library that its menu is about, and the list with it.
     item: Option<(Rc<Vec<LibraryItem>>, usize)>,
+    /// Shows a dot while there is a new release of a followed artist that was not seen.
+    unread: bool,
 }
 impl SideEntry {
     fn menu(&self) -> Option<Menu> {
@@ -491,7 +493,7 @@ fn dated_record(p: &ArtistPage, c: &Card, when: Option<&str>) -> Card {
     let facts = p.releases.get(&c.uri);
     let kind = tr(facts.map_or("Album", |f| f.kind.as_str()));
     let when = when.map(str::to_owned).or_else(|| facts.and_then(|f| f.year).or_else(|| year(&c.subtitle)).map(|y| y.to_string()));
-    Card { subtitle: when.map_or(kind.to_owned(), |w| format!("{w} · {kind}")), ..c.clone() }
+    Card { subtitle: when.map_or(kind.to_owned(), |w| format!("{w} \u{2022} {kind}")), ..c.clone() }
 }
 /// Where the lower part of an artist picture begins to soften into the page, in parts of its width.
 const PHOTO_BLUR_START: f32 = 0.385;
@@ -1302,7 +1304,7 @@ impl Desk {
     /// An entry of the sidebar. While `list` plays it has a mark at the end, which the name leaves room
     /// for.
     #[allow(clippy::too_many_arguments)]
-    fn side_line(&mut self, ui: &mut Ui, key: impl Hash, i: Icon, face: Option<&ImageSet>, label: &str, on: bool, list: Option<&str>) -> (Response, Rect) {
+    fn side_line(&mut self, ui: &mut Ui, key: impl Hash, i: Icon, face: Option<&ImageSet>, label: &str, on: bool, list: Option<&str>, unread: bool) -> (Response, Rect) {
         let a = row(ui, LINE);
         let b = a.shrink2(vec2(10., 0.));
         // Only the page that is open has a mark, as in Music. The pointer leaves none.
@@ -1321,7 +1323,7 @@ impl Desk {
         let taken = if plays { 20. } else { 0. };
         // The names of lists are of one size, whatever their length.
         let named = list.is_some_and(|l| l.starts_with("spotify:playlist:"));
-        let room = a.width() - 71. - taken;
+        let room = a.width() - 71. - taken - if unread { 12. } else { 0. };
         // Others go without this mark when they are cut because of it.
         let kept = kept && (named || ui.ctx.measure(label, 13., Weight::Semibold).x * 0.84 <= room - 16.);
         if kept {
@@ -1339,6 +1341,13 @@ impl Desk {
         }
         if plays {
             bars(ui, vec2(b.right() - 14., b.center().y), 11., self.audio.is_on())
+        }
+        if unread {
+            ui.painter().fill(
+                Rect::from_center_size(vec2(b.right() - 8., b.center().y), Vec2::splat(7.)),
+                Corner::Capsule,
+                accent_color(),
+            );
         }
         (r, b)
     }
@@ -1437,7 +1446,7 @@ impl Desk {
                 row(ui, LINE);
                 return;
             }
-            if self.side_line(ui, (group, &e.key), e.icon, e.face.as_ref(), &e.label, e.on, e.list.as_deref()).0.clicked() {
+            if self.side_line(ui, (group, &e.key), e.icon, e.face.as_ref(), &e.label, e.on, e.list.as_deref(), e.unread).0.clicked() {
                 clicked = Some(e.key.clone())
             }
         });
@@ -1486,9 +1495,10 @@ impl Desk {
     fn places_apple(&mut self, ui: &mut Ui) {
         let here = self.route.clone();
         let place = Place::of(&here);
+        let unread_news = self.has_unread_new_releases();
         let podcasts = self.facet(PODCASTS);
         let home = matches!(here, Route::Home(_)) && Some(&here) != podcasts.as_ref();
-        let entry = |icon: Icon, label: &str, route: Route, on: bool| SideEntry { key: label.into(), icon, face: None, label: tr(label).into(), list: Some(route.uri().to_string()), on, route, item: None };
+        let entry = |icon: Icon, label: &str, route: Route, on: bool| SideEntry { key: label.into(), icon, face: None, label: tr(label).into(), list: Some(route.uri().to_string()), on, route, item: None, unread: false };
         let at = |icon: Icon, label: &str, p: Place| entry(icon, label, p.route(), place == Some(p));
         let mut to = None;
         // Where a group begins, for the way that the page moves when another one is opened.
@@ -1501,7 +1511,7 @@ impl Desk {
         let top = vec![
             entry(Icon::Search, "Search", Route::Search(String::new()), matches!(here, Route::Search(_))),
             entry(Icon::HomeOutline, "Home", Route::home(), home),
-            at(Icon::GridOutline, "New", Place::New),
+            SideEntry { unread: unread_news, ..at(Icon::GridOutline, "New", Place::New) },
             at(Icon::Broadcast, "Radio", Place::Radio),
             entry(Icon::Palette, "Themes", Route::Themes, matches!(here, Route::Themes | Route::Theme(_))),
         ];
@@ -1536,7 +1546,7 @@ impl Desk {
         if shown {
             const ALL_LISTS: &str = "All playlists";
             if !self.extra.side_hidden.iter().any(|h| h.key == ALL_LISTS) {
-                let (r, b) = self.side_line(ui, ALL_LISTS, Icon::GridOutline, None, tr(ALL_LISTS), place == Some(Place::Playlists), None);
+                let (r, b) = self.side_line(ui, ALL_LISTS, Icon::GridOutline, None, tr(ALL_LISTS), place == Some(Place::Playlists), None, false);
                 if r.clicked() {
                     open(20, Some((Place::Playlists.route(), 0)))
                 }
@@ -1549,7 +1559,7 @@ impl Desk {
                 let route = library::item_route(i)?;
                 let icon = if i.kind == LibraryKind::Folder { Icon::Folder } else { Icon::NoteList };
                 let on = route.uri() == here.uri();
-                Some(SideEntry { key: i.uri.clone(), icon, face: None, label: item_title(&i.uri, &i.name).into(), list: Some(route.uri().to_string()), on, route, item: Some((all.clone(), n)) })
+                Some(SideEntry { key: i.uri.clone(), icon, face: None, label: item_title(&i.uri, &i.name).into(), list: Some(route.uri().to_string()), on, route, item: Some((all.clone(), n)), unread: false })
             });
             let lists = lists.collect();
             open(21, self.side_group(ui, "playlists", lists, true))
@@ -1565,7 +1575,7 @@ impl Desk {
         if artists {
             let who = who.iter().enumerate().map(|(n, i)| {
                 let route = Route::item(&i.uri);
-                SideEntry { key: i.uri.clone(), icon: Icon::User, face: Some(i.art.clone()), label: i.name.clone(), list: Some(i.uri.clone()), on: route == here, route, item: Some((who.clone(), n)) }
+                SideEntry { key: i.uri.clone(), icon: Icon::User, face: Some(i.art.clone()), label: i.name.clone(), list: Some(i.uri.clone()), on: route == here, route, item: Some((who.clone(), n)), unread: false }
             });
             let who = who.collect();
             open(5000, self.side_group(ui, "artists", who, true))
@@ -3661,7 +3671,7 @@ impl Desk {
                     .iter()
                     .filter(|i| i.kind != EntityKind::Track && seen.insert(i.uri.clone()))
                     .take(20)
-                    .map(|i| Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), art: i.art.clone(), color: i.color, round: i.kind == EntityKind::Artist, track: None })
+                    .map(|i| Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), release_date: String::new(), art: i.art.clone(), color: i.color, round: i.kind == EntityKind::Artist, track: None })
                     .collect();
                 self.home_strip(ui, "Recently played", &last, Some((Route::Recents(0), 0)));
             }
@@ -3928,7 +3938,9 @@ impl Desk {
         if !own.is_empty() {
             section_title(ui, tr("From artists you follow"));
             ui.space(6.);
-            self.card_grid(ui, &own)
+            let uris: Vec<String> = own.iter().map(|c| c.uri.clone()).collect();
+            self.card_list(ui, &own);
+            self.mark_new_releases_seen_uris(uris)
         }
         for s in &shelves {
             self.home_strip(ui, &s.title, &s.cards, Route::whole(s).map(|r| (r, s.total)));
@@ -4459,7 +4471,7 @@ mod tests {
     }
     #[test]
     fn shelves_are_told_apart_by_where_they_are() {
-        let card = Card { uri: "spotify:playlist:p".into(), kind: EntityKind::Playlist, title: String::new(), subtitle: String::new(), art: ImageSet::default(), color: None, round: false, track: None };
+        let card = Card { uri: "spotify:playlist:p".into(), kind: EntityKind::Playlist, title: String::new(), subtitle: String::new(), release_date: String::new(), art: ImageSet::default(), color: None, round: false, track: None };
         let page = |shelves: &[(&str, &str)]| {
             let sections = shelves.iter().map(|(uri, title)| HomeSection { uri: (*uri).into(), title: (*title).into(), cards: vec![card.clone()], ..Default::default() }).collect();
             Page::Home(HomeData { sections, ..Default::default() })
@@ -4472,7 +4484,7 @@ mod tests {
     }
     #[test]
     fn single_cards_of_home_share_a_shelf() {
-        let card = |uri: &str| Card { uri: uri.into(), kind: EntityKind::Album, title: String::new(), subtitle: String::new(), art: ImageSet::default(), color: None, round: false, track: None };
+        let card = |uri: &str| Card { uri: uri.into(), kind: EntityKind::Album, title: String::new(), subtitle: String::new(), release_date: String::new(), art: ImageSet::default(), color: None, round: false, track: None };
         let shelf = |title: &str, cards: &[&str]| HomeSection { title: title.into(), cards: cards.iter().map(|c| card(c)).collect(), ..Default::default() };
         let seen = |sections: &[HomeSection]| home_rows(sections, "Made for you").iter().map(|r| (r.title.to_string(), r.cards.iter().map(|c| c.uri.clone()).collect::<String>())).collect::<Vec<_>>();
         let rows = |r: &[(&str, &str)]| r.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();

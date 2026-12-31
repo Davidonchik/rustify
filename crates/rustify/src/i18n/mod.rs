@@ -317,16 +317,23 @@ pub fn label(text: &str) -> &str {
 }
 
 /// Translates the generic part of a card subtitle: `Album`, `Track · Artist`, `2024 · Single`
-/// or `12 followers`.
+/// or `12 followers`. Release rows use a bullet instead of the middle dot.
 pub fn subtitle(text: &str) -> String {
     if let Some(n) = text.strip_suffix(" followers").and_then(|n| n.parse().ok()) {
         return tn("{count} follower", "{count} followers", n);
     }
-    match text.split_once(" · ") {
+    let (sep, parts) = if let Some(parts) = text.split_once(" \u{2022} ") {
+        (" \u{2022} ", Some(parts))
+    } else if let Some(parts) = text.split_once(" \u{00B7} ") {
+        (" \u{00B7} ", Some(parts))
+    } else {
+        ("", None)
+    };
+    match parts {
         Some((year, kind)) if year.bytes().all(|b| b.is_ascii_digit()) => {
-            format!("{year} · {}", label(kind))
+            format!("{year}{sep}{}", label(kind))
         }
-        Some((kind, detail)) => format!("{} · {detail}", label(kind)),
+        Some((kind, detail)) => format!("{}{sep}{detail}", label(kind)),
         None => label(text).to_owned(),
     }
 }
@@ -572,7 +579,7 @@ mod tests {
             }
         }
         // Tests run in English, so this checks the shape is preserved.
-        for text in ["Track · Rock", "2024 · Single", "Rock", "Profile · bob", ""] {
+        for text in ["Track · Rock", "2024 · Single", "Single • One, Two", "Episode • Show", "Rock", "Profile · bob", ""] {
             assert_eq!(subtitle(text), text);
         }
         assert_eq!(format_duration_long(3_720_000), "1 hr 2 min");

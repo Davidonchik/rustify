@@ -77,7 +77,7 @@ impl Pathfinder {
 
     /// New releases of the artists the account follows, the last one first.
     pub async fn whats_new(&self) -> Result<Value, SpotifyError> {
-        let vars = json!({ "offset": 0, "limit": 50, "onlyUnPlayedItems": false, "includedContentTypes": ["ALBUM"], "includeEpisodeContentRatingsV2": false });
+        let vars = json!({ "offset": 0, "limit": 50, "onlyUnPlayedItems": false, "includedContentTypes": ["ALBUM", "EPISODE"], "includeEpisodeContentRatingsV2": false });
         self.persisted("queryWhatsNewFeed", vars).await
     }
 
@@ -190,6 +190,12 @@ impl Pathfinder {
             ArtistShelf::AppearsOn => "queryArtistAppearsOn",
             ArtistShelf::Related => "queryArtistRelated",
             ArtistShelf::Featuring => "queryArtistFeaturing",
+            ArtistShelf::Albums | ArtistShelf::Singles | ArtistShelf::Compilations => {
+                return Err(SpotifyError::Status {
+                    status: 400,
+                    body: format!("the records of an artist are not one shelf query: {shelf:?}"),
+                });
+            }
         };
         let v = self.persisted(name, json!({ "uri": uri })).await?;
         ensure_no_errors(&v)?;

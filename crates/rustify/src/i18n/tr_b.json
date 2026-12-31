@@ -987,5 +987,15 @@
  "Check your connection and try again.": "Bağlantını kontrol edip tekrar dene.",
  "No listening activity": "Dinleme etkinliği yok",
  "What the people you follow play on Spotify shows here.": "Takip ettiğin kişilerin Spotify'da çaldıkları burada görünür.",
- "now": "şimdi"
+ "now": "şimdi",
+ "New releases": "Yeni çıkışlar",
+ "What's New": "Yeni Olanlar",
+ "The latest releases from artists, podcasts, and shows you follow.": "Takip ettiğin sanatçılar, podcast'ler ve programlardan en yeni çıkanlar.",
+ "Clear filters": "Filtreleri temizle",
+ "Nothing new in music": "Müzikte yeni bir şey yok",
+ "Follow your favorite artists and we'll keep you updated on them.": "Favori sanatçılarını takip et, seni haberdar edelim.",
+ "Nothing new in podcasts": "Podcast'lerde yeni bir şey yok",
+ "Follow your favorite podcasts and we'll keep you updated on them.": "Favori podcast'lerini takip et, seni haberdar edelim.",
+ "We don't have any updates for you yet": "Henüz senin için bir güncelleme yok",
+ "When there's news, we'll post it here. Follow your favorite artists and podcasts to stay updated on them too.": "Haber olduğunda burada paylaşacağız. Güncel kalmak için favori sanatçılarını ve podcast'lerini takip et."
 }

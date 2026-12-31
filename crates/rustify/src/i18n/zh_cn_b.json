@@ -987,5 +987,15 @@
  "Check your connection and try again.": "请检查网络连接，然后重试。",
  "No listening activity": "暂无收听动态",
  "What the people you follow play on Spotify shows here.": "你关注的人在 Spotify 上播放的内容会显示在这里。",
- "now": "刚刚"
+ "now": "刚刚",
+ "New releases": "新发行",
+ "What's New": "最新动态",
+ "The latest releases from artists, podcasts, and shows you follow.": "你关注的艺人、播客和节目的最新发布。",
+ "Clear filters": "清除筛选条件",
+ "Nothing new in music": "音乐暂无新内容",
+ "Follow your favorite artists and we'll keep you updated on them.": "关注你喜爱的艺人，我们会及时向你更新。",
+ "Nothing new in podcasts": "播客暂无新内容",
+ "Follow your favorite podcasts and we'll keep you updated on them.": "关注你喜爱的播客，我们会及时向你更新。",
+ "We don't have any updates for you yet": "暂时没有适合你的更新",
+ "When there's news, we'll post it here. Follow your favorite artists and podcasts to stay updated on them too.": "有消息时，我们会发布在这里。关注你喜爱的艺人和播客，随时了解最新动态。"
 }

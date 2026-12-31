@@ -133,7 +133,7 @@ pub fn item_card(i: &LibraryItem) -> Card {
     let round = i.kind == LibraryKind::Artist;
     let uri = item_route(i).map_or_else(|| i.uri.clone(), |r| r.uri().to_owned());
     let title = item_title(&i.uri, &i.name).to_owned();
-    Card { uri, kind: if round { EntityKind::Artist } else { EntityKind::Other }, title, subtitle: item_line(i), art: i.art.clone(), color: i.color, round, track: None }
+    Card { uri, kind: if round { EntityKind::Artist } else { EntityKind::Other }, title, subtitle: item_line(i), release_date: String::new(), art: i.art.clone(), color: i.color, round, track: None }
 }
 /// Whether an entry belongs under `kind`, an index into [`KINDS`]. Folders hold playlists, so
 /// they are under both.
