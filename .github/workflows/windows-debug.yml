@@ -48,8 +48,21 @@ jobs:
             echo "Rust's bundled LLD was not found at $rust_lld_dir/ld.lld" >&2
             exit 1
           fi
+          linker_dir="$RUNNER_TEMP/rust-lld-bin"
+          mkdir -p "$linker_dir"
+          ln -sf "$rust_lld_dir/ld.lld" "$linker_dir/ld"
+          ln -sf "$rust_lld_dir/ld.lld" "$linker_dir/ld.lld"
+          ln -sf "$rust_lld_dir/ld.lld" "$linker_dir/x86_64-w64-mingw32-ld"
+          export PATH="$linker_dir:$PATH"
+          probe=$(x86_64-w64-mingw32-gcc -B"$linker_dir" -fuse-ld=lld -Wl,--version 2>&1)
+          printf '%s\n' "$probe"
+          if ! printf '%s\n' "$probe" | grep -q 'LLD' || printf '%s\n' "$probe" | grep -q 'GNU ld'; then
+            printf '%s\n' "$probe" | sed 's/^/::error::/'
+            echo "::error::MinGW GCC did not select Rust's bundled LLD" >&2
+            exit 1
+          fi
           echo "Using Rust LLD through the MinGW GCC driver: $rust_lld_dir/ld.lld"
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="$CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS -C link-arg=-fuse-ld=lld -C link-arg=-B$rust_lld_dir"
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="$CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS -C link-arg=-fuse-ld=lld -C link-arg=-B$linker_dir"
           cargo build --locked --release --target x86_64-pc-windows-gnu -p rustify --features windows-debug --message-format short 2>&1 | tee "$RUNNER_TEMP/rustify-build.log"
 
       - name: Report compiler diagnostics
