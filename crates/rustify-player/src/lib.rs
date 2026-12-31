@@ -1061,11 +1061,11 @@ impl QueueModel {
                 self.reset_shuffle(self.context_index.min(len - 1));
                 return None;
             }
-            while self.shuffle_pos > 0 {
-                self.shuffle_pos -= 1;
-                let idx = self.shuffle_order[self.shuffle_pos];
+            for pos in (0..self.shuffle_pos).rev() {
+                let idx = self.shuffle_order[pos];
                 if let Some(t) = self.context_tracks.get(idx) {
                     if t.is_playable() && !self.is_blocked(t) {
+                        self.shuffle_pos = pos;
                         self.context_index = idx;
                         return Some(t.clone());
                     }
@@ -3476,6 +3476,18 @@ mod tests {
         assert_eq!(up[0].track.uri, "spotify:track:2");
         assert_eq!(up[1].track.uri, "spotify:track:0");
         assert_eq!(up[2].track.uri, "spotify:track:1");
+    }
+
+    #[test]
+    fn a_failed_previous_keeps_the_shuffle_position() {
+        let mut q = QueueModel::new();
+        q.set_context("ctx".into(), "c".into(), vec![artist_track("a", "x"), track("b"), track("c")], 0);
+        q.set_shuffle(true);
+        q.next_track(true).unwrap();
+        let next = q.upcoming(1)[0].track.uri.clone();
+        q.set_blocked_artists(vec!["spotify:artist:x".into()]);
+        assert!(q.previous_track().is_none());
+        assert_eq!(q.next_track(false).unwrap().uri, next);
     }
 
     #[test]
