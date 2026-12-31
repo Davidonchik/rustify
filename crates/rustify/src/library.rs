@@ -1614,6 +1614,17 @@ impl Desk {
             self.player.equalizer().configure(self.extra.eq_config());
             self.save()
         }
+        if let Some(b) = self.setting(ui, tr("Crossfade")) {
+            let secs = self.extra.crossfade_secs.min(mixer::MAX_CROSSFADE);
+            let (value, done) = slider_in(ui, b, "crossfade", tr("Crossfade"), secs as f32, 0.0..=mixer::MAX_CROSSFADE as f32, " s", secs > 0);
+            if let Some(value) = value {
+                self.extra.crossfade_secs = value.unwrap_or(0.) as u8
+            }
+            if done {
+                self.save()
+            }
+        }
+        note(ui, tr("All songs go over into each other"));
         if let Some(b) = self.setting(ui, tr("Audio output")) {
             if pill(ui, "output", b, tr("Choose device"), Some(Icon::Devices), false) {
                 self.v.pane = Pane::AudioOutput;
