@@ -129,6 +129,7 @@
  "Remove from library": "Verwijderen uit bibliotheek",
  "Remove from library?": "Verwijderen uit bibliotheek?",
  "Remove from playlist": "Verwijderen uit playlist",
+ "Remove from queue": "Verwijderen uit wachtrij",
  "Remove from search history": "Verwijderen uit zoekgeschiedenis",
  "Removing Rustify…": "Rustify verwijderen…",
  "Rename": "Naam wijzigen",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Thema-instellingen, zoom en prestaties",
  "Theme settings": "Thema-instellingen",
  "Reset theme settings": "Thema-instellingen resetten",
- "Color from the cover": "Kleur van de hoes"
+ "Color from the cover": "Kleur van de hoes",
+ "Listening activity": "Luisteractiviteit",
+ "Listening activity isn't available": "Luisteractiviteit is niet beschikbaar",
+ "Spotify didn't let this account read what friends are playing.": "Spotify stond dit account niet toe te lezen wat vrienden afspelen.",
+ "Couldn't load listening activity": "Kan de luisteractiviteit niet laden",
+ "Check your connection and try again.": "Controleer je verbinding en probeer het opnieuw.",
+ "No listening activity": "Geen luisteractiviteit",
+ "What the people you follow play on Spotify shows here.": "Hier verschijnt wat de mensen die je volgt op Spotify afspelen.",
+ "now": "nu"
 }

@@ -39,6 +39,9 @@ windows-registry = "0.101"
 zbus = "5"
 x11rb = { version = "0.13", default-features = false }
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
 

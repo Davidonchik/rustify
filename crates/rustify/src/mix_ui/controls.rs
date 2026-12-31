@@ -142,6 +142,7 @@ fn control<T: Copy + PartialEq>(
     let op = if enabled { 1. } else { 0.5 };
     let lifted = 1. - popup_cover(ui.ctx, id);
     ui.painter().fill(a, corner(8.), field_color(hover).fade(op * lifted));
+    picture::rim(&mut ui.painter(), a, corner(8.));
     ui.painter().fill(
         rect(a.left() + 16., a.center().y - 7., 3., 14.),
         1.5,

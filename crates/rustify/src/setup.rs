@@ -80,6 +80,7 @@ pub fn startup() -> Option<Result<(), String>> {
             size: (610., 506.),
             min_size: (562., 478.),
             low_power: true,
+            graphics_note: Some(graphics_note()),
             ..Default::default()
         },
         app,

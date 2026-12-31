@@ -129,6 +129,7 @@
  "Remove from library": "إزالة من المكتبة",
  "Remove from library?": "هل تريد الإزالة من المكتبة؟",
  "Remove from playlist": "إزالة من قائمة التشغيل",
+ "Remove from queue": "إزالة من قائمة الانتظار",
  "Remove from search history": "إزالة من سجل البحث",
  "Removing Rustify…": "جارٍ إزالة Rustify…",
  "Rename": "إعادة تسمية",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "إعدادات السمة والتكبير والأداء",
  "Theme settings": "إعدادات السمة",
  "Reset theme settings": "إعادة ضبط إعدادات السمة",
- "Color from the cover": "اللون من الغلاف"
+ "Color from the cover": "اللون من الغلاف",
+ "Listening activity": "نشاط الاستماع",
+ "Listening activity isn't available": "نشاط الاستماع غير متاح",
+ "Spotify didn't let this account read what friends are playing.": "لم يسمح Spotify لهذا الحساب بقراءة ما يستمع إليه الأصدقاء.",
+ "Couldn't load listening activity": "تعذر تحميل نشاط الاستماع",
+ "Check your connection and try again.": "تحقق من اتصالك وحاول مرة أخرى.",
+ "No listening activity": "لا يوجد نشاط استماع",
+ "What the people you follow play on Spotify shows here.": "ما يشغّله على Spotify الأشخاص الذين تتابعهم يظهر هنا.",
+ "now": "الآن"
 }

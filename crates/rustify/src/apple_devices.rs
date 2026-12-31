@@ -42,7 +42,7 @@ impl Desk {
             para(ui, tr("Output unavailable. Choose a connected device."))
         }
         let mut change = None;
-        ScrollArea::new().id("outputs").fade(6., 20.).show(ui, |ui| {
+        panel_scroll(ui).id("outputs").fade(6., 20.).show(ui, |ui| {
             ui.spacing = 8.;
             let mut rows: Vec<_> = std::iter::once((None, tr("System default"))).chain(devices.iter().map(|(d, name)| (Some(d), name.as_str()))).collect();
             let mut places: Vec<Rect> = rows.iter().map(|_| row(ui, OUTPUT)).collect();

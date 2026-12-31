@@ -129,6 +129,7 @@
  "Remove from library": "Pašalinti iš bibliotekos",
  "Remove from library?": "Pašalinti iš bibliotekos?",
  "Remove from playlist": "Pašalinti iš grojaraščio",
+ "Remove from queue": "Pašalinti iš eilės",
  "Remove from search history": "Pašalinti iš paieškos istorijos",
  "Removing Rustify…": "Šalinama Rustify…",
  "Rename": "Pervardyti",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Temos nustatymai, mastelis ir našumas",
  "Theme settings": "Temos nustatymai",
  "Reset theme settings": "Atkurti temos nustatymus",
- "Color from the cover": "Spalva iš viršelio"
+ "Color from the cover": "Spalva iš viršelio",
+ "Listening activity": "Klausymosi veikla",
+ "Listening activity isn't available": "Klausymosi veikla nepasiekiama",
+ "Spotify didn't let this account read what friends are playing.": "Spotify neleido šiai paskyrai nuskaityti, ką klausosi draugai.",
+ "Couldn't load listening activity": "Nepavyko įkelti klausymosi veiklos",
+ "Check your connection and try again.": "Patikrinkite ryšį ir bandykite dar kartą.",
+ "No listening activity": "Klausymosi veiklos nėra",
+ "What the people you follow play on Spotify shows here.": "Čia rodoma, ką Spotify klausosi žmonės, kuriuos sekate.",
+ "now": "dabar"
 }

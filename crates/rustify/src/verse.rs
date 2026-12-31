@@ -28,6 +28,12 @@ fn clock(ui: &mut Ui, pos: u64, playing: bool) -> u64 {
     ui.ctx.set(id, (ms, time));
     ms as u64
 }
+/// A covered surface can miss all frames, so a frame number alone does not
+/// tell whether the lyrics have just come into view.
+fn lyrics_reappeared(last: Option<(u64, f64)>, frame: u64, time: f64, playing: bool) -> bool {
+    last.is_none_or(|(f, at)| f.saturating_add(1) < frame || playing && time - at > 0.75)
+}
+
 fn steady(shown: f64, passed: f64, told: f64) -> f64 {
     let off = told - shown - passed;
     // After a seek the player waits at one place until that is heard, and so does this.
@@ -149,9 +155,8 @@ impl Desk {
     pub fn verse(&mut self, ui: &mut Ui, a: Rect, song: &Track, pos: u64, big: bool) {
         self.verse_in(ui, a, song, pos, big, None)
     }
-    /// The lines on a card of the color of the cover. The one that is sung goes down to the middle and stays
-    /// there, with what was sung above it. They only follow
-    /// the song, as the wheel is for the page with the card, and can be pressed while the card is `open`.
+    /// The preview starts with the current line. The expandable Apple Music card centers it
+    /// and supports seeking when open.
     pub fn verse_card(&mut self, ui: &mut Ui, a: Rect, song: &Track, pos: u64, open: bool) {
         self.verse_in(ui, a, song, pos, false, Some(open))
     }
@@ -196,17 +201,18 @@ impl Desk {
         ui.ctx.set(wide_id, laid_width);
         // Left aligned on the color of the cover, and what is sung stays white.
         let flat = big && css::spotify();
+        let preview = card.is_some() && !css::apple();
         // Large and on the left, everything but the line that is sung faint.
         let music = big && css::apple();
         // Black text needs a cover that is bright enough, and the big player is dark at the bottom.
-        let dark = self.v.expanded || self.cover_color(Some((&song.art, song.color))).luma() < 0.36;
+        let dark = self.v.expanded || css::see_through() || self.cover_color(Some((&song.art, song.color))).luma() < 0.36;
         let size = if flat {
             (laid_width * 0.034).clamp(24., 48.)
         } else if music {
             (laid_width * 0.062).clamp(26., 46.)
         } else if big {
             (laid_width * 0.045).clamp(29., 64.)
-        } else if card.is_some() {
+        } else if card.is_some() && !preview {
             18.
         } else {
             20.
@@ -215,8 +221,8 @@ impl Desk {
         // How far down the line that is sung stands.
         let full = a.height() - if card.is_some() { 0. } else { 34. };
         let panel = css::apple() && !big;
-        let focus = if card.is_some() { 0.5 } else if music { 0.36 } else if panel { 0.3 } else { 0.5 };
-        let wrap = laid_width * if big { 0.83 } else { 0.90 };
+        let focus = if preview { 0. } else if card.is_some() { 0.5 } else if music { 0.36 } else if panel { 0.3 } else { 0.5 };
+        let wrap = if preview { (laid_width - 12.) / 1.065 } else { laid_width * if big { 0.83 } else { 0.90 } };
         let style = TextStyle::new(size).weight(Weight::Bold).wrap(wrap).align(if centered {
             TextAlign::Center
         } else if l.is_rtl {
@@ -236,9 +242,12 @@ impl Desk {
             let frame = ui.ctx.frame;
             // The song went on while the lines were not shown. They come at their place, instead of going there
             // while the panel or the player around them still moves.
-            let fresh = ui.ctx.try_get::<u64>(id.with("frame")).is_none_or(|f| f + 1 < frame);
-            ui.ctx.set(id.with("frame"), frame);
-            let pad = size * 0.78;
+            let time = ui.ctx.time;
+            let previous: Option<(u64, f64)> = ui.ctx.try_get(id.with("last-drawn"));
+            let new_view = previous.is_none_or(|(f, _)| f.saturating_add(1) < frame);
+            let fresh = lyrics_reappeared(previous, frame, time, playing);
+            ui.ctx.set(id.with("last-drawn"), (frame, time));
+            let pad = size * if preview { 0.58 } else { 0.78 };
             let voice_gap = size * 0.24;
             let reading = |i: usize| found.as_ref().and_then(|r| r.get(i));
             // The rows and how high they are while they are shown.
@@ -266,16 +275,21 @@ impl Desk {
             // Dots take no room before and after their time.
             let height = |n: usize| if laid[n].0.line.is_some() || active == Some(n) { laid[n].1 } else { 0. };
             let (lead, tail) = if synced { (if css::apple() { fade * 0.3 } else { (b.height() - size - pad).max(0.) * focus }, (b.height() - laid.last().unwrap().1).max(0.) * (1. - focus)) } else { (0., 0.) };
-            // On a card the button is over the last lines.
-            let (lead, tail) = if card.is_some() { (0., 46.) } else { (lead, if panel { b.height() * PANEL_REST } else { tail }) };
+            // The preview can move even the last line to the top. The expandable card
+            // leaves room for its button instead.
+            let (lead, tail) = if preview { (0., b.height()) } else if card.is_some() { (0., 46.) } else { (lead, if panel { b.height() * PANEL_REST } else { tail }) };
             let manual = ui.make_id("manual");
-            if card.is_none() && ui.ctx.input.scroll.y != 0. && ui.ctx.input.pointer.is_some_and(|p| b.contains(p)) {
+            if card.is_none() && ui.ctx.input.scroll.y != 0. && ui.pointer_in(b) {
                 ui.ctx.set(manual, ui.ctx.time + 3.)
             }
             // Lyrics that come into sight are at their line already and have it lit. Only one that
             // comes next rolls and lights up.
             if fresh {
-                ui.ctx.set(manual, 0f64);
+                // A slow frame while the user is scrolling is not proof the
+                // view was hidden. Keep their short manual-scroll grace period.
+                if new_view || ui.ctx.try_get::<f64>(manual).is_none_or(|at| at <= time) {
+                    ui.ctx.set(manual, 0f64);
+                }
                 for n in 0..laid.len() {
                     ui.ctx.set(id.with(("focus", n)), Spring::new((active == Some(n)) as u8 as f32))
                 }
@@ -302,12 +316,14 @@ impl Desk {
                 ui.ctx.set(id.with("last"), (n, metric));
                 ui.ctx.set(manual, 0f64)
             }
-            let mode = if self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
+            let mode = if preview || self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
             let tint = song.color.map(Color::hex).unwrap_or(accent_color()).lerp(WHITE, 0.80);
             let mut next = laid.get(active.map_or(0, |n| n + 1)).map(|r| r.0.from.saturating_sub(now).max(1));
             let mut wake = |ms: u64| next = Some(next.map_or(ms, |n| n.min(ms)));
             // Two bars next to each other, that of the page and one here, are one too many.
-            ScrollArea::new().id("lines").speed(motion::speed(Move::Lyrics)).bars(!css::apple()).height(b.height()).fade(if card.is_some() { 6. } else if css::apple() { fade * 0.5 } else { fade }, if card.is_some() { 44. } else { fade }).show(ui, |ui| {
+            let above = if card.is_some() { 6. } else if css::apple() { fade * 0.5 } else { fade };
+            let below = if preview { 28. } else if card.is_some() { 44. } else { fade };
+            ScrollArea::new().id("lines").speed(motion::speed(Move::Lyrics)).bars(!css::apple() && card.is_none()).height(b.height()).fade(above, below).show(ui, |ui| {
                 ui.spacing = 0.;
                 ui.space(lead);
                 for (n, (line, full)) in laid.iter().enumerate() {
@@ -325,8 +341,8 @@ impl Desk {
                             Color::white((0.36 - distance * 0.34).clamp(0.12, 0.36) + 0.2 * h)
                         } else if flat {
                             match (sung, dark) {
-                                (true, _) => Color::white(0.7),
-                                (_, true) => Color::white(0.42),
+                                (true, _) => Color::white(if css::see_through() { 0.8 } else { 0.7 }),
+                                (_, true) => Color::white(if css::see_through() { 0.5 } else { 0.42 }),
                                 _ => Color::black(0.62),
                             }
                             .lerp(WHITE, h)
@@ -378,6 +394,9 @@ impl Desk {
                         let distance = ((vr.center().y - b.center().y) / b.height()).abs();
                         let shade = |sung: bool, h: f32| {
                             if let Some(paper) = paper {
+                                if preview {
+                                    return paper.fade(if synced && active.is_some() && !on { 0.55 } else { 1. });
+                                }
                                 paper.fade(if sung { 0.4 } else if synced && active.is_some() { 0.9 } else { 1. }).lerp(WHITE, h * 0.5)
                             } else if !synced {
                                 WHITE
@@ -385,8 +404,8 @@ impl Desk {
                                 Color::white((0.36 - distance * 0.34).clamp(0.12, 0.36) + 0.2 * h)
                             } else if flat {
                                 match (sung, dark) {
-                                    (true, _) => Color::white(0.7),
-                                    (_, true) => Color::white(0.42),
+                                    (true, _) => Color::white(if css::see_through() { 0.8 } else { 0.7 }),
+                                    (_, true) => Color::white(if css::see_through() { 0.5 } else { 0.42 }),
                                     _ => Color::black(0.62),
                                 }
                                 .lerp(WHITE, h)
@@ -399,7 +418,7 @@ impl Desk {
                         let at = vec2(left(&main), vr.center().y - height * 0.5);
                         let scale = 1. + if self.extra.reduce { 0. } else { lit * if flat { 0.07 } else if big { 0.12 } else { 0.065 } };
                         let dim = shade(active.is_some_and(|x| n < x), h);
-                        let bright = dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });
+                        let bright = if preview { dim } else { dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) }) };
                         // The last letters settle while the next line begins.
                         if synced && mode != LyricMode::Line && (on || lit > 0.01) {
                             let mut looks = looks(vwords, text, &main, now, l.is_rtl, mode == LyricMode::Word);
@@ -449,6 +468,28 @@ impl Desk {
             return;
         }
         self.verse_foot(ui, rect(b.left(), a.top() + full + 6., width, 26.), l, flat || css::apple())
+    }
+}
+
+#[test]
+fn lyrics_catch_up_after_a_compositor_stops_drawing() {
+    assert!(lyrics_reappeared(None, 1, 0., true));
+    assert!(!lyrics_reappeared(Some((2, 1.)), 3, 1.13, true));
+    assert!(lyrics_reappeared(Some((2, 1.)), 3, 6., true));
+    assert!(lyrics_reappeared(Some((2, 1.)), 4, 1.13, true));
+    assert!(!lyrics_reappeared(Some((2, 1.)), 3, 6., false));
+}
+
+#[test]
+fn visible_unfocused_lyrics_still_request_the_next_frame() {
+    use rust_glass::input::Event;
+    let mut ctx = Context::new();
+    for (time, focused) in [(1., true), (2., false)] {
+        ctx.begin_frame(vec2(100., 100.), 1., time, &[Event::Focus(focused)]);
+        next_light(&mut ctx, 35, Duration::from_millis(16));
+        let at = ctx.repaint_deadline().expect("lyrics ask for a frame");
+        assert!(((at - time) * 1000. - 35.).abs() < 0.1);
+        ctx.end_frame();
     }
 }
 

@@ -148,10 +148,14 @@ impl Desk {
     pub fn key_menu_id() -> Id {
         Id::new("key-menu")
     }
+    /// The song that plays, if it is one that can be moved into another key when played here.
+    pub fn adjustable(&self) -> Option<&Track> {
+        let t = self.audio.now_playing.as_ref()?;
+        (t.narration.is_none() && Transpose::moves(&t.uri)).then_some(t)
+    }
     /// The song that plays on this computer, if it can be moved into another key.
     pub fn movable(&self) -> Option<&Track> {
-        let t = self.audio.now_playing.as_ref()?;
-        (self.remote_target().is_none() && t.narration.is_none() && Transpose::moves(&t.uri)).then_some(t)
+        self.adjustable().filter(|_| self.remote_target().is_none())
     }
     /// How many semitones the song that plays here is moved.
     pub fn transposed(&self, uri: &str) -> i8 {
@@ -164,7 +168,7 @@ impl Desk {
     }
     /// Whether one of the two menus of the song is open.
     pub fn song_menu_open(ctx: &Context) -> bool {
-        ctx.popup_open(Self::key_menu_id()) || ctx.popup_open(Self::tempo_menu_id())
+        ctx.popup_open(Self::key_menu_id()) || ctx.popup_open(Self::tempo_menu_id()) || ctx.popup_open(Self::mix_menu_id())
     }
     /// The song such a menu is for, what it grows out of and where it goes while it is shown: above
     /// the tempo and the key, which show what a press does. It stays there while they get wider and move.

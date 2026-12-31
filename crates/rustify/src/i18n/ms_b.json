@@ -129,6 +129,7 @@
  "Remove from library": "Alih keluar daripada pustaka",
  "Remove from library?": "Alih keluar daripada pustaka?",
  "Remove from playlist": "Alih keluar daripada senarai main",
+ "Remove from queue": "Alih keluar daripada baris gilir",
  "Remove from search history": "Alih keluar daripada sejarah carian",
  "Removing Rustify…": "Mengalih keluar Rustify…",
  "Rename": "Namakan semula",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Tetapan tema, zum dan prestasi",
  "Theme settings": "Tetapan tema",
  "Reset theme settings": "Tetapkan semula tetapan tema",
- "Color from the cover": "Warna daripada seni kulit"
+ "Color from the cover": "Warna daripada seni kulit",
+ "Listening activity": "Aktiviti mendengar",
+ "Listening activity isn't available": "Aktiviti mendengar tidak tersedia",
+ "Spotify didn't let this account read what friends are playing.": "Spotify tidak membenarkan akaun ini membaca apa yang dimainkan oleh rakan.",
+ "Couldn't load listening activity": "Tidak dapat memuatkan aktiviti mendengar",
+ "Check your connection and try again.": "Semak sambungan anda dan cuba lagi.",
+ "No listening activity": "Tiada aktiviti mendengar",
+ "What the people you follow play on Spotify shows here.": "Apa yang dimainkan di Spotify oleh orang yang anda ikuti akan dipaparkan di sini.",
+ "now": "baru sahaja"
 }

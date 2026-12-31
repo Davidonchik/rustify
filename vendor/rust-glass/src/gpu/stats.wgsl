@@ -26,9 +26,12 @@ struct Info {
 @group(0) @binding(3) var samp: sampler;
 @group(0) @binding(4) var<uniform> info: Info;
 
+struct BackdropInfo {
+    data: vec4f,    // x: first level of the whole blur chain that the texture holds
+};
+@group(0) @binding(5) var<uniform> backdrop_info: BackdropInfo;
+
 const N: i32 = 8;
-// Levels of the whole blur chain, as in `glass.wgsl`.
-const MIPS: u32 = 6u;
 
 @compute @workgroup_size(1)
 fn main(@builtin(workgroup_id) id: vec3u) {
@@ -42,7 +45,7 @@ fn main(@builtin(workgroup_id) id: vec3u) {
         for (var x = 0; x < N; x++) {
             let t = (vec2f(f32(x), f32(y)) + 0.5) / f32(N);
             let p = clamp(mix(r.xy, r.zw, t), vec2f(0.5), info.size - 0.5);
-            let b = textureSampleLevel(backdrop, samp, p / info.tex_size, lod - f32(MIPS - textureNumLevels(backdrop)));
+            let b = textureSampleLevel(backdrop, samp, p / info.tex_size, lod - backdrop_info.data.x);
             let c = b.rgb + (1.0 - b.a) * vec3f(info.behind_r, info.behind_g, info.behind_b);
             let l = dot(c, vec3f(0.299, 0.587, 0.114));
             m += l;

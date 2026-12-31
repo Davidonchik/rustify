@@ -129,6 +129,7 @@
  "Remove from library": "Eemalda kogust",
  "Remove from library?": "Kas eemaldada kogust?",
  "Remove from playlist": "Eemalda esitusloendist",
+ "Remove from queue": "Eemalda järjekorrast",
  "Remove from search history": "Eemalda otsinguajaloost",
  "Removing Rustify…": "Rustify eemaldamine…",
  "Rename": "Nimeta ümber",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Teema seaded, suum ja jõudlus",
  "Theme settings": "Teema seaded",
  "Reset theme settings": "Lähtesta teema seaded",
- "Color from the cover": "Värv kaanepildilt"
+ "Color from the cover": "Värv kaanepildilt",
+ "Listening activity": "Kuulamistegevus",
+ "Listening activity isn't available": "Kuulamistegevus pole saadaval",
+ "Spotify didn't let this account read what friends are playing.": "Spotify ei lubanud sellel kontol lugeda, mida sõbrad kuulavad.",
+ "Couldn't load listening activity": "Kuulamistegevust ei saanud laadida",
+ "Check your connection and try again.": "Kontrolli ühendust ja proovi uuesti.",
+ "No listening activity": "Kuulamistegevust pole",
+ "What the people you follow play on Spotify shows here.": "Siin kuvatakse, mida sinu jälgitavad inimesed Spotifys kuulavad.",
+ "now": "praegu"
 }

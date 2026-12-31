@@ -312,6 +312,8 @@ pub struct Context {
     hits: Vec<Hit>,
     prev_hits: Vec<Hit>,
     pub(crate) hovered: Option<Id>,
+    /// The layer of the topmost widget under the pointer.
+    hover_layer: Option<usize>,
     scroll_target: [Option<Id>; 2],
     pub(crate) active: Option<Id>,
     pub(crate) focus: Option<Id>,
@@ -402,6 +404,7 @@ impl Context {
             hits: Vec::new(),
             prev_hits: Vec::new(),
             hovered: None,
+            hover_layer: None,
             scroll_target: [None; 2],
             active: None,
             focus: None,
@@ -465,6 +468,7 @@ impl Context {
         std::mem::swap(&mut self.hits, &mut self.prev_hits);
         self.hits.clear();
         self.hovered = None;
+        self.hover_layer = None;
         self.scroll_target = [None; 2];
         if let Some(p) = self.input.pointer {
             let key = |h: &Hit, i: usize| {
@@ -502,6 +506,7 @@ impl Context {
             }
             if let Some((_, h)) = best {
                 self.hovered = Some(h.id);
+                self.hover_layer = Some(h.layer);
                 if self.input.pressed {
                     if h.sense != Sense::Hover {
                         self.active = Some(h.id);
@@ -865,6 +870,14 @@ impl Context {
     }
 
     // ----- input -----
+
+    /// Whether a widget on `layer` can take the pointer, or a higher layer covers it.
+    pub(crate) fn pointer_reaches(&self, layer: usize) -> bool {
+        self.hover_layer.is_none_or(|h| {
+            let (top, here) = (&self.layers[h], &self.layers[layer]);
+            (top.order, top.z) <= (here.order, here.z)
+        })
+    }
 
     /// Registers `rect` on `layer` for input and returns what happened to it.
     /// Parts outside `clip` do not react. Only the topmost widget under the
@@ -1593,6 +1606,24 @@ mod tests {
         run(&mut c, &[Event::PointerDown]);
         run(&mut c, &[Event::PointerUp]);
         assert_eq!(got, (false, true));
+    }
+
+    #[test]
+    fn a_higher_layer_keeps_hover_from_what_is_under_it() {
+        let mut c = Context::new();
+        let mut reached = (false, false);
+        let mut run = |c: &mut Context, ev: &[Event]| {
+            frame(c, ev, |c| {
+                let (low, high) = (c.layer(Id::new("page"), Order::Content), c.layer(Id::new("modal"), Order::Modal));
+                let (full, part) = (rect(0.0, 0.0, 200.0, 200.0), rect(0.0, 0.0, 100.0, 100.0));
+                c.interact(Id::new("row"), part, part, low, Sense::Hover);
+                c.interact(Id::new("block"), full, full, high, Sense::Click);
+                reached = (c.pointer_reaches(low), c.pointer_reaches(high));
+            });
+        };
+        run(&mut c, &[Event::PointerMoved(vec2(10.0, 10.0))]);
+        run(&mut c, &[]);
+        assert_eq!(reached, (false, true));
     }
 
     #[test]

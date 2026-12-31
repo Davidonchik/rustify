@@ -129,6 +129,7 @@
  "Remove from library": "라이브러리에서 삭제",
  "Remove from library?": "라이브러리에서 삭제할까요?",
  "Remove from playlist": "플레이리스트에서 삭제",
+ "Remove from queue": "대기열에서 삭제",
  "Remove from search history": "검색 기록에서 삭제",
  "Removing Rustify…": "Rustify 제거 중…",
  "Rename": "이름 바꾸기",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "테마 설정, 확대/축소, 성능",
  "Theme settings": "테마 설정",
  "Reset theme settings": "테마 설정 초기화",
- "Color from the cover": "커버 아트 색상"
+ "Color from the cover": "커버 아트 색상",
+ "Listening activity": "청취 활동",
+ "Listening activity isn't available": "청취 활동을 사용할 수 없습니다",
+ "Spotify didn't let this account read what friends are playing.": "Spotify가 이 계정에서 친구가 재생 중인 항목을 읽도록 허용하지 않았습니다.",
+ "Couldn't load listening activity": "청취 활동을 불러오지 못했습니다",
+ "Check your connection and try again.": "연결 상태를 확인하고 다시 시도하세요.",
+ "No listening activity": "청취 활동 없음",
+ "What the people you follow play on Spotify shows here.": "팔로우하는 사람들이 Spotify에서 재생하는 내용이 여기에 표시됩니다.",
+ "now": "방금"
 }

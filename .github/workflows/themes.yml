@@ -9,11 +9,15 @@ on:
       - main
     paths:
       - themes/**
+      - assets/themes/**
+      - crates/rustify/src/lab/**
       - scripts/build-theme-gallery.py
       - .github/workflows/themes.yml
   pull_request:
     paths:
       - themes/**
+      - assets/themes/**
+      - crates/rustify/src/lab/**
       - scripts/build-theme-gallery.py
       - .github/workflows/themes.yml
   workflow_dispatch:
@@ -44,12 +48,28 @@ jobs:
             mesa-vulkan-drivers librsvg2-bin imagemagick ffmpeg \
             fonts-noto-core fonts-noto-cjk
           cargo fetch --locked
+      - name: Use the last gallery pictures in its own screenshot
+        run: |
+          mkdir -p target/ui-lab/fixture/art/pictures
+          if git show-ref --verify --quiet refs/remotes/origin/theme-gallery || git fetch -q --force origin theme-gallery:refs/remotes/origin/theme-gallery; then
+            git archive origin/theme-gallery pictures | tar -x -C target/ui-lab/fixture/art
+          fi
       - name: Take the pictures
         run: |
           # The app runs without a network here, for which it needs a namespace of its own.
           sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
           printf 'pcm.!default { type null }\nctl.!default { type null }\n' > ~/.asoundrc
           LAB_OUT="$PWD/shots" scripts/ui-lab.sh walk pictures_of_the_themes
+      - name: Take the README pictures
+        run: |
+          mkdir -p target/ui-lab/fixture/art/pictures
+          cp -r shots/pictures/* target/ui-lab/fixture/art/pictures/
+          LAB_OUT="$PWD/shots/screenshots" scripts/ui-lab.sh walk screenshots_for_readme
+      - uses: actions/upload-artifact@v4
+        with:
+          name: readme-screenshots
+          path: shots/screenshots
+          if-no-files-found: error
       - name: Build the gallery
         env:
           GITHUB_TOKEN: ${{ github.token }}

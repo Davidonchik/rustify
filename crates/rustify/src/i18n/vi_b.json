@@ -129,6 +129,7 @@
  "Remove from library": "Xóa khỏi thư viện",
  "Remove from library?": "Xóa khỏi thư viện?",
  "Remove from playlist": "Xóa khỏi danh sách phát",
+ "Remove from queue": "Xóa khỏi danh sách chờ",
  "Remove from search history": "Xóa khỏi lịch sử tìm kiếm",
  "Removing Rustify…": "Đang gỡ Rustify…",
  "Rename": "Đổi tên",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Cài đặt chủ đề, thu phóng và hiệu năng",
  "Theme settings": "Cài đặt chủ đề",
  "Reset theme settings": "Đặt lại cài đặt chủ đề",
- "Color from the cover": "Màu từ ảnh bìa"
+ "Color from the cover": "Màu từ ảnh bìa",
+ "Listening activity": "Hoạt động nghe",
+ "Listening activity isn't available": "Hoạt động nghe không khả dụng",
+ "Spotify didn't let this account read what friends are playing.": "Spotify không cho phép tài khoản này đọc những gì bạn bè đang phát.",
+ "Couldn't load listening activity": "Không thể tải hoạt động nghe",
+ "Check your connection and try again.": "Hãy kiểm tra kết nối rồi thử lại.",
+ "No listening activity": "Chưa có hoạt động nghe",
+ "What the people you follow play on Spotify shows here.": "Những gì người bạn theo dõi đang phát trên Spotify sẽ hiện ở đây.",
+ "now": "vừa xong"
 }

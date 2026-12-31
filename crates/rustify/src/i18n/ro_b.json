@@ -129,6 +129,7 @@
  "Remove from library": "Elimină din bibliotecă",
  "Remove from library?": "Elimini din bibliotecă?",
  "Remove from playlist": "Elimină din playlist",
+ "Remove from queue": "Elimină din coadă",
  "Remove from search history": "Elimină din istoricul căutărilor",
  "Removing Rustify…": "Se elimină Rustify…",
  "Rename": "Redenumește",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Setările temei, zoom și performanță",
  "Theme settings": "Setările temei",
  "Reset theme settings": "Resetează setările temei",
- "Color from the cover": "Culoarea copertei"
+ "Color from the cover": "Culoarea copertei",
+ "Listening activity": "Activitate de ascultare",
+ "Listening activity isn't available": "Activitatea de ascultare nu este disponibilă",
+ "Spotify didn't let this account read what friends are playing.": "Spotify nu a permis acestui cont să citească ce ascultă prietenii.",
+ "Couldn't load listening activity": "Activitatea de ascultare nu a putut fi încărcată",
+ "Check your connection and try again.": "Verifică-ți conexiunea și încearcă din nou.",
+ "No listening activity": "Nicio activitate de ascultare",
+ "What the people you follow play on Spotify shows here.": "Aici apare ce ascultă pe Spotify persoanele pe care le urmărești.",
+ "now": "acum"
 }

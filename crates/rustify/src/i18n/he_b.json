@@ -129,6 +129,7 @@
  "Remove from library": "הסרה מהספרייה",
  "Remove from library?": "להסיר מהספרייה?",
  "Remove from playlist": "הסרה מהפלייליסט",
+ "Remove from queue": "הסרה מהתור",
  "Remove from search history": "הסרה מהיסטוריית החיפושים",
  "Removing Rustify…": "מתבצעת הסרה של Rustify…",
  "Rename": "שינוי שם",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "הגדרות ערכת הנושא, זום וביצועים",
  "Theme settings": "הגדרות ערכת הנושא",
  "Reset theme settings": "איפוס הגדרות ערכת הנושא",
- "Color from the cover": "צבע מהעטיפה"
+ "Color from the cover": "צבע מהעטיפה",
+ "Listening activity": "פעילות האזנה",
+ "Listening activity isn't available": "פעילות ההאזנה אינה זמינה",
+ "Spotify didn't let this account read what friends are playing.": "Spotify לא אפשר לחשבון הזה לקרוא מה החברים מנגנים.",
+ "Couldn't load listening activity": "לא ניתן לטעון את פעילות ההאזנה",
+ "Check your connection and try again.": "יש לבדוק את החיבור ולנסות שוב.",
+ "No listening activity": "אין פעילות האזנה",
+ "What the people you follow play on Spotify shows here.": "כאן יופיע מה שמנגנים ב-Spotify האנשים שבמעקב שלך.",
+ "now": "עכשיו"
 }

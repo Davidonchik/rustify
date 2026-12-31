@@ -1,4 +1,5 @@
 {
+ "Added by": "Lisanud",
  "## What’s new": "## Mis on uut",
  ", selected": ", valitud",
  "0 dB": "0 dB",
@@ -159,6 +160,7 @@
  "Couldn’t install the update": "Värskendust ei saanud paigaldada",
  "Install zenity or kdialog to choose files.": "Failide valimiseks paigalda zenity või kdialog.",
  "Couldn’t load this item. Check your connection and try again.": "Seda üksust ei saanud laadida. Kontrolli ühendust ja proovi uuesti.",
+ "Couldn’t play this track. Skipping to the next one.": "Lugu ei õnnestunud esitada. Liigun järgmise juurde.",
  "Couldn’t open Setup.": "Paigaldusprogrammi ei saanud avada.",
  "Couldn’t open this page": "Seda lehte ei saanud avada",
  "Couldn’t reach Spotify DJ. Try again.": "Spotify DJ-ga ei saanud ühendust. Proovi uuesti.",
@@ -450,5 +452,10 @@
  "Episode / Chapter": "Episood / peatükk",
  "Version {version}  ·  {status}": "Versioon {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Tühjenda vahemälu  ·  {size} MB",
- "Source: {sources}": "Allikas: {sources}"
+ "Source: {sources}": "Allikas: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Kõrgus järgib kiirust",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Helikõrgus järgib kiirust. Ainult selle loo muutmiseks vajuta mängijas loo kõrval BPM-i.",
+ "All songs go over into each other": "Kõik lood lähevad üksteise sisse üle",
+ "Mix all songs": "Miksi kõik lood"
 }

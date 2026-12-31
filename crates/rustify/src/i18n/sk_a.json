@@ -1,4 +1,5 @@
 {
+ "Added by": "Pridal(a)",
  "## What’s new": "## Čo je nové",
  ", selected": ", vybrané",
  "0 dB": "0 dB",
@@ -159,6 +160,7 @@
  "Couldn’t install the update": "Aktualizáciu sa nepodarilo nainštalovať",
  "Install zenity or kdialog to choose files.": "Na výber súborov si nainštaluj zenity alebo kdialog.",
  "Couldn’t load this item. Check your connection and try again.": "Položku sa nepodarilo načítať. Skontroluj pripojenie a skús to znova.",
+ "Couldn’t play this track. Skipping to the next one.": "Skladbu sa nepodarilo prehrať. Prechádzam na ďalšiu.",
  "Couldn’t open Setup.": "Inštalátor sa nepodarilo otvoriť.",
  "Couldn’t open this page": "Túto stránku sa nepodarilo otvoriť",
  "Couldn’t reach Spotify DJ. Try again.": "Spotify DJ nie je dostupný. Skús to znova.",
@@ -450,5 +452,10 @@
  "Episode / Chapter": "Epizóda / kapitola",
  "Version {version}  ·  {status}": "Verzia {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Vymazať vyrovnávaciu pamäť  ·  {size} MB",
- "Source: {sources}": "Zdroj: {sources}"
+ "Source: {sources}": "Zdroj: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Výška tónu sleduje rýchlosť",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Výška tónu sleduje rýchlosť. Stlač BPM vedľa skladby v prehrávači, aby si zmenil iba tú.",
+ "All songs go over into each other": "Všetky skladby na seba plynulo nadväzujú",
+ "Mix all songs": "Mixovať všetky skladby"
 }

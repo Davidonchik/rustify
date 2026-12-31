@@ -129,6 +129,7 @@
  "Remove from library": "Noņemt no bibliotēkas",
  "Remove from library?": "Vai noņemt no bibliotēkas?",
  "Remove from playlist": "Noņemt no atskaņošanas saraksta",
+ "Remove from queue": "Noņemt no rindas",
  "Remove from search history": "Noņemt no meklēšanas vēstures",
  "Removing Rustify…": "Noņem Rustify…",
  "Rename": "Pārdēvēt",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Motīva iestatījumi, tālummaiņa un veiktspēja",
  "Theme settings": "Motīva iestatījumi",
  "Reset theme settings": "Atiestatīt motīva iestatījumus",
- "Color from the cover": "Krāsa no vāciņa"
+ "Color from the cover": "Krāsa no vāciņa",
+ "Listening activity": "Klausīšanās aktivitāte",
+ "Listening activity isn't available": "Klausīšanās aktivitāte nav pieejama",
+ "Spotify didn't let this account read what friends are playing.": "Spotify neļāva šim kontam nolasīt, ko klausās draugi.",
+ "Couldn't load listening activity": "Neizdevās ielādēt klausīšanās aktivitāti",
+ "Check your connection and try again.": "Pārbaudi savienojumu un mēģini vēlreiz.",
+ "No listening activity": "Nav klausīšanās aktivitātes",
+ "What the people you follow play on Spotify shows here.": "Šeit būs redzams, ko Spotify klausās cilvēki, kuriem tu seko.",
+ "now": "tagad"
 }

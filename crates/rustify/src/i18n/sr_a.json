@@ -1,4 +1,5 @@
 {
+ "Added by": "Dodao/la",
  "## What’s new": "## Šta je novo",
  ", selected": ", izabrano",
  "0 dB": "0 dB",
@@ -159,6 +160,7 @@
  "Couldn’t install the update": "Instaliranje ažuriranja nije uspelo",
  "Install zenity or kdialog to choose files.": "Instalirajte zenity ili kdialog da biste mogli da birate fajlove.",
  "Couldn’t load this item. Check your connection and try again.": "Učitavanje ove stavke nije uspelo. Proverite vezu i probajte ponovo.",
+ "Couldn’t play this track. Skipping to the next one.": "Није могуће репродуковати песму. Прелазим на следећу.",
  "Couldn’t open Setup.": "Otvaranje programa Setup nije uspelo.",
  "Couldn’t open this page": "Otvaranje ove stranice nije uspelo",
  "Couldn’t reach Spotify DJ. Try again.": "Spotify DJ nije dostupan. Probajte ponovo.",
@@ -450,5 +452,10 @@
  "Episode / Chapter": "Epizoda / poglavlje",
  "Version {version}  ·  {status}": "Verzija {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Obriši keš  ·  {size} MB",
- "Source: {sources}": "Izvor: {sources}"
+ "Source: {sources}": "Izvor: {sources}",
+ "Vinyl": "Vinil",
+ "Pitch follows speed": "Visina tona prati brzinu",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Visina tona prati brzinu. Pritisni BPM pored pesme u plejeru da promeniš samo tu.",
+ "All songs go over into each other": "Sve pesme se stope jedna u drugu",
+ "Mix all songs": "Miksuj sve pesme"
 }

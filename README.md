@@ -46,7 +46,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
 <table>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/don-toliver.png" alt="Artist page — Don Toliver">
+      <img src="docs/screenshots/artist.png" alt="Artist page — Juno Vale">
       <br>
       <sub><b>Artist pages</b> — top tracks, albums, singles, bio and verified badges</sub>
     </td>
@@ -68,7 +68,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Setup</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
       <br><br>
       <a href="#windows-installation">How to install</a>
     </td>
@@ -77,7 +77,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/macos.svg" width="60" alt=""><br>
       <strong>macOS</strong><br>
       <sub>Apple silicon &amp; Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
       <br><br>
       <a href="MACOS.md#running-on-a-mac">First launch</a>
     </td>
@@ -86,20 +86,20 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify_0.2.1_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify_0.2.3_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.1">Rustify 0.2.1</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-windows-x86_64.exe">Windows portable</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-macos-universal.zip">macOS ZIP</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-linux-x86_64.tar.gz">Linux tar.gz</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.1/SHA256SUMS.txt">SHA-256 checksums</a>
+  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.3">Rustify 0.2.3</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-windows-x86_64.exe">Windows portable</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-macos-universal.zip">macOS ZIP</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-linux-x86_64.tar.gz">Linux tar.gz</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
 <details>
@@ -110,28 +110,28 @@ Choose one block. The packages add Rustify to your application menu. AppImage ru
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify_0.2.1_amd64.deb &&
-sudo apt install ./rustify_0.2.1_amd64.deb
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify_0.2.3_amd64.deb &&
+sudo apt install ./rustify_0.2.3_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.2.1-1.x86_64.rpm
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.2.3-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.1/rustify-0.2.1-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.2.1-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.2.3-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · No root access required
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.1/Rustify-0.2.1-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
@@ -206,7 +206,34 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 **Themes** in the side panel, or the palette in the bar of the Spotify version, shows the gallery:
 
 - **Themes** are whole looks: where things are, how they are drawn and how they move. They are written in Rust and part of the app. Spotify and Liquid Glass are ours, and Apple Music by [Glongq](https://github.com/Glongq) looks and works like the app on a Mac, light or dark. A press on a card opens its page with pictures, and **Use theme** on the picture puts it on. Every theme has settings of its own on the **Appearance** tab, such as its glass, corners and sizes, next to the zoom level and the performance.
-- **Color themes** only change colors and go with every theme. One press puts them on, and **Default** goes back to the colors of the theme. In Liquid Glass the background comes from the music, or from the color theme if you like that better.
+- **Color themes** only change colors. Each theme keeps the colors chosen for it; **Default** goes back to the colors of the theme. In Liquid Glass the background comes from the music, or from the color theme if you like that better.
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/themes.png" alt="Themes — whole looks and the color theme gallery">
+      <br>
+      <sub><b>Themes</b> — Spotify, Liquid Glass and Apple Music, with the gallery of color themes</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/colors.png" alt="Color themes — each theme keeps its own palette">
+      <br>
+      <sub><b>Color themes</b> — each theme keeps its own palette; edit one or start your own</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/appearance.png" alt="Theme settings — corners, sizes and options for each theme">
+      <br>
+      <sub><b>Theme settings</b> — corners, sizes, glass and the options of each theme</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/apple-music.png" alt="Apple Music theme">
+      <br>
+      <sub><b>Apple Music</b> — light or dark, with its own layout and controls</sub>
+    </td>
+  </tr>
+</table>
 
 **New color theme** starts one of your own with the colors you have now. You change them on its page, and **Suggest for everyone** there puts it on GitHub. A new theme is a pull request with Rust code and comes to everybody with the next version. **Copy guide for an AI** copies what an assistant needs to know for either. See [themes/README.md](themes/README.md).
 
@@ -303,7 +330,7 @@ Tokens, keys, and `session.json` are never committed to the repository.
 
 ## Code signing
 
-Windows release artifacts are built from this public repository by GitHub Actions. Rustify has applied to SignPath Foundation for free code signing of Windows releases: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* Until the application is approved, Windows builds are published unsigned. See [CODE_SIGNING.md](CODE_SIGNING.md) for the signing policy.
+Windows release artifacts are built from this public repository by GitHub Actions and signed through SignPath.io for SignPath Foundation: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* See [CODE_SIGNING.md](CODE_SIGNING.md) for the signing policy.
 
 ## Limitations
 

@@ -1,69 +1,66 @@
-# Rustify 0.2.1
+# Rustify 0.2.3
 
-The first stable version since 0.1.8. It has everything from 0.2.0-alpha.1 and what was added and fixed after it. There is no 0.2.0.
+A focused update after 0.2.2: Canvas in every theme, playlist mixes synced from Spotify, tempo targets in BPM, and fixes across playback, Connect, downloads and the interface.
 
 ## What’s new
 
-- **Two looks and a gallery of themes:** choose between Spotify and Liquid Glass, and put on themes and color themes that people share. New ones arrive in the gallery without an update of Rustify. You can also make your own in the app and see every change at once.
-- **Mix and songs in another key:** songs of a playlist blend into each other on the beat, with an editor for every transition, and go on into the songs autoplay adds. Any song can play up to 12 semitones higher or lower at the same tempo.
-- **Downloads, lyrics and devices:** keep playlists and albums for offline, and follow the lyrics word by word. Give your devices names, or turn off “Sync with Connect” under Devices to play something else in Rustify than in the Spotify app.
-- **39 languages:** English, Russian, Polish, German and Spanish have company now, from Portuguese for Brazil and for Portugal to Japanese, Turkish, Ukrainian, Arabic and Hindi. Rustify starts in the language of your system, and Settings has the whole list.
+- **Canvas in every theme:** the Now Playing view shows the track’s Canvas video behind its header in Spotify, Liquid Glass and Apple Music, with the title and artists over it and a smooth fade into the panel.
+- **Playlist Mix sync:** playlists with Mix enabled on Spotify bring their custom transitions into Rustify, and your own changes stay on this computer.
+- **Tempo targets:** switch every song at once between percent and a target BPM, including from Auto.
+- **Queue and window:** remove songs from the user queue, and Rustify remembers its window size and position between launches.
 
-## Interface
+## Interface and themes
 
-- The Spotify version has the sidebar, profiles, now-playing view and scroll bars of the desktop app.
-- Liquid Glass has a player over the whole width, search and navigation above every page, and settings for transparency, blur, refraction, edges and corners.
-- Menus grow out of their button and flow back into it. Covers and lyrics move to their places instead of jumping.
-- DJ is a conversation with ideas to pick from, and its button stops a request that is still running.
-- Every shortcut can be changed, and eight of them can work in other windows on Windows, macOS, X11 and Wayland.
-- Genres and the categories of Browse have pages with their playlists, and a genre in the search results can be played right there.
-- Settings have a search, a zoom level and colors for single elements.
-- Drag an album, a playlist, an artist or a podcast into the library to save it.
-- In Liquid Glass the panel on the right can be made wider and narrower too, and corners follow one set of radii.
-- The new languages are Arabic, Bulgarian, Chinese (simplified and traditional), Croatian, Czech, Danish, Dutch, Estonian, Filipino, Finnish, French, Greek, Hebrew, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Malay, Norwegian, Portuguese (Brazil and Portugal), Romanian, Serbian, Slovak, Swedish, Thai, Turkish, Ukrainian and Vietnamese. If something reads wrong in yours, [tell us](https://github.com/Davidonchik/rustify/issues).
+- The song details view now has the Canvas header, Lyrics preview, a compact About the artist card with follow button, Credits and Next in queue.
+- Liquid Glass stays dark over bright covers instead of turning white on the glass panels.
+- Check marks and plus buttons use each theme’s own symbols everywhere.
+- Scroll bars stay clear of covers and rows, wheel scrolling stops bouncing at list edges, and Themes is aligned with Settings.
+- The active Mix button is highlighted without a glow, the player bar leaves room for the quality line, and the library loading spinner is centered.
+- Hover no longer passes through an overlay to the page below it.
+- macOS finds Xcode 26+ for layered icons and treats miniaturized windows as minimized.
 
-## Music and lyrics
+## Playback and Connect
 
-- Lyrics from Spotify and LRCLIB light up by word, by line or as a fill, with overlapping voices, furigana above kanji, and Japanese, Korean and Chinese in Latin letters.
-- Lyrics follow the sound you hear. On Windows they were a tenth of a second ahead of it, also after a click on a line.
-- Lines of lyrics that are timed wrong are put where they are sung when other records of the song agree on it.
-- The player shows tempo, key and the audio format of a song. A part of it can be repeated from A to B.
-- Drop audio files on the window to add them to your library. Tags are read from the files, also in Windows-1251.
-- Damaged music files no longer crash the app, and saved songs open in other players.
-- A broken theme or lyrics of an absurd length no longer freeze the window.
-- Podcasts start with the oldest episode, in an order you can change, and playlists can have a cover of your own.
+- Tracks that stall while loading are skipped, and the load timeout only counts while waiting for a track.
+- The sleep timer pauses a loading track when it expires, and track endings are caught even between sleep-timer polls.
+- The current position is kept when no next track can play; unplayable tracks are skipped in the upcoming queue.
+- Autoplay joins the queue without a context, shuffle repeat shows each queue position once, and removing queue items works from the user queue.
+- When the last track ends, the playback position is preserved, including when the duration is unknown.
+- Connect keeps a play from disappearing when a song is paused, moved or cut off, evicts stale tracks from the transfer cache, and keeps pending requests and metadata lookups in flight.
+- Failed Connect lookups are retried, refused formats expire, and GraphQL errors and empty replies are rejected.
+- 5.1 audio downmixes now include the center and surround channels.
+- Starting a song while Rustify was hidden restores the window.
+- Playback no longer crashes on AMD GPUs at startup; startup stages are recorded in the GPU trace for crash reports.
 
-## Faster and lighter
+## Downloads, files and fixes
 
-- Automatic performance draws fewer frames and simpler glass when motion takes too much of the graphics card or the processor. It is on by default.
-- A window closed to the tray gives its memory back: 2 to 5 MB instead of 114 MB in the Task Manager on the computer we measured.
-- After a driver update or crash the window goes on with a new graphics device.
-
-## Systems
-
-- **Windows:** buttons on the taskbar preview, covers in the media controls, full screen over the taskbar, and a proxy setting that also works on the other systems.
-- **macOS:** covers in Now Playing, a clear title bar, and the sign-in kept in the Keychain.
-- **Linux:** sound through PipeWire and PulseAudio, volume over MPRIS2, the clipboard on Wayland, and Flatpak and Snap packages.
-- Discord can show either Rustify or your usual Spotify activity.
-- Setup, updates, the tray and local files got many fixes from several rounds of testing.
-
-## Thanks
-
-To everyone whose code is in this version: @aldinal21, @Asnalstan, @carlxwj, @Cynredox, @Erorr40, @InferTop4ik, @Iv44n, @l-limon-l, @nytrek, @spiderkarasXD, @Terru03, @TryCoffee, @xaliazhar and @xxnetme.
+- Download exports keep Unicode file names within the filename byte limit, publish without replacing another file, and leave partial exports untouched.
+- Removing downloads runs in a worker and saves the manifest before deleting offline audio.
+- The selected download quality is used for cache lookups, and replacing a pinned file keeps the previous copy if the replacement fails.
+- Local files show embedded cover art.
+- OpenLyrics files are identified by their XML root, and XML character references are preserved.
+- Lyrics word endings are found only where a word tag can end.
+- Date added sorting respects UTC offsets and rejects invalid dates.
+- Search continues loading tracks after a video-only page.
+- Library refreshes Liked Songs changed on other devices, rejects incomplete saved status replies, and keeps saved playlist state in the list.
+- Playlist editing keeps the reported total while previewing and keeps contributors with their rows.
+- Settings keep damaged files when their backup fails.
+- The CLI requires an explicit playlist visibility and rejects invalid playlist move destinations.
+- Windows release builds can be signed through SignPath.
 
 ## Updating
 
-Choose **Update Now** when prompted or open **Settings → Check for updates**. This works from 0.1.8 and from 0.2.0-alpha.1.
+Choose **Update Now** when prompted or open **Settings → Check for updates**. This works from 0.2.1 and earlier releases with the built-in updater.
 
 ## Downloads
 
 | Platform | Files |
 | --- | --- |
-| Windows x64 | `Rustify-0.2.1-windows-x86_64-Setup.exe` (installer) or `Rustify-0.2.1-windows-x86_64.exe` (portable) |
-| macOS 12+ (Apple Silicon and Intel) | `Rustify-0.2.1-macos-universal.dmg` or `.zip` |
+| Windows x64 | `Rustify-0.2.3-windows-x86_64-Setup.exe` (installer) or `Rustify-0.2.3-windows-x86_64.exe` (portable) |
+| macOS 12+ (Apple Silicon and Intel) | `Rustify-0.2.3-macos-universal.dmg` or `.zip` |
 | Linux x86_64 (glibc 2.39+) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage, Flatpak, Snap, `.tar.gz`, or the standalone binary |
 | NixOS / Nix | `nix run github:Davidonchik/rustify` or `nix profile install github:Davidonchik/rustify` |
 
-The macOS app is ad-hoc signed. See the [macOS guide](https://github.com/Davidonchik/rustify/blob/v0.2.1/MACOS.md#running-on-a-mac) for first-launch instructions.
+The macOS app is ad-hoc signed. See the [macOS guide](https://github.com/Davidonchik/rustify/blob/v0.2.3/MACOS.md#running-on-a-mac) for first-launch instructions.
 
-[Full changelog](https://github.com/Davidonchik/rustify/compare/v0.1.8...v0.2.1) · [License and third-party resources](https://github.com/Davidonchik/rustify/tree/v0.2.1#license-and-third-party-resources)
+[Full changelog](https://github.com/Davidonchik/rustify/compare/v0.2.2...v0.2.3) · [License and third-party resources](https://github.com/Davidonchik/rustify/tree/v0.2.3#license-and-third-party-resources)

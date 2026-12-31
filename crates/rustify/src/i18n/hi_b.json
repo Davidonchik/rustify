@@ -129,6 +129,7 @@
  "Remove from library": "लाइब्रेरी से हटाएं",
  "Remove from library?": "लाइब्रेरी से हटाएं?",
  "Remove from playlist": "प्लेलिस्ट से हटाएं",
+ "Remove from queue": "क्यू से हटाएं",
  "Remove from search history": "खोज के इतिहास से हटाएं",
  "Removing Rustify…": "Rustify हटाया जा रहा है…",
  "Rename": "नाम बदलें",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "थीम की सेटिंग, ज़ूम और परफ़ॉर्मेंस",
  "Theme settings": "थीम की सेटिंग",
  "Reset theme settings": "थीम की सेटिंग रीसेट करें",
- "Color from the cover": "कवर का रंग"
+ "Color from the cover": "कवर का रंग",
+ "Listening activity": "सुनने की ऐक्टिविटी",
+ "Listening activity isn't available": "सुनने की ऐक्टिविटी उपलब्ध नहीं है",
+ "Spotify didn't let this account read what friends are playing.": "Spotify ने इस खाते को यह पढ़ने नहीं दिया कि दोस्त क्या चला रहे हैं.",
+ "Couldn't load listening activity": "सुनने की ऐक्टिविटी लोड नहीं हो सकी",
+ "Check your connection and try again.": "अपना कनेक्शन चेक करें और फिर से कोशिश करें.",
+ "No listening activity": "कोई सुनने की ऐक्टिविटी नहीं",
+ "What the people you follow play on Spotify shows here.": "जिन लोगों को आप फ़ॉलो करते हैं, वे Spotify पर क्या चलाते हैं, वह यहाँ दिखेगा.",
+ "now": "अभी"
 }

@@ -1,7 +1,7 @@
 //! Mix: songs of a playlist go over into each other in time. What the listener chooses is kept on
 //! this computer, by playlist and pair of songs; tempo, key and beats come from Spotify.
 use super::*;
-use rustify_core::mix::{planned, Grid, Song, Tempo, Transition};
+use rustify_core::mix::{planned, Grid, MixTransition, PlaylistMix, Song, Tempo, Transition};
 use rustify_player::{Blend, Curve, UpcomingSource};
 
 /// Height a transition takes under its song.
@@ -18,6 +18,8 @@ pub struct Mix {
     pub best: bool,
     /// Somebody chose another order while it was mixed, and gets that the next time as well.
     pub own_order: bool,
+    /// The listener turned Mix on or off here, so Spotify's state no longer changes it.
+    pub chosen: bool,
     /// Transitions somebody chose, by [`pair`]. All others are automatic.
     pub pairs: HashMap<String, Transition>,
 }
@@ -326,20 +328,25 @@ pub fn mix_play(ui: &mut Ui, a: Rect, playing: bool, loading: bool) -> bool {
 }
 
 fn mix_button(ui: &mut Ui, a: Rect, on: bool) -> bool {
-    let (r, h) = hit(ui, "mix", a, tr("Mix"));
+    mix_pill(ui, "mix", a, tr("Mix"), tr("Mix"), 1., on)
+}
+
+/// The capsule with the bars and `Mix` in it, at `s` times the usual size.
+pub(crate) fn mix_pill(ui: &mut Ui, key: impl std::hash::Hash, a: Rect, label: &str, text: &str, s: f32, on: bool) -> bool {
+    let (r, h) = hit(ui, key, a, label);
     let b = PressEffect::update(ui.ctx, &r, 1.).rect;
     let mut p = ui.painter();
-    p.fill(b, Corner::Capsule, Color::white(0.1 + 0.08 * h));
-    if on {
-        p.stroke(b.expand(1.), Corner::Capsule, 3., Color::white(0.14));
-        p.stroke(b.shrink(2.), Corner::Capsule, 2., Color::white(0.68));
+    let fill = if on { accent_color().fade(0.24 + 0.08 * h) } else { Color::white(0.1 + 0.08 * h) };
+    p.fill(b, Corner::Capsule, fill);
+    if !on {
+        picture::rim(&mut p, b, Corner::Capsule)
     }
     for (dx, dy) in [(16., -2.), (21., 3.), (26., -4.)] {
-        let x = b.left() + dx;
-        p.line(vec2(x, b.center().y - 7.), vec2(x, b.center().y + 7.), 1.2, WHITE);
-        p.fill(Rect::from_center_size(vec2(x, b.center().y + dy), vec2(4., 2.)), 0.5, WHITE);
+        let x = b.left() + dx * s;
+        p.line(vec2(x, b.center().y - 7. * s), vec2(x, b.center().y + 7. * s), 1.2 * s, WHITE);
+        p.fill(Rect::from_center_size(vec2(x, b.center().y + dy * s), vec2(4. * s, 2. * s)), 0.5, WHITE);
     }
-    center(ui, sub(b, 23., 0., b.width() - 23., b.height()), tr("Mix"), 14., Weight::Semibold, WHITE);
+    center(ui, sub(b, 23. * s, 0., b.width() - 23. * s, b.height()), text, 14. * s, Weight::Semibold, WHITE);
     r.clicked()
 }
 
@@ -349,6 +356,7 @@ impl Desk {
     }
     pub fn toggle_mix(&mut self, list: &str) {
         let m = self.extra.mixes.entry(list.into()).or_default();
+        m.chosen = true;
         m.on ^= true;
         let on = m.on;
         if on {
@@ -368,6 +376,14 @@ impl Desk {
             }
         }
         self.save()
+    }
+    /// Takes what Spotify knows of a playlist's Mix, keeping transitions chosen here.
+    pub(crate) fn apply_playlist_mix(&mut self, list: &str, mix: PlaylistMix) -> bool {
+        let changed = merge_playlist_mix(self.extra.mixes.entry(list.into()).or_default(), mix);
+        if changed {
+            self.save();
+        }
+        changed
     }
     pub fn tempo(&self, uri: &str) -> Option<&Tempo> {
         self.mixer.tempos.get(uri)
@@ -420,11 +436,14 @@ impl Desk {
         None
     }
     pub(crate) fn blend(&mut self, list: &str, [a, b]: [&Track; 2]) -> Option<Blend> {
-        let chosen = if self.editing_pair(list, &a.uri, &b.uri) {
+        let own = if self.editing_pair(list, &a.uri, &b.uri) {
             self.mixer.editor.as_ref().and_then(|e| e.draft)
-        } else {
+        } else if self.mixes(list) {
             self.chosen(list, &a.uri, &b.uri)
+        } else {
+            None
         };
+        let chosen = own.or_else(|| self.global_mix_transition());
         self.planned([a, b], chosen.as_ref())
     }
     pub(crate) fn send_mix_edit(&mut self, e: &Editor, audition: bool) {
@@ -516,32 +535,48 @@ impl Desk {
     /// Tells the player how the current song goes over into the next. Also runs while the window
     /// is minimized.
     pub fn mix_tick(&mut self) {
+        let mut learned_bpm = false;
         while let Ok(loaded) = self.mixer.rx.try_recv() {
-            let m = &mut self.mixer;
             match loaded {
-                Loaded::TemposEnd => m.asking = m.asking.saturating_sub(1),
+                Loaded::TemposEnd => self.mixer.asking = self.mixer.asking.saturating_sub(1),
                 Loaded::Order(list, key, order) => {
-                    if let Some(a) = m.orders.get_mut(&list).filter(|a| a.key == key) {
+                    if let Some(a) = self.mixer.orders.get_mut(&list).filter(|a| a.key == key) {
                         a.order = Some(order);
-                        m.arranged += 1;
+                        self.mixer.arranged += 1;
                         self.arrange_queue(&list)
                     }
                 }
-                Loaded::Tempos(Some(all)) => m.tempos.extend(all),
+                Loaded::Tempos(Some(all)) => {
+                    for (uri, tempo) in &all {
+                        learned_bpm |= self.extra.paces.record_bpm(uri, tempo.bpm);
+                    }
+                    self.mixer.tempos.extend(all);
+                }
                 Loaded::Tempos(None) => {
-                    m.asked.clear();
-                    m.retry = Some(Instant::now())
+                    self.mixer.asked.clear();
+                    self.mixer.retry = Some(Instant::now())
                 }
                 Loaded::Grid(uri, Some(grid)) => {
-                    m.grids.insert(uri, Some(Arc::new(grid)));
+                    self.mixer.grids.insert(uri, Some(Arc::new(grid)));
                 }
                 Loaded::Grid(uri, None) => {
-                    m.grids.remove(&uri);
-                    m.retry = Some(Instant::now())
+                    self.mixer.grids.remove(&uri);
+                    self.mixer.retry = Some(Instant::now())
                 }
             }
         }
         self.want_order();
+        if learned_bpm && self.extra.paces.unit == rustify_player::TempoUnit::Bpm {
+            self.player.set_paces(self.extra.paces.clone());
+        }
+        // A target BPM needs the tempo of what plays next before it starts.
+        if self.extra.paces.unit == rustify_player::TempoUnit::Bpm && self.extra.paces.all_bpm.is_some() {
+            let playing = self.local.clone();
+            if let Some(t) = playing.now_playing.as_ref().filter(|t| t.narration.is_none() && t.uri.starts_with("spotify:track:")) {
+                let ahead = playing.upcoming.iter().map(|i| i.track.uri.as_str());
+                self.want_tempos(&t.uri, playing.upcoming.len(), ahead.chain([t.uri.as_str()]));
+            }
+        }
         // Keep the pair open in the editor ready, even when it is not next in playback.
         if let Some([a, b]) = self.mixer.editor.as_ref().filter(|e| e.closing.is_none()).map(|e| [e.songs[0].uri.clone(), e.songs[1].uri.clone()]) {
             let key = format!("pair:{a}:{b}");
@@ -552,7 +587,8 @@ impl Desk {
         let audio = self.local.clone();
         // The timer waits for the end of a song, which a mixed one never reaches.
         let whole = matches!(self.v.sleep, Some(SleepTimer::EndOfTrack { .. }));
-        let next = next_in_mix(&audio).filter(|_| !whole).filter(|(a, b)| self.mixes(&audio.context_uri) && mixable(a) && mixable(b));
+        let mixed = self.global_mix() || self.mixes(&audio.context_uri);
+        let next = next_in_mix(&audio).filter(|_| !whole).filter(|(a, b)| mixed && mixable(a) && mixable(b));
         let context = &audio.context_uri;
         let blend = next.and_then(|(a, b)| {
             if self.tempo(&a.uri).is_none() || self.tempo(&b.uri).is_none() {
@@ -723,6 +759,22 @@ impl Desk {
         self.player.send(PlayerCommand::PreviewMix { songs, blend });
     }
 }
+/// Brings in Spotify's Mix state and transitions, leaving what was chosen here in place.
+fn merge_playlist_mix(m: &mut Mix, mix: PlaylistMix) -> bool {
+    let mut changed = false;
+    if mix.mixed && !m.chosen && !m.on {
+        m.on = true;
+        changed = true;
+    }
+    for t in mix.transitions {
+        let key = pair(&t.from, &t.to);
+        if !m.pairs.contains_key(&key) {
+            m.pairs.insert(key, t.transition);
+            changed = true;
+        }
+    }
+    changed
+}
 /// The song that plays, and the one a mixed playlist takes it into: whatever is heard next, be it from
 /// the list, shuffled, queued or found by autoplay. Only a list that begins again does so without a
 /// transition. The player leaves that out for a shuffled one, whose order is new each time.
@@ -776,6 +828,25 @@ fn a_mix_goes_on_into_whatever_comes_next() {
     let track = track("a");
     let again = PlayerState { now_playing: Some(track.clone()), upcoming: Arc::new(vec![UpcomingItem { source: UserQueue(0), track }]), ..Default::default() };
     assert!(next_in_mix(&again).is_none(), "a song does not go over into itself");
+}
+#[test]
+fn spotify_mix_brings_transitions_and_respects_local_choices() {
+    let mut m = Mix::default();
+    let remote = Transition { bars: 6, start_ms: [Some(1000), Some(250)], ..Default::default() };
+    let mix = PlaylistMix {
+        mixed: true,
+        transitions: vec![MixTransition { from: "spotify:track:a".into(), to: "spotify:track:b".into(), transition: remote }],
+    };
+    assert!(merge_playlist_mix(&mut m, mix.clone()));
+    assert!(m.on && m.pairs.contains_key("spotify:track:a spotify:track:b"));
+    let local = Transition { bars: 2, ..Default::default() };
+    m.pairs.insert("spotify:track:a spotify:track:b".into(), local);
+    assert!(!merge_playlist_mix(&mut m, mix));
+    assert_eq!(m.pairs["spotify:track:a spotify:track:b"], local);
+    m.on = false;
+    m.chosen = true;
+    assert!(!merge_playlist_mix(&mut m, PlaylistMix { mixed: true, transitions: vec![] }));
+    assert!(!m.on);
 }
 #[test]
 fn a_transition_is_named_by_what_it_does() {

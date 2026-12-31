@@ -1,4 +1,5 @@
 {
+ "Added by": "追加者",
  "## What’s new": "## 新機能",
  ", selected": ", 選択中",
  "0 dB": "0 dB",
@@ -159,6 +160,7 @@
  "Couldn’t install the update": "アップデートをインストールできませんでした",
  "Install zenity or kdialog to choose files.": "ファイルを選択するには、zenityまたはkdialogをインストールしてください。",
  "Couldn’t load this item. Check your connection and try again.": "この項目を読み込めませんでした。接続を確認して、もう一度お試しください。",
+ "Couldn’t play this track. Skipping to the next one.": "この曲を再生できませんでした。次の曲に進みます。",
  "Couldn’t open Setup.": "セットアップを開けませんでした。",
  "Couldn’t open this page": "このページを開けませんでした",
  "Couldn’t reach Spotify DJ. Try again.": "Spotify DJに接続できませんでした。もう一度お試しください。",
@@ -450,5 +452,10 @@
  "Episode / Chapter": "エピソード / チャプター",
  "Version {version}  ·  {status}": "バージョン{version}  ·  {status}",
  "Clear cache  ·  {size} MB": "キャッシュを削除  ·  {size} MB",
- "Source: {sources}": "提供元: {sources}"
+ "Source: {sources}": "提供元: {sources}",
+ "Vinyl": "アナログ",
+ "Pitch follows speed": "ピッチが速度に追従",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "ピッチが速度に追従します。曲だけを変更するには、プレーヤーで曲の横の BPM を押します。",
+ "All songs go over into each other": "すべての曲がつながります",
+ "Mix all songs": "すべての曲をミックス"
 }

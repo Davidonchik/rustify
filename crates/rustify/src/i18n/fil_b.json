@@ -129,6 +129,7 @@
  "Remove from library": "Alisin sa library",
  "Remove from library?": "Alisin sa library?",
  "Remove from playlist": "Alisin sa playlist",
+ "Remove from queue": "Alisin sa queue",
  "Remove from search history": "Alisin sa history ng paghahanap",
  "Removing Rustify…": "Inaalis ang Rustify…",
  "Rename": "Palitan ang pangalan",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Mga setting ng theme, zoom at performance",
  "Theme settings": "Mga setting ng theme",
  "Reset theme settings": "I-reset ang mga setting ng theme",
- "Color from the cover": "Kulay mula sa cover"
+ "Color from the cover": "Kulay mula sa cover",
+ "Listening activity": "Aktibidad sa pakikinig",
+ "Listening activity isn't available": "Hindi available ang aktibidad sa pakikinig",
+ "Spotify didn't let this account read what friends are playing.": "Hindi pinayagan ng Spotify ang account na ito na basahin kung ano ang pinapatugtog ng mga kaibigan.",
+ "Couldn't load listening activity": "Hindi ma-load ang aktibidad sa pakikinig",
+ "Check your connection and try again.": "Tingnan ang koneksyon mo at subukan ulit.",
+ "No listening activity": "Walang aktibidad sa pakikinig",
+ "What the people you follow play on Spotify shows here.": "Dito lalabas kung ano ang pinapatugtog sa Spotify ng mga taong fina-follow mo.",
+ "now": "ngayon"
 }

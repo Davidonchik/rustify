@@ -1,8 +1,6 @@
 use super::*;
 use rust_glass::{geometry::lerp, winit::window::ResizeDirection};
-use std::cell::RefCell;
-#[cfg(test)]
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 /// Height of the strip that moves the window, in points.
 const STRIP: f32 = 36.;
@@ -10,7 +8,8 @@ const STRIP: f32 = 36.;
 const CONTROLS: f32 = 105.;
 pub const OWN_FRAME: bool = !cfg!(target_os = "macos");
 /// Size of a window button in the Apple Music version: as wide as in Windows 11, and as tall as the line with
-/// the buttons of the page, so that all of their signs are in one row.
+/// the buttons of the page, so that all of their signs are in one row. The Spotify version has them in the
+/// line with its search, see [`set_line`].
 const BUTTON: Vec2 = vec2(46., 52.);
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -65,6 +64,19 @@ thread_local! {
     /// Lets a Mac draw the window as it is on Windows and Linux.
     pub static AS_ELSEWHERE: Cell<bool> = const { Cell::new(false) };
 }
+thread_local! {
+    /// How tall the first line of the Spotify version is.
+    static TALL: Cell<f32> = const { Cell::new(spotify::TOP) };
+}
+/// Tells how tall the line is that the Spotify version has at the top of the window now. The buttons are in
+/// the middle of it.
+pub fn set_line(tall: f32) {
+    TALL.set(tall)
+}
+/// Whether the window buttons are in one line with those of the page.
+fn in_line() -> bool {
+    css::apple() || css::spotify()
+}
 /// Whether Rustify draws the window buttons.
 pub fn own_frame() -> bool {
     #[cfg(test)]
@@ -73,12 +85,12 @@ pub fn own_frame() -> bool {
     }
     OWN_FRAME
 }
-/// Where the Apple Music version has the window buttons: in the upper right corner, equally wide at any
+/// Where the Apple Music and the Spotify version have the window buttons: in the upper right corner, equally wide at any
 /// zoom. Without a size where there are none, on macOS and on a `whole` screen.
 pub fn buttons(ctx: &Context, whole: bool) -> Rect {
     let a = ctx.screen;
     let zoom = ZOOM.load(std::sync::atomic::Ordering::Relaxed).max(1) as f32 / 100.;
-    let size = if own_frame() && !whole { vec2(3. * BUTTON.x / zoom, BUTTON.y) } else { Vec2::ZERO };
+    let size = if own_frame() && !whole { vec2(3. * BUTTON.x / zoom, if css::spotify() { TALL.get() } else { BUTTON.y }) } else { Vec2::ZERO };
     rect(a.right() - size.x, a.top(), size.x, size.y)
 }
 
@@ -89,7 +101,7 @@ fn maximize_place(ctx: &Context) -> Rect {
     rect(b.left() + b.width() / 3., b.top(), b.width() / 3., b.height())
 }
 
-/// What a point on the first line of the Apple Music version is on.
+/// What a point on the first line of the Apple Music or the Spotify version is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Part {
     /// Moves the window.
@@ -99,28 +111,31 @@ enum Part {
     /// Takes the pointer itself.
     Taken,
 }
-/// The first line of the Apple Music version: its buttons and those of the window, and what is left to move
+/// The first line of one of these versions: its buttons and those of the window, and what is left to move
 /// the window with. In points.
 struct Line {
     /// The uppermost first, see [`Context::widgets_in`].
     widgets: Vec<(Rect, Sense, Order)>,
     buttons: Rect,
     all: Rect,
+    /// Pages scroll below it, and what is on them does not count.
+    over_page: bool,
     #[cfg_attr(not(windows), allow(dead_code))]
     pixels_per_point: f32,
 }
 impl Line {
     fn of(ctx: &Context) -> Self {
-        let all = rect(ctx.screen.left(), ctx.screen.top(), ctx.screen.width(), apple::TOP);
-        Self { widgets: ctx.widgets_in(all), buttons: buttons(ctx, false), all, pixels_per_point: ctx.pixels_per_point }
+        let over_page = !css::spotify();
+        let all = rect(ctx.screen.left(), ctx.screen.top(), ctx.screen.width(), if over_page { apple::TOP } else { TALL.get() });
+        Self { widgets: ctx.widgets_in(all), buttons: buttons(ctx, false), all, over_page, pixels_per_point: ctx.pixels_per_point }
     }
     fn part(&self, p: Vec2) -> Part {
         if self.buttons.contains(p) {
             let n = ((p.x - self.buttons.left()) / self.buttons.width() * 3.) as u8;
             return if n == 1 { Part::Maximize } else { Part::Taken };
         }
-        // What has scrolled below this line does not count, nor does the shade behind a dialog.
-        let takes = |&(r, sense, order): &(Rect, Sense, Order)| sense != Sense::Hover && order > Order::Content && r.width() < self.all.width();
+        // The shade behind a dialog does not count either.
+        let takes = |&(r, sense, order): &(Rect, Sense, Order)| sense != Sense::Hover && (order > Order::Content || !self.over_page) && r.width() < self.all.width();
         let taken = self.widgets.iter().find(|w| w.0.contains(p)).is_some_and(takes);
         if self.all.contains(p) && !taken { Part::Caption } else { Part::Taken }
     }
@@ -943,15 +958,15 @@ fn sign(ui: &mut Ui, kind: Action, m: Vec2, z: f32, square: f32, line: f32, c: C
         }
     }
 }
-/// The window buttons of the Apple Music version, which look like those of Windows 11. They are in one line
+/// The window buttons of the Apple Music and the Spotify version, which look like those of Windows 11. They are in one line
 /// with the buttons of the page, and whatever that line has free moves the window. `active` is whether the
 /// window has the keyboard.
-pub fn strip_apple(ctx: &mut Context, maximized: bool, native: bool, active: bool) -> Option<Action> {
+pub fn strip_in_line(ctx: &mut Context, maximized: bool, native: bool, active: bool) -> Option<Action> {
     /// Red below the pointer, as Windows has it.
     const CLOSE: Color = Color::hex(0xc42b1c);
     let (a, id) = (ctx.screen, Id::new("chrome-apple"));
     let line = Line::of(ctx);
-    let place = line.buttons;
+    let (place, tall) = (line.buttons, line.all.height());
     let free = ctx.input.pointer.is_some_and(|p| line.part(p) == Part::Caption);
     LINE.set(Some(line));
     // Dialogs of a small window would lie on the buttons otherwise.
@@ -966,12 +981,13 @@ pub fn strip_apple(ctx: &mut Context, maximized: bool, native: bool, active: boo
             ui.ctx.set(held.with("moves"), moves);
             ui.ctx.request_repaint()
         }
-        let bar = if moves { rect(a.left(), a.top(), place.left() - a.left(), apple::TOP) } else { Rect::default() };
+        let bar = if moves { rect(a.left(), a.top(), place.left() - a.left(), tall) } else { Rect::default() };
         action = frame(&mut ui, maximized, bar)
     }
     let square = ui.ctx.animate_bool(id.with("max"), maximized, Tuning::SNAP).clamp(0., 1.);
     let unit = place.width() / (3. * BUTTON.x);
-    let ink = Color::white(if active { 1. } else { 0.4 });
+    let ink = if css::spotify() { text_color() } else { Color::WHITE }.fade(if active { 1. } else { 0.4 });
+    let lit = if css::spotify() { text_color() } else { Color::WHITE };
     let largest = if maximized { tr("Restore window") } else { tr("Maximize window") };
     for (n, (label, kind)) in [(tr("Minimize window"), Action::Minimize), (largest, Action::Maximize), (tr("Close window"), Action::Close)].into_iter().enumerate() {
         let wide = place.width() / 3.;
@@ -985,7 +1001,7 @@ pub fn strip_apple(ctx: &mut Context, maximized: bool, native: bool, active: boo
         let (back, c) = if kind == Action::Close {
             (CLOSE.fade(h * (1. - 0.1 * d)), ink.lerp(always_white(ui.ctx), h))
         } else {
-            (Color::white(lerp(0.075, 0.045, d) * h), ink.lerp(Color::WHITE, h))
+            (lit.fade(lerp(0.075, 0.045, d) * h), ink.lerp(lit, h))
         };
         ui.painter().fill(b, 0., back);
         sign(&mut ui, kind, b.center(), 5. * unit, square, unit, c);
@@ -1025,13 +1041,13 @@ pub fn controls(ctx: &mut Context, w: &Window) {
     }
     #[cfg(windows)]
     {
-        let (b, k) = (if css::apple() { maximize_place(ctx) } else { button(ctx.screen, 1) }, ctx.pixels_per_point);
+        let (b, k) = (if in_line() { maximize_place(ctx) } else { button(ctx.screen, 1) }, ctx.pixels_per_point);
         let px = |v: f32| (v * k).round() as i32;
         *MAXIMIZE.lock().unwrap_or_else(|e| e.into_inner()) =
             RECT { left: px(b.left()), top: px(b.top()), right: px(b.right()), bottom: px(b.bottom()) };
     }
-    let action = if css::apple() {
-        strip_apple(ctx, w.is_maximized(), cfg!(windows), w.has_focus())
+    let action = if in_line() {
+        strip_in_line(ctx, w.is_maximized(), cfg!(windows), w.has_focus())
     } else {
         LINE.set(None);
         strip(ctx, w.is_maximized(), cfg!(windows))
@@ -1172,6 +1188,41 @@ mod tests {
         assert_eq!(c.cursor, Cursor::Default);
     }
 
+    #[test]
+    fn spotify_line_moves_the_window_where_it_is_free() {
+        AS_ELSEWHERE.set(true);
+        css::set_skin(Skin::Spotify);
+        let mut c = Context::new();
+        for time in [0., 1.] {
+            c.begin_frame(vec2(800., 600.), 1., time, &[]);
+            let layer = c.layer(Id::new("top-bar"), Order::Content);
+            let home = rect(300., 8., 48., 48.);
+            c.interact(Id::new("home"), home, home, layer, Sense::Click);
+            strip_in_line(&mut c, false, false, true);
+            c.end_frame();
+        }
+        let part = |x, y| LINE.with_borrow(|l| l.as_ref().map(|l| l.part(vec2(x, y))));
+        for (x, y, want) in [
+            (200., 20., Part::Caption),
+            (200., 60., Part::Caption),
+            (320., 30., Part::Taken),
+            (200., 66., Part::Taken),
+            (670., 60., Part::Taken),
+            (731., 60., Part::Maximize),
+            (780., 20., Part::Taken),
+        ] {
+            assert_eq!(part(x, y), Some(want), "{x} {y}");
+        }
+        // The big player has its own buttons right below them.
+        set_line(34.);
+        c.begin_frame(vec2(800., 600.), 1., 2., &[]);
+        assert_eq!(buttons(&c, false).height(), 34.);
+        c.end_frame();
+        set_line(spotify::TOP);
+        css::set_skin(Skin::Glass);
+        AS_ELSEWHERE.set(false);
+    }
+
     /// One frame of the Apple Music version as it is on Linux: a button and a dialog's shade on the first
     /// line, and a song that has scrolled below it.
     fn apple_frame(ctx: &mut Context, time: f64, ev: &[E]) -> (Option<Action>, bool) {
@@ -1183,7 +1234,7 @@ mod tests {
         };
         on("song", Order::Content, rect(300., 30., 200., 40.));
         let tool = on("tool", Order::Bar, rect(560., 8., 36., 36.));
-        let action = strip_apple(ctx, false, false, true);
+        let action = strip_in_line(ctx, false, false, true);
         if matches!(action, Some(Action::Move | Action::Resize(_))) {
             assert!(ctx.hand_off_press());
         }
@@ -1326,7 +1377,7 @@ mod tests {
         let RawWindowHandle::Win32(raw) = w.window_handle().unwrap().as_raw() else { unreachable!() };
         let hwnd = HWND(raw.hwnd.get() as _);
         let mut ctx = Context::new();
-        for (skin, maximized) in [(Skin::Glass, false), (Skin::Glass, true), (Skin::Apple, true), (Skin::Apple, false)] {
+        for (skin, maximized) in [(Skin::Glass, false), (Skin::Glass, true), (Skin::Apple, true), (Skin::Apple, false), (Skin::Spotify, false), (Skin::Spotify, true)] {
             css::set_skin(skin);
             w.set_maximized(maximized);
             let (size, scale) = (w.inner_size(), w.scale_factor() as f32);
@@ -1335,7 +1386,7 @@ mod tests {
             ctx.end_frame();
             let hit = |n: usize| unsafe {
                 let b = buttons(&ctx, false);
-                let c = if css::apple() { vec2(b.left() + b.width() * (n as f32 + 0.5) / 3., b.center().y) } else { button(ctx.screen, n).center() } * scale;
+                let c = if in_line() { vec2(b.left() + b.width() * (n as f32 + 0.5) / 3., b.center().y) } else { button(ctx.screen, n).center() } * scale;
                 let mut p = POINT { x: c.x as i32, y: c.y as i32 };
                 assert!(ClientToScreen(hwnd, &mut p).as_bool());
                 let at = LPARAM((p.y << 16 | p.x & 0xffff) as isize);

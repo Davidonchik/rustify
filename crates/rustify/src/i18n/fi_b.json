@@ -129,6 +129,7 @@
  "Remove from library": "Poista kokoelmasta",
  "Remove from library?": "Poistetaanko kokoelmasta?",
  "Remove from playlist": "Poista soittolistasta",
+ "Remove from queue": "Poista jonosta",
  "Remove from search history": "Poista hakuhistoriasta",
  "Removing Rustify…": "Poistetaan Rustifyta…",
  "Rename": "Nimeä uudelleen",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Teeman asetukset, zoomaus ja suorituskyky",
  "Theme settings": "Teeman asetukset",
  "Reset theme settings": "Palauta teeman asetukset",
- "Color from the cover": "Väri kansikuvasta"
+ "Color from the cover": "Väri kansikuvasta",
+ "Listening activity": "Kuuntelutiedot",
+ "Listening activity isn't available": "Kuuntelutiedot eivät ole saatavilla",
+ "Spotify didn't let this account read what friends are playing.": "Spotify ei antanut tämän tilin lukea, mitä kaverit kuuntelevat.",
+ "Couldn't load listening activity": "Kuuntelutietojen lataaminen epäonnistui",
+ "Check your connection and try again.": "Tarkista verkkoyhteytesi ja yritä uudelleen.",
+ "No listening activity": "Ei kuuntelutietoja",
+ "What the people you follow play on Spotify shows here.": "Tässä näkyy, mitä seuraamasi ihmiset kuuntelevat Spotifyssa.",
+ "now": "nyt"
 }

@@ -129,6 +129,7 @@
  "Remove from library": "从音乐库中移除",
  "Remove from library?": "从音乐库中移除？",
  "Remove from playlist": "从歌单中移除",
+ "Remove from queue": "从播放队列中移除",
  "Remove from search history": "从搜索历史中移除",
  "Removing Rustify…": "正在移除 Rustify…",
  "Rename": "重命名",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "主题设置、缩放和性能",
  "Theme settings": "主题设置",
  "Reset theme settings": "重置主题设置",
- "Color from the cover": "封面颜色"
+ "Color from the cover": "封面颜色",
+ "Listening activity": "收听动态",
+ "Listening activity isn't available": "收听动态不可用",
+ "Spotify didn't let this account read what friends are playing.": "Spotify 不允许此帐户读取好友正在播放的内容。",
+ "Couldn't load listening activity": "无法加载收听动态",
+ "Check your connection and try again.": "请检查网络连接，然后重试。",
+ "No listening activity": "暂无收听动态",
+ "What the people you follow play on Spotify shows here.": "你关注的人在 Spotify 上播放的内容会显示在这里。",
+ "now": "刚刚"
 }

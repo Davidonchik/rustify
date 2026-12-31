@@ -137,6 +137,12 @@ impl<'a> Ui<'a> {
         self.id.with(source)
     }
 
+    /// Whether the pointer is over `rect` within the clip, and no layer above this one covers it.
+    pub fn pointer_in(&self, rect: Rect) -> bool {
+        self.ctx.pointer_reaches(self.layer)
+            && self.ctx.input.pointer.is_some_and(|p| rect.contains(p) && self.clip.contains(p))
+    }
+
     /// Returns the width left in this layout.
     pub fn available_width(&self) -> f32 {
         (self.max_rect.max.x - self.cursor.x).max(0.0)
@@ -627,7 +633,7 @@ impl<'a> Ui<'a> {
             n.label(text);
         }
         let mut res = Response::idle(id, r, self.ctx.input.pointer);
-        res.hovered = !self.ctx.is_hidden() && self.ctx.input.pointer.is_some_and(|p| r.contains(p));
+        res.hovered = !self.ctx.is_hidden() && self.pointer_in(r);
         res
     }
 

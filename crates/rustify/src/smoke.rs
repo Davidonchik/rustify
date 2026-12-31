@@ -29,6 +29,7 @@ fn signed_out_app(host: &mut Headless) -> Rustify {
         stored_zoom: 0,
         stored_reduce: false,
         stored_skin: Some(Skin::Glass),
+        window_place: (None, None),
         mini: mini::MiniWindow::default(),
     }
 }

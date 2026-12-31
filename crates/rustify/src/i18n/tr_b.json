@@ -129,6 +129,7 @@
  "Remove from library": "Kitaplıktan kaldır",
  "Remove from library?": "Kitaplıktan kaldırılsın mı?",
  "Remove from playlist": "Çalma listesinden kaldır",
+ "Remove from queue": "Sıradan kaldır",
  "Remove from search history": "Arama geçmişinden kaldır",
  "Removing Rustify…": "Rustify kaldırılıyor…",
  "Rename": "Yeniden adlandır",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Tema ayarları, yakınlaştırma ve performans",
  "Theme settings": "Tema ayarları",
  "Reset theme settings": "Tema ayarlarını sıfırla",
- "Color from the cover": "Kapaktan gelen renk"
+ "Color from the cover": "Kapaktan gelen renk",
+ "Listening activity": "Dinleme etkinliği",
+ "Listening activity isn't available": "Dinleme etkinliği kullanılamıyor",
+ "Spotify didn't let this account read what friends are playing.": "Spotify bu hesabın arkadaşların ne çaldığını okumasına izin vermedi.",
+ "Couldn't load listening activity": "Dinleme etkinliği yüklenemedi",
+ "Check your connection and try again.": "Bağlantını kontrol edip tekrar dene.",
+ "No listening activity": "Dinleme etkinliği yok",
+ "What the people you follow play on Spotify shows here.": "Takip ettiğin kişilerin Spotify'da çaldıkları burada görünür.",
+ "now": "şimdi"
 }

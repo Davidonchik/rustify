@@ -1,4 +1,5 @@
 {
+ "Added by": "Hozzáadta",
  "## What’s new": "## Újdonságok",
  ", selected": ", kiválasztva",
  "0 dB": "0 dB",
@@ -159,6 +160,7 @@
  "Couldn’t install the update": "Nem sikerült telepíteni a frissítést",
  "Install zenity or kdialog to choose files.": "Fájlok kiválasztásához telepítsd a zenity vagy a kdialog programot.",
  "Couldn’t load this item. Check your connection and try again.": "Nem sikerült betölteni ezt az elemet. Ellenőrizd a kapcsolatot, és próbáld újra.",
+ "Couldn’t play this track. Skipping to the next one.": "Nem sikerült lejátszani ezt a számot. Ugrás a következőre.",
  "Couldn’t open Setup.": "Nem sikerült megnyitni a telepítőt.",
  "Couldn’t open this page": "Nem sikerült megnyitni ezt az oldalt",
  "Couldn’t reach Spotify DJ. Try again.": "A Spotify DJ nem érhető el. Próbáld újra.",
@@ -450,5 +452,10 @@
  "Episode / Chapter": "Epizód / fejezet",
  "Version {version}  ·  {status}": "{version} verzió  ·  {status}",
  "Clear cache  ·  {size} MB": "Gyorsítótár törlése  ·  {size} MB",
- "Source: {sources}": "Forrás: {sources}"
+ "Source: {sources}": "Forrás: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "A hangmagasság követi a sebességet",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "A hangmagasság követi a sebességet. Csak az adott dal módosításához nyomd meg a BPM-et a lejátszóban a dal mellett.",
+ "All songs go over into each other": "Minden dal egymásba olvad",
+ "Mix all songs": "Az összes dal mixelése"
 }

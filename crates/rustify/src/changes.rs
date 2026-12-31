@@ -174,14 +174,22 @@ impl Change {
                 }
             }
             Page::List(l) => {
+                // Spotify also counts entries that the track list leaves out.
+                let hidden = l.total_tracks.saturating_sub(l.tracks.len() as u64);
                 match self {
                     Like(t, true) => {
+                        if !l.added_by.is_empty() {
+                            l.added_by.insert(0, PlaylistMember::default());
+                        }
                         l.tracks.insert(0, t.clone());
                         l.uids.insert(0, String::new())
                     }
                     Like(t, false) => {
                         if let Some(i) = l.tracks.iter().position(|x| x.uri == t.uri) {
                             l.tracks.remove(i);
+                            if i < l.added_by.len() {
+                                l.added_by.remove(i);
+                            }
                             if i < l.uids.len() {
                                 l.uids.remove(i);
                             }
@@ -193,6 +201,9 @@ impl Change {
                     }
                     Add(_, ts) => {
                         for t in ts.iter() {
+                            if !l.added_by.is_empty() {
+                                l.added_by.push(PlaylistMember::default());
+                            }
                             l.tracks.push(t.clone());
                             l.uids.push(String::new())
                         }
@@ -203,6 +214,7 @@ impl Change {
                         if let Some(i) = l.uids.iter().position(|x| x == id) {
                             let t = l.tracks.remove(i);
                             let uid = l.uids.remove(i);
+                            let member = (i < l.added_by.len()).then(|| l.added_by.remove(i));
                             if let Move(_, _, pos) = self {
                                 let dest = match pos {
                                     Position::Top => 0,
@@ -214,6 +226,9 @@ impl Change {
                                         l.uids.iter().position(|x| x == k).map_or(i, |j| j + 1)
                                     }
                                 };
+                                if let Some(member) = member {
+                                    l.added_by.insert(dest.min(l.added_by.len()), member);
+                                }
                                 l.tracks.insert(dest, t);
                                 l.uids.insert(dest, uid)
                             }
@@ -221,7 +236,7 @@ impl Change {
                     }
                     _ => (),
                 }
-                l.total_tracks = l.tracks.len() as u64;
+                l.total_tracks = hidden.saturating_add(l.tracks.len() as u64);
                 l.total_ms = l.tracks.iter().map(|t| t.duration_ms).sum()
             }
             _ => (),
@@ -257,13 +272,14 @@ impl Desk {
             None
         };
         if let Like(t, val) = &c {
+            // A read started before this edit cannot undo its preview.
+            self.v.liked_sync.in_flight = None;
             if *val {
                 self.likes.insert(t.uri.clone());
             } else {
                 self.likes.remove(&t.uri);
             }
         }
-        self.v.revision += 1;
         let membership = if let Save(i, value) = &c {
             Some((
                 i.uri.clone(),
@@ -376,6 +392,20 @@ impl Desk {
 mod tests {
     use super::*;
     #[test]
+    fn editing_a_playlist_preserves_unlisted_entries() {
+        let mut p = Page::List(PlaylistPage {
+            tracks: vec![Track::default()],
+            uids: vec!["a".into()],
+            total_tracks: 2,
+            ..Default::default()
+        });
+        Edit("p".into(), "New".into(), String::new()).preview(&mut p, false);
+        assert!(matches!(&p, Page::List(l) if l.total_tracks == 2));
+        Remove("p".into(), "a".into()).preview(&mut p, false);
+        assert!(matches!(&p, Page::List(l) if l.total_tracks == 1));
+    }
+
+    #[test]
     fn moving_duplicates_uses_row_ids() {
         let t = Track {
             uri: "same".into(),
@@ -384,12 +414,17 @@ mod tests {
         let mut p = Page::List(PlaylistPage {
             tracks: vec![t.clone(), t.clone(), t],
             uids: vec!["a".into(), "b".into(), "c".into()],
+            added_by: ["A", "B", "C"].map(|name| PlaylistMember {
+                name: name.into(),
+                ..Default::default()
+            }).to_vec(),
             ..Default::default()
         });
         Move("p".into(), "a".into(), Position::AfterUid("b".into())).preview(&mut p, false);
         Remove("p".into(), "c".into()).preview(&mut p, false);
         let Page::List(l) = p else { panic!() };
         assert_eq!(l.uids, ["b", "a"]);
+        assert_eq!(l.added_by.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["B", "A"]);
         assert_eq!(l.total_tracks, 2);
     }
 }

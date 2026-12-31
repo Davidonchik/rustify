@@ -1,4 +1,5 @@
 {
+ "Added by": "Lagt til av",
  "## What’s new": "## Nyheter",
  ", selected": ", valgt",
  "0 dB": "0 dB",
@@ -159,6 +160,7 @@
  "Couldn’t install the update": "Kunne ikke installere oppdateringen",
  "Install zenity or kdialog to choose files.": "Installer zenity eller kdialog for å velge filer.",
  "Couldn’t load this item. Check your connection and try again.": "Kunne ikke laste inn elementet. Sjekk tilkoblingen og prøv igjen.",
+ "Couldn’t play this track. Skipping to the next one.": "Kunne ikke spille av denne sangen. Hopper til neste.",
  "Couldn’t open Setup.": "Kunne ikke åpne Setup.",
  "Couldn’t open this page": "Kunne ikke åpne siden",
  "Couldn’t reach Spotify DJ. Try again.": "Får ikke kontakt med Spotify DJ. Prøv igjen.",
@@ -450,5 +452,10 @@
  "Episode / Chapter": "Episode / kapittel",
  "Version {version}  ·  {status}": "Versjon {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Tøm hurtigbuffer  ·  {size} MB",
- "Source: {sources}": "Kilde: {sources}"
+ "Source: {sources}": "Kilde: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "Tonehøyden følger hastigheten",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Tonehøyden følger hastigheten. Trykk på BPM ved siden av en sang i spilleren for å endre bare den.",
+ "All songs go over into each other": "Alle sanger går over i hverandre",
+ "Mix all songs": "Miks alle sanger"
 }

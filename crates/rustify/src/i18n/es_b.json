@@ -134,6 +134,7 @@
  "Remove from library": "Quitar de la biblioteca",
  "Remove from library?": "¿Quitar de la biblioteca?",
  "Remove from playlist": "Quitar de la lista de reproducción",
+ "Remove from queue": "Quitar de la cola",
  "Remove from search history": "Quitar del historial de búsqueda",
  "Removing Rustify…": "Desinstalando Rustify…",
  "Rename": "Cambiar nombre",
@@ -975,5 +976,13 @@
  "Theme settings, zoom and performance": "Ajustes del tema, zoom y rendimiento",
  "Theme settings": "Ajustes del tema",
  "Reset theme settings": "Restablecer ajustes del tema",
- "Color from the cover": "Color de la portada"
+ "Color from the cover": "Color de la portada",
+ "Listening activity": "Actividad de escucha",
+ "Listening activity isn't available": "La actividad de escucha no está disponible",
+ "Spotify didn't let this account read what friends are playing.": "Spotify no permitió que esta cuenta lea lo que están escuchando tus amigos.",
+ "Couldn't load listening activity": "No se pudo cargar la actividad de escucha",
+ "Check your connection and try again.": "Comprueba tu conexión e inténtalo de nuevo.",
+ "No listening activity": "Sin actividad de escucha",
+ "What the people you follow play on Spotify shows here.": "Lo que escuchan en Spotify las personas que sigues aparece aquí.",
+ "now": "ahora"
 }

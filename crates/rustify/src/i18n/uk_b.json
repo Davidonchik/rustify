@@ -129,6 +129,7 @@
  "Remove from library": "Вилучити з медіатеки",
  "Remove from library?": "Вилучити з медіатеки?",
  "Remove from playlist": "Вилучити з плейліста",
+ "Remove from queue": "Вилучити з черги",
  "Remove from search history": "Вилучити з історії пошуку",
  "Removing Rustify…": "Видалення Rustify…",
  "Rename": "Перейменувати",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Налаштування теми, масштаб і продуктивність",
  "Theme settings": "Налаштування теми",
  "Reset theme settings": "Скинути налаштування теми",
- "Color from the cover": "Колір з обкладинки"
+ "Color from the cover": "Колір з обкладинки",
+ "Listening activity": "Активність прослуховування",
+ "Listening activity isn't available": "Активність прослуховування недоступна",
+ "Spotify didn't let this account read what friends are playing.": "Spotify не дозволив цьому обліковому запису дізнатися, що слухають друзі.",
+ "Couldn't load listening activity": "Не вдалося завантажити активність прослуховування",
+ "Check your connection and try again.": "Перевірте з’єднання й спробуйте ще раз.",
+ "No listening activity": "Немає активності прослуховування",
+ "What the people you follow play on Spotify shows here.": "Тут буде те, що слухають у Spotify люди, на яких ви підписані.",
+ "now": "зараз"
 }

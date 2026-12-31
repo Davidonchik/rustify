@@ -129,6 +129,7 @@
  "Remove from library": "Αφαίρεση από τη βιβλιοθήκη",
  "Remove from library?": "Αφαίρεση από τη βιβλιοθήκη;",
  "Remove from playlist": "Αφαίρεση από την playlist",
+ "Remove from queue": "Αφαίρεση από την ουρά",
  "Remove from search history": "Αφαίρεση από το ιστορικό αναζήτησης",
  "Removing Rustify…": "Κατάργηση του Rustify…",
  "Rename": "Μετονομασία",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Ρυθμίσεις θέματος, ζουμ και απόδοση",
  "Theme settings": "Ρυθμίσεις θέματος",
  "Reset theme settings": "Επαναφορά ρυθμίσεων θέματος",
- "Color from the cover": "Χρώμα από το εξώφυλλο"
+ "Color from the cover": "Χρώμα από το εξώφυλλο",
+ "Listening activity": "Δραστηριότητα ακρόασης",
+ "Listening activity isn't available": "Η δραστηριότητα ακρόασης δεν είναι διαθέσιμη",
+ "Spotify didn't let this account read what friends are playing.": "Το Spotify δεν επέτρεψε σε αυτόν τον λογαριασμό να δει τι ακούν οι φίλοι.",
+ "Couldn't load listening activity": "Η δραστηριότητα ακρόασης δεν φορτώθηκε",
+ "Check your connection and try again.": "Έλεγξε τη σύνδεσή σου και δοκίμασε ξανά.",
+ "No listening activity": "Καμία δραστηριότητα ακρόασης",
+ "What the people you follow play on Spotify shows here.": "Εδώ εμφανίζεται τι ακούν στο Spotify τα άτομα που ακολουθείς.",
+ "now": "τώρα"
 }

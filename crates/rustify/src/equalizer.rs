@@ -58,9 +58,38 @@ fn the_curve_stays_between_its_points() {
         assert!(line.iter().filter(|l| l.x >= p[0].x && l.x <= p[1].x).all(|l| (low..=high).contains(&l.y)), "{p:?}");
     }
 }
+fn reserved_preset_name(name: &str, language: i18n::Language) -> bool {
+    EQ_PRESETS.iter().map(|p| p.0).chain(["Custom"]).any(|key| {
+        name.eq_ignore_ascii_case(key)
+            || i18n::lookup(language, key).is_some_and(|label| name.eq_ignore_ascii_case(label))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_names_cannot_shadow_the_visible_presets() {
+        let de = i18n::Language::German;
+        assert!(reserved_preset_name("Flat", de));
+        assert!(reserved_preset_name("flach", de));
+        assert!(reserved_preset_name("Benutzerdefiniert", de));
+        assert!(!reserved_preset_name("Flach", i18n::Language::English));
+        assert!(!reserved_preset_name("Studio", de));
+    }
+
+    #[test]
+    fn a_long_preamp_label_leaves_room_for_the_level_and_limiter() {
+        for w in [300., 340., 440., 560., 848.] {
+            for label in [90., 130., 250., 320.] {
+                let (x, below, slider_below) = preamp_line(w, label);
+                assert!(x + 68. <= w);
+                assert!(below > 0. || x + 76. + 98. <= w);
+                assert!(slider_below || x + 76. + 170. + 80. <= w);
+            }
+        }
+    }
+
     #[test]
     fn legacy_curve_survives_mode_changes() {
         let mut e: Extras = serde_json::from_str(
@@ -318,6 +347,14 @@ fn signed(v: f32) -> String {
     if v == 0. { "0".into() } else { format!("{v:+}").replace('-', "−") }
 }
 
+/// Where the dB reading starts, the extra height for the limiter and whether the slider needs
+/// its own line. Leave 68 points for the level and 8 before the limiter, even in translation.
+fn preamp_line(w: f32, label: f32) -> (f32, f32, bool) {
+    let x = (72. + label).min(w - 68.);
+    let room = w - x - 76.;
+    (x, if room < 98. { 22. } else { 0. }, w < 560. || room < 170. + 80.)
+}
+
 impl Desk {
     pub fn equalizer(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
@@ -334,7 +371,9 @@ impl Desk {
         let low = second + tools;
         let top = low + if name_row { 48. } else { 0. };
         let view = top + if tiny && remote { 24. } else { 0. };
-        let trim = if narrow && manual { 38. } else { 0. };
+        let auto_label = tr("Auto preamp");
+        let (level_x, below, slider_below) = preamp_line(w, ui.ctx.measure(auto_label, 14., Weight::Semibold).x);
+        let trim = below + if slider_below && manual { 38. } else { 0. };
         let card = ui.allocate(vec2(width, 446. + view + trim));
         if !card.intersects(&ui.clip) {
             return;
@@ -347,17 +386,16 @@ impl Desk {
 
         let head = line(12., 36.);
         let title_label = tr("Equalizer");
-        let title = ui.ctx.measure(title_label, 20., Weight::Bold).x;
-        text(ui, head, title_label, 20., Weight::Bold, WHITE);
+        let space = w - if tiny { 60. } else if narrow { 228. } else { 268. };
+        let title = ui.ctx.measure(title_label, 20., Weight::Bold).x.min(space);
+        text_snug(ui, sub(head, 0., 0., title, 36.), title_label, 20., Weight::Bold, WHITE);
         let device = match &self.extra.output {
             None => tr("System default"),
             Some(id) => self.v.outputs.as_ref().and_then(|list| list.iter().find(|(k, _)| k == id)).map_or(tr("Selected output"), |(_, v)| v.as_str()),
         };
         let b = if tiny { sub(card, 16., 48., w - 164., 36.) } else if narrow { line(44., 20.) } else { sub(head, title + 14., 1., w - title - 246., 36.) };
-        if !narrow {
-            if let Some(icon_pos) = (b.left() >= head.left()).then_some(vec2(b.left() + 8., b.center().y)) {
-                ui.painter().icon(icon_pos, 16., Icon::Devices, muted_color());
-            }
+        if !narrow && b.width() >= 22. {
+            ui.painter().icon(vec2(b.left() + 8., b.center().y), 16., Icon::Devices, muted_color());
         }
         let device_text = if !narrow { sub(b, if b.width() > 24. { 22. } else { 0. }, 0., (b.width() - 22.).max(0.), b.height()) } else { b };
         text(ui, device_text, device, 13., Weight::Medium, MUTED);
@@ -464,6 +502,8 @@ impl Desk {
         let spectrum_w = (ui.ctx.measure(spectrum_label, 13., Weight::Semibold).x + 34.).max(80.);
         let response_label = if self.v.eq.response { tr("Edit bands") } else { tr("Response") };
         let response_w = (ui.ctx.measure(response_label, 13., Weight::Semibold).x + 34.).max(79.);
+        let scale = ((w - 5.) / (spectrum_w + response_w)).min(1.);
+        let (spectrum_w, response_w) = (spectrum_w * scale, response_w * scale);
         let spectrum_x = w - spectrum_w;
         let response_x = spectrum_x - 5. - response_w;
         let hint = if tiny { line(308. + top, 30.) } else { sub(b, 0., 0., (response_x - 8.).max(0.), 30.) };
@@ -506,9 +546,8 @@ impl Desk {
         let b = line(352. + view, 36.);
         let mut auto = !manual;
         let amp = self.player.equalizer().preamp_db();
-        let auto_label = tr("Auto preamp");
-        let x = 72. + ui.ctx.measure(auto_label, 14., Weight::Semibold).x;
-        text(ui, sub(b, 60., 0., x - 60., 36.), auto_label, 14., Weight::Semibold, WHITE);
+        let x = level_x;
+        text_snug(ui, sub(b, 60., 0., x - 68., 36.), auto_label, 14., Weight::Semibold, WHITE);
         if switch(ui, "auto-preamp", sub(b, 0., 0., x - 8., 36.), &mut auto, auto_label) {
             if auto {
                 self.v.eq.manual = self.extra.eq_preamp;
@@ -517,11 +556,12 @@ impl Desk {
             self.extra.edited();
         }
         let limiter = if self.extra.eq_enabled { tr("Limiter on") } else { tr("Equalizer off") };
-        let said = (ui.ctx.measure(limiter, 13., Weight::Medium).x + 2.).ceil().clamp(98., (w - x - 76.).clamp(98., 170.));
+        let room = if below > 0. { w } else { w - x - 76. };
+        let said = (ui.ctx.measure(limiter, 13., Weight::Medium).x + 2.).ceil().clamp(98., room.clamp(98., 170.));
         let mut value = self.extra.eq_preamp.unwrap_or(amp);
         text(ui, sub(b, x, 0., 68., 36.), &format!("{} dB", signed(value)), 14., Weight::Medium, WHITE);
         if manual {
-            let a = if narrow { sub(b, 0., 38., w, 32.) } else { sub(b, x + 68., 2., (w - x - 76. - said).min(320.), 32.) };
+            let a = if slider_below { sub(b, 0., 38. + below, w, 32.) } else { sub(b, x + 68., 2., (w - x - 76. - said).min(320.), 32.) };
             let r = ui.in_rect("eq-trim", a, |ui| {
                 ui.add(Slider::new(&mut value, -18.0..=6.).width(a.width()).scale(0.59).step(0.5).tint(WHITE).track_color(Color::white(0.18)))
             });
@@ -532,15 +572,13 @@ impl Desk {
                 self.extra.edited();
             }
         }
-        // The switch says it too where there is no room.
-        if self.extra.eq_enabled || !tiny {
-            let size = snug(ui, limiter, TextStyle::new(13.).weight(Weight::Medium), said).size;
-            right(ui, sub(b, w - said, 0., said, 36.), limiter, size, Weight::Medium, MUTED);
-        }
+        let size = snug(ui, limiter, TextStyle::new(13.).weight(Weight::Medium), said).size;
+        let status = if below > 0. { sub(b, w - said, 36., said, below) } else { sub(b, w - said, 0., said, 36.) };
+        right(ui, status, limiter, size, Weight::Medium, MUTED);
 
         let b = line(392. + view + trim, 36.);
-        let words = (ui.ctx.measure(tr("Effect"), 14., Weight::Semibold).x + 16.).ceil().max(60.);
-        text(ui, sub(b, 0., 0., words, 36.), tr("Effect"), 14., Weight::Semibold, WHITE);
+        let words = (ui.ctx.measure(tr("Effect"), 14., Weight::Semibold).x + 16.).ceil().max(60.).min(w - 172.);
+        text_snug(ui, sub(b, 0., 0., words - 8., 36.), tr("Effect"), 14., Weight::Semibold, WHITE);
         let mut effect = EqEffect::from_index(self.extra.eq_effect as usize).index();
         let effect_names: Vec<&str> = EqEffect::ALL.iter().map(|e| tr(e.label())).collect();
         if picker(ui, "eq-effect", sub(b, words, 0., 172., 36.), &mut effect, &effect_names) {
@@ -640,9 +678,7 @@ impl Desk {
                 {
                     ui.ctx
                         .toast(Some(Icon::Warning), tr("Enter a name of 1–24 characters"));
-                } else if EQ_PRESETS.iter().any(|(s, _)| s.eq_ignore_ascii_case(name))
-                    || name.eq_ignore_ascii_case("custom")
-                {
+                } else if reserved_preset_name(name, i18n::current()) {
                     ui.ctx
                         .toast(Some(Icon::Warning), tr("Choose a different preset name"));
                 } else {

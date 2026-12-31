@@ -13,7 +13,7 @@ pub const INSPECTOR_MAX: f32 = 420.;
 /// The page next to the library keeps this, however far the edge between them is dragged.
 pub const PAGE_MIN: f32 = 420.;
 /// Between a panel and the page next to it, on top of the margin.
-const GUTTER: f32 = 12.;
+const GUTTER: f32 = SCROLL_GUTTER;
 /// Narrower windows fold the library by themselves, and with the inspector open already these.
 const NARROW: f32 = 940.;
 const NARROW_WITH_PANE: f32 = 1100.;
@@ -288,11 +288,15 @@ impl Desk {
         if css::spotify() {
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+            self.theme_picture(ctx);
             self.spotify_layout(ctx)
         } else if css::apple() {
             self.apple_layout(ctx)
         } else {
             self.backdrop(ctx, g);
+            if self.extra.theme_choice("background") == "From the theme" {
+                self.theme_picture(ctx)
+            }
             self.layout(ctx)
         }
         self.overlays(ctx, show_news);
@@ -320,14 +324,17 @@ impl Desk {
         let ins_edge = (side_open && pane >= 0.999 && !alone && !editing)
             .then(|| self.pull_inspector(ctx, inspector_max));
         let inspector_w = self.inspector_width(inspector_max);
+        let fold = slide(ctx, "library-fold", self.v.rail);
+        let away = slide(ctx, "library-away", self.v.fullscreen && self.v.expanded);
+        let expand = player_slide(ctx, self.v.expanded);
+        // A hidden library must not leave its resize edge listening behind the big player.
+        let covered = away >= 0.999 || alone || mix_full > 0.001;
         let (edge, room) = self.fit_library(
             ctx,
             most,
             side_open.then_some(inspector_w + gap).or_else(|| editing.then_some(t.side + gap)),
+            covered,
         );
-        let fold = slide(ctx, "library-fold", self.v.rail);
-        let away = slide(ctx, "library-away", self.v.fullscreen && self.v.expanded);
-        let expand = player_slide(ctx, self.v.expanded);
         let lang_ease = if self.v.lang_at > 0. && !self.extra.reduce {
             let v = ((ctx.time - self.v.lang_at) / 0.34).clamp(0., 1.) as f32;
             if v < 1. {
@@ -420,7 +427,7 @@ impl Desk {
             Panel::new("inspector", inspector).padding(16.).corner(t.radius).show(ctx, |ui| {
                 let opacity = ui.opacity;
                 ui.opacity = opacity * lang_alpha;
-                self.inspector(ui);
+                self.inspector(ui, inspector.snap(ui.ctx.pixels_per_point));
                 ui.opacity = opacity;
             });
         }
@@ -430,12 +437,13 @@ impl Desk {
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar.width() });
         self.key_menu(ctx);
         self.tempo_menu(ctx);
+        self.mix_menu(ctx);
         self.leave_mix(ctx)
     }
     /// Folds the library where the window has no room for it. `most` is what it may take while no
     /// side panel is open, and `side` what an open one takes away from that. Returns its edge,
     /// unless that is stuck, and the room there is for it.
-    pub fn fit_library(&mut self, ctx: &mut Context, most: f32, side: Option<f32>) -> (Option<Response>, f32) {
+    pub fn fit_library(&mut self, ctx: &mut Context, most: f32, side: Option<f32>, covered: bool) -> (Option<Response>, f32) {
         let (room, side_open) = (most - side.unwrap_or(0.), side.is_some());
         // Zoom leaves the smallest window a hair short of its size.
         let fits = room > SHELF_MIN - 0.5;
@@ -443,7 +451,7 @@ impl Desk {
         // What is opened by hand in a narrow window folds again with the next wide one.
         self.v.library_narrow = ctx.screen.width() < if side_open { NARROW_WITH_PANE } else { NARROW };
         self.v.library_open &= self.v.library_narrow;
-        let edge = (fits && !self.v.fullscreen).then(|| self.pull_library(ctx, room));
+        let edge = (fits && !self.v.fullscreen && !covered).then(|| self.pull_library(ctx, room));
         self.v.rail = !fits || if self.v.library_narrow { !self.v.library_open } else { self.extra.compact };
         (edge, room)
     }
@@ -565,7 +573,8 @@ impl Desk {
     /// The gap between the library and the page. It shows a line while it can be dragged.
     pub fn library_edge(&mut self, ctx: &mut Context, shelf: Rect, r: Option<Response>, room: f32) {
         let gap = self.look.gap;
-        let a = rect(shelf.right() - 4., shelf.top(), gap + 4., shelf.height());
+        // The scroll thumb ends at the edge of the shelf. Its drag must not resize the library.
+        let a = rect(shelf.right(), shelf.top(), gap.max(8.), shelf.height());
         self.v.library_edge = if r.is_some() { a } else { Rect::default() };
         let Some(r) = r else { return };
         let layer = ctx.layer(r.id, Order::Bar);
@@ -1108,7 +1117,7 @@ impl Desk {
                 ui.spacing = 0.;
                 // The arrow keys show it as the pointer does.
                 let back = |ui: &mut Ui, id: Id, a: Rect, on: bool| {
-                    let near = ui.ctx.input.pointer.is_some_and(|p| a.contains(p) && ui.clip.contains(p));
+                    let near = ui.pointer_in(a);
                     let h = ui.ctx.animate_bool(id.with("inside"), near || on, Tuning::SNAP).clamp(0., 1.);
                     ui.painter().fill(a, 8., Color::white(0.1 * h));
                     h
@@ -1226,7 +1235,7 @@ impl Desk {
                 ui.painter().text(a.min + vec2(8., 5.), &l, MUTED)
             } else {
                 let h = ui.available_height() - 44.;
-                ScrollArea::new().id("recent").height(h).fade(4., 14.).show_rows(ui, LINE, items.len(), |ui, range| {
+                panel_scroll(ui).id("recent").height(h).fade(4., 14.).show_rows(ui, LINE, items.len(), |ui, range| {
                     for i in range {
                         let item = &items[i];
                         let b = row(ui, LINE);
@@ -1234,7 +1243,7 @@ impl Desk {
                         let (r, _) = hit(ui, ("recent", &item.uri), b, title);
                         rows.push(r.id);
                         let forget = ui.make_id(("forget", &item.uri));
-                        let inside = ui.ctx.input.pointer.is_some_and(|p| b.contains(p) && ui.clip.contains(p))
+                        let inside = ui.pointer_in(b)
                             || ui.ctx.shows_focus(r.id)
                             || ui.ctx.shows_focus(forget);
                         let h = ui.ctx.animate_bool(r.id.with("inside"), inside, Tuning::SNAP);

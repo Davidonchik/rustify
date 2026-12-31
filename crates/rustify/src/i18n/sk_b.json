@@ -129,6 +129,7 @@
  "Remove from library": "Odstrániť z knižnice",
  "Remove from library?": "Odstrániť z knižnice?",
  "Remove from playlist": "Odstrániť z playlistu",
+ "Remove from queue": "Odstrániť z poradia",
  "Remove from search history": "Odstrániť z histórie hľadania",
  "Removing Rustify…": "Odstraňuje sa Rustify…",
  "Rename": "Premenovať",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Nastavenia motívu, priblíženie a výkon",
  "Theme settings": "Nastavenia motívu",
  "Reset theme settings": "Resetovať nastavenia motívu",
- "Color from the cover": "Farba z obalu"
+ "Color from the cover": "Farba z obalu",
+ "Listening activity": "Aktivita počúvania",
+ "Listening activity isn't available": "Aktivita počúvania nie je dostupná",
+ "Spotify didn't let this account read what friends are playing.": "Spotify tomuto účtu nedovolil zistiť, čo počúvajú priatelia.",
+ "Couldn't load listening activity": "Aktivitu počúvania sa nepodarilo načítať",
+ "Check your connection and try again.": "Skontroluj pripojenie a skús to znova.",
+ "No listening activity": "Žiadna aktivita počúvania",
+ "What the people you follow play on Spotify shows here.": "Tu sa zobrazí, čo na Spotify počúvajú ľudia, ktorých sleduješ.",
+ "now": "teraz"
 }

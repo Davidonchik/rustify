@@ -129,6 +129,7 @@
  "Remove from library": "Eltávolítás a könyvtárból",
  "Remove from library?": "Eltávolítod a könyvtárból?",
  "Remove from playlist": "Eltávolítás a lejátszási listáról",
+ "Remove from queue": "Eltávolítás a várólistáról",
  "Remove from search history": "Eltávolítás a keresési előzményekből",
  "Removing Rustify…": "A Rustify eltávolítása…",
  "Rename": "Átnevezés",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Témabeállítások, nagyítás és teljesítmény",
  "Theme settings": "Témabeállítások",
  "Reset theme settings": "Témabeállítások visszaállítása",
- "Color from the cover": "Szín a borítóról"
+ "Color from the cover": "Szín a borítóról",
+ "Listening activity": "Zenehallgatási tevékenység",
+ "Listening activity isn't available": "A zenehallgatási tevékenység nem érhető el",
+ "Spotify didn't let this account read what friends are playing.": "A Spotify nem engedte, hogy ez a fiók megnézze, mit hallgatnak az ismerősök.",
+ "Couldn't load listening activity": "Nem sikerült betölteni a zenehallgatási tevékenységet",
+ "Check your connection and try again.": "Ellenőrizd a kapcsolatot, és próbáld újra.",
+ "No listening activity": "Nincs zenehallgatási tevékenység",
+ "What the people you follow play on Spotify shows here.": "Itt jelenik meg, mit hallgatnak a Spotifyon azok, akiket követsz.",
+ "now": "most"
 }

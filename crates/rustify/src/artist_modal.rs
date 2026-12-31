@@ -458,7 +458,7 @@ impl Desk {
                 ui.ctx.set(tall, whole)
             });
             if count > 1 && gone < 0.3 {
-                let near = ui.ctx.input.pointer.is_some_and(|p| zone.contains(p));
+                let near = ui.pointer_in(zone);
                 let shown = ui.ctx.animate_bool(Id::new("artist-sheet-arrows"), near, Tuning::SNAP).clamp(0., 1.);
                 let opacity = std::mem::replace(&mut ui.opacity, t * shown);
                 for (key, i, x, label, step) in [("photo-prev", Icon::ChevronLeft, 32., tr("Previous photo"), -1isize), ("photo-next", Icon::ChevronRight, w - 32., tr("Next photo"), 1)] {
@@ -839,7 +839,7 @@ impl Desk {
                     (full.bottom() - body_top - 18.).max(80.),
                 );
                 ui.in_rect(("artist-modal-body", &m.uri), body, |ui| {
-                    ScrollArea::new()
+                    panel_scroll(ui)
                         .id("artist-modal-scroll")
                         .fade(6., 20.)
                         .show(ui, |ui| {

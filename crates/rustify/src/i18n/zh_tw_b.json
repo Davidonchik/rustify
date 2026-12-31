@@ -129,6 +129,7 @@
  "Remove from library": "從音樂庫中移除",
  "Remove from library?": "要從音樂庫中移除嗎？",
  "Remove from playlist": "從播放清單中移除",
+ "Remove from queue": "從待播清單中移除",
  "Remove from search history": "從搜尋紀錄中移除",
  "Removing Rustify…": "正在移除 Rustify…",
  "Rename": "重新命名",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "主題設定、縮放和效能",
  "Theme settings": "主題設定",
  "Reset theme settings": "重設主題設定",
- "Color from the cover": "封面顏色"
+ "Color from the cover": "封面顏色",
+ "Listening activity": "收聽動態",
+ "Listening activity isn't available": "無法使用收聽動態",
+ "Spotify didn't let this account read what friends are playing.": "Spotify 不允許這個帳戶讀取好友正在播放的內容。",
+ "Couldn't load listening activity": "無法載入收聽動態",
+ "Check your connection and try again.": "請檢查網路連線，然後再試一次。",
+ "No listening activity": "沒有收聽動態",
+ "What the people you follow play on Spotify shows here.": "你追蹤的人在 Spotify 上播放的內容會顯示在這裡。",
+ "now": "剛剛"
 }

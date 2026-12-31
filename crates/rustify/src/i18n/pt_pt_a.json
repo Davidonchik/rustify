@@ -1,4 +1,5 @@
 {
+ "Added by": "Adicionado por",
  "## What’s new": "## Novidades",
  ", selected": ", selecionado",
  "0 dB": "0 dB",
@@ -159,6 +160,7 @@
  "Couldn’t install the update": "Não foi possível instalar a atualização",
  "Install zenity or kdialog to choose files.": "Instala o zenity ou o kdialog para escolher ficheiros.",
  "Couldn’t load this item. Check your connection and try again.": "Não foi possível carregar este item. Verifica a tua ligação e tenta novamente.",
+ "Couldn’t play this track. Skipping to the next one.": "Não foi possível reproduzir esta faixa. A saltar para a seguinte.",
  "Couldn’t open Setup.": "Não foi possível abrir o instalador.",
  "Couldn’t open this page": "Não foi possível abrir esta página",
  "Couldn’t reach Spotify DJ. Try again.": "Não foi possível contactar o DJ do Spotify. Tenta novamente.",
@@ -450,5 +452,10 @@
  "Episode / Chapter": "Episódio / capítulo",
  "Version {version}  ·  {status}": "Versão {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Limpar cache  ·  {size} MB",
- "Source: {sources}": "Fonte: {sources}"
+ "Source: {sources}": "Fonte: {sources}",
+ "Vinyl": "Vinil",
+ "Pitch follows speed": "O tom acompanha a velocidade",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "O tom acompanha a velocidade. Carrega no BPM junto a uma música no leitor para alterar apenas essa.",
+ "All songs go over into each other": "Todas as músicas passam umas para as outras",
+ "Mix all songs": "Misturar todas as músicas"
 }

@@ -1,4 +1,5 @@
 {
+ "Added by": "Ajouté par",
  "## What’s new": "## Nouveautés",
  ", selected": ", sélectionné",
  "0 dB": "0 dB",
@@ -159,6 +160,7 @@
  "Couldn’t install the update": "Impossible d’installer la mise à jour",
  "Install zenity or kdialog to choose files.": "Installez zenity ou kdialog pour choisir des fichiers.",
  "Couldn’t load this item. Check your connection and try again.": "Impossible de charger cet élément. Vérifiez votre connexion et réessayez.",
+ "Couldn’t play this track. Skipping to the next one.": "Impossible de lire ce titre. Passage au suivant.",
  "Couldn’t open Setup.": "Impossible d’ouvrir l’installateur.",
  "Couldn’t open this page": "Impossible d’ouvrir cette page",
  "Couldn’t reach Spotify DJ. Try again.": "Impossible de joindre le DJ Spotify. Réessayez.",
@@ -452,5 +454,10 @@
  "Clear cache  ·  {size} MB": "Vider le cache  ·  {size} Mo",
  "Source: {sources}": "Source : {sources}",
  "AutoPlay": "Lecture automatique",
- "Continue Playing": "À suivre"
+ "Continue Playing": "À suivre",
+ "Vinyl": "Vinyle",
+ "Pitch follows speed": "La hauteur suit la vitesse",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "La hauteur suit la vitesse. Appuie sur les BPM à côté d'une chanson dans le lecteur pour ne changer que celle-ci.",
+ "All songs go over into each other": "Toutes les chansons s'enchaînent",
+ "Mix all songs": "Mixer toutes les chansons"
 }

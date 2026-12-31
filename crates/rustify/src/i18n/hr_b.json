@@ -129,6 +129,7 @@
  "Remove from library": "Ukloni iz zbirke",
  "Remove from library?": "Ukloniti iz zbirke?",
  "Remove from playlist": "Ukloni s popisa za reprodukciju",
+ "Remove from queue": "Ukloni iz reda čekanja",
  "Remove from search history": "Ukloni iz povijesti pretraživanja",
  "Removing Rustify…": "Uklanjanje Rustifyja…",
  "Rename": "Preimenuj",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "Postavke teme, zumiranje i performanse",
  "Theme settings": "Postavke teme",
  "Reset theme settings": "Vrati zadane postavke teme",
- "Color from the cover": "Boja s omota"
+ "Color from the cover": "Boja s omota",
+ "Listening activity": "Aktivnost slušanja",
+ "Listening activity isn't available": "Aktivnost slušanja nije dostupna",
+ "Spotify didn't let this account read what friends are playing.": "Spotify nije dopustio ovom računu da pročita što prijatelji slušaju.",
+ "Couldn't load listening activity": "Aktivnost slušanja nije moguće učitati",
+ "Check your connection and try again.": "Provjerite vezu i pokušajte ponovno.",
+ "No listening activity": "Nema aktivnosti slušanja",
+ "What the people you follow play on Spotify shows here.": "Ovdje se prikazuje što na Spotifyju slušaju osobe koje pratite.",
+ "now": "sada"
 }

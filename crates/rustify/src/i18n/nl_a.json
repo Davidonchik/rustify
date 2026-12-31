@@ -1,4 +1,5 @@
 {
+ "Added by": "Toegevoegd door",
  "## What’s new": "## Wat is er nieuw",
  ", selected": ", geselecteerd",
  "0 dB": "0 dB",
@@ -159,6 +160,7 @@
  "Couldn’t install the update": "Kan de update niet installeren",
  "Install zenity or kdialog to choose files.": "Installeer zenity of kdialog om bestanden te kiezen.",
  "Couldn’t load this item. Check your connection and try again.": "Kan dit item niet laden. Controleer je verbinding en probeer het opnieuw.",
+ "Couldn’t play this track. Skipping to the next one.": "Kan dit nummer niet afspelen. Ga verder naar het volgende.",
  "Couldn’t open Setup.": "Kan Setup niet openen.",
  "Couldn’t open this page": "Kan deze pagina niet openen",
  "Couldn’t reach Spotify DJ. Try again.": "Kan Spotify DJ niet bereiken. Probeer het opnieuw.",
@@ -450,5 +452,10 @@
  "Episode / Chapter": "Aflevering / hoofdstuk",
  "Version {version}  ·  {status}": "Versie {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Cache wissen  ·  {size} MB",
- "Source: {sources}": "Bron: {sources}"
+ "Source: {sources}": "Bron: {sources}",
+ "Vinyl": "Vinyl",
+ "Pitch follows speed": "De toonhoogte volgt de snelheid",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "De toonhoogte volgt de snelheid. Tik op de BPM naast een nummer in de speler om alleen dat nummer te wijzigen.",
+ "All songs go over into each other": "Alle nummers gaan in elkaar over",
+ "Mix all songs": "Alle nummers mixen"
 }

@@ -134,6 +134,7 @@
  "Remove from library": "Hapus dari pustaka",
  "Remove from library?": "Hapus dari pustaka?",
  "Remove from playlist": "Hapus dari playlist",
+ "Remove from queue": "Hapus dari antrean",
  "Remove from search history": "Hapus dari riwayat pencarian",
  "Removing Rustify…": "Menghapus Rustify…",
  "Rename": "Ganti nama",
@@ -982,5 +983,13 @@
  "Theme settings, zoom and performance": "Pengaturan tema, zoom, dan performa",
  "Theme settings": "Pengaturan tema",
  "Reset theme settings": "Atur ulang pengaturan tema",
- "Color from the cover": "Warna dari sampul"
+ "Color from the cover": "Warna dari sampul",
+ "Listening activity": "Aktivitas mendengarkan",
+ "Listening activity isn't available": "Aktivitas mendengarkan tidak tersedia",
+ "Spotify didn't let this account read what friends are playing.": "Spotify tidak mengizinkan akun ini melihat apa yang sedang diputar teman.",
+ "Couldn't load listening activity": "Aktivitas mendengarkan gagal dimuat",
+ "Check your connection and try again.": "Periksa koneksimu lalu coba lagi.",
+ "No listening activity": "Belum ada aktivitas mendengarkan",
+ "What the people you follow play on Spotify shows here.": "Apa yang diputar orang yang kamu ikuti di Spotify akan muncul di sini.",
+ "now": "baru saja"
 }

@@ -873,6 +873,26 @@ impl Updater {
         true
     }
 
+    /// Shows an update offer in the lab without asking GitHub.
+    #[cfg(any(test, feature = "lab"))]
+    pub fn preview_offer(&mut self, version: &str, size: u64) {
+        self.offer = Some(UpdateRelease {
+            version: version.into(),
+            asset: format!("Rustify-{version}-windows-x86_64.exe"),
+            url: String::new(),
+            size,
+            sha256: String::new(),
+        });
+        self.opened = 0.;
+        self.closing_at = None;
+        self.failed = None;
+        self.ready = None;
+        self.status = tf(
+            "Update available: Rustify {version}",
+            &[("version", version)],
+        );
+    }
+
     pub fn visible(&self) -> bool {
         self.offer.is_some() && self.closing_at.is_none()
     }
@@ -1384,6 +1404,15 @@ impl News {
         })
     }
 
+    /// Shows the release notes in the lab without touching the version marker.
+    #[cfg(any(test, feature = "lab"))]
+    pub fn preview() -> Self {
+        Self {
+            opened: Some(0.),
+            ..Self::default()
+        }
+    }
+
     pub fn visible(&self) -> bool {
         self.opened.is_some()
     }
@@ -1409,7 +1438,7 @@ impl News {
         }
         let screen = ctx.screen;
         let layer = ctx.layer(Id::new("news-scrim"), Order::Modal);
-        let top = chrome::top_inset(36.);
+        let top = if css::spotify() && chrome::own_frame() { 0. } else { chrome::top_inset(36.) };
         let body = sub(screen, 0., top, screen.width(), screen.height() - top);
         ctx.interact(Id::new("news-block"), body, screen, layer, Sense::Click);
         let blur = !ctx.theme.reduce_motion && ctx.quality != Quality::Low;

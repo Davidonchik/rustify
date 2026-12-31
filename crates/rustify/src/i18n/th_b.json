@@ -129,6 +129,7 @@
  "Remove from library": "นำออกจากไลบรารี",
  "Remove from library?": "นำออกจากไลบรารีไหม",
  "Remove from playlist": "นำออกจากเพลย์ลิสต์",
+ "Remove from queue": "นำออกจากคิว",
  "Remove from search history": "นำออกจากประวัติการค้นหา",
  "Removing Rustify…": "กำลังนำ Rustify ออก…",
  "Rename": "เปลี่ยนชื่อ",
@@ -977,5 +978,13 @@
  "Theme settings, zoom and performance": "การตั้งค่าธีม การซูม และประสิทธิภาพ",
  "Theme settings": "การตั้งค่าธีม",
  "Reset theme settings": "รีเซ็ตการตั้งค่าธีม",
- "Color from the cover": "สีจากภาพปก"
+ "Color from the cover": "สีจากภาพปก",
+ "Listening activity": "กิจกรรมการฟัง",
+ "Listening activity isn't available": "กิจกรรมการฟังไม่พร้อมใช้งาน",
+ "Spotify didn't let this account read what friends are playing.": "Spotify ไม่อนุญาตให้บัญชีนี้อ่านว่าเพื่อนกำลังเล่นอะไร",
+ "Couldn't load listening activity": "โหลดกิจกรรมการฟังไม่ได้",
+ "Check your connection and try again.": "โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
+ "No listening activity": "ไม่มีกิจกรรมการฟัง",
+ "What the people you follow play on Spotify shows here.": "สิ่งที่คนที่คุณติดตามเล่นบน Spotify จะแสดงที่นี่",
+ "now": "ตอนนี้"
 }

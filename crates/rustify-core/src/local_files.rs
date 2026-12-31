@@ -2,7 +2,7 @@
 //! conversion to playable [`Track`] values. Decoding itself lives in
 //! `rustify-audio::decode_file` (Symphonia: MP3/AAC/FLAC/Ogg/WAV).
 
-use crate::catalog::{AlbumRef, ArtistRef, Track};
+use crate::catalog::{AlbumRef, ArtistRef, ImageSet, ImageSource, Track};
 use crate::error::SpotifyError;
 use crate::lyrics::{parse_lrc, Lyrics};
 use crate::user_data::data_dir;
@@ -115,7 +115,7 @@ impl LocalFile {
                 })
             },
             duration_ms: self.duration_ms,
-            art: Default::default(),
+            art: local_cover_art(&self.path).unwrap_or_default(),
             color: None,
             playable: self.playable,
             explicit: false,
@@ -524,6 +524,46 @@ pub fn embedded_cover(path: &Path) -> Option<Vec<u8>> {
     rustify_audio::local::probe_embedded_cover(path)
 }
 
+/// Cover art for a picture the app keeps in its data directory, loaded without network requests.
+pub fn cover_art(path: &str) -> ImageSet {
+    ImageSet {
+        sources: vec![ImageSource {
+            url: format!("rustify-cover:{path}"),
+            width: Some(640),
+            height: Some(640),
+        }],
+    }
+}
+
+/// The embedded cover of a local file, cached in `dir` and addressed as a cover. Missing artwork
+/// is not cached, so a file whose tags gain a picture later finds it on the next look.
+fn local_cover_art_in(dir: &Path, path: &Path) -> Option<ImageSet> {
+    let meta = fs::metadata(path).ok()?;
+    let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let file = dir.join(format!("local-{}-{}-{}.img", path_hash(path), stamp, meta.len()));
+    if !fs::metadata(&file).is_ok_and(|m| m.len() > 0) {
+        let bytes = embedded_cover(path)?;
+        if !bytes.is_empty() {
+            fs::create_dir_all(dir).ok()?;
+            let tmp = file.with_extension("img.tmp");
+            fs::write(&tmp, &bytes).ok()?;
+            if fs::rename(&tmp, &file).is_err() {
+                let _ = fs::remove_file(&file);
+                if fs::rename(&tmp, &file).is_err() {
+                    let _ = fs::remove_file(&tmp);
+                    return None;
+                }
+            }
+        }
+    }
+    file.to_str().map(cover_art)
+}
+
+/// The embedded cover of a local file, cached beside the app's covers.
+pub fn local_cover_art(path: &Path) -> Option<ImageSet> {
+    local_cover_art_in(&data_dir().join("covers"), path)
+}
+
 /// Reads the lyrics beside a local file with the guarded local-artwork file policy. No network or
 /// folder scan. A file without any lyrics in it does not hide the next one.
 pub fn lyrics(path: &Path) -> Option<Lyrics> {
@@ -592,6 +632,43 @@ mod tests {
         assert_eq!(names(&full), ["Artist", "Title", "Album"]);
         assert_eq!((full.uri, full.duration_ms), (plain.uri, 100), "the history still finds it");
         let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn embedded_cover_is_cached_for_local_tracks() {
+        let dir = std::env::temp_dir().join(format!("rustify-local-cover-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let folder = dir.join("music");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("song.wav");
+        let payload = [b"\0image/png\0\x03\0".as_slice(), b"synthetic-cover"].concat();
+        let mut tag = Vec::new();
+        tag.extend_from_slice(b"APIC");
+        tag.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        tag.extend_from_slice(&[0, 0]);
+        tag.extend_from_slice(&payload);
+        let n = tag.len() as u32;
+        let size = [(n >> 21) as u8 & 127, (n >> 14) as u8 & 127, (n >> 7) as u8 & 127, n as u8 & 127];
+        let mut wav = [b"ID3\x03\0\0".as_slice(), &size, &tag].concat();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + 1600u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data");
+        wav.extend_from_slice(&1600u32.to_le_bytes());
+        wav.extend_from_slice(&[0u8; 1600]);
+        fs::write(&path, wav).unwrap();
+        #[cfg(unix)]
+        let path = path.canonicalize().unwrap();
+        let covers = dir.join("covers");
+        let art = local_cover_art_in(&covers, &path).expect("the picture in the file");
+        assert_eq!(art.sources.len(), 1);
+        let url = &art.sources[0].url;
+        let file = PathBuf::from(url.strip_prefix("rustify-cover:").unwrap());
+        assert!(file.starts_with(&covers) && file.is_file());
+        assert_eq!(fs::read(&file).unwrap(), b"synthetic-cover");
+        let again = local_cover_art_in(&covers, &path).expect("cached picture");
+        assert_eq!(again.sources[0].url, *url);
+        assert!(local_cover_art_in(&covers, &folder.join("gone.wav")).is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
