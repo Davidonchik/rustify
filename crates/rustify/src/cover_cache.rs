@@ -135,8 +135,13 @@ fn bytes_in(dir: &Path) -> std::io::Result<u64> {
 }
 
 fn clear_in(dir: &Path) -> std::io::Result<u64> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
     let mut removed = 0u64;
-    for entry in fs::read_dir(dir)? {
+    for entry in entries {
         let entry = entry?;
         let path = entry.path();
         let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
@@ -170,6 +175,8 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
+        assert_eq!(clear_in(&dir).unwrap(), 0);
+        assert!(!dir.exists());
         assert!(load_at(&dir, "https://example.invalid/a.jpg").is_none());
         store_at(&dir, "https://example.invalid/a.jpg", b"cover-a", false);
         store_at(&dir, "https://example.invalid/b.jpg", b"cover-b", false);
