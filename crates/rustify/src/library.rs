@@ -115,6 +115,11 @@ pub fn item_line(i: &LibraryItem) -> String {
 pub fn member_name(m: &rustify_core::catalog::PlaylistMember) -> &str {
     if m.name.is_empty() { &m.username } else { &m.name }
 }
+/// How wide the songs of a list have to be to show how often each was played. An album has no column for
+/// its own name, so there is room sooner.
+fn plays_from(list: &str) -> f32 {
+    if list.starts_with("spotify:album:") { 560. } else { 860. }
+}
 /// Owners who never chose a name come as a generated id, which tells a reader nothing.
 pub fn readable(name: &str) -> bool {
     let generated = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
@@ -1069,9 +1074,8 @@ impl Desk {
         if mix {
             self.want_tempos(list.uri, ts.len(), ts.iter().map(|t| t.uri.as_str()))
         }
-        // Tempo and key take the place of how often a song was played.
         let tempo_w = if mix && w > 520. { 76. + (ui.ctx.measure(tr("Key"), 12.5, Weight::Medium).x + 16.).clamp(74., 110.) } else { 0. };
-        let plays = !mix && w > 860. && ts.iter().take(30).any(|t| t.playcount.is_some());
+        let plays = w > plays_from(list.uri) + tempo_w && ts.iter().take(30).any(|t| t.playcount.is_some());
         let flat = css::spotify();
         if self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri {
             self.track_selection_bar(ui, &list);

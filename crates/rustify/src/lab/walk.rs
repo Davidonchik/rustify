@@ -486,6 +486,26 @@ async fn albums_can_mix_in_every_theme() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn plays_are_counted() {
+    i18n::set(i18n::Language::English);
+    let album = "spotify:album:water";
+    for (skin, tag) in [(Skin::Spotify, "spotify"), (Skin::Glass, "glass"), (Skin::Apple, "apple")] {
+        for (size, room) in [(NORMAL, "wide"), (SMALL, "small")] {
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.desk().extra.mixes.remove(album);
+            w.go(Route::item("spotify:track:arcade1")).await;
+            w.save(&format!("plays-{tag}-{room}-song"));
+            w.go(Route::item(album)).await;
+            w.save(&format!("plays-{tag}-{room}-album"));
+            w.desk().toggle_mix(album);
+            w.wait().await;
+            w.save(&format!("plays-{tag}-{room}-mix"));
+        }
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn songs_are_mixed() {
     for (skin, size, tag) in [(Skin::Spotify, NORMAL, "sp"), (Skin::Glass, NORMAL, "glass"), (Skin::Spotify, SMALL, "sp-small"), (Skin::Glass, SMALL, "glass-small")] {
         let mut w = Walk::playing(size).await;
