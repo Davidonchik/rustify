@@ -205,6 +205,7 @@ jobs:
           if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$REPO/git/refs/tags/$tag" -F sha="$SHA" -F force=true >/dev/null
             gh release edit "$tag" --repo "$REPO" \
+              --target "$SHA" \
               --title "Rustify $version Windows portable (debug log)" \
               --notes-file "$readme" --prerelease --latest=false
             gh release upload "$tag" "$exe" "$readme" "$sums" --clobber --repo "$REPO"
