@@ -1904,6 +1904,7 @@ impl Desk {
             self.extra.lyric_latin ^= true;
             self.save()
         }
+        self.lyric_source_settings(ui);
         if let Some(b) = self.setting(ui, tr("Timing adjustment")) {
             if icon(
                 ui,
@@ -2352,6 +2353,56 @@ impl Desk {
     }
     pub fn setting_switch(&self, ui: &mut Ui, label: &str, value: bool) -> bool {
         self.setting_with(ui, label, 52.).is_some_and(|a| toggle_in(ui, a, label, value))
+    }
+    /// Where lyrics come from: which sources are asked, and in which order.
+    fn lyric_source_settings(&mut self, ui: &mut Ui) {
+        let title = tr("Lyrics sources");
+        let query = self.v.settings_query.trim().to_owned();
+        let before = self.extra.lyric_sources();
+        let mut sources = before.clone();
+        let all = !query.is_empty() && settings_hit(&query, title);
+        let shown: Vec<_> = before.order.iter().copied().filter(|s| query.is_empty() || all || settings_hit(&query, s.name())).collect();
+        let first = tr("Prioritize Apple-style lyrics");
+        let switch = query.is_empty() || all || settings_hit(&query, first);
+        if shown.is_empty() && !switch {
+            return;
+        }
+        if query.is_empty() {
+            ui.styled_text(tr("With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used."), TextStyle::new(14.).wrap(ui.available_width()), muted_color());
+        }
+        if switch {
+            if !query.is_empty() {
+                settings_mark();
+            }
+            let b = setting_row(ui, first, 52.);
+            if toggle_in(ui, sub(b, 0., 0., 52., b.height()), first, before.apple_first) {
+                sources.apple_first ^= true
+            }
+        }
+        for source in shown {
+            if !query.is_empty() {
+                settings_mark();
+            }
+            let (name, at) = (source.name(), before.order.iter().position(|s| *s == source).unwrap_or(0));
+            let b = setting_row(ui, name, 120.);
+            let arrows = [("lyric-up", Icon::ArrowUp, tr("Move up"), true, at > 0), ("lyric-down", Icon::ArrowDown, tr("Move down"), false, at + 1 < before.order.len())];
+            for (n, (key, arrow, label, up, can)) in arrows.into_iter().enumerate() {
+                if can && icon(ui, (key, source.id()), sub(b, n as f32 * 30., 2., 30., 30.), arrow, label, false) {
+                    sources.move_one(source, up)
+                }
+            }
+            let on = !before.off.contains(&source);
+            if toggle_in(ui, sub(b, 68., 0., 52., b.height()), name, on) {
+                if on {
+                    sources.off.push(source)
+                } else {
+                    sources.off.retain(|s| *s != source)
+                }
+            }
+        }
+        if sources != before {
+            self.set_lyric_sources(sources)
+        }
     }
     /// The two sides of Music.
     pub fn light_or_dark(&mut self, ui: &mut Ui) {

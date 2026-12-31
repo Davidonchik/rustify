@@ -468,13 +468,26 @@ impl Skin {
 /// How the line that is being sung lights up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LyricMode {
+    /// As the lyrics allow: see [`LyricMode::for_line`].
+    #[default]
+    Auto,
     Word,
     Line,
-    #[default]
     Fill,
 }
 impl LyricMode {
-    pub const ALL: [(Self, &'static str); 3] = [(Self::Word, "By word"), (Self::Line, "By line"), (Self::Fill, "Fill")];
+    pub const ALL: [(Self, &'static str); 4] = [(Self::Auto, "Auto"), (Self::Word, "By word"), (Self::Line, "By line"), (Self::Fill, "Fill")];
+
+    /// How `line` lights up. `Auto` fills one whose words the source has timed, and lights any other as
+    /// a whole instead of guessing when its words are sung. `worded` is whether these lyrics time words
+    /// at all, see [`lyrics::Lyrics::has_word_timing`].
+    pub fn for_line(self, line: &lyrics::LyricLine, worded: bool) -> Self {
+        match self {
+            Self::Auto if worded && line.timed_by_word() => Self::Fill,
+            Self::Auto => Self::Line,
+            chosen => chosen,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CloseBehavior {
@@ -867,12 +880,23 @@ pub struct Extras {
     pub lyric_size: usize,
     pub offset: i32,
     pub lyric_mode: LyricMode,
+    /// `lyric_mode` has been moved on from `Fill`, which was the default before there was `Auto`.
+    #[serde(default)]
+    pub lyric_auto_migrated: bool,
     /// Kana above kanji.
     #[serde(default)]
     pub no_furigana: bool,
     /// Japanese, Korean and Chinese in Latin letters below the words.
     #[serde(default)]
     pub lyric_latin: bool,
+    /// Where lyrics come from, preferred first, see [`lyrics::LyricSources`]. Empty for the usual order.
+    #[serde(default)]
+    pub lyric_order: Vec<String>,
+    #[serde(default)]
+    pub lyric_off: Vec<String>,
+    /// Off unless set: Apple-style lyrics timed word by word win over the order, then any that are.
+    #[serde(default)]
+    pub lyric_no_apple_first: bool,
     /// From before there were modes. [`Desk::new`] turns it into one.
     #[serde(skip_serializing)]
     pub no_sweep: bool,
@@ -960,6 +984,9 @@ pub const EQ_PRESETS: &[(&str, [f32; EQ_BANDS])] = &[
     ("Vocal Booster", [-1.0, -2.0, 0.0, 3.0, 3.0, 2.0]),
 ];
 impl Extras {
+    pub fn lyric_sources(&self) -> lyrics::LyricSources {
+        lyrics::LyricSources::from_ids(&self.lyric_order, &self.lyric_off, !self.lyric_no_apple_first)
+    }
     /// Rich Presence is on by default now that Rustify ships a built-in Discord
     /// application. Existing configs predate the marker and migrate once;
     /// turning the toggle off afterwards is preserved.
@@ -970,6 +997,18 @@ impl Extras {
     /// Spotify passes on what plays to Discord unless the session is private.
     pub fn private_session(&self) -> bool {
         !self.discord || self.discord_source == DiscordSource::Rustify
+    }
+    /// Files from before `Auto` hold `Fill` whether or not anyone chose it, so they move to `Auto`
+    /// once. Choosing `Fill` afterwards is kept.
+    pub fn migrate_lyric_default(&mut self) -> bool {
+        if self.lyric_auto_migrated {
+            return false;
+        }
+        self.lyric_auto_migrated = true;
+        if self.lyric_mode == LyricMode::Fill {
+            self.lyric_mode = LyricMode::Auto;
+        }
+        true
     }
     pub fn migrate_discord_default(&mut self) -> bool {
         if self.discord_migrated {
@@ -1731,6 +1770,56 @@ mod tests {
                 "preset {name} out of range"
             );
         }
+    }
+    /// How `Auto` lights every line of an LRC.
+    fn auto(lrc: &str) -> Vec<LyricMode> {
+        let l = lyrics::parse_lrc(true, lrc.as_bytes()).unwrap();
+        l.lines.iter().map(|line| LyricMode::Auto.for_line(line, l.has_word_timing())).collect()
+    }
+
+    /// Only the start and end of every line, also as tags within it. One line is a single letter and one
+    /// a single word, which the one time they have would fit.
+    const BY_THE_LINE: &str = "[00:01.00]<00:01.00>听见了吗<00:03.00>\n[00:03.00]<00:03.00>啊<00:04.00>\n[00:04.00]<00:04.00>Yeah<00:05.00>\n[00:05.00]La la la";
+    const BY_THE_WORD: &str = "[00:01.00]<00:01.00>听<00:01.50>见<00:02.00>了<00:02.50>吗<00:03.00>\n[00:03.00]<00:03.00>啊<00:04.00>\n[00:04.00]<00:04.00>Yeah<00:05.00>\n[00:05.00]<00:05.00>La <00:05.50>la<00:06.00>";
+
+    #[test]
+    fn auto_lights_line_synced_lyrics_by_line() {
+        assert_eq!(auto(BY_THE_LINE), [LyricMode::Line; 4]);
+        assert_eq!(auto("[00:01.00]听见了吗\n[00:03.00]La la"), [LyricMode::Line; 2]);
+    }
+
+    #[test]
+    fn auto_fills_word_synced_lyrics() {
+        assert_eq!(auto(BY_THE_WORD), [LyricMode::Fill; 4]);
+        // A line that the source has not timed among ones that it has.
+        assert_eq!(auto("[00:01.00]<00:01.00>La <00:01.50>la<00:02.00>\n[00:03.00]听见了吗"), [LyricMode::Fill, LyricMode::Line]);
+    }
+
+    #[test]
+    fn auto_follows_lyrics_that_replace_line_synced_ones() {
+        // The same setting, asked again of what is shown now.
+        assert_eq!(auto(BY_THE_LINE), [LyricMode::Line; 4]);
+        assert_eq!(auto(BY_THE_WORD), [LyricMode::Fill; 4]);
+    }
+
+    #[test]
+    fn a_chosen_highlight_is_kept() {
+        let line = lyrics::LyricLine { words: "la la".into(), ..Default::default() };
+        for mode in [LyricMode::Word, LyricMode::Line, LyricMode::Fill] {
+            assert_eq!(mode.for_line(&line, false), mode);
+        }
+    }
+    #[test]
+    fn fill_from_before_auto_moves_to_it_once() {
+        let mut old: Extras = serde_json::from_str("{\"lyric_mode\":\"Fill\"}").unwrap();
+        assert!(old.migrate_lyric_default());
+        assert_eq!(old.lyric_mode, LyricMode::Auto);
+        old.lyric_mode = LyricMode::Fill;
+        assert!(!old.migrate_lyric_default());
+        assert_eq!(old.lyric_mode, LyricMode::Fill);
+        let mut chosen: Extras = serde_json::from_str("{\"lyric_mode\":\"Word\"}").unwrap();
+        chosen.migrate_lyric_default();
+        assert_eq!((chosen.lyric_mode, Extras::default().lyric_mode), (LyricMode::Word, LyricMode::Auto));
     }
     #[test]
     fn discord_defaults_on_with_one_time_opt_out() {

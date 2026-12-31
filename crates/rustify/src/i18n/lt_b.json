@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Patikrinkite ryšį ir bandykite dar kartą.",
  "No listening activity": "Klausymosi veiklos nėra",
  "What the people you follow play on Spotify shows here.": "Čia rodoma, ką Spotify klausosi žmonės, kuriuos sekate.",
- "now": "dabar"
+ "now": "dabar",
+ "Lyrics sources": "Dainų žodžių šaltiniai",
+ "Prioritize Apple-style lyrics": "Teikti pirmenybę „Apple“ stiliaus žodžiams",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Įjungus pirmenybę „Apple“ stiliui, laimi po vieną suderinti lrc.red žodžiai, po jų – po vieną suderinti žodžiai iš kitų šaltinių. Išjungus naudojamas pirmas šaltinis su sinchronizuotais žodžiais."
 }

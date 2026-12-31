@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Tjek din forbindelse, og prøv igen.",
  "No listening activity": "Ingen lytteaktivitet",
  "What the people you follow play on Spotify shows here.": "Det, som folk, du følger, afspiller på Spotify, vises her.",
- "now": "nu"
+ "now": "nu",
+ "Lyrics sources": "Kilder til sangtekster",
+ "Prioritize Apple-style lyrics": "Prioritér tekster i Apple-stil",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Når prioritet til Apple-stil er slået til, vinder lrc.reds tekst ord for ord, derefter tekst ord for ord fra andre kilder. Når den er slået fra, bruges den første kilde med synkroniseret tekst."
 }

@@ -987,5 +987,8 @@
  "Check your connection and try again.": "請檢查網路連線，然後再試一次。",
  "No listening activity": "沒有收聽動態",
  "What the people you follow play on Spotify shows here.": "你追蹤的人在 Spotify 上播放的內容會顯示在這裡。",
- "now": "剛剛"
+ "now": "剛剛",
+ "Lyrics sources": "歌詞來源",
+ "Prioritize Apple-style lyrics": "優先使用 Apple 風格歌詞",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "開啟 Apple 風格優先時,首選 lrc.red 的逐字歌詞,其次是其他來源的逐字歌詞。關閉時,使用第一個提供同步歌詞的來源。"
 }

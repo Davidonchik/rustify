@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Kontrolli ühendust ja proovi uuesti.",
  "No listening activity": "Kuulamistegevust pole",
  "What the people you follow play on Spotify shows here.": "Siin kuvatakse, mida sinu jälgitavad inimesed Spotifys kuulavad.",
- "now": "praegu"
+ "now": "praegu",
+ "Lyrics sources": "Laulusõnade allikad",
+ "Prioritize Apple-style lyrics": "Eelista Apple'i stiilis sõnu",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Kui Apple'i stiili eelistus on sees, võidavad lrc.red-i sõnahaaval ajastatud sõnad, seejärel teiste allikate sõnahaaval ajastatud sõnad. Kui see on väljas, kasutatakse esimest allikat, millel on sünkroonitud sõnad."
 }

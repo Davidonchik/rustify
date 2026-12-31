@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Controlla la connessione e riprova.",
  "No listening activity": "Nessuna attività di ascolto",
  "What the people you follow play on Spotify shows here.": "Qui compare ciò che ascoltano su Spotify le persone che segui.",
- "now": "ora"
+ "now": "ora",
+ "Lyrics sources": "Fonti dei testi",
+ "Prioritize Apple-style lyrics": "Dai priorità ai testi in stile Apple",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Con la priorità allo stile Apple attiva vince il testo parola per parola di lrc.red, poi quello di altre fonti. Se è disattivata, si usa la prima fonte con un testo sincronizzato."
 }

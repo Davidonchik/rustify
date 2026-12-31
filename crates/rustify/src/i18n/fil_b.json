@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Tingnan ang koneksyon mo at subukan ulit.",
  "No listening activity": "Walang aktibidad sa pakikinig",
  "What the people you follow play on Spotify shows here.": "Dito lalabas kung ano ang pinapatugtog sa Spotify ng mga taong fina-follow mo.",
- "now": "ngayon"
+ "now": "ngayon",
+ "Lyrics sources": "Mga source ng lyrics",
+ "Prioritize Apple-style lyrics": "Unahin ang lyrics na istilong Apple",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Kapag naka-on ang priyoridad sa istilong Apple, nananalo ang salita-por-salitang lyrics ng lrc.red, sunod ang salita-por-salita mula sa ibang source. Kapag naka-off, ginagamit ang unang source na may naka-sync na lyrics."
 }

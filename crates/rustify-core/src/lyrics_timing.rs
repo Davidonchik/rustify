@@ -210,7 +210,7 @@ mod tests {
     fn timed(words: &str, start_ms: u64, step: u64) -> LyricLine {
         let begins = words.char_indices().filter(|(i, c)| !c.is_whitespace() && (*i == 0 || words[..*i].ends_with(' ')));
         let syllables: Vec<_> = begins.enumerate().map(|(n, (start, _))| Syllable { start, start_ms: start_ms + n as u64 * step, end_ms: None }).collect();
-        LyricLine { start_ms, end_ms: Some(start_ms + syllables.len() as u64 * step), words: words.into(), syllables }
+        LyricLine { start_ms, end_ms: Some(start_ms + syllables.len() as u64 * step), words: words.into(), syllables, ..Default::default() }
     }
     #[test]
     fn words_that_pass_too_fast_take_the_pace_of_the_song() {

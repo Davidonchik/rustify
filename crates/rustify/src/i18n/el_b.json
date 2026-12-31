@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Έλεγξε τη σύνδεσή σου και δοκίμασε ξανά.",
  "No listening activity": "Καμία δραστηριότητα ακρόασης",
  "What the people you follow play on Spotify shows here.": "Εδώ εμφανίζεται τι ακούν στο Spotify τα άτομα που ακολουθείς.",
- "now": "τώρα"
+ "now": "τώρα",
+ "Lyrics sources": "Πηγές στίχων",
+ "Prioritize Apple-style lyrics": "Προτεραιότητα σε στίχους τύπου Apple",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Με ενεργή την προτεραιότητα τύπου Apple υπερισχύουν οι στίχοι λέξη προς λέξη του lrc.red και μετά οι στίχοι λέξη προς λέξη άλλων πηγών. Όταν είναι ανενεργή, χρησιμοποιείται η πρώτη πηγή με συγχρονισμένους στίχους."
 }

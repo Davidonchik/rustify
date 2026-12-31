@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Tarkista verkkoyhteytesi ja yritä uudelleen.",
  "No listening activity": "Ei kuuntelutietoja",
  "What the people you follow play on Spotify shows here.": "Tässä näkyy, mitä seuraamasi ihmiset kuuntelevat Spotifyssa.",
- "now": "nyt"
+ "now": "nyt",
+ "Lyrics sources": "Sanoitusten lähteet",
+ "Prioritize Apple-style lyrics": "Suosi Apple-tyylisiä sanoituksia",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Kun Apple-tyyli on etusijalla, lrc.redin sana sanalta ajoitetut sanat voittavat, sitten muiden lähteiden sana sanalta ajoitetut. Kun se on pois päältä, käytetään ensimmäistä lähdettä, jossa on ajastetut sanat."
 }

@@ -985,5 +985,8 @@
  "Check your connection and try again.": "Проверьте подключение и попробуйте ещё раз.",
  "No listening activity": "Нет активности друзей",
  "What the people you follow play on Spotify shows here.": "Здесь будет то, что слушают в Spotify люди, на которых вы подписаны.",
- "now": "сейчас"
+ "now": "сейчас",
+ "Lyrics sources": "Источники текстов",
+ "Prioritize Apple-style lyrics": "Приоритет текстам в стиле Apple",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Когда приоритет стиля Apple включён, побеждает текст по словам с lrc.red, затем текст по словам из других источников. Когда выключен, берётся первый источник с синхронизированным текстом."
 }

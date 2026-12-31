@@ -1,9 +1,15 @@
-//! Lyrics from Spotify and from LRCLIB, which often knows when each word is sung.
+//! Lyrics from Spotify, LRCLIB, lrc.red (Apple Music style) and NetEase. Which of them are asked, and
+//! in which order, is the listener's choice, see [`LyricSources`].
+
+mod apple;
+mod netease;
+mod sources;
+
+pub use sources::{LyricSource, LyricSources};
 
 use crate::catalog::load_track;
 use crate::client::ApiClient;
 use crate::error::SpotifyError;
-use crate::lyrics_timing::mend;
 use crate::Pathfinder;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
@@ -13,8 +19,6 @@ use std::time::Duration;
 
 /// LRCLIB asks clients to say who they are.
 const LRCLIB_AGENT: &str = concat!("Rustify/", env!("CARGO_PKG_VERSION"), " (https://github.com/Davidonchik/rustify)");
-/// How long LRCLIB may still take once Spotify has answered, with lyrics and without.
-const LRCLIB_WAIT: [Duration; 2] = [Duration::from_millis(1500), Duration::from_secs(5)];
 /// How long its other records may still take once the best one is there.
 const LRCLIB_MORE: Duration = Duration::from_millis(400);
 
@@ -24,15 +28,38 @@ const MOST_LINES: usize = 2048;
 const MOST_LETTERS: usize = 512;
 const LONGEST_MS: u64 = 86_400_000;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LyricLine {
     pub start_ms: u64,
     pub end_ms: Option<u64>,
     pub words: String,
     pub syllables: Vec<Syllable>,
+    /// Who sings the line, as the lyrics name them. Empty where they do not say.
+    pub voice: String,
+    /// The line is sung by several voices together.
+    pub group: bool,
+    /// Backing vocals sung under this line, with timings of their own.
+    pub background: Option<Box<LyricLine>>,
 }
 
-#[derive(Clone, Debug)]
+/// Chinese and Japanese are written without spaces. There every letter stands on its own.
+pub fn dense(c: char) -> bool {
+    c.is_alphanumeric() && matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}' | '\u{20000}'..)
+}
+
+impl LyricLine {
+    /// Whether the source has timed what is sung within the line. Many give a line that is only timed as
+    /// a whole one syllable all the same, so a single one counts only where the line is a single word.
+    pub fn timed_by_word(&self) -> bool {
+        match self.syllables.len() {
+            0 => false,
+            1 => self.words.split_whitespace().nth(1).is_none() && self.words.chars().filter(|c| dense(*c)).nth(1).is_none(),
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Syllable {
     /// Byte offset in LyricLine::words, matching the text shaper.
     pub start: usize,
@@ -81,7 +108,7 @@ fn parse_syllables(
     chars.as_str().trim().is_empty().then_some(cues)
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Lyrics {
     pub sync_type: String,
     pub lines: Vec<LyricLine>,
@@ -89,6 +116,14 @@ pub struct Lyrics {
     pub provider_display_name: Option<String>,
     pub language: Option<String>,
     pub is_rtl: bool,
+}
+
+impl Lyrics {
+    /// Whether any line, or its backing vocals, has more than one time within it. Without that the lyrics
+    /// are timed by line, even where a line of one word seems to be timed by word.
+    pub fn has_word_timing(&self) -> bool {
+        self.lines.iter().any(|l| l.syllables.len() > 1 || l.background.as_ref().is_some_and(|b| b.syllables.len() > 1))
+    }
 }
 
 fn xml_name(name: &[u8]) -> &[u8] {
@@ -228,6 +263,7 @@ pub fn parse_lyrics(v: &Value) -> Option<Lyrics> {
                 end_ms,
                 syllables: parse_syllables(line, &words, start_ms, end_ms).unwrap_or_default(),
                 words,
+                ..Default::default()
             });
         }
     }
@@ -443,10 +479,15 @@ fn parse_lyricsfile(file: &str) -> Option<Vec<LyricLine>> {
         .into_iter()
         .map(|(line, words)| {
             let text = line.words.trim();
-            LyricLine { start_ms: line.start_ms, end_ms: line.end_ms.filter(|t| *t > line.start_ms), syllables: cues(text, &words).unwrap_or_default(), words: text.to_owned() }
+            LyricLine { start_ms: line.start_ms, end_ms: line.end_ms.filter(|t| *t > line.start_ms), syllables: cues(text, &words).unwrap_or_default(), words: text.to_owned(), ..Default::default() }
         })
         .collect();
     (!lines.is_empty() && lines.is_sorted_by_key(|l| l.start_ms)).then_some(lines)
+}
+
+/// Whether the first letter is one of a script written from right to left.
+fn right_to_left(lines: &[LyricLine]) -> bool {
+    lines.iter().flat_map(|l| l.words.chars()).find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{590}'..='\u{8ff}').contains(&c))
 }
 
 fn parse_lrclib(v: &Value) -> Option<Lyrics> {
@@ -459,7 +500,7 @@ fn parse_lrclib(v: &Value) -> Option<Lyrics> {
         let synced = text("syncedLyrics").and_then(|s| parse_lrc(true, s.as_bytes()));
         synced.or_else(|| parse_lrc(false, text("plainLyrics")?.as_bytes()))?
     };
-    l.is_rtl = l.lines.iter().flat_map(|l| l.words.chars()).find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{590}'..='\u{8ff}').contains(&c));
+    l.is_rtl = right_to_left(&l.lines);
     l.provider_display_name = Some("LRCLIB".into());
     Some(l)
 }
@@ -524,40 +565,24 @@ async fn load_lrclib(api: &ApiClient, track_uri: &str) -> Option<(Lyrics, Vec<Ly
 
 /// How closely lyrics follow the song: not at all, by line, or by word.
 fn precision(l: &Lyrics) -> u8 {
-    let timed = l.lines.iter().filter(|l| !l.syllables.is_empty()).count();
+    let timed = l.lines.iter().filter(|l| l.timed_by_word()).count();
     match l.sync_type.as_str() {
         _ if l.lines.is_empty() => 0,
         "UNSYNCED" => 1,
-        _ if timed * 2 <= l.lines.len() => 2,
+        _ if timed * 2 <= l.lines.len() || !l.has_word_timing() => 2,
         _ => 3,
     }
 }
 
-/// Loads the lyrics of a track (`spotify:track:<id>`) from whoever has them timed more closely.
+/// Loads the lyrics of a track (`spotify:track:<id>`) with every source on, in the usual order.
 pub async fn load_lyrics(api: &ApiClient, track_uri: &str) -> Result<Lyrics, SpotifyError> {
-    let (spotify, lrclib) = (load_spotify(api, track_uri), load_lrclib(api, track_uri));
-    tokio::pin!(spotify, lrclib);
-    let (spotify, early) = tokio::select! {
-        spotify = &mut spotify => (spotify, None),
-        lrclib = &mut lrclib => (spotify.await, Some(lrclib)),
-    };
-    let best = spotify.as_ref().is_ok_and(|l| precision(l) == 3);
-    let lrclib = match early {
-        Some(lrclib) => lrclib,
-        None if best => None,
-        None => tokio::time::timeout(LRCLIB_WAIT[spotify.is_err() as usize], lrclib).await.ok().flatten(),
-    };
-    let (mut best, records) = match (spotify, lrclib) {
-        (Ok(a), Some((b, mut records))) if precision(&b) > precision(&a) => {
-            records.push(a);
-            (b, records)
-        }
-        (Ok(a), Some((_, records))) => (a, records),
-        (Err(_), Some(lrclib)) => lrclib,
-        (spotify, None) => (spotify?, Vec::new()),
-    };
-    mend(&mut best, &records);
-    Ok(best)
+    load_lyrics_from(api, track_uri, &LyricSources::default(), |_| ()).await
+}
+
+/// Loads the lyrics of a track from the chosen sources, see [`sources`] for which one wins. `early`
+/// may get lyrics to show meanwhile; what is returned replaces them.
+pub async fn load_lyrics_from(api: &ApiClient, track_uri: &str, sources: &LyricSources, early: impl FnOnce(Lyrics) + Send) -> Result<Lyrics, SpotifyError> {
+    sources::load(api, track_uri, sources, early).await
 }
 
 async fn load_spotify(api: &ApiClient, track_uri: &str) -> Result<Lyrics, SpotifyError> {

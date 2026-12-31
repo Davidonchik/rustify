@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Verifică-ți conexiunea și încearcă din nou.",
  "No listening activity": "Nicio activitate de ascultare",
  "What the people you follow play on Spotify shows here.": "Aici apare ce ascultă pe Spotify persoanele pe care le urmărești.",
- "now": "acum"
+ "now": "acum",
+ "Lyrics sources": "Surse de versuri",
+ "Prioritize Apple-style lyrics": "Prioritate versurilor în stil Apple",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Cu prioritatea pentru stilul Apple activată, câștigă versurile cuvânt cu cuvânt de la lrc.red, apoi cele din alte surse. Dezactivată, se folosește prima sursă cu versuri sincronizate."
 }

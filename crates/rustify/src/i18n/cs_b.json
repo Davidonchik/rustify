@@ -987,5 +987,8 @@
  "Check your connection and try again.": "Zkontroluj připojení a zkus to znovu.",
  "No listening activity": "Žádná aktivita poslechu",
  "What the people you follow play on Spotify shows here.": "Tady se zobrazí, co na Spotify poslouchají lidé, které sleduješ.",
- "now": "teď"
+ "now": "teď",
+ "Lyrics sources": "Zdroje textů",
+ "Prioritize Apple-style lyrics": "Upřednostnit texty ve stylu Apple",
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Se zapnutým upřednostněním stylu Apple vyhrává text slovo po slově z lrc.red, potom text slovo po slově z jiných zdrojů. Když je vypnuté, použije se první zdroj se synchronizovaným textem."
 }

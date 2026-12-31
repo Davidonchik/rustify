@@ -47,10 +47,6 @@ pub fn interval(l: &lyrics::Lyrics, n: usize, duration: u64) -> u64 {
         .saturating_sub(x.start_ms)
         .max(1)
 }
-/// Chinese and Japanese are written without spaces. There every letter stands on its own.
-fn dense(c: char) -> bool {
-    c.is_alphanumeric() && matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}' | '\u{20000}'..)
-}
 /// The words of a line that lasts `length`. Without timings they share it by their length.
 pub fn words(line: &lyrics::LyricLine, length: u64) -> Vec<Word> {
     let text = &line.words;
@@ -65,7 +61,7 @@ pub fn words(line: &lyrics::LyricLine, length: u64) -> Vec<Word> {
         let mut last = ' ';
         for (n, (at, c)) in text.char_indices().enumerate() {
             let before = std::mem::replace(&mut last, c);
-            if !c.is_whitespace() && (begins(at) || dense(c) || dense(before) && c.is_alphanumeric()) {
+            if !c.is_whitespace() && (begins(at) || lyrics::dense(c) || lyrics::dense(before) && c.is_alphanumeric()) {
                 out.push(word(at, line.start_ms + (sung * n as f32 / all) as u64))
             }
         }
@@ -187,6 +183,77 @@ pub struct Row {
     pub words: Vec<Word>,
     /// Other lines sung at the same time: a second voice or backing vocals.
     pub also: Vec<(usize, Vec<Word>)>,
+    /// Backing vocals that belong to one of these lines, by its number.
+    pub backing: Vec<(usize, Vec<Word>)>,
+}
+impl Row {
+    /// When the last of its words is sung.
+    pub fn sung_until(&self) -> u64 {
+        let voices = std::iter::once(&self.words).chain(self.also.iter().chain(&self.backing).map(|v| &v.1));
+        voices.filter_map(|w| w.last()).map(|w| w.until).max().unwrap_or(self.from)
+    }
+}
+
+/// Where a line stands: a duet has its two singers on the two sides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    #[default]
+    Full,
+    Left,
+    Right,
+}
+
+/// The side of every line. It is a duet when every line names its voice and there are two singers
+/// with at least two lines each: whoever sings first is on the left. Lines of both are across. The
+/// rule is Isle's.
+pub fn sides(l: &lyrics::Lyrics) -> Vec<Side> {
+    let full = || vec![Side::Full; l.lines.len()];
+    if l.sync_type == "UNSYNCED" {
+        return full();
+    }
+    let mut singers: Vec<(&str, usize)> = Vec::new();
+    for line in &l.lines {
+        if line.voice.is_empty() {
+            return full();
+        }
+        if line.group {
+            continue;
+        }
+        match singers.iter_mut().find(|s| s.0 == line.voice) {
+            Some(s) => s.1 += 1,
+            None => singers.push((&line.voice, 1)),
+        }
+    }
+    let [(main, a), (_, b)] = singers[..] else { return full() };
+    if a < 2 || b < 2 {
+        return full();
+    }
+    l.lines.iter().map(|x| if x.group { Side::Full } else if x.voice == main { Side::Left } else { Side::Right }).collect()
+}
+
+/// Whether the lyrics say themselves which vocals are backing ones, as Apple Music's do. Lines of
+/// theirs that overlap are leads, each on its own, and not a second voice.
+pub fn marks_backing(l: &lyrics::Lyrics) -> bool {
+    l.provider.as_deref() == Some("lrc.red") || l.lines.iter().any(|x| x.background.is_some() || !x.voice.is_empty())
+}
+
+/// The words of the backing vocals of line `n`, if it has them.
+pub fn backing_words(l: &lyrics::Lyrics, n: usize, duration: u64) -> Option<Vec<Word>> {
+    let line = &l.lines[n];
+    let back = line.background.as_ref()?;
+    let end = back.end_ms.or(line.end_ms).filter(|e| *e > back.start_ms);
+    let length = end.map_or_else(|| interval(l, n, duration), |e| e - back.start_ms);
+    Some(words(back, length))
+}
+
+/// Where the singer of line `n` is done, which with backing vocals can be before the line ends.
+fn lead_end(l: &lyrics::Lyrics, n: usize, duration: u64) -> u64 {
+    let line = &l.lines[n];
+    let end = line.start_ms + interval(l, n, duration);
+    match words(line, interval(l, n, duration)).last() {
+        Some(w) if line.background.is_some() && !line.syllables.is_empty() => w.until.min(end),
+        _ => end,
+    }
 }
 /// A line of notes stands for music without words.
 fn silent(words: &str) -> bool {
@@ -203,23 +270,27 @@ pub fn rows(l: &lyrics::Lyrics, duration: u64) -> Vec<Row> {
                 until: l.lines[i].start_ms + interval(l, i, duration),
                 words: Vec::new(),
                 also: Vec::new(),
+                backing: backing_words(l, i, duration).map(|w| (i, w)).into_iter().collect(),
             })
             .collect();
     }
     let mut out: Vec<Row> = Vec::with_capacity(l.lines.len() + 4);
+    let sides = sides(l);
+    let duet = sides.iter().any(|s| *s != Side::Full);
+    let marked = marks_backing(l);
     let mut end = 0;
     let n = l.lines.len();
     let mut i = 0;
     while i < n {
         let x = &l.lines[i];
-        if silent(&x.words) {
+        if silent(&x.words) && x.background.is_none() {
             let until = l.lines.get(i + 1).map_or(duration, |n| n.start_ms);
             // Joins the pause before a line of notes with what that stands for.
             let from = if until.saturating_sub(end) < 9000 { end.max(out.last().map_or(0, |r| r.from)) } else { x.start_ms };
             let guessed = i > 0 && !silent(&l.lines[i - 1].words) && l.lines[i - 1].syllables.is_empty();
             let least = if out.is_empty() { 2000 } else if guessed { 6000 } else { 3000 };
             if until.saturating_sub(from) >= least && !out.last().is_some_and(|r| r.line.is_none()) {
-                out.push(Row { line: None, from, until, words: Vec::new(), also: Vec::new() })
+                out.push(Row { line: None, from, until, words: Vec::new(), also: Vec::new(), backing: Vec::new() })
             } else if let Some(r) = out.last_mut().filter(|r| r.line.is_none()) {
                 r.until = r.until.max(until)
             }
@@ -228,14 +299,23 @@ pub fn rows(l: &lyrics::Lyrics, duration: u64) -> Vec<Row> {
             continue;
         }
         let start = x.start_ms;
-        let mut group_end = start + interval(l, i, duration);
+        let mut group_end = lead_end(l, i, duration);
         let mut next = i + 1;
-        while next < n {
+        // The other singer of a duet, still going when this line begins: the two stand side by side.
+        if duet && next < n && !silent(&l.lines[next].words) && sides[i] != Side::Full && sides[next] != Side::Full && sides[i] != sides[next] {
+            let sung = words(x, interval(l, i, duration)).last().map_or(group_end, |w| w.until);
+            let sung = backing_words(l, i, duration).and_then(|w| w.last().map(|w| w.until)).map_or(sung, |b| b.max(sung));
+            if l.lines[next].start_ms < sung {
+                group_end = group_end.max(lead_end(l, next, duration));
+                next += 1;
+            }
+        }
+        while !marked && next < n {
             let y = &l.lines[next];
             if silent(&y.words) {
                 break;
             }
-            let y_end = y.start_ms + interval(l, next, duration);
+            let y_end = lead_end(l, next, duration);
             // A shared start or a real overlap is another voice, not the next line.
             if y.start_ms < group_end && group_end - y.start_ms >= OVERLAP {
                 group_end = group_end.max(y_end);
@@ -248,7 +328,7 @@ pub fn rows(l: &lyrics::Lyrics, duration: u64) -> Vec<Row> {
         let guessed = i > 0 && !silent(&l.lines[i - 1].words) && l.lines[i - 1].syllables.is_empty();
         let least = if out.is_empty() { 2000 } else if guessed { 6000 } else { 3000 };
         if start.saturating_sub(end) >= least && !out.last().is_some_and(|r| r.line.is_none()) {
-            out.push(Row { line: None, from: end, until: start, words: Vec::new(), also: Vec::new() })
+            out.push(Row { line: None, from: end, until: start, words: Vec::new(), also: Vec::new(), backing: Vec::new() })
         }
         let primary = words(x, interval(l, i, duration));
         let mut last_end = primary.last().map_or(start, |w| w.until);
@@ -259,8 +339,10 @@ pub fn rows(l: &lyrics::Lyrics, duration: u64) -> Vec<Row> {
             last_end = last_end.max(w.last().map_or(y.start_ms, |z| z.until));
             also.push((k, w));
         }
+        let backing: Vec<(usize, Vec<Word>)> = (i..next).filter_map(|k| Some((k, backing_words(l, k, duration)?))).collect();
+        last_end = backing.iter().filter_map(|b| b.1.last()).map(|w| w.until).fold(last_end, u64::max);
         let following = l.lines.get(next).map_or(duration, |z| z.start_ms);
-        out.push(Row { line: Some(i), from: start, until: group_end.min(following.max(start)), words: primary, also });
+        out.push(Row { line: Some(i), from: start, until: group_end.min(following.max(start)), words: primary, also, backing });
         end = end.max(last_end);
         i = next;
     }
@@ -333,6 +415,57 @@ mod tests {
             assert!((progress(&w, t as u64, place) - x).abs() < 0.01, "{x}")
         }
     }
+    fn voice(voice: &str, words: &str, start_ms: u64, end_ms: u64) -> lyrics::LyricLine {
+        lyrics::LyricLine { voice: voice.into(), end_ms: Some(end_ms), ..line(words, start_ms, vec![cue(0, start_ms, Some(end_ms))]) }
+    }
+
+    #[test]
+    fn a_duet_has_its_singers_on_two_sides() {
+        let mut l = lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), ..Default::default() };
+        l.lines = vec![
+            voice("v1", "one", 1000, 3000),
+            // Comes in while the first still sings: beside it.
+            voice("v2", "two", 2000, 4000),
+            // A third that overlaps starts a row of its own.
+            voice("v1", "three", 3500, 5000),
+            voice("v2", "four", 6000, 7000),
+            lyrics::LyricLine { group: true, ..voice("v1000", "all", 8000, 9000) },
+        ];
+        assert_eq!(sides(&l), [Side::Left, Side::Right, Side::Left, Side::Right, Side::Full]);
+        let r: Vec<_> = rows(&l, 10_000).into_iter().map(|r| (r.line, r.also.iter().map(|a| a.0).collect::<Vec<_>>())).collect();
+        assert_eq!(r, [(Some(0), vec![1]), (Some(2), vec![]), (Some(3), vec![]), (Some(4), vec![])]);
+        // Not a duet: one line of a guest, or a line that names nobody.
+        l.lines[3].voice = "v1".into();
+        assert!(sides(&l).iter().all(|s| *s == Side::Full));
+        l.lines[3].voice.clear();
+        assert!(sides(&l).iter().all(|s| *s == Side::Full));
+    }
+
+    #[test]
+    fn backing_vocals_stay_with_their_line() {
+        let mut l = lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), ..Default::default() };
+        let back = lyrics::LyricLine { end_ms: Some(6000), ..line("ooh", 4000, vec![cue(0, 4000, Some(6000))]) };
+        l.lines.push(lyrics::LyricLine { end_ms: Some(6000), background: Some(Box::new(back)), ..line("lead", 1000, vec![cue(0, 1000, Some(3000))]) });
+        l.lines.push(lyrics::LyricLine { end_ms: Some(8000), ..line("next", 5000, vec![cue(0, 5000, Some(8000))]) });
+        let r = rows(&l, 9000);
+        // Backing vocals that go on into the next line do not make it a second voice.
+        assert_eq!(r.len(), 2);
+        assert_eq!((r[0].also.len(), r[0].backing.len(), r[0].backing[0].0, r[0].sung_until()), (0, 1, 0, 6000));
+        assert!(r[1].backing.is_empty());
+    }
+
+    #[test]
+    fn overlapping_lines_of_apples_lyrics_are_not_a_second_voice() {
+        let mut l = lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), provider: Some("lrc.red".into()), ..Default::default() };
+        // Each begins before the one before it has ended.
+        l.lines = (0..4).map(|n| 1000 + n * 1000).map(|at| lyrics::LyricLine { end_ms: Some(at + 1500), ..line("la", at, vec![cue(0, at, Some(at + 1500))]) }).collect();
+        let shape = |l: &lyrics::Lyrics| rows(l, 10_000).iter().map(|r| (r.line, r.also.len())).collect::<Vec<_>>();
+        assert_eq!(shape(&l), [(Some(0), 0), (Some(1), 0), (Some(2), 0), (Some(3), 0)]);
+        // Without marks the overlap is all there is to tell a second voice by.
+        l.provider = None;
+        assert_eq!(shape(&l), [(Some(0), 3)]);
+    }
+
     #[test]
     fn dots_stand_for_music_without_words() {
         let l = lyrics::Lyrics {
