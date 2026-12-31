@@ -664,7 +664,8 @@ async fn a_mixed_list_is_put_in_order() {
     w.wait().await;
     assert_eq!(uris(&w.desk().playlist_tracks_ordered(l)), uris(&l.tracks));
     w.save("mix-52-own");
-    assert_eq!(ahead(&mut w), uris(&l.tracks[4..12]));
+    let heard: Vec<_> = l.tracks[4..].iter().filter(|t| t.is_playable()).take(8).cloned().collect();
+    assert_eq!(ahead(&mut w), uris(&heard));
     assert!(w.desk().mixes(uri));
     w.click("Mix");
     w.click("Mix");
