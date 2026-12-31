@@ -1091,6 +1091,8 @@ impl Desk {
         let cols_right = time_x - 40.;
         let date_x = if added { cols_right - DATE_W } else { cols_right };
         let plays_x = if plays { date_x - if flat && added { 28. } else { 8. } - 96. } else { date_x };
+        // Spotify has the plays of an album in the middle of its lines. Mix needs that room for the tempo.
+        let plays_x = if plays && flat && !mix && list.uri.starts_with("spotify:album:") { plays_x.min(w * 0.67 - 92.) } else { plays_x };
         let text_x = if list.art { 46. + h } else { 46. };
         let free = plays_x - text_x - 8. - tempo_w;
         let title_w = (if album { free * 0.57 } else { free }).max(60.);
