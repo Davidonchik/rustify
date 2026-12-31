@@ -484,6 +484,25 @@ async fn albums_can_mix_in_every_theme() {
         assert_eq!(w.desk().mixer.editor.as_ref().map(|e| e.list.as_str()), Some(album));
     }
 }
+/// The page of an artist ends with the playlists that feature them, and a way to all of them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn an_artist_has_playlists() {
+    i18n::set(i18n::Language::English);
+    for (skin, tag) in [(Skin::Spotify, "spotify"), (Skin::Glass, "glass")] {
+        for (size, room) in [((1340, 2000), "wide"), ((760, 2000), "small")] {
+            let mut w = Walk::new(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.go(Route::item("spotify:artist:juno")).await;
+            w.save(&format!("artist-{tag}-{room}"));
+            let last = w.host.ctx.access_nodes().iter().filter(|n| n.label == "Show all").map(|n| n.rect).max_by(|a, b| a.top().total_cmp(&b.top()));
+            w.press(last.expect("the shelf with playlists").center());
+            w.wait().await;
+            assert_eq!(w.desk().route, Route::Shelf("spotify:artist:juno".into(), ArtistShelf::Featuring), "{tag} {room}");
+            w.save(&format!("artist-{tag}-{room}-all"));
+        }
+    }
+}
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn songs_are_mixed() {
