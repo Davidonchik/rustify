@@ -136,11 +136,11 @@ pub struct Preferences {
     /// Account that owns the saved playback snapshot; empty for older prefs.
     pub last_account: String,
     /// Folders scanned for local audio files.
-    #[serde(default)]
-    pub local_folders: Vec<String>,
+    #[serde(default, with = "crate::local_files::any_path::list")]
+    pub local_folders: Vec<PathBuf>,
     /// Single audio files outside of these folders.
-    #[serde(default)]
-    pub local_files: Vec<String>,
+    #[serde(default, with = "crate::local_files::any_path::list")]
+    pub local_files: Vec<PathBuf>,
 }
 
 impl Default for Preferences {
@@ -182,18 +182,18 @@ impl Preferences {
     /// Notes one audio file. `false` when it is known, or a folder has it anyway. The scan of a
     /// folder passes over links.
     pub fn add_local_file(&mut self, path: &Path) -> bool {
-        let known = !path.is_symlink() && self.local_folders.iter().any(|f| within(path, Path::new(f)))
-            || self.local_files.iter().any(|f| same_path(Path::new(f), path));
+        let known = !path.is_symlink() && self.local_folders.iter().any(|f| within(path, f))
+            || self.local_files.iter().any(|f| same_path(f, path));
         if !known {
-            self.local_files.push(path.to_string_lossy().into_owned())
+            self.local_files.push(path.to_owned())
         }
         !known
     }
 
     /// Notes a folder, which takes over the single files in it.
-    pub fn add_local_folder(&mut self, path: String) -> bool {
-        self.local_files.retain(|f| !within(Path::new(f), Path::new(&path)) || Path::new(f).is_symlink());
-        let known = self.local_folders.iter().any(|x| same_path(Path::new(x), Path::new(&path)));
+    pub fn add_local_folder(&mut self, path: PathBuf) -> bool {
+        self.local_files.retain(|f| !within(f, &path) || f.is_symlink());
+        let known = self.local_folders.iter().any(|x| same_path(x, &path));
         if !known {
             self.local_folders.push(path)
         }
@@ -312,9 +312,9 @@ mod tests {
         assert!(!prefs.add_local_file(Path::new("/other/b.mp3")));
         assert!(prefs.add_local_file(Path::new("/others/c.mp3")));
         assert!(prefs.add_local_folder("/other".into()));
-        assert_eq!(prefs.local_files, ["/others/c.mp3"]);
+        assert_eq!(prefs.local_files, [Path::new("/others/c.mp3")]);
         assert!(!prefs.add_local_folder("/other".into()));
-        assert_eq!(prefs.local_folders, ["/music", "/other"]);
+        assert_eq!(prefs.local_folders, [Path::new("/music"), Path::new("/other")]);
     }
 
     #[test]
@@ -322,7 +322,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rustify-case-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("Rock")).unwrap();
-        let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        let path = |name: &str| dir.join(name);
         let mut prefs = Preferences::default();
         assert!(prefs.add_local_folder(path("Rock")));
         // Fails where the first one is found under this name too.
@@ -353,7 +353,7 @@ mod tests {
         std::os::unix::fs::symlink("/elsewhere/a.wav", &link).unwrap();
         let mut prefs = Preferences::default();
         assert!(prefs.add_local_file(&link));
-        assert!(prefs.add_local_folder(dir.to_string_lossy().into()));
+        assert!(prefs.add_local_folder(dir.clone()));
         assert_eq!(prefs.local_files.len(), 1);
         prefs.local_files.clear();
         assert!(prefs.add_local_file(&link));
