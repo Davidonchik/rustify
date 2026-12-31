@@ -496,6 +496,8 @@ async fn plays_are_counted() {
             w.desk().extra.mixes.remove(album);
             w.go(Route::item("spotify:track:arcade1")).await;
             w.save(&format!("plays-{tag}-{room}-song"));
+            w.go(Route::item("spotify:artist:juno")).await;
+            w.save(&format!("plays-{tag}-{room}-artist"));
             w.go(Route::item(album)).await;
             w.save(&format!("plays-{tag}-{room}-album"));
             w.desk().toggle_mix(album);
