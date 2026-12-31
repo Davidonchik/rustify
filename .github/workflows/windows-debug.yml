@@ -4,7 +4,8 @@ name: Windows portable debug build
 # diagnostic release. The resulting file is a Windows PE executable.
 # Rust 1.101 uses native TLS on windows-gnu. Ubuntu's older GNU ld can emit
 # HIGHLOW relocations into TLS instructions, which Windows then corrupts during
-# ASLR. Use Rust's bundled LLD instead of that unsupported linker combination.
+# ASLR. Keep MinGW GCC for its library and entry-point setup, but direct it to
+# Rust's bundled LLD instead of that unsupported linker combination.
 on:
   push:
     branches:
@@ -35,12 +36,20 @@ jobs:
 
       - name: Build the Windows executable
         env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: rust-lld
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-C debuginfo=1 -C target-feature=+crt-static"
           RUSTIFY_COMMIT: ${{ github.sha }}
           CARGO_TERM_COLOR: never
         run: |
           set -o pipefail
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          rust_lld_dir="$(rustc --print sysroot)/lib/rustlib/$host/bin/gcc-ld"
+          if [ ! -e "$rust_lld_dir/ld.lld" ]; then
+            echo "Rust's bundled LLD was not found at $rust_lld_dir/ld.lld" >&2
+            exit 1
+          fi
+          echo "Using Rust LLD through the MinGW GCC driver: $rust_lld_dir/ld.lld"
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="$CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS -C link-arg=-fuse-ld=lld -C link-arg=-B$rust_lld_dir"
           cargo build --locked --release --target x86_64-pc-windows-gnu -p rustify --features windows-debug --message-format short 2>&1 | tee "$RUNNER_TEMP/rustify-build.log"
 
       - name: Report compiler diagnostics
@@ -49,11 +58,7 @@ jobs:
         run: |
           log="$RUNNER_TEMP/rustify-build.log"
           if [ -f "$log" ]; then
-            {
-              grep -E 'error(\[|:)|-->|collect2:|ld:|undefined reference|cannot find' "$log" | head -80 || true
-              echo '--- last build output ---'
-              tail -160 "$log"
-            } | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
+            grep -E 'error(\[|:)|lld:|unable to find|undefined (reference|symbol)|cannot find|collect2:|ld:|note: some arguments|-->' "$log" | head -120 | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
               printf '::error::%s\n' "$line"
             done
           fi
