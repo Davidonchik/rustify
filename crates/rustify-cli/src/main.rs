@@ -104,9 +104,12 @@ fn playlist_moves_need_a_destination() {
 
 #[tokio::main]
 async fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
-        usage();
+    let mut native = std::env::args_os().skip(1);
+    let Some(command) = native.next() else { usage() };
+    let mut args = vec![command.into_string().unwrap_or_else(|_| usage())];
+    // Scan roots are read below as native paths. The other command arguments are text.
+    if args[0] != "local-scan" {
+        args.extend(native.map(|s| s.into_string().unwrap_or_else(|_| usage())));
     }
     if args[0] == "discord-test" {
         use rustify_core::discord;
@@ -473,10 +476,9 @@ async fn main() {
         }
         "local-scan" => {
             // They are saved, so they have to mean the same from any other folder.
-            let folders: Vec<std::path::PathBuf> = args[1..]
-                .iter()
+            let folders: Vec<std::path::PathBuf> = std::env::args_os().skip(2)
                 .map(|path| {
-                    let full = std::path::absolute(path).unwrap_or_else(|_| path.into());
+                    let full = std::path::absolute(&path).unwrap_or_else(|_| path.into());
                     let up = full.components().any(|c| c == std::path::Component::ParentDir);
                     if up { full.canonicalize().unwrap_or(full) } else { full }
                 })
@@ -494,7 +496,7 @@ async fn main() {
                     if rustify_core::local_files::is_audio_file(f) && !f.is_dir() {
                         prefs.add_local_file(f);
                     } else {
-                        prefs.add_local_folder(f.to_string_lossy().into_owned());
+                        prefs.add_local_folder(f.clone());
                     }
                 }
                 rustify_core::user_data::save_preferences(&prefs)?;

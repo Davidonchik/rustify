@@ -1330,10 +1330,11 @@ impl Desk {
         ui.space(12.);
         for (i, path) in folders.iter().enumerate() {
             let a = row(ui, 36.);
-            let (_, h) = hit(ui, ("folder", i), a, path);
+            let label = path.to_string_lossy();
+            let (_, h) = hit(ui, ("folder", i), a, &label);
             ui.painter().fill(a, 10., Color::white(0.05 * h));
             ui.painter().icon(vec2(a.left() + 14., a.center().y), 17., Icon::Folder, muted_color());
-            text(ui, sub(a, 34., 0., a.width() - 76., 36.), path, 14., Weight::Regular, muted_color().lerp(WHITE, h));
+            text(ui, sub(a, 34., 0., a.width() - 76., 36.), &label, 14., Weight::Regular, muted_color().lerp(WHITE, h));
             if !self.v.scanning && icon(ui, ("remove", i), sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Remove folder"), false) {
                 self.forget(vec![path.clone()])
             }
@@ -1468,13 +1469,13 @@ impl Desk {
     }
     /// Takes the songs in `gone` from the list, except for what another entry still covers. The
     /// entries themselves go once that is saved, so a failed attempt can be repeated.
-    fn forget(&mut self, gone: Vec<String>) {
+    fn forget(&mut self, gone: Vec<PathBuf>) {
         let jobs = self.jobs.clone();
         self.v.scanning = true;
         let keep: Vec<_> = self.prefs.local_folders.iter().chain(&self.prefs.local_files).filter(|p| !gone.contains(p)).cloned().collect();
         tokio::task::spawn_blocking(move || {
             let done = local_files::change_registry(|files| {
-                let any = |list: &[String], f: &local_files::LocalFile| list.iter().any(|p| local_files::within(&f.path, p.as_ref()));
+                let any = |list: &[PathBuf], f: &local_files::LocalFile| list.iter().any(|p| local_files::within(&f.path, p.as_ref()));
                 files.retain(|f| !any(&gone, f) || any(&keep, f));
                 Ok(())
             });

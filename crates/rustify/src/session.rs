@@ -1779,7 +1779,7 @@ impl Desk {
         if self.v.scanning {
             self.v.rescan = true
         }
-        if self.prefs.add_local_folder(path) {
+        if self.prefs.add_local_folder(path.into()) {
             self.save()
         }
         self.scan()

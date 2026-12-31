@@ -40,7 +40,7 @@ fn yes() -> bool {
 
 /// A path as text, or as numbers when the name is not Unicode: JSON has no other way to hold it,
 /// and one such file must not keep all the others from being saved.
-mod any_path {
+pub(crate) mod any_path {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::path::{Path, PathBuf};
 
@@ -63,6 +63,23 @@ mod any_path {
             Stored::Text(text) => text.into(),
             Stored::Units(units) => from_units(units),
         })
+    }
+
+    pub mod list {
+        use super::*;
+
+        #[derive(Deserialize)]
+        struct Entry(#[serde(deserialize_with = "super::deserialize")] PathBuf);
+
+        pub fn serialize<S: Serializer>(paths: &[PathBuf], to: S) -> Result<S::Ok, S::Error> {
+            #[derive(Serialize)]
+            struct Ref<'a>(#[serde(serialize_with = "super::serialize")] &'a Path);
+            to.collect_seq(paths.iter().map(|p| Ref(p)))
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<PathBuf>, D::Error> {
+            Ok(Vec::<Entry>::deserialize(from)?.into_iter().map(|e| e.0).collect())
+        }
     }
 
     #[cfg(windows)]

@@ -56,7 +56,7 @@ pub enum Event {
     Picked(Option<String>),
     Scanned(bool),
     /// The songs of these folders and files are off the list.
-    Forgotten(Vec<String>),
+    Forgotten(Vec<PathBuf>),
     Cache(Option<u64>),
     ArtistYear(String, Option<u32>),
     DjAccess(Option<bool>),
@@ -534,10 +534,9 @@ impl Jobs {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::Outputs(Player::outputs())));
     }
-    pub fn scan(&self, dirs: Vec<String>) {
+    pub fn scan(&self, paths: Vec<PathBuf>) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || {
-            let paths: Vec<_> = dirs.into_iter().map(PathBuf::from).collect();
             let done = local_files::scan_and_register(&paths);
             j.send(Event::Scanned(done.is_ok_and(|(_, missed)| missed.is_none())));
         });
