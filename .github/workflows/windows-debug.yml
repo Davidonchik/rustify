@@ -35,7 +35,21 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-C debuginfo=1 -C target-feature=+crt-static"
           RUSTIFY_COMMIT: ${{ github.sha }}
-        run: cargo build --locked --release --target x86_64-pc-windows-gnu -p rustify --features windows-debug
+          CARGO_TERM_COLOR: never
+        run: |
+          set -o pipefail
+          cargo build --locked --release --target x86_64-pc-windows-gnu -p rustify --features windows-debug --message-format short 2>&1 | tee "$RUNNER_TEMP/rustify-build.log"
+
+      - name: Report compiler diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/rustify-build.log"
+          if [ -f "$log" ]; then
+            grep -E 'error(\[|:)|-->|collect2:|ld:|undefined reference|cannot find' "$log" | head -80 | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
+              printf '::error::%s\n' "$line"
+            done
+          fi
 
       - name: Package the portable executable
         shell: bash
