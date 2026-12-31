@@ -282,8 +282,9 @@ mod tests {
     use LyricSource::{Apple, Lrclib, Netease, Spotify};
 
     fn lyrics(name: &str, level: u8) -> Answer {
-        let syllables = if level == 3 { vec![Syllable { start: 0, start_ms: 0, end_ms: None }] } else { Vec::new() };
-        let lines = if level == 0 { Vec::new() } else { vec![LyricLine { words: "la".into(), syllables, ..Default::default() }] };
+        let cue = |start| Syllable { start, start_ms: 0, end_ms: None };
+        let syllables = if level == 3 { vec![cue(0), cue(3)] } else { Vec::new() };
+        let lines = if level == 0 { Vec::new() } else { vec![LyricLine { words: "la la".into(), syllables, ..Default::default() }] };
         let sync_type = if level == 1 { "UNSYNCED" } else { "LINE_SYNCED" }.into();
         Ok(Some(Found { lyrics: Lyrics { sync_type, lines, provider: Some(name.into()), ..Default::default() }, others: Vec::new() }))
     }

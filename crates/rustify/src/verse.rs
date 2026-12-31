@@ -419,6 +419,7 @@ impl Desk {
                 ui.ctx.set(manual, 0f64)
             }
             let mode = if preview || self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
+            let worded = l.has_word_timing();
             let tint = song.color.map(Color::hex).unwrap_or(accent_color()).lerp(WHITE, 0.80);
             let mut next = laid.get(active.map_or(0, |n| n + 1)).map(|r| r.0.from.saturating_sub(now).max(1));
             let mut wake = |ms: u64| next = Some(next.map_or(ms, |n| n.min(ms)));
@@ -546,6 +547,10 @@ impl Desk {
                         let alpha = if backing { BACKING_ALPHA * reveal } else { 1. };
                         let (dim, bright) = (dim.fade(alpha), bright.fade(alpha));
                         // The last letters settle while the next line begins.
+                        let mode = match &l.lines[j].background {
+                            Some(back) if backing => mode.for_line(back, worded),
+                            _ => mode.for_line(&l.lines[j], worded),
+                        };
                         if synced && mode != LyricMode::Line && (on || lit > 0.01) {
                             let mut looks = looks(vwords, text, &main, now, l.is_rtl, mode == LyricMode::Word);
                             if !on {

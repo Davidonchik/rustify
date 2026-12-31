@@ -47,10 +47,6 @@ pub fn interval(l: &lyrics::Lyrics, n: usize, duration: u64) -> u64 {
         .saturating_sub(x.start_ms)
         .max(1)
 }
-/// Chinese and Japanese are written without spaces. There every letter stands on its own.
-fn dense(c: char) -> bool {
-    c.is_alphanumeric() && matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}' | '\u{20000}'..)
-}
 /// The words of a line that lasts `length`. Without timings they share it by their length.
 pub fn words(line: &lyrics::LyricLine, length: u64) -> Vec<Word> {
     let text = &line.words;
@@ -65,7 +61,7 @@ pub fn words(line: &lyrics::LyricLine, length: u64) -> Vec<Word> {
         let mut last = ' ';
         for (n, (at, c)) in text.char_indices().enumerate() {
             let before = std::mem::replace(&mut last, c);
-            if !c.is_whitespace() && (begins(at) || dense(c) || dense(before) && c.is_alphanumeric()) {
+            if !c.is_whitespace() && (begins(at) || lyrics::dense(c) || lyrics::dense(before) && c.is_alphanumeric()) {
                 out.push(word(at, line.start_ms + (sung * n as f32 / all) as u64))
             }
         }

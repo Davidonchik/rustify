@@ -42,6 +42,23 @@ pub struct LyricLine {
     pub background: Option<Box<LyricLine>>,
 }
 
+/// Chinese and Japanese are written without spaces. There every letter stands on its own.
+pub fn dense(c: char) -> bool {
+    c.is_alphanumeric() && matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}' | '\u{20000}'..)
+}
+
+impl LyricLine {
+    /// Whether the source has timed what is sung within the line. Many give a line that is only timed as
+    /// a whole one syllable all the same, so a single one counts only where the line is a single word.
+    pub fn timed_by_word(&self) -> bool {
+        match self.syllables.len() {
+            0 => false,
+            1 => self.words.split_whitespace().nth(1).is_none() && self.words.chars().filter(|c| dense(*c)).nth(1).is_none(),
+            _ => true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Syllable {
     /// Byte offset in LyricLine::words, matching the text shaper.
@@ -99,6 +116,14 @@ pub struct Lyrics {
     pub provider_display_name: Option<String>,
     pub language: Option<String>,
     pub is_rtl: bool,
+}
+
+impl Lyrics {
+    /// Whether any line, or its backing vocals, has more than one time within it. Without that the lyrics
+    /// are timed by line, even where a line of one word seems to be timed by word.
+    pub fn has_word_timing(&self) -> bool {
+        self.lines.iter().any(|l| l.syllables.len() > 1 || l.background.as_ref().is_some_and(|b| b.syllables.len() > 1))
+    }
 }
 
 fn xml_name(name: &[u8]) -> &[u8] {
@@ -540,11 +565,11 @@ async fn load_lrclib(api: &ApiClient, track_uri: &str) -> Option<(Lyrics, Vec<Ly
 
 /// How closely lyrics follow the song: not at all, by line, or by word.
 fn precision(l: &Lyrics) -> u8 {
-    let timed = l.lines.iter().filter(|l| !l.syllables.is_empty()).count();
+    let timed = l.lines.iter().filter(|l| l.timed_by_word()).count();
     match l.sync_type.as_str() {
         _ if l.lines.is_empty() => 0,
         "UNSYNCED" => 1,
-        _ if timed * 2 <= l.lines.len() => 2,
+        _ if timed * 2 <= l.lines.len() || !l.has_word_timing() => 2,
         _ => 3,
     }
 }

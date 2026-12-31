@@ -490,6 +490,7 @@ impl Desk {
             extra.lyric_mode = LyricMode::Line;
         }
         themes::convert(&mut extra);
+        let lyrics_migrated = extra.migrate_lyric_default();
         let discord_migrated = extra.migrate_discord_default();
         let canvas_migrated = extra.migrate_canvas_default();
         let search_history_migrated = !extra.search_history_v2;
@@ -627,7 +628,7 @@ impl Desk {
             lab: Default::default(),
         };
         d.v.connect = d.connect.snapshot();
-        if language_first || discord_migrated || canvas_migrated || new_id || search_history_migrated {
+        if language_first || discord_migrated || canvas_migrated || lyrics_migrated || new_id || search_history_migrated {
             d.save();
         }
         if !cfg!(test) {

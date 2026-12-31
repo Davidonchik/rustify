@@ -714,6 +714,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
     let synced=l.sync_type!="UNSYNCED";
     let reduce=ui.ctx.theme.reduce_motion;
     let mode=if reduce{LyricMode::Line}else{snapshot.lyric_mode};
+    let worded=l.has_word_timing();
     let now=snapshot.position_ms.saturating_add_signed(snapshot.lyric_offset);
     let rows=sung_rows(l,snapshot.duration_ms.max(1));
     if rows.is_empty(){return None;}
@@ -806,6 +807,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->Option<MiniAction>{
                     let x=if right{vr.right()-layout.size.x-4.}else{vr.left()+4.};
                     let origin=vec2(if right{r.right()-4.}else{r.left()+4.},vr.top()+vh*0.5);
                     let pos=vec2(x,vr.top()+(vh-layout.size.y)*0.5);
+                    let mode=match &l.lines[j].background{Some(back) if backing=>mode.for_line(back,worded),_=>mode.for_line(&l.lines[j],worded)};
                     let dim=if !synced{WHITE}else if on&&mode!=LyricMode::Line{Color::white(0.42)}else if on{WHITE}else{MUTED.fade(0.66)};
                     let bright=if !synced||on{WHITE}else{MUTED.fade(0.66)};
                     // The other singer of a duet has not begun yet.
