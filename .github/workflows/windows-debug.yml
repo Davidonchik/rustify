@@ -2,6 +2,9 @@ name: Windows portable debug build
 
 # Cross-build on Ubuntu so a stalled Windows runner pool does not block the
 # diagnostic release. The resulting file is a Windows PE executable.
+# Rust 1.101 uses native TLS on windows-gnu. Ubuntu's older GNU ld can emit
+# HIGHLOW relocations into TLS instructions, which Windows then corrupts during
+# ASLR. Use Rust's bundled LLD instead of that unsupported linker combination.
 on:
   push:
     branches:
@@ -32,7 +35,7 @@ jobs:
 
       - name: Build the Windows executable
         env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: rust-lld
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-C debuginfo=1 -C target-feature=+crt-static"
           RUSTIFY_COMMIT: ${{ github.sha }}
           CARGO_TERM_COLOR: never
@@ -60,6 +63,14 @@ jobs:
           cp target/x86_64-pc-windows-gnu/release/Rustify.exe "dist/windows/Rustify-$version-windows-x86_64.exe"
           test -s "dist/windows/Rustify-$version-windows-x86_64.exe"
           x86_64-w64-mingw32-objdump -f "dist/windows/Rustify-$version-windows-x86_64.exe" | head -20
+
+      - name: Reject corrupt executable relocations
+        shell: bash
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          python3 scripts/check-windows-pe-relocations.py \
+            "dist/windows/Rustify-$version-windows-x86_64.exe"
 
       - name: Save the executable artifact
         uses: actions/upload-artifact@v4
@@ -114,7 +125,9 @@ jobs:
           shared with the installed version. This is an unsigned test build, so
           Windows SmartScreen may ask for More info, then Run anyway.
 
-          Built from commit ${SHA:0:7} with the MinGW cross-toolchain.
+          Built from commit ${SHA:0:7} with the MinGW cross-toolchain and
+          Rust's LLD linker. LLD avoids the old GNU ld TLS/ASLR relocation bug
+          that could corrupt this executable at startup.
           NOTES
           if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$REPO/git/refs/tags/$tag" -F sha="$SHA" -F force=true >/dev/null
