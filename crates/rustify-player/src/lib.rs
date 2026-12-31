@@ -923,10 +923,8 @@ impl QueueModel {
                 n += 1;
             }
             if self.repeat == RepeatMode::Context {
-                let start = (time_seed(2) as usize) % self.own_len().max(1);
-                self.shuffle_order = self.new_order(start, time_seed(start));
                 self.shuffle_pos = 0;
-                return Some(start);
+                return self.shuffle_order.first().copied();
             }
             None
         } else {
@@ -986,8 +984,7 @@ impl QueueModel {
         None
     }
 
-    /// What `next_track` is about to return. `None` also when that is up to chance, as when a
-    /// shuffled context starts over.
+    /// What `next_track` is about to return.
     fn peek_next(&self) -> Option<&Track> {
         let plays = |t: &&Track| t.is_playable() && !self.is_blocked(t);
         if let Some(track) = self.up_next.iter().find(plays) {
@@ -999,11 +996,12 @@ impl QueueModel {
             self.context_tracks.get(i).filter(plays).filter(|t| !(self.skip_dj_speech && t.narration.is_some()))
         };
         let next = if self.shuffle {
-            let next = self.shuffle_order.iter().skip(self.shuffle_pos + 1).find_map(|&i| song(i));
-            if next.is_none() && wraps || self.shuffle_order.len() != len {
+            if self.shuffle_order.len() != len {
                 return None;
             }
-            next
+            let at = (self.shuffle_pos + 1).min(len);
+            let again = if wraps { &self.shuffle_order[..at] } else { &[][..] };
+            self.shuffle_order[at..].iter().chain(again).find_map(|&i| song(i))
         } else {
             let again = if wraps { 0..len.min(self.context_index + 1) } else { 0..0 };
             (self.context_index + 1..len).chain(again).find_map(song)
@@ -3528,6 +3526,19 @@ mod tests {
     }
 
     #[test]
+    fn shuffle_repeat_plays_the_order_shown_across_the_boundary() {
+        let mut q = QueueModel::new();
+        q.set_context("ctx".into(), "c".into(), vec![track("a"), track("b"), track("c")], 0);
+        q.set_shuffle(true);
+        q.repeat = RepeatMode::Context;
+        q.next_track(true).unwrap();
+        for title in titles(&q) {
+            assert_eq!(q.peek_next().unwrap().title, title);
+            assert_eq!(q.next_track(true).unwrap().title, title);
+        }
+    }
+
+    #[test]
     fn shuffle_repeat_previews_one_pass() {
         let mut q = QueueModel::new();
         q.set_shuffle(true);
@@ -3907,9 +3918,8 @@ mod blends {
                 q.append_autoplay(vec![track("more"), tracks[4].clone(), track("and more")]);
                 for _ in 0..12 {
                     let expected = q.peek_next().map(|t| t.title.clone());
-                    let wraps = shuffle && repeat == RepeatMode::Context && expected.is_none();
                     let next = q.next_track(true).map(|t| t.title);
-                    assert!(wraps || next == expected, "{next:?} instead of {expected:?}");
+                    assert_eq!(next, expected);
                 }
             }
         }
