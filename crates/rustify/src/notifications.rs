@@ -9,6 +9,8 @@ const POLL: Duration = Duration::from_secs(30 * 60);
 const FRESH: Duration = Duration::from_secs(60 * 60);
 /// Height of a release row: a 56 point cover with 16 above and below.
 const RELEASE_ROW: f32 = 88.;
+/// Gap between release rows in Liquid Glass, where each row is its own glass panel.
+const RELEASE_GAP: f32 = 12.;
 /// Width of the What's New column, as on Spotify.
 const RELEASE_COLUMN: f32 = 800.;
 
@@ -271,6 +273,7 @@ impl Desk {
 
     /// The New and Earlier sections of releases, with a row for each.
     fn release_sections(&mut self, ui: &mut Ui, cards: &[Card], fresh_count: usize) {
+        let glass = !css::spotify() && !css::apple();
         for (i, c) in cards.iter().enumerate() {
             if i == 0 && fresh_count > 0 {
                 section_title(ui, tr("New"));
@@ -282,6 +285,10 @@ impl Desk {
                 }
                 section_title(ui, tr("Earlier"));
                 ui.space(4.);
+            }
+            // Glass rows stand apart as separate panels instead of sharing one sheet.
+            if glass && i > 0 && i != fresh_count {
+                ui.space(RELEASE_GAP);
             }
             let on = self.audio.is_context_active(&c.uri);
             let b = row(ui, RELEASE_ROW);
@@ -304,8 +311,17 @@ impl Desk {
                     ui.painter().fill(sub(b, 8., 0., b.width() - 16., 1.), 0., Color::white(0.08));
                 }
                 ui.painter().fill(b, 4., Color::white(0.10 * h + 0.04 * down));
-            } else {
+            } else if css::apple() {
                 ui.painter().fill(b, 12., Color::white(0.06 + 0.06 * h + 0.05 * down));
+            } else {
+                let gel = PressEffect::update(ui.ctx, r, ui.enabled as u8 as f32);
+                let mut g = Glass::new(b, 12., ui.ctx.theme.regular);
+                ui.ctx.prepare_glass(r.id.with("glass"), &mut g, true);
+                gel.apply(&mut g);
+                ui.painter().glass(&g);
+                if h > 0.001 || down > 0.001 {
+                    ui.painter().fill(b, 12., Color::white(0.05 * h + 0.04 * down));
+                }
             }
             d.cover(ui, art, &c.art, false, crate::pages::fallback(c));
             let a = sub(b, b.width() - button - 8., (b.height() - button) * 0.5, button, button);
