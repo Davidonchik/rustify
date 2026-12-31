@@ -49,7 +49,11 @@ jobs:
         run: |
           log="$RUNNER_TEMP/rustify-build.log"
           if [ -f "$log" ]; then
-            grep -E 'error(\[|:)|-->|collect2:|ld:|undefined reference|cannot find' "$log" | head -80 | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
+            {
+              grep -E 'error(\[|:)|-->|collect2:|ld:|undefined reference|cannot find' "$log" | head -80 || true
+              echo '--- last build output ---'
+              tail -160 "$log"
+            } | sed 's/%/%25/g; s/\r/%0D/g' | while IFS= read -r line; do
               printf '::error::%s\n' "$line"
             done
           fi
