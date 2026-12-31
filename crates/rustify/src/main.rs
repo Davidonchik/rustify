@@ -700,6 +700,10 @@ impl App for Rustify {
                 std::sync::atomic::AtomicBool::new(true);
             if FIRST_FRAME.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 debug_trace(format!("first UI frame completed in {} ms", info.ui_ms.round()));
+                if smoke_test_requested() {
+                    debug_trace("smoke test: first UI frame reached; closing");
+                    ctx.host_commands.push(HostCommand::Close);
+                }
             }
         }
         ctx.request_repaint_after(Duration::from_millis(400));
@@ -857,6 +861,11 @@ impl App for Rustify {
         }
     }
     fn close_requested(&mut self, ctx: &mut Context) -> bool {
+        #[cfg(feature = "windows-debug")]
+        if smoke_test_requested() {
+            debug_trace("smoke test: close requested");
+            return true;
+        }
         if self.mini.active()
             && !tray::exiting()
             && self.desk.as_ref().is_none_or(|d| !d.updater.installed && !d.updater.restarting())
@@ -891,6 +900,12 @@ impl App for Rustify {
 /// The name of the desktop file and the icon on Linux. Wayland finds both by the id of the window.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const APP_ID: &str = "io.github.davidonchik.Rustify";
+
+/// The CI-only switch lets the portable executable finish after its first frame.
+#[cfg(feature = "windows-debug")]
+fn smoke_test_requested() -> bool {
+    std::env::var_os("RUSTIFY_SMOKE_TEST").is_some()
+}
 
 /// A no-op in normal builds, and a flushed log line in the Windows debug build.
 fn debug_trace(step: impl AsRef<str>) {

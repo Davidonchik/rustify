@@ -1,7 +1,8 @@
 name: Windows portable debug build
 
 # Cross-build on Ubuntu so a stalled Windows runner pool does not block the
-# diagnostic release. The resulting file is a Windows PE executable.
+# diagnostic build. A separate Windows job runs the exact artifact and must pass
+# before the release job publishes it.
 # Rust 1.101 uses native TLS on windows-gnu. Ubuntu's older GNU ld can emit
 # HIGHLOW relocations into TLS instructions, which Windows then corrupts during
 # ASLR. Keep MinGW GCC for its library and entry-point setup, but direct it to
@@ -117,6 +118,48 @@ jobs:
             exit 1
           fi
 
+  smoke:
+    name: Run the exact portable executable on Windows
+    needs: portable
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustify-windows-portable-debug
+          path: dist/windows
+
+      - name: Smoke-test startup and the beside-executable log
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String '^version = "([^"]+)"' (Join-Path $env:GITHUB_WORKSPACE 'Cargo.toml')).Matches[0].Groups[1].Value
+          $exe = Join-Path $env:GITHUB_WORKSPACE "dist/windows/Rustify-$version-windows-x86_64.exe"
+          $script = Join-Path $env:GITHUB_WORKSPACE 'scripts/smoke-windows-portable.ps1'
+          pwsh -NoProfile -File $script -ExePath $exe
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Save the smoke-test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustify-windows-portable-smoke-log
+          path: dist/windows/*.log
+          if-no-files-found: warn
+
+  publish:
+    name: Publish the Windows portable prerelease
+    needs: smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustify-windows-portable-debug
+          path: dist/windows
+
       - name: Publish portable prerelease
         shell: bash
         env:
@@ -147,6 +190,9 @@ jobs:
           Its last lines identify the startup or graphics stage reached; Rust panics
           and Windows native exceptions are recorded when Windows can report them.
           Native exception records include the fault address and CPU context.
+
+          The exact executable was run on a Windows GitHub runner. The smoke test
+          reached its first UI frame, closed normally, and verified this log.
 
           Close other Rustify windows before launching this copy. Settings are
           shared with the installed version. This is an unsigned test build, so
