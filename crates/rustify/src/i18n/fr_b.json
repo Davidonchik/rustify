@@ -984,5 +984,15 @@
  "Check your connection and try again.": "Vérifiez votre connexion et réessayez.",
  "No listening activity": "Aucune activité d'écoute",
  "What the people you follow play on Spotify shows here.": "Ce que les personnes que vous suivez écoutent sur Spotify s'affiche ici.",
- "now": "à l'instant"
+ "now": "à l'instant",
+ "New releases": "Nouvelles sorties",
+ "What's New": "Nouveautés",
+ "The latest releases from artists, podcasts, and shows you follow.": "Les dernières sorties des artistes, podcasts et émissions que vous suivez.",
+ "Clear filters": "Effacer les filtres",
+ "Nothing new in music": "Rien de nouveau en musique",
+ "Follow your favorite artists and we'll keep you updated on them.": "Suivez vos artistes préférés et nous vous tiendrons au courant.",
+ "Nothing new in podcasts": "Rien de nouveau en podcasts",
+ "Follow your favorite podcasts and we'll keep you updated on them.": "Suivez vos podcasts préférés et nous vous tiendrons au courant.",
+ "We don't have any updates for you yet": "Nous n'avons pas encore de nouveautés pour vous",
+ "When there's news, we'll post it here. Follow your favorite artists and podcasts to stay updated on them too.": "Quand il y a des nouveautés, nous les publions ici. Suivez vos artistes et podcasts préférés pour rester informé."
 }

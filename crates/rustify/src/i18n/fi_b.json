@@ -987,5 +987,15 @@
  "Check your connection and try again.": "Tarkista verkkoyhteytesi ja yritä uudelleen.",
  "No listening activity": "Ei kuuntelutietoja",
  "What the people you follow play on Spotify shows here.": "Tässä näkyy, mitä seuraamasi ihmiset kuuntelevat Spotifyssa.",
- "now": "nyt"
+ "now": "nyt",
+ "New releases": "Uudet julkaisut",
+ "What's New": "Uutta",
+ "The latest releases from artists, podcasts, and shows you follow.": "Uusimmat julkaisut artisteilta, podcasteilta ja ohjelmilta, joita seuraat.",
+ "Clear filters": "Tyhjennä suodattimet",
+ "Nothing new in music": "Ei mitään uutta musiikissa",
+ "Follow your favorite artists and we'll keep you updated on them.": "Seuraa suosikkiartistejasi, niin pidämme sinut ajan tasalla.",
+ "Nothing new in podcasts": "Ei mitään uutta podcasteissa",
+ "Follow your favorite podcasts and we'll keep you updated on them.": "Seuraa suosikkipodcastejasi, niin pidämme sinut ajan tasalla.",
+ "We don't have any updates for you yet": "Meillä ei ole vielä päivityksiä sinulle",
+ "When there's news, we'll post it here. Follow your favorite artists and podcasts to stay updated on them too.": "Kun uutisia on, julkaisemme ne täällä. Seuraa suosikkiartistejasi ja -podcastejasi pysyäksesi ajan tasalla."
 }

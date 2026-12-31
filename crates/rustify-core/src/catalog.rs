@@ -121,6 +121,8 @@ pub struct Card {
     pub kind: EntityKind,
     pub title: String,
     pub subtitle: String,
+    /// The day a release came out, in ISO 8601. Empty for cards that are not releases.
+    pub release_date: String,
     pub art: ImageSet,
     pub color: Option<u32>,
     pub round: bool,
@@ -204,6 +206,9 @@ pub struct GenreSection {
 /// The shelves of an artist that have a page of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArtistShelf {
+    Albums,
+    Singles,
+    Compilations,
     AppearsOn,
     Related,
     Featuring,
@@ -850,11 +855,12 @@ pub fn parse_album_release_card(rel: &Value, artist: Option<&ArtistRef>) -> Opti
         .unwrap_or_default();
     let kind = rel
         .get("type")
+        .or_else(|| rel.get("albumType"))
         .and_then(|t| t.as_str())
         .unwrap_or("ALBUM");
     let subtitle = match (year.is_empty(), artist) {
-        (false, Some(a)) => format!("{year} · {}", a.name),
-        (false, None) => format!("{year} · {}", title_case_kind(kind)),
+        (false, Some(a)) => format!("{year} \u{2022} {}", a.name),
+        (false, None) => format!("{year} \u{2022} {}", title_case_kind(kind)),
         (true, Some(a)) => a.name.clone(),
         (true, None) => title_case_kind(kind),
     };
@@ -865,6 +871,7 @@ pub fn parse_album_release_card(rel: &Value, artist: Option<&ArtistRef>) -> Opti
         kind: EntityKind::Album,
         title,
         subtitle,
+        release_date: String::new(),
         art,
         color,
         round: false,
@@ -872,32 +879,81 @@ pub fn parse_album_release_card(rel: &Value, artist: Option<&ArtistRef>) -> Opti
     })
 }
 
-/// New releases of the artists the account follows, each with its artists below the title, and the day
-/// it came out.
-pub async fn load_whats_new(pf: &Pathfinder) -> Result<Vec<(Card, String)>, SpotifyError> {
+/// New releases of the artists the account follows, newest first. Each carries its kind and artists
+/// under the title, and the day it came out.
+pub async fn load_whats_new(pf: &Pathfinder) -> Result<Vec<Card>, SpotifyError> {
     let v = pf.whats_new().await?;
     if v.pointer("/data/whatsNewFeedItems/items").is_none() {
         crate::pathfinder::ensure_no_errors(&v)?;
     }
     Ok(parse_whats_new(&v))
 }
-fn parse_whats_new(v: &Value) -> Vec<(Card, String)> {
+fn parse_whats_new(v: &Value) -> Vec<Card> {
     let items = v.pointer("/data/whatsNewFeedItems/items").and_then(Value::as_array);
     let mut seen = std::collections::HashSet::new();
-    let mut all: Vec<(Card, String)> = items
+    let mut all: Vec<Card> = items
         .into_iter()
         .flatten()
-        .filter_map(|i| i.pointer("/content/data"))
-        .filter(|d| d.get("__typename").and_then(Value::as_str) == Some("Album"))
-        .filter_map(|d| {
-            let names: Vec<&str> = d.pointer("/artists/items").and_then(Value::as_array)?.iter().filter_map(|a| a.pointer("/profile/name")?.as_str()).collect();
-            let card = Card { subtitle: names.join(", "), ..parse_album_release_card(d, None)? };
-            let day = d.pointer("/date/isoString").and_then(Value::as_str).unwrap_or("").to_owned();
-            seen.insert(card.uri.clone()).then_some((card, day))
-        })
+        .filter_map(parse_whats_new_item)
+        .filter(|card| seen.insert(card.uri.clone()))
         .collect();
-    all.sort_by(|a, b| b.1.cmp(&a.1));
+    all.sort_by(|a, b| b.release_date.cmp(&a.release_date));
     all
+}
+
+/// One entry of the What's New feed: an album, single or EP, or an episode of a followed show.
+/// Chapters are not shown by Spotify here.
+fn parse_whats_new_item(item: &Value) -> Option<Card> {
+    let content = item.get("content")?;
+    let data = content.get("data")?;
+    match data.get("__typename").and_then(Value::as_str) {
+        Some("Album") => {
+            let names: Vec<&str> = data
+                .pointer("/artists/items")
+                .and_then(Value::as_array)?
+                .iter()
+                .filter_map(|a| a.pointer("/profile/name")?.as_str())
+                .collect();
+            let kind = data
+                .get("type")
+                .or_else(|| data.get("albumType"))
+                .and_then(Value::as_str)
+                .map(title_case_kind)
+                .unwrap_or_else(|| "Album".into());
+            let subtitle = if names.is_empty() { kind } else { format!("{kind} \u{2022} {}", names.join(", ")) };
+            let day = data.pointer("/date/isoString").and_then(Value::as_str).unwrap_or("").to_owned();
+            Some(Card { subtitle, release_date: day, ..parse_album_release_card(data, None)? })
+        }
+        Some("Episode") => parse_whats_new_episode(data),
+        _ => None,
+    }
+}
+
+fn parse_whats_new_episode(data: &Value) -> Option<Card> {
+    let uri = data.get("uri").and_then(Value::as_str)?;
+    let title = data.get("name").and_then(Value::as_str).unwrap_or("Episode").to_string();
+    let show = data
+        .pointer("/podcastV2/data/name")
+        .and_then(Value::as_str)
+        .filter(|_| data.pointer("/podcastV2/data/__typename").and_then(Value::as_str).is_none_or(|t| t == "Podcast"))
+        .or_else(|| data.pointer("/publisher/name").and_then(Value::as_str));
+    let subtitle = show.map_or_else(|| "Episode".to_string(), |s| format!("Episode \u{2022} {s}"));
+    let cover = data.get("coverArt").unwrap_or(&Value::Null);
+    let mut art = image_set_from_sources(cover);
+    if art.sources.is_empty() {
+        art = image_set_any(data.get("visualIdentity").unwrap_or(&Value::Null));
+    }
+    let color = deep_color(cover).or_else(|| deep_color(data));
+    let day = data
+        .pointer("/release/isoString")
+        .and_then(Value::as_str)
+        .or_else(|| data.pointer("/releaseDate/isoString").and_then(Value::as_str))
+        .or_else(|| data.pointer("/releaseDate").and_then(Value::as_str))
+        .or_else(|| data.pointer("/date/isoString").and_then(Value::as_str))
+        .or_else(|| data.pointer("/date").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_owned();
+    Some(Card { uri: uri.into(), kind: EntityKind::Other, title, subtitle, release_date: day, art, color, round: false, track: None })
 }
 
 fn release_facts(rel: &Value) -> ReleaseFacts {
@@ -911,7 +967,7 @@ fn release_facts(rel: &Value) -> ReleaseFacts {
         _ => iso.get(..10).unwrap_or("").to_string(),
     };
     ReleaseFacts {
-        kind: title_case_kind(rel.get("type").and_then(Value::as_str).unwrap_or("ALBUM")),
+        kind: title_case_kind(rel.get("type").or_else(|| rel.get("albumType")).and_then(Value::as_str).unwrap_or("ALBUM")),
         year,
         date,
         songs: number("/tracks/totalCount"),
@@ -970,6 +1026,7 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 kind: EntityKind::Other,
                 title: title.into(),
                 subtitle: subtitle.into(),
+                release_date: String::new(),
                 art: images,
                 color: deep_color(art).or_else(|| deep_color(entity)),
                 round: false,
@@ -1007,6 +1064,7 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 kind: EntityKind::Other,
                 title: title.into(),
                 subtitle,
+                release_date: String::new(),
                 art,
                 color: deep_color(avatar),
                 round: true,
@@ -1028,6 +1086,7 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 kind: EntityKind::Other,
                 title: title.into(),
                 subtitle: "Author".into(),
+                release_date: String::new(),
                 art: image_set_any(visual),
                 color: deep_color(visual).or_else(|| deep_color(entity)),
                 round: true,
@@ -1045,6 +1104,7 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 kind: EntityKind::Other,
                 title: entity.get("name").and_then(Value::as_str)?.into(),
                 subtitle: "Genre".into(),
+                release_date: String::new(),
                 art: image_set_from_sources(image),
                 color: deep_color(image),
                 round: false,
@@ -1084,6 +1144,7 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 kind: EntityKind::Album,
                 title,
                 subtitle,
+                release_date: String::new(),
                 art,
                 color,
                 round: false,
@@ -1140,6 +1201,7 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 kind: EntityKind::Playlist,
                 title,
                 subtitle: owner,
+                release_date: String::new(),
                 art,
                 color,
                 round: false,
@@ -1184,6 +1246,7 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 kind: EntityKind::Artist,
                 title,
                 subtitle: "Artist".into(),
+                release_date: String::new(),
                 art,
                 color,
                 round: true,
@@ -1198,6 +1261,7 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                     kind: EntityKind::Playlist,
                     title: "Liked Songs".into(),
                     subtitle: "Collection".into(),
+                    release_date: String::new(),
                     art: liked_songs_art(),
                     color: Some(0x7c5cff),
                     round: false,
@@ -1220,6 +1284,7 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 kind: EntityKind::Track,
                 title: track.title.clone(),
                 subtitle: track.artist_names.clone(),
+                release_date: String::new(),
                 art: track.art.clone(),
                 color: track.color,
                 round: false,
@@ -1310,6 +1375,7 @@ fn parse_recent_entity(wrapper: &Value) -> Option<Card> {
         kind,
         title: title.into(),
         subtitle,
+        release_date: String::new(),
         art,
         color,
         round,
@@ -2002,6 +2068,7 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
                         kind: EntityKind::Artist,
                         title: name.to_string(),
                         subtitle: "Artist".into(),
+                        release_date: String::new(),
                         art: image_set_from_sources(avatar),
                         color: deep_color(avatar),
                         round: true,
@@ -2496,15 +2563,33 @@ pub async fn load_home_section(pf: &Pathfinder, uri: &str) -> Result<HomeSection
     Ok(HomeSection { uri: uri.to_string(), total: all.cards.len(), ..all })
 }
 
-/// All that is in a shelf of an artist, and the name of the artist.
-pub async fn load_artist_shelf(pf: &Pathfinder, uri: &str, shelf: ArtistShelf) -> Result<(String, Vec<Card>), SpotifyError> {
-    let page = parse_artist(&pf.artist_shelf(uri, shelf).await?, uri);
-    let cards = match shelf {
-        ArtistShelf::AppearsOn => page.appears_on,
-        ArtistShelf::Related => page.related,
-        ArtistShelf::Featuring => page.featuring,
+/// All that is in a shelf of an artist, the name of the artist, and whether some of it could not be loaded.
+pub async fn load_artist_shelf(pf: &Pathfinder, uri: &str, shelf: ArtistShelf) -> Result<(String, Vec<Card>, bool), SpotifyError> {
+    let page = match shelf {
+        ArtistShelf::Albums | ArtistShelf::Singles | ArtistShelf::Compilations => load_artist_records(pf, uri).await?,
+        _ => parse_artist(&pf.artist_shelf(uri, shelf).await?, uri),
     };
-    if cards.is_empty() { Err(nothing_there()) } else { Ok((page.name, cards)) }
+    let cut = page.cut;
+    let (name, cards) = shelf_cards(page, shelf);
+    if cards.is_empty() { Err(nothing_there()) } else { Ok((name, cards, cut)) }
+}
+
+fn shelf_cards(page: ArtistPage, shelf: ArtistShelf) -> (String, Vec<Card>) {
+    let ArtistPage { name, mut albums, singles, compilations, appears_on, related, featuring, releases, .. } = page;
+    let cards = match shelf {
+        ArtistShelf::Albums => {
+            // Mini albums are albums too, as well as being among the singles and EPs.
+            albums.extend(singles.into_iter().filter(|c| releases.get(&c.uri).is_some_and(|f| f.kind == "EP")));
+            newest_first(&mut albums, &releases);
+            albums
+        }
+        ArtistShelf::Singles => singles,
+        ArtistShelf::Compilations => compilations,
+        ArtistShelf::AppearsOn => appears_on,
+        ArtistShelf::Related => related,
+        ArtistShelf::Featuring => featuring,
+    };
+    (name, cards)
 }
 
 pub async fn load_search(pf: &Pathfinder, query: &str) -> Result<SearchData, SpotifyError> {
@@ -3774,6 +3859,7 @@ fn card_from_url(uri: String, title: String, subtitle: String, url: &str, round:
         },
         title,
         subtitle,
+        release_date: String::new(),
         art,
         color: None,
         round,
@@ -3937,6 +4023,7 @@ pub fn parse_top_artists(v: &Value) -> Vec<Card> {
                     title
                 },
                 subtitle: "Artist".into(),
+                release_date: String::new(),
                 art,
                 color: None,
                 round: true,
@@ -4677,6 +4764,40 @@ mod tests {
     }
 
     #[test]
+    fn artist_record_shelves_keep_every_record() {
+        let rel = |n: usize| json!({"uri": format!("spotify:album:{n}"), "name": format!("Album {n}"), "type": "ALBUM", "date": {"year": 2000 + n % 20}});
+        let v = json!({"data": {"artistUnion": {"uri": "spotify:artist:a1", "profile": {"name": "Artist"}, "discography": {
+            "albums": {"items": [{"releases": {"items": [rel(0)]}}]}
+        }}}});
+        let mut page = parse_artist(&v, "spotify:artist:a1");
+        for piece in 0..2 {
+            let items: Vec<_> = (1 + piece * 50..1 + (piece + 1) * 50).map(|n| json!({"releases": {"items": [rel(n)]}})).collect();
+            let more = json!({"data": {"artistUnion": {"discography": {"all": {"totalCount": 101, "items": items}}}}});
+            assert_eq!(add_records(&mut page, &more), 101);
+        }
+        let (name, cards) = shelf_cards(page, ArtistShelf::Albums);
+        assert_eq!(name, "Artist");
+        assert_eq!(cards.len(), 101, "all albums are kept, not only those of the artist page");
+    }
+
+    #[test]
+    fn all_albums_keep_mini_albums_too() {
+        let rel = |id: &str, kind: &str, year: u32| json!({"uri": format!("spotify:album:{id}"), "name": id, "type": kind, "date": {"year": year}});
+        let v = json!({"data": {"artistUnion": {"uri": "spotify:artist:a1", "profile": {"name": "Artist"}, "discography": {
+            "albums": {"items": [{"releases": {"items": [rel("album", "ALBUM", 2020)]}}]},
+            "singles": {"items": [{"releases": {"items": [rel("one", "SINGLE", 2023)]}}]}
+        }}}});
+        let mut page = parse_artist(&v, "spotify:artist:a1");
+        let more = json!({"data": {"artistUnion": {"discography": {"all": {"totalCount": 4, "items": [
+            {"releases": {"items": [rel("single", "SINGLE", 2024), rel("ep", "EP", 2022)]}}
+        ]}}}}});
+        assert_eq!(add_records(&mut page, &more), 4);
+        let (_name, cards) = shelf_cards(page, ArtistShelf::Albums);
+        let names: Vec<_> = cards.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(names, ["ep", "album"], "mini albums are among all albums, newest first");
+    }
+
+    #[test]
     fn parses_artist_about_fields_and_decodes_entities() {
         let v = json!({"data": {"artistUnion": {
             "uri": "spotify:artist:a1",
@@ -5194,13 +5315,25 @@ mod tests {
                 "date": { "isoString": day, "precision": "DAY" }
             } } })
         };
-        let episode = json!({ "content": { "data": { "__typename": "Episode", "uri": "spotify:episode:e" } } });
+        let episode = json!({ "content": { "__typename": "EpisodeOrChapterResponseWrapper", "data": {
+            "__typename": "Episode", "uri": "spotify:episode:e", "name": "Talk",
+            "podcastV2": { "data": { "__typename": "Podcast", "name": "Show" } },
+            "release": { "isoString": "2026-12-20T00:00:00Z" },
+            "coverArt": { "sources": [{ "height": 300, "url": "https://i.scdn.co/image/y", "width": 300 }] }
+        } } });
+        let chapter = json!({ "content": { "__typename": "EpisodeOrChapterResponseWrapper", "data": {
+            "__typename": "Chapter", "uri": "spotify:chapter:c", "name": "Not here"
+        } } });
         let v = json!({ "data": { "whatsNewFeedItems": { "items": [
-            album("old", "2026-12-18T00:00:00Z"), episode, album("new", "2026-12-25T00:00:00Z"), album("old", "2026-12-18T00:00:00Z"),
+            album("old", "2026-12-18T00:00:00Z"), chapter, episode, album("new", "2026-12-25T00:00:00Z"), album("old", "2026-12-18T00:00:00Z"),
         ] } } });
         let all = parse_whats_new(&v);
-        let said: Vec<_> = all.iter().map(|(c, day)| (c.title.as_str(), c.subtitle.as_str(), &day[..10])).collect();
-        assert_eq!(said, [("new", "One, Two", "2026-12-25"), ("old", "One, Two", "2026-12-18")]);
+        let said: Vec<_> = all.iter().map(|c| (c.title.as_str(), c.subtitle.as_str(), &c.release_date[..10])).collect();
+        assert_eq!(said, [
+            ("new", "Single \u{2022} One, Two", "2026-12-25"),
+            ("Talk", "Episode \u{2022} Show", "2026-12-20"),
+            ("old", "Single \u{2022} One, Two", "2026-12-18"),
+        ]);
         assert!(parse_whats_new(&json!({})).is_empty());
     }
 }

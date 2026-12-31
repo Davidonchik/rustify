@@ -1,5 +1,5 @@
 //! The line above the page in the glass version: back and forward, Home next to the search,
-//! what friends are listening to, and the listener.
+//! new releases, what friends are listening to, and the listener.
 
 use super::*;
 use rust_glass::{
@@ -20,19 +20,26 @@ struct Light {
     shown: Spring,
 }
 
-/// Where the parts are: the arrows, Home, the field, listening activity and the picture.
-fn parts(a: Rect) -> [Rect; 5] {
+/// Where the parts are: the arrows, Home, the field, new releases, listening activity and the picture.
+fn parts(a: Rect) -> [Rect; 6] {
     let h = a.height();
     // Next to a side panel in a small window the search needs the room more than they do.
-    let (pair, gap) = if a.width() < 430. { (68., 6.) } else { (2. * h, APART) };
+    let (pair, gap, apart) = if a.width() < 324. {
+        (36., 4., 4.)
+    } else if a.width() < 430. {
+        (68., 6., APART)
+    } else {
+        (2. * h, APART, APART)
+    };
     let back = sub(a, 0., 0., pair, h);
     let me = sub(a, a.width() - h, 0., h, h);
-    let friends = sub(a, a.width() - 2. * h - APART, 0., h, h);
-    let (from, to) = (back.right() + gap, friends.left() - gap);
+    let friends = sub(a, a.width() - 2. * h - apart, 0., h, h);
+    let bell = sub(a, a.width() - 3. * h - 2. * apart, 0., h, h);
+    let (from, to) = (back.right() + gap, bell.left() - gap);
     let field = (to - from - h - CLOSE).clamp(40., 520.);
     let whole = h + CLOSE + field;
     let x = (a.center().x - whole * 0.5).clamp(from, (to - whole).max(from)).round();
-    [back, rect(x, a.top(), h, h), rect(x + h + CLOSE, a.top(), field, h), friends, me]
+    [back, rect(x, a.top(), h, h), rect(x + h + CLOSE, a.top(), field, h), bell, friends, me]
 }
 
 /// A layer above the page for something that brings its own glass.
@@ -53,7 +60,7 @@ pub fn search_hint(ui: &mut Ui, w: f32) -> &'static str {
 impl Desk {
     pub fn toolbar(&mut self, ctx: &mut Context, a: Rect, shown: f32, lang_alpha: f32) {
         let ppp = ctx.pixels_per_point;
-        let [back, home, field, friends, me] = parts(a).map(|r| r.snap(ppp));
+        let [back, home, field, bell, friends, me] = parts(a).map(|r| r.snap(ppp));
         self.v.floating[1..4].copy_from_slice(&[back, home.union(field), me]);
         let thick = ctx.theme.thick;
         afloat(ctx, "history", back, shown, |ui| self.history_pair(ui, back, thick));
@@ -69,6 +76,10 @@ impl Desk {
         region(ctx, "me", me, |ui| {
             ui.opacity = shown;
             self.me(ui, me.shrink(3.))
+        });
+        Panel::new("new-releases", bell).presence(shown).corner(button_corner(bell.height())).padding(0.).show(ctx, |ui| {
+            ui.opacity = shown;
+            self.new_releases_button(ui, bell.shrink(4.))
         });
         Panel::new("listening-activity", friends).presence(shown).corner(button_corner(friends.height())).padding(0.).show(ctx, |ui| {
             ui.opacity = shown;
@@ -201,10 +212,17 @@ mod tests {
     fn the_parts_never_touch_and_the_search_keeps_its_room() {
         for w in 286..1700 {
             let a = rect(20., 10., w as f32, 44.);
-            let [back, home, field, friends, me] = parts(a);
-            assert!(back.right() < home.left() && home.right() < field.left() && field.right() < friends.left() && friends.right() < me.left(), "{w}");
+            let [back, home, field, bell, friends, me] = parts(a);
+            assert!(
+                back.right() < home.left()
+                    && home.right() < field.left()
+                    && field.right() < bell.left()
+                    && bell.right() < friends.left()
+                    && friends.right() < me.left(),
+                "{w}"
+            );
             assert!(back.left() == a.left() && me.right() == a.right());
-            assert!(friends.width() == a.height());
+            assert!(bell.width() == a.height() && friends.width() == a.height());
             assert!(field.width() >= 40. && field.width() <= 520., "{w}: {field:?}");
             if w > 1000 {
                 assert!((home.left() + field.right() - 2. * a.center().x).abs() <= 1.01, "in the middle together");

@@ -987,5 +987,15 @@
  "Check your connection and try again.": "Kontrollera anslutningen och försök igen.",
  "No listening activity": "Ingen lyssningsaktivitet",
  "What the people you follow play on Spotify shows here.": "Här visas vad personer du följer spelar på Spotify.",
- "now": "nu"
+ "now": "nu",
+ "New releases": "Nya utgivelser",
+ "What's New": "Vad är nytt",
+ "The latest releases from artists, podcasts, and shows you follow.": "De senaste utgivningarna från artister, poddar och program du följer.",
+ "Clear filters": "Rensa filter",
+ "Nothing new in music": "Inget nytt i musik",
+ "Follow your favorite artists and we'll keep you updated on them.": "Följ dina favoritartister så håller vi dig uppdaterad.",
+ "Nothing new in podcasts": "Inget nytt i poddar",
+ "Follow your favorite podcasts and we'll keep you updated on them.": "Följ dina favoritpoddar så håller vi dig uppdaterad.",
+ "We don't have any updates for you yet": "Vi har inga uppdateringar för dig än",
+ "When there's news, we'll post it here. Follow your favorite artists and podcasts to stay updated on them too.": "När det finns nyheter publicerar vi dem här. Följ dina favoritartister och poddar för att hålla dig uppdaterad."
 }

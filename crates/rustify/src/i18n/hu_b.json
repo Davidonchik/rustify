@@ -987,5 +987,15 @@
  "Check your connection and try again.": "Ellenőrizd a kapcsolatot, és próbáld újra.",
  "No listening activity": "Nincs zenehallgatási tevékenység",
  "What the people you follow play on Spotify shows here.": "Itt jelenik meg, mit hallgatnak a Spotifyon azok, akiket követsz.",
- "now": "most"
+ "now": "most",
+ "New releases": "Új megjelenések",
+ "What's New": "Mi az új",
+ "The latest releases from artists, podcasts, and shows you follow.": "A legújabb megjelenések az általad követett előadóktól, podcastoktól és műsoroktól.",
+ "Clear filters": "Szűrők törlése",
+ "Nothing new in music": "Nincs újdonság a zenében",
+ "Follow your favorite artists and we'll keep you updated on them.": "Kövesd kedvenc előadóidat, és értesítünk a hírekről.",
+ "Nothing new in podcasts": "Nincs újdonság a podcastokban",
+ "Follow your favorite podcasts and we'll keep you updated on them.": "Kövesd kedvenc podcastjaidat, és értesítünk a hírekről.",
+ "We don't have any updates for you yet": "Még nincsenek frissítéseink a számodra",
+ "When there's news, we'll post it here. Follow your favorite artists and podcasts to stay updated on them too.": "Ha hírek vannak, itt közzétesszük őket. Kövesd kedvenc előadóidat és podcastjaidat, hogy naprakész maradj."
 }

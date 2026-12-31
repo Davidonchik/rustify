@@ -172,7 +172,7 @@ async fn report_leads(pf: &Pathfinder, sp: &SpClient) -> String {
         out += &format!("artist page: appears on {}, related {}, featuring {}\n", a.appears_on.len(), a.related.len(), a.featuring.len())
     }
     for shelf in [ArtistShelf::AppearsOn, ArtistShelf::Related, ArtistShelf::Featuring] {
-        out += &format!("{shelf:?}: {}\n", load_artist_shelf(pf, artist, shelf).await.map_or_else(|e| format!("{e:?}"), |(name, c)| format!("{name}, {}", c.len())))
+        out += &format!("{shelf:?}: {}\n", load_artist_shelf(pf, artist, shelf).await.map_or_else(|e| format!("{e:?}"), |(name, c, cut)| format!("{name}, {}{}", c.len(), if cut { " cut" } else { "" })))
     }
     if let Ok(s) = load_search(pf, "Huberman Lab").await {
         if let Some(c) = s.podcasts.first() {

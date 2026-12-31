@@ -613,6 +613,7 @@ impl Desk {
             movie: Default::default(),
             mixer: Default::default(),
             friends: Default::default(),
+            new_releases: Default::default(),
             themes: Default::default(),
             picture: Default::default(),
             updater: Default::default(),
@@ -666,6 +667,7 @@ impl Desk {
         d.v.transition_at = -1.;
         d.v.entered = -1.;
         d.jobs.history();
+        d.refresh_new_releases();
         if user_data::OWN_NAME.is_none() {
             d.updater.check(false)
         }
@@ -1051,6 +1053,9 @@ impl Desk {
         }
         self.ensure(&r);
         self.route = r;
+        if self.route == Route::Home(WHATS_NEW.into()) {
+            self.mark_new_releases_seen()
+        }
         if matches!(self.route, Route::Recents(_))
             && self.pages.contains_key(&self.route)
             && !self.loading.contains_key(&self.route)
@@ -2243,6 +2248,7 @@ impl Desk {
         self.remember_heard();
         self.dj_tick(ctx);
         self.friends_tick(ctx);
+        self.new_releases_tick(ctx);
         self.sleep_poll(Some(ctx));
         ctx.quality = if self.extra.eco || self.pace.simple() && !self.extra.no_tune {
             Quality::Low
@@ -2268,6 +2274,10 @@ impl Desk {
                     }
                 }
                 Event::PlaylistMix(_, Err(_)) => (),
+                Event::NewReleases(request, result) => {
+                    self.new_releases_loaded(request, result);
+                    ctx.request_repaint();
+                }
                 Event::DjAccess(value) => {
                     if let Some(allowed) = value {
                         self.set_dj_access(allowed);

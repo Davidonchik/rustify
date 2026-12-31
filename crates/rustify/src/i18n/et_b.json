@@ -987,5 +987,15 @@
  "Check your connection and try again.": "Kontrolli ühendust ja proovi uuesti.",
  "No listening activity": "Kuulamistegevust pole",
  "What the people you follow play on Spotify shows here.": "Siin kuvatakse, mida sinu jälgitavad inimesed Spotifys kuulavad.",
- "now": "praegu"
+ "now": "praegu",
+ "New releases": "Uued väljaanded",
+ "What's New": "Mis on uut",
+ "The latest releases from artists, podcasts, and shows you follow.": "Uusimad väljaanded artistidelt, taskuhäälingutelt ja saadetelt, mida jälgid.",
+ "Clear filters": "Tühjenda filtrid",
+ "Nothing new in music": "Muusikas pole midagi uut",
+ "Follow your favorite artists and we'll keep you updated on them.": "Jälgi oma lemmikartiste ja hoiame sind kursis.",
+ "Nothing new in podcasts": "Taskuhäälingutes pole midagi uut",
+ "Follow your favorite podcasts and we'll keep you updated on them.": "Jälgi oma lemmiktaskuhäälinguid ja hoiame sind kursis.",
+ "We don't have any updates for you yet": "Meil pole sulle veel uuendusi",
+ "When there's news, we'll post it here. Follow your favorite artists and podcasts to stay updated on them too.": "Kui uudiseid on, avaldame need siin. Jälgi oma lemmikartiste ja taskuhäälinguid, et kursis olla."
 }
