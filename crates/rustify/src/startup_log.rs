@@ -99,7 +99,7 @@ fn redirect_console(file: &File) {
     let Ok(clone) = file.try_clone() else { return };
     let _ = CONSOLE_FILE.set(clone);
     let Some(stored) = CONSOLE_FILE.get() else { return };
-    let handle = HANDLE(stored.as_raw_handle() as isize);
+    let handle = HANDLE(stored.as_raw_handle() as _);
     let output = unsafe { SetStdHandle(STD_OUTPUT_HANDLE, handle) }.is_ok();
     let error = unsafe { SetStdHandle(STD_ERROR_HANDLE, handle) }.is_ok();
     if output || error {
