@@ -52,6 +52,8 @@ A focused update after 0.2.2: Canvas in every theme, playlist mixes synced from 
 
 Choose **Update Now** when prompted or open **Settings → Check for updates**. This works from 0.2.1 and earlier releases with the built-in updater.
 
+> **Fork update-link limitation:** the Windows 0.2.3 fix build in this repository does not patch the built-in update link. It still uses the original `Davidonchik/rustify` release feed. Unless the original repository owner adds these fixes upstream, Rustify 0.2.4 and newer can still crash on the affected AMD Dx12 path.
+
 ## Downloads
 
 | Platform | Files |

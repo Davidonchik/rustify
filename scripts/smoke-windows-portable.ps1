@@ -1,14 +1,16 @@
 param(
     [Parameter(Mandatory = $true)][string]$ExePath,
-    [int]$TimeoutSeconds = 120
+    [int]$TimeoutSeconds = 120,
+    [switch]$Setup
 )
 
 $ErrorActionPreference = 'Stop'
 $exe = [IO.Path]::GetFullPath($ExePath)
 $log = [IO.Path]::ChangeExtension($exe, '.log')
+$kind = if ($Setup) { 'Setup' } else { 'portable' }
 
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    throw "Portable executable not found: $exe"
+    throw "$kind executable not found: $exe"
 }
 if (Test-Path -LiteralPath $log) {
     Remove-Item -LiteralPath $log -Force
@@ -41,15 +43,25 @@ try {
     }
 
     $text = [IO.File]::ReadAllText($log)
-    $required = @(
-        'diagnostics initialized',
-        'program started',
-        'opening the main window and graphics renderer',
-        'graphics ready:',
-        'first UI frame completed',
-        'smoke test: first UI frame reached; closing',
-        'program ended'
-    )
+    $required = if ($Setup) {
+        @(
+            'diagnostics initialized',
+            'program started',
+            'graphics ready:',
+            'setup smoke test: first UI frame reached; closing',
+            'program ended'
+        )
+    } else {
+        @(
+            'diagnostics initialized',
+            'program started',
+            'opening the main window and graphics renderer',
+            'graphics ready:',
+            'first UI frame completed',
+            'smoke test: first UI frame reached; closing',
+            'program ended'
+        )
+    }
     foreach ($marker in $required) {
         if (-not $text.Contains($marker)) {
             throw "Smoke log is missing required stage '$marker'"
@@ -66,11 +78,11 @@ try {
         throw "Rustify exited with code $exitCode"
     }
 
-    Write-Output "Windows portable smoke test passed: $exe"
-    Write-Output "Portable diagnostic log: $log"
+    Write-Output "Windows $kind smoke test passed: $exe"
+    Write-Output "$kind diagnostic log: $log"
 }
 catch {
-    Write-Output "Windows portable smoke test failed for $exe"
+    Write-Output "Windows $kind smoke test failed for $exe"
     if (Test-Path -LiteralPath $log -PathType Leaf) {
         Write-Output "--- last 100 log lines ---"
         Get-Content -LiteralPath $log -Tail 100

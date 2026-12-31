@@ -365,6 +365,15 @@ impl App for Setup {
         }
     }
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+        #[cfg(feature = "windows-debug")]
+        if crate::smoke_test_requested() {
+            static FIRST_FRAME: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(true);
+            if FIRST_FRAME.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                crate::debug_trace("setup smoke test: first UI frame reached; closing");
+                ctx.host_commands.push(HostCommand::Close);
+            }
+        }
         self.poll(ctx);
         self.drives.update(ctx, &self.dir);
         if self.task.is_none() && ctx.input.take_key(Key::Escape) {

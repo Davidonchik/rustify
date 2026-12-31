@@ -1,8 +1,8 @@
-name: Windows portable debug build
+name: Windows portable and Setup build
 
 # Cross-build on Ubuntu so a stalled Windows runner pool does not block the
-# diagnostic build. A separate Windows job runs the exact artifact and must pass
-# before the release job publishes it.
+# diagnostic build. A separate Windows job runs both exact artifacts and must
+# pass before the release jobs publish them.
 # Rust 1.101 uses native TLS on windows-gnu. Ubuntu's older GNU ld can emit
 # HIGHLOW relocations into TLS instructions, which Windows then corrupts during
 # ASLR. Keep MinGW GCC for its library and entry-point setup, but direct it to
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   portable:
-    name: Cross-build portable Windows debug executable
+    name: Cross-build Windows portable and Setup executables
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -78,27 +78,49 @@ jobs:
             done
           fi
 
-      - name: Package the portable executable
+      - name: Package portable and Setup executables
         shell: bash
         run: |
           set -eu
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir -p dist/windows
-          cp target/x86_64-pc-windows-gnu/release/Rustify.exe "dist/windows/Rustify-$version-windows-x86_64.exe"
-          test -s "dist/windows/Rustify-$version-windows-x86_64.exe"
-          x86_64-w64-mingw32-objdump -f "dist/windows/Rustify-$version-windows-x86_64.exe" | head -20
+          portable="dist/windows/Rustify-$version-windows-x86_64.exe"
+          setup="dist/windows/Rustify-$version-windows-x86_64-Setup.exe"
+          cp target/x86_64-pc-windows-gnu/release/Rustify.exe "$portable"
+          cp "$portable" "$setup"
+          # Setup removes this trailer when it installs the portable payload.
+          printf '%s' 'Rustify.Setup.v1' >> "$setup"
+          test -s "$portable"
+          test -s "$setup"
+          python3 - "$portable" "$setup" <<'PY'
+          from pathlib import Path
+          import sys
+
+          portable, setup = (Path(arg) for arg in sys.argv[1:])
+          trailer = b"Rustify.Setup.v1"
+          if len(trailer) != 16:
+              raise SystemExit("the Setup trailer must be 16 bytes")
+          if setup.read_bytes() != portable.read_bytes() + trailer:
+              raise SystemExit("Setup must contain the exact portable payload plus its trailer")
+          print(f"Verified Setup payload: {setup}")
+          PY
+          x86_64-w64-mingw32-objdump -f "$portable" | head -20
+          x86_64-w64-mingw32-objdump -f "$setup" | head -20
 
       - name: Reject corrupt executable relocations
         shell: bash
         run: |
           set -eu
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          if ! output=$(python3 scripts/check-windows-pe-relocations.py \
-            "dist/windows/Rustify-$version-windows-x86_64.exe" 2>&1); then
-            printf '%s\n' "$output" | sed 's/%/%25/g; s/\r/%0D/g; s/^/::error::/'
-            exit 1
-          fi
-          printf '%s\n' "$output"
+          for exe in \
+            "dist/windows/Rustify-$version-windows-x86_64.exe" \
+            "dist/windows/Rustify-$version-windows-x86_64-Setup.exe"; do
+            if ! output=$(python3 scripts/check-windows-pe-relocations.py "$exe" 2>&1); then
+              printf '%s\n' "$output" | sed 's/%/%25/g; s/\r/%0D/g; s/^/::error::/'
+              exit 1
+            fi
+            printf '%s\n' "$output"
+          done
 
       - name: Save the executable artifact
         uses: actions/upload-artifact@v4
@@ -111,15 +133,18 @@ jobs:
         run: |
           set -eu
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          exe="dist/windows/Rustify-$version-windows-x86_64.exe"
-          x86_64-w64-mingw32-objdump -p "$exe" | grep 'DLL Name' || true
-          if x86_64-w64-mingw32-objdump -p "$exe" | grep -Ei 'DLL Name: (libgcc|libwinpthread|libstdc++)'; then
-            echo "This executable needs MinGW runtime DLLs; refusing to publish a broken single-file package" >&2
-            exit 1
-          fi
+          for exe in \
+            "dist/windows/Rustify-$version-windows-x86_64.exe" \
+            "dist/windows/Rustify-$version-windows-x86_64-Setup.exe"; do
+            x86_64-w64-mingw32-objdump -p "$exe" | grep 'DLL Name' || true
+            if x86_64-w64-mingw32-objdump -p "$exe" | grep -Ei 'DLL Name: (libgcc|libwinpthread|libstdc++)'; then
+              echo "This executable needs MinGW runtime DLLs; refusing to publish a broken single-file package" >&2
+              exit 1
+            fi
+          done
 
   smoke:
-    name: Run the exact portable executable on Windows
+    name: Run the exact portable and Setup executables on Windows
     needs: portable
     runs-on: windows-latest
     steps:
@@ -129,7 +154,7 @@ jobs:
           name: rustify-windows-portable-debug
           path: dist/windows
 
-      - name: Smoke-test startup and the beside-executable log
+      - name: Smoke-test both executables and beside-executable logs
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -137,6 +162,11 @@ jobs:
           $exe = Join-Path $env:GITHUB_WORKSPACE "dist/windows/Rustify-$version-windows-x86_64.exe"
           $script = Join-Path $env:GITHUB_WORKSPACE 'scripts/smoke-windows-portable.ps1'
           pwsh -NoProfile -File $script -ExePath $exe
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          $setup = Join-Path $env:GITHUB_WORKSPACE "dist/windows/Rustify-$version-windows-x86_64-Setup.exe"
+          pwsh -NoProfile -File $script -ExePath $setup -Setup
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
@@ -215,3 +245,51 @@ jobs:
               --notes-file "$readme" --prerelease --latest=false
           fi
           echo "Portable debug release: https://github.com/$REPO/releases/tag/$tag"
+
+  fix-publish:
+    name: Publish Windows fix with Setup and portable
+    needs: smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustify-windows-portable-debug
+          path: dist/windows
+
+      - name: Publish the setup and portable fix prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          portable_name="Rustify-$version-windows-x86_64.exe"
+          setup_name="Rustify-$version-windows-x86_64-Setup.exe"
+          portable="dist/windows/$portable_name"
+          setup="dist/windows/$setup_name"
+          test -f "$portable"
+          test -f "$setup"
+          tag="windows-$version-fix"
+          readme="Rustify-$version-windows-fix-README.txt"
+          sums="Rustify-$version-windows-fix-SHA256SUMS.txt"
+          {
+            cat WINDOWS_FIX_RELEASE.md
+            printf '\nBuilt from commit %s with the forced-LLD MinGW toolchain.\n' "${SHA:0:7}"
+          } > "$readme"
+          (cd dist/windows && sha256sum "$portable_name" "$setup_name") > "$sums"
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$REPO/git/refs/tags/$tag" -F sha="$SHA" -F force=true >/dev/null
+            gh release edit "$tag" --repo "$REPO" \
+              --target "$SHA" \
+              --title "Rustify $version Windows fix (Setup and portable)" \
+              --notes-file "$readme" --prerelease --latest=false
+            gh release upload "$tag" "$portable" "$setup" "$readme" "$sums" --clobber --repo "$REPO"
+          else
+            gh release create "$tag" "$portable" "$setup" "$readme" "$sums" --repo "$REPO" \
+              --target "$SHA" --title "Rustify $version Windows fix (Setup and portable)" \
+              --notes-file "$readme" --prerelease --latest=false
+          fi
+          echo "Windows fix release: https://github.com/$REPO/releases/tag/$tag"
