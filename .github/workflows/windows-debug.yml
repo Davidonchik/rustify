@@ -88,11 +88,13 @@ jobs:
 
           Diagnostics
           -----------
-          At launch, Rustify creates a log next to the executable with the same
+          At launch, Rustify appends to a log next to the executable with the same
           name but a .log extension: ${name%.exe}.log
-          If the program crashes, send that log file. Its last lines identify
-          the startup or graphics stage reached; Rust panics and Windows native
-          exceptions are recorded when Windows can report them.
+          Each launch has a PID and executable header; console output is redirected
+          to this file in the debug build. If the program crashes, send that log file.
+          Its last lines identify the startup or graphics stage reached; Rust panics
+          and Windows native exceptions are recorded when Windows can report them.
+          Native exception records include the fault address and CPU context.
 
           Close other Rustify windows before launching this copy. Settings are
           shared with the installed version. This is an unsigned test build, so

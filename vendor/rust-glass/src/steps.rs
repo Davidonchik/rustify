@@ -21,6 +21,8 @@ pub(crate) fn note(step: impl Display) {
         return;
     }
     let line = step.to_string();
-    eprintln!("Rustify: {line}");
+    if std::env::var_os("RUSTIFY_LOG_REDIRECT").is_none() {
+        eprintln!("Rustify: {line}");
+    }
     crate::gpu::trace(&line);
 }
