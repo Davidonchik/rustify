@@ -990,5 +990,5 @@
  "now": "most",
  "Lyrics sources": "Dalszövegforrások",
  "Prioritize Apple-style lyrics": "Apple stílusú szövegek előnyben",
- "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "A lista első, időzített szöveget adó forrását használjuk. Az Apple stílus előnyben részesítésével ez azonnal megjelenik, majd az lrc.red szóról szóra időzített szövegére vált, amint megvan."
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Ha az Apple stílus előnyben van, az lrc.red szóról szóra időzített szövege nyer, utána más források szóról szóra időzített szövege. Kikapcsolva az első, időzített szöveget adó forrást használjuk."
 }

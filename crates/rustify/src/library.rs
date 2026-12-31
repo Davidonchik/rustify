@@ -2363,7 +2363,7 @@ impl Desk {
             return;
         }
         if query.is_empty() {
-            ui.styled_text(tr("The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found."), TextStyle::new(14.).wrap(ui.available_width()), muted_color());
+            ui.styled_text(tr("With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used."), TextStyle::new(14.).wrap(ui.available_width()), muted_color());
         }
         if switch {
             if !query.is_empty() {

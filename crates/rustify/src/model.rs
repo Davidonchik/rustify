@@ -894,7 +894,7 @@ pub struct Extras {
     pub lyric_order: Vec<String>,
     #[serde(default)]
     pub lyric_off: Vec<String>,
-    /// Off unless set: Apple-style lyrics timed word by word replace those of the other sources.
+    /// Off unless set: Apple-style lyrics timed word by word win over the order, then any that are.
     #[serde(default)]
     pub lyric_no_apple_first: bool,
     /// From before there were modes. [`Desk::new`] turns it into one.

@@ -990,5 +990,5 @@
  "now": "şimdi",
  "Lyrics sources": "Şarkı sözü kaynakları",
  "Prioritize Apple-style lyrics": "Apple tarzı sözlere öncelik ver",
- "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "Listede senkronize sözü olan ilk kaynak kullanılır. Apple tarzı öncelik açıkken sözler hemen gösterilir, lrc.red'in kelime kelime sözleri bulununca onlara geçilir."
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Apple tarzı öncelik açıkken lrc.red'in kelime kelime sözleri, ardından diğer kaynakların kelime kelime sözleri kazanır. Kapalıyken senkronize sözü olan ilk kaynak kullanılır."
 }

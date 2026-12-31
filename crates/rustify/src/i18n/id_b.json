@@ -995,5 +995,5 @@
  "now": "baru saja",
  "Lyrics sources": "Sumber lirik",
  "Prioritize Apple-style lyrics": "Utamakan lirik gaya Apple",
- "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "Sumber pertama di daftar ini yang punya lirik tersinkron akan dipakai. Dengan prioritas gaya Apple, lirik itu langsung tampil, lalu diganti lirik kata demi kata dari lrc.red setelah ditemukan."
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Saat prioritas gaya Apple aktif, lirik kata demi kata dari lrc.red diutamakan, lalu lirik kata demi kata dari sumber lain. Saat nonaktif, sumber pertama dengan lirik tersinkron yang dipakai."
 }

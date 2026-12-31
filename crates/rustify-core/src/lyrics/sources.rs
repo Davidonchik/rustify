@@ -1,9 +1,10 @@
 //! Which sources are asked for lyrics, and whose answer is shown.
 //!
-//! All sources that are on are asked at once, and the first of them in the listener's order that has
-//! timed lines is shown, else the first with any words. With Apple-style lyrics prioritized, those
-//! timed word by word take over from whichever that is. So that they cost no waiting, the others' are
-//! shown as soon as they are there and replaced once Apple's arrive.
+//! All sources that are on are asked at once. Without priority for Apple-style lyrics the first of
+//! them in the listener's order that has timed lines is shown, else the first with any words. With it,
+//! Apple-style lyrics timed word by word win, else the first in the order that times words, and only
+//! then the order alone decides. So that this costs no waiting, the first lyrics are shown as soon as
+//! they are there and replaced if better ones arrive.
 use super::{apple, load_lrclib, load_spotify, netease, precision, Lyrics};
 use crate::catalog::{load_track, Track};
 use crate::client::ApiClient;
@@ -64,7 +65,7 @@ pub struct LyricSources {
     /// Every source once, first the one that is preferred.
     pub order: Vec<LyricSource>,
     pub off: Vec<LyricSource>,
-    /// Apple-style lyrics timed word by word replace those of the sources above them.
+    /// Apple-style lyrics timed word by word win, and without them any that are, over the order.
     pub apple_first: bool,
 }
 
@@ -130,8 +131,9 @@ fn choose(plan: &[LyricSource], answers: &[Option<Answer>], apple_first: bool) -
         return Some(apple);
     }
     let first = |least: u8| answers.iter().position(|a| level(a).is_some_and(|l| l >= least));
-    // Timed lines, else any words, else a source that says the song has none.
-    first(BY_LINE).or_else(|| first(1)).or_else(|| first(0))
+    // Words before lines where Apple-style lyrics are wanted, then timed lines, any words, and a
+    // source that says the song has none.
+    apple_first.then(|| first(BY_WORD)).flatten().or_else(|| first(BY_LINE)).or_else(|| first(1)).or_else(|| first(0))
 }
 
 /// Whether no answer still to come can change the choice.
@@ -146,15 +148,20 @@ fn settled(plan: &[LyricSource], answers: &[Option<Answer>], apple_first: bool) 
             _ => (),
         }
     }
-    choose(plan, answers, apple_first).is_some_and(|best| level(&answers[best]) >= Some(BY_LINE) && answers[..best].iter().all(Option::is_some))
+    // With the priority a source further down can still time the words that one above did not.
+    let enough = if apple_first { BY_WORD } else { BY_LINE };
+    choose(plan, answers, apple_first).is_some_and(|best| level(&answers[best]) >= Some(enough) && answers[..best].iter().all(Option::is_some))
 }
 
-/// What can be shown while Apple-style lyrics may still take over: nothing further up the order is
-/// awaited but theirs.
+/// What can be shown while better lyrics may still come: the choice so far, once no source is awaited
+/// that stands above the first with timed lines. Apple's are not waited for.
 fn showable(plan: &[LyricSource], answers: &[Option<Answer>], apple_first: bool) -> Option<usize> {
-    let apple = taking_over(plan, apple_first)?;
-    let best = choose(plan, answers, apple_first).filter(|&i| level(&answers[i]) >= Some(BY_LINE))?;
-    answers[..best].iter().enumerate().all(|(i, a)| i == apple || a.is_some()).then_some(best)
+    if !apple_first {
+        return None;
+    }
+    let apple = plan.iter().position(|s| *s == LyricSource::Apple);
+    let timed = answers.iter().position(|a| level(a) >= Some(BY_LINE))?;
+    answers[..timed].iter().enumerate().all(|(i, a)| Some(i) == apple || a.is_some()).then(|| choose(plan, answers, apple_first)).flatten()
 }
 
 /// The lyrics of source `at`, mended with the other records where they are Spotify's or LRCLIB's.
@@ -235,21 +242,20 @@ async fn gather(plan: &[LyricSource], apple_first: bool, grace: Duration, mut as
     // Waited long enough for those further up the order.
     let mut late = false;
     while !settled(plan, &answers, apple_first) {
-        let awaiting_apple = taking_over(plan, apple_first).is_some_and(|i| answers[i].is_none());
-        if late && !awaiting_apple {
-            break;
-        }
         let next = match deadline.filter(|_| !late) {
             Some(at) => match tokio::time::timeout_at(at, asked.join_next()).await {
                 Ok(next) => next,
                 Err(_) => {
                     late = true;
-                    // What is there is shown; only Apple's are still waited for.
-                    if awaiting_apple {
-                        if let Some(lyrics) = choose(plan, &answers, apple_first).and_then(|i| lyrics_of(plan, &answers, i)) {
-                            if let Some(early) = early.take() {
-                                early(lyrics)
-                            }
+                    // Without the priority that is the end of it. With it, what is there is shown,
+                    // and better lyrics are still waited for.
+                    if !apple_first {
+                        break;
+                    }
+                    let shown = choose(plan, &answers, apple_first).and_then(|i| lyrics_of(plan, &answers, i)).filter(|l| !l.lines.is_empty());
+                    if let Some(lyrics) = shown {
+                        if let Some(early) = early.take() {
+                            early(lyrics)
                         }
                     }
                     continue;
@@ -296,10 +302,14 @@ mod tests {
     }
 
     #[test]
-    fn the_order_decides_unless_apple_has_the_words() {
+    fn the_order_decides_unless_words_are_timed() {
         let plan = [Lrclib, Apple, Spotify, Netease];
         assert_eq!(shown(&plan, vec![Some(lyrics("l", 3)), Some(lyrics("a", 3)), None, None]), "a");
-        assert_eq!(shown(&plan, vec![Some(lyrics("l", 2)), Some(lyrics("a", 2)), None, Some(lyrics("n", 3))]), "l");
+        // Without Apple's words, anyone's words come before lines, in the order.
+        assert_eq!(shown(&plan, vec![Some(lyrics("l", 2)), Some(lyrics("a", 2)), None, Some(lyrics("n", 3))]), "n");
+        assert_eq!(shown(&plan, vec![Some(lyrics("l", 2)), Some(Ok(None)), Some(lyrics("s", 3)), Some(lyrics("n", 3))]), "s");
+        assert_eq!(shown(&plan, vec![Some(lyrics("l", 2)), Some(lyrics("a", 2)), Some(lyrics("s", 2)), None]), "l");
+        assert_eq!(in_order(&plan, vec![Some(lyrics("l", 2)), Some(lyrics("a", 2)), None, Some(lyrics("n", 3))]), "l");
         assert_eq!(shown(&plan, vec![Some(lyrics("l", 1)), Some(Ok(None)), Some(lyrics("s", 2)), None]), "s");
         assert_eq!(shown(&plan, vec![Some(lyrics("l", 0)), Some(Ok(None)), Some(lyrics("s", 1)), None]), "s");
         assert_eq!(in_order(&plan, vec![Some(lyrics("l", 2)), Some(lyrics("a", 3)), None, None]), "l");
@@ -329,7 +339,9 @@ mod tests {
         let plan = [Lrclib, Apple, Spotify, Netease];
         assert!(!settled(&plan, &[Some(lyrics("l", 3)), None, None, None], true));
         assert!(settled(&plan, &[None, Some(lyrics("a", 3)), None, None], true));
-        assert!(settled(&plan, &[Some(lyrics("l", 2)), Some(Ok(None)), None, None], true));
+        assert!(!settled(&plan, &[Some(lyrics("l", 2)), Some(Ok(None)), None, None], true), "a source below may time the words");
+        assert!(settled(&plan, &[Some(lyrics("l", 3)), Some(Ok(None)), None, None], true));
+        assert!(settled(&plan, &[Some(lyrics("l", 2)), Some(Ok(None)), None, None], false));
         assert!(!settled(&plan, &[None, Some(Ok(None)), Some(lyrics("s", 2)), None], true));
         assert!(!settled(&plan, &[Some(lyrics("l", 1)), Some(Ok(None)), None, None], true));
         assert!(settled(&[], &[], true));
@@ -366,12 +378,32 @@ mod tests {
         // LRCLIB is slow: Spotify's are shown once the wait is over, and Apple's still replace them.
         let out = run(&plan, true, vec![(5000, lyrics("l", 2)), (400, lyrics("a", 3)), (10, lyrics("s", 2))]).await;
         assert_eq!(out, said("s", "a"));
+        // Apple has nothing: words from further down replace the lines shown first.
+        let out = run(&plan, true, vec![(10, lyrics("l", 2)), (60, Ok(None)), (400, lyrics("s", 3))]).await;
+        assert_eq!(out, said("l", "s"));
         // Without the priority nothing is waited for below the one shown.
         let out = run(&plan, false, vec![(10, lyrics("l", 2)), (5000, lyrics("a", 3)), (5000, Ok(None))]).await;
         assert_eq!(out, said("", "l"));
         // And nobody waits for long for those above it.
         let out = run(&plan, false, vec![(5000, lyrics("l", 2)), (10, lyrics("a", 3)), (5000, Ok(None))]).await;
         assert_eq!(out, said("", "a"));
+    }
+
+    /// Line-synced lyrics as they can come: the only tag inside a line is that of its end. Chinese has no
+    /// spaces, and the whole line is then one "word".
+    const BY_THE_LINE: &str = "[00:01.00]<00:01.00>听见了吗<00:03.00>\n[00:03.00]<00:03.00>有没有听见<00:05.00>";
+
+    #[tokio::test]
+    async fn words_timed_later_replace_lines_with_a_single_time_each() {
+        let found = |l: Lyrics, name: &str| -> Answer { Ok(Some(Found { lyrics: Lyrics { provider: Some(name.into()), ..l }, others: Vec::new() })) };
+        let lines = super::super::parse_lrc(true, BY_THE_LINE.as_bytes()).unwrap();
+        assert_eq!(precision(&lines), BY_LINE);
+        let words = "[00:01.00]<00:01.00>听<00:01.50>见<00:02.00>了<00:02.50>吗<00:03.00>\n[00:03.00]<00:03.00>有<00:03.50>没<00:04.00>有<00:05.00>";
+        let words = super::super::parse_lrc(true, words.as_bytes()).unwrap();
+        assert_eq!(precision(&words), BY_WORD);
+        let plan = [Lrclib, Apple, Netease];
+        let out = run(&plan, true, vec![(10, found(lines, "l")), (60, Ok(None)), (400, found(words, "n"))]).await;
+        assert_eq!(out, (Some("l".into()), "n".into()));
     }
 
     #[test]

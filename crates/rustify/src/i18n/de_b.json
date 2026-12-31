@@ -988,5 +988,5 @@
  "now": "jetzt",
  "Lyrics sources": "Songtext-Quellen",
  "Prioritize Apple-style lyrics": "Texte im Apple-Stil bevorzugen",
- "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "Verwendet wird die erste Quelle der Liste mit synchronisiertem Text. Mit Vorrang für den Apple-Stil erscheint er sofort und wird durch den Wort-für-Wort-Text von lrc.red ersetzt, sobald dieser gefunden ist."
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Ist der Vorrang für den Apple-Stil an, gewinnt der Wort-für-Wort-Text von lrc.red, danach Wort-für-Wort-Text aus anderen Quellen. Ist er aus, wird die erste Quelle mit synchronisiertem Text verwendet."
 }

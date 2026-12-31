@@ -990,5 +990,5 @@
  "now": "tagad",
  "Lyrics sources": "Dziesmu vārdu avoti",
  "Prioritize Apple-style lyrics": "Dot priekšroku Apple stila vārdiem",
- "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "Tiek izmantots pirmais saraksta avots ar sinhronizētiem vārdiem. Dodot priekšroku Apple stilam, tie tiek parādīti uzreiz un, tiklīdz atrasti, aizstāti ar lrc.red pa vienam sinhronizētiem vārdiem."
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Kad ieslēgta priekšroka Apple stilam, uzvar lrc.red pa vienam sinhronizētie vārdi, tad pa vienam sinhronizētie vārdi no citiem avotiem. Kad tā izslēgta, tiek izmantots pirmais avots ar sinhronizētiem vārdiem."
 }

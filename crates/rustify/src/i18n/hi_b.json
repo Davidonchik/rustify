@@ -990,5 +990,5 @@
  "now": "अभी",
  "Lyrics sources": "लिरिक्स के स्रोत",
  "Prioritize Apple-style lyrics": "Apple जैसे लिरिक्स को प्राथमिकता दें",
- "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "सूची का पहला स्रोत इस्तेमाल होता है जिसमें सिंक किए गए लिरिक्स हों। Apple शैली की प्राथमिकता में वे तुरंत दिखते हैं, फिर मिलते ही lrc.red के शब्द-दर-शब्द लिरिक्स से बदल जाते हैं।"
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Apple शैली की प्राथमिकता चालू होने पर lrc.red के शब्द-दर-शब्द लिरिक्स सबसे पहले आते हैं, फिर दूसरे स्रोतों के शब्द-दर-शब्द लिरिक्स। बंद होने पर सिंक किए गए लिरिक्स वाला पहला स्रोत इस्तेमाल होता है।"
 }

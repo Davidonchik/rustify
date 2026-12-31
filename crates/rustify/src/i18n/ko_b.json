@@ -990,5 +990,5 @@
  "now": "방금",
  "Lyrics sources": "가사 소스",
  "Prioritize Apple-style lyrics": "Apple 스타일 가사 우선",
- "The first source in this list with synced lyrics is used. Apple-style priority shows it right away, then switches to lrc.red's word-by-word lyrics once found.": "목록에서 싱크 가사가 있는 첫 번째 소스를 사용합니다. Apple 스타일 우선이 켜져 있으면 바로 표시한 뒤, lrc.red의 단어별 가사를 찾으면 전환합니다."
+ "With Apple-style priority on, lrc.red's word-by-word lyrics win, then word-by-word lyrics from other sources. With it off, the first source with synced lyrics is used.": "Apple 스타일 우선이 켜져 있으면 lrc.red의 단어별 가사를 가장 먼저, 그다음 다른 소스의 단어별 가사를 사용합니다. 꺼져 있으면 싱크 가사가 있는 첫 번째 소스를 사용합니다."
 }
