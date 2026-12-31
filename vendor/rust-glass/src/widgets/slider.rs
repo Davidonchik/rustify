@@ -26,17 +26,23 @@ pub struct Slider<'a> {
     knob: Option<Color>,
     track: Option<Color>,
     tracking: bool,
+    thumb_bounds: Option<&'a mut Rect>,
 }
 
 impl<'a> Slider<'a> {
     /// Creates a slider for `value` within `range`.
     pub fn new(value: &'a mut f32, range: RangeInclusive<f32>) -> Self {
-        Self { value, range, step: None, width: None, scale: 1.0, tint: None, knob: None, track: None, tracking: false }
+        Self { value, range, step: None, width: None, scale: 1.0, tint: None, knob: None, track: None, tracking: false, thumb_bounds: None }
     }
     /// Follow a moving clock at the host's cadence without restarting the
     /// spring for every small update. Presses and large seeks still animate.
     pub fn tracking(mut self) -> Self {
         self.tracking = true;
+        self
+    }
+    /// Writes the drawn thumb bounds for an overlay that follows the slider.
+    pub fn thumb_bounds(mut self, bounds: &'a mut Rect) -> Self {
+        self.thumb_bounds = Some(bounds);
         self
     }
     /// Snap to multiples of `s`.
@@ -148,6 +154,9 @@ impl Widget for Slider<'_> {
         let knob = self.knob.unwrap_or(ui.surface.thumb_color());
         let track = Rect::from_center_size(r.rect.center(), vec2(w, track_h));
         let thumb = thumb_rect(ui.ctx, vec2(px, cy), &f).expand(if flat { 0.0 } else { 2.4 * k * near });
+        if let Some(bounds) = self.thumb_bounds {
+            *bounds = thumb;
+        }
         let glass = thumb_glass(ui.ctx, thumb, &f, knob, k);
         let step = self.step;
         let mut p = ui.painter();

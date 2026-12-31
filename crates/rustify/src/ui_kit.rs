@@ -1592,6 +1592,47 @@ pub fn steady<'a>(ui: &'a mut Ui, id: Id, a: Rect) -> Ui<'a> {
     s
 }
 
+/// A live percentage above the slider's drawn thumb.
+pub fn percent_bubble(ctx: &mut Context, r: &Response, thumb: Rect, value: f32, enabled: bool) {
+    let id = r.id.with("percent-bubble");
+    let shown = enabled && (r.hovered || r.held || ctx.shows_focus(r.id));
+    let was_shown: Option<bool> = ctx.get(id);
+    ctx.set(id, Some(shown));
+    let presence = id.with("presence");
+    if was_shown.is_none() && shown {
+        ctx.set(presence, Spring::new(0.0));
+    }
+
+    let t = ctx.animate_bool(presence, shown, Tuning::new(0.22, 1.0)).clamp(0.0, 1.0);
+    if !shown && t <= 0.001 {
+        return;
+    }
+    let text = format!("{:.0}%", value.clamp(0.0, 1.0) * 100.0);
+    let layout = ctx.text.layout(&text, &TextStyle::new(12.0).weight(Weight::Medium));
+    let width = layout.size.x + 22.0;
+    let size_id = id.with("width");
+    if shown && was_shown != Some(true) {
+        ctx.set(size_id, Spring::new(width));
+    }
+    let width = ctx.animate(size_id, width, Tuning::new(0.18, 1.0)).max(layout.size.x + 8.0);
+    if t <= 0.001 {
+        return;
+    }
+    let size = vec2(width, layout.size.y + 13.0);
+    let rise = if ctx.theme.reduce_motion { 0.0 } else { 4.0 * t };
+    let center = vec2(thumb.center().x, thumb.top() - 4.0 - rise - size.y * 0.5);
+    let rect = Rect::from_center_size(center, size).clamp_inside(ctx.screen.shrink(6.0));
+
+    let layer = ctx.layer(Id::new("tooltip"), Order::Tooltip);
+    let mut glass = Glass::new(rect, Corner::Capsule, ctx.theme.thick).presence(t);
+    glass.material.shadow_radius = 14.0;
+    glass.material.shadow_y = 5.0;
+    let backdrop = ctx.prepare_glass(id, &mut glass, false);
+    let mut p = ctx.painter(layer, Rect::EVERYTHING);
+    p.glass(&glass);
+    p.text_centered(rect, &layout, backdrop.surface().text_color().fade(t), 1.0);
+}
+
 /// A tooltip to the right of `a`. Above it would cover the neighbor in the rail.
 pub fn beside(ui: &mut Ui, id: Id, a: Rect, label: &str) {
     let half = (ui.ctx.measure(label, 12., Weight::Medium).x + 22.) * 0.5;
@@ -2451,6 +2492,72 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "lab")]
+    #[test]
+    fn percent_bubble_follows_the_drawn_thumb_and_reappears_above_it() {
+        use rust_glass::{input::Event, paint::Painted};
+
+        let mut ctx = Context::new();
+        let mut frame = |value: &mut f32, events: &[Event]| {
+            ctx.begin_frame(vec2(400.0, 220.0), 1.0, ctx.time + 1.0 / 60.0, events);
+            let (response, thumb) = region(&mut ctx, "page", rect(0.0, 0.0, 400.0, 220.0), |ui| {
+                ui.in_rect("volume", rect(70.0, 125.0, 220.0, 32.0), |ui| {
+                    let mut thumb = Rect::default();
+                    let r = ui.add(
+                        Slider::new(value, 0.0..=1.0)
+                            .scale(0.59)
+                            .width(220.0)
+                            .thumb_bounds(&mut thumb),
+                    );
+                    percent_bubble(ui.ctx, &r, thumb, *value, true);
+                    (r, thumb)
+                })
+            });
+            let tooltip_layer = ctx.layer(Id::new("tooltip"), Order::Tooltip);
+            ctx.end_frame();
+            let mark = ctx.marks().iter().find_map(|m| match &m.what {
+                Painted::Text(text) if m.layer == tooltip_layer => {
+                    assert!((m.rect.center().x - thumb.center().x).abs() < 0.01);
+                    assert!(m.rect.bottom() < thumb.top());
+                    Some((text.to_string(), m.alpha, m.rect.center().y - thumb.top()))
+                }
+                _ => None,
+            });
+            (response.rect, thumb, mark)
+        };
+
+        let mut value = 0.42;
+        let (slider, thumb, mark) = frame(&mut value, &[]);
+        assert!(mark.is_none());
+        let (_, _, mark) = frame(&mut value, &[Event::PointerMoved(thumb.center())]);
+        let (text, first_alpha, first_y) = mark.expect("visible on the first hover frame");
+        assert_eq!(text, "42%");
+        let (_, _, mark) = frame(&mut value, &[]);
+        let (_, next_alpha, next_y) = mark.unwrap();
+        assert!(next_alpha > first_alpha && next_y < first_y);
+
+        frame(&mut value, &[Event::PointerDown]);
+        let outside = vec2(slider.right() - 8.0, slider.bottom() + 30.0);
+        let (_, moved, mark) = frame(&mut value, &[Event::PointerMoved(outside)]);
+        assert!(moved.center().x > thumb.center().x);
+        assert_ne!(mark.expect("visible while dragging outside").0, "42%");
+        let (_, _, mark) = frame(&mut value, &[Event::PointerUp]);
+        assert!(mark.is_some(), "fades out on release outside the slider");
+        for _ in 0..120 {
+            frame(&mut value, &[]);
+        }
+        assert!(frame(&mut value, &[]).2.is_none());
+
+        value = 0.10;
+        for _ in 0..120 {
+            frame(&mut value, &[]);
+        }
+        let (_, _, mark) = frame(&mut value, &[Event::PointerMoved(slider.center())]);
+        assert_eq!(mark.expect("visible immediately at the new thumb").0, "10%");
+        let (_, _, mark) = frame(&mut value, &[Event::PointerMoved(outside), Event::Key(Key::Tab)]);
+        assert_eq!(mark.expect("keyboard focus keeps it visible").0, "10%");
+    }
 
     #[test]
     fn chips_that_do_not_fit_go_to_the_next_line() {

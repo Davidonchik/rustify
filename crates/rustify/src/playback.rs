@@ -537,11 +537,13 @@ impl Desk {
         let b = sub(a, 36., 1., a.width() - 36., 32.);
         let changed = ui
             .in_rect("volume", b, |ui| {
+                let mut thumb = Rect::default();
                 let r = ui.add_enabled(!locked, |ui| {
                     ui.add(
                         Slider::new(&mut v, 0.0..=1.0)
                             .scale(0.59)
                             .width(b.width())
+                            .thumb_bounds(&mut thumb)
                             .tint(WHITE)
                             .track_color(Color::white(0.18)),
                     )
@@ -558,6 +560,7 @@ impl Desk {
                         }
                     }
                 }
+                percent_bubble(ui.ctx, &r, thumb, v, !locked);
                 changed
             });
         if changed {

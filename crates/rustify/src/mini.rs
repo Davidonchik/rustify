@@ -951,18 +951,25 @@ pub fn draw(
             action=Some(MiniAction::Mute);
         }
         let mut volume=snapshot.volume.clamp(0.,1.);
-        ui.in_rect("mini-volume",l.slider,|ui| {
+        let mut thumb=Rect::default();
+        let r=ui.in_rect("mini-volume",l.slider,|ui| {
             let from=ui.ctx.access_nodes().len();
             let r=ui.add_enabled(snapshot.can_volume,|ui|ui.add(
                 Slider::new(&mut volume,0.0..=1.0).scale(0.46).width(l.slider.width())
+                    .thumb_bounds(&mut thumb)
                     .tint(text_color()).track_color(Color::white(0.13))));
             ui.ctx.access_label_since(from,tr("Volume"));
             if snapshot.can_volume && r.changed() { action=Some(MiniAction::Volume(volume)); }
+            r
         });
         if snapshot.can_volume {
-            let wheel=ui.scroll_wheel(ui.make_id("mini-speaker-wheel"),l.mute,false,true);
-            if wheel.y!=0. { action=Some(MiniAction::Volume((volume+wheel.y/56.*0.05).clamp(0.,1.))); }
+            let wheel=ui.scroll_wheel(ui.make_id("mini-speaker-wheel"),l.mute.union(l.slider),false,true);
+            if wheel.y!=0. {
+                volume=(volume+wheel.y/56.*0.05).clamp(0.,1.);
+                action=Some(MiniAction::Volume(volume));
+            }
         }
+        percent_bubble(ui.ctx,&r,thumb,volume,snapshot.can_volume);
 
         // Seek previews are keyed by playback identity. An old drag cannot
         // seek a different track; commit only on release or keyboard/AT change.
