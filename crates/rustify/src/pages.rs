@@ -614,6 +614,8 @@ impl Desk {
                 self.shelf_strip(ui, "Albums", &a.albums);
                 self.shelf_strip(ui, "Singles & EPs", &a.singles);
                 self.shelf_strip(ui, "Compilations", &a.compilations);
+                let all = Route::Shelf(a.uri.clone(), ArtistShelf::Featuring);
+                self.home_strip(ui, &shelf_title(ArtistShelf::Featuring, &a.name), &a.featuring, Some((all, 0)));
                 let bio = strip_html(&a.bio);
                 if !bio.is_empty() {
                     ui.space(24.);
