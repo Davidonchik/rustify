@@ -330,6 +330,8 @@ Tokens and settings are stored locally:
 - Linux: `~/.local/share/rustify` (`$XDG_DATA_HOME/rustify`)
 - macOS: `~/Library/Application Support/rustify`
 
+The same folder has `gpu-startup.log`. It says how the graphics started: the version, the time, each step, and the graphics card. It keeps the last starts, about 64 KiB, so the log of a crash is still there after you open Rustify again.
+
 Tokens, keys, and `session.json` are never committed to the repository.
 
 ## Code signing

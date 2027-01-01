@@ -1560,7 +1560,7 @@ fn added_times_use_the_offset_and_calendar_date() {
     assert!(parse_iso_seconds("2026-01-01T12:00:00+02:60").is_none());
 }
 
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
