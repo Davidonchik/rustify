@@ -68,6 +68,7 @@ pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &E
     let minutes = ctx.time as u64 / 60;
     line("Uptime", format!("{} h {} min", minutes / 60, minutes % 60));
     line("Playback errors", format!("{} since the start, now {}", audio.error_serial, audio.error.as_deref().map_or("none", friendly)));
+    line("Crash reports", crate::crash::status());
     out
 }
 
@@ -80,6 +81,13 @@ impl Desk {
             ctx.toast(Some(Icon::Copy), crate::i18n::tr("Debug info copied"))
         }
     }
+}
+
+/// One line about the machine, for crash reports. Same readings as the bug report text.
+pub fn system_summary() -> String {
+    let s = system();
+    let ram = known(s.ram.map(|b| format!("{} MiB", b >> 20)));
+    format!("{}, CPU {}, RAM {ram}", known(s.os), known(s.cpu))
 }
 
 #[cfg(target_os = "linux")]
