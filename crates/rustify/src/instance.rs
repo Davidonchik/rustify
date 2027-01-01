@@ -24,8 +24,9 @@ pub enum Start {
 }
 
 pub fn acquire(handoff: bool, background: bool) -> Start {
-    let deadline = Instant::now() + Duration::from_secs(if handoff { 15 } else { 4 });
+    let mut deadline = Instant::now() + Duration::from_secs(if handoff { 15 } else { 4 });
     let mut last_focus = None;
+    let mut ended = false;
     loop {
         if let Some(guard) = imp::try_acquire() {
             return Start::First(guard);
@@ -42,7 +43,12 @@ pub fn acquire(handoff: bool, background: bool) -> Start {
             }
         }
         if Instant::now() >= deadline {
-            return Start::Existing;
+            // A copy that hangs would keep Rustify from opening until somebody ends it in the Task Manager.
+            if ended || !imp::end_hanging() {
+                return Start::Existing;
+            }
+            ended = true;
+            deadline = Instant::now() + Duration::from_secs(4);
         }
         std::thread::sleep(Duration::from_millis(45));
     }
@@ -70,9 +76,9 @@ mod imp {
             },
             UI::WindowsAndMessaging::{
                 BringWindowToTop, EnumWindows, GetForegroundWindow, GetPropW, GetWindowTextW,
-                GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
-                SetForegroundWindow, SetPropW, ShowWindow, SwitchToThisWindow, SW_RESTORE, SW_SHOW,
-                WM_CLOSE,
+                GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
+                SendMessageTimeoutW, SetForegroundWindow, SetPropW, ShowWindow, SwitchToThisWindow,
+                SMTO_ABORTIFHUNG, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_NULL,
             },
         },
     };
@@ -171,7 +177,45 @@ mod imp {
     }
 
     pub fn focus_existing() -> bool {
-        player_windows(false).into_iter().any(bring_to_front)
+        focus(player_windows(false))
+    }
+
+    fn focus(windows: Vec<HWND>) -> bool {
+        windows.into_iter().any(|hwnd| answers(hwnd) && bring_to_front(hwnd))
+    }
+
+    /// Whether the copy with this window reads its messages. Most calls about a window wait for that,
+    /// and never return when the copy hangs.
+    fn answers(hwnd: HWND) -> bool {
+        unsafe {
+            !IsWindow(Some(hwnd)).as_bool()
+                || SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 500, None).0 != 0
+        }
+    }
+
+    /// Ends the copies that hang. Returns whether one of them did when this began.
+    pub fn end_hanging() -> bool {
+        // It may only be busy, for example while its graphics driver starts again.
+        end(player_windows(false), Duration::from_secs(6))
+    }
+
+    fn end(windows: Vec<HWND>, patience: Duration) -> bool {
+        let until = Instant::now() + patience;
+        let mut silent: Vec<HWND> = windows.into_iter().filter(|&hwnd| !answers(hwnd)).collect();
+        let found = !silent.is_empty();
+        while !silent.is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+            silent.retain(|&hwnd| !answers(hwnd));
+        }
+        for pid in silent.into_iter().map(window_pid).filter(|&pid| is_player(pid)) {
+            if let Ok(process) = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) } {
+                unsafe {
+                    let _ = TerminateProcess(process, 1);
+                    let _ = CloseHandle(process);
+                }
+            }
+        }
+        found
     }
 
     fn bring_to_front(hwnd: HWND) -> bool {
@@ -318,6 +362,98 @@ mod imp {
             Ok(selected.len())
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::process::{Child, Command};
+        use std::sync::mpsc;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DispatchMessageW, PeekMessageW, MSG, PM_REMOVE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+        };
+
+        /// A copy of Rustify with a window that nobody sees. While it hangs it reads no messages, like one
+        /// whose graphics driver does not come back.
+        #[test]
+        #[ignore = "a program for the test below, which starts it"]
+        fn open_copy() {
+            let Ok(how) = std::env::var("RUSTIFY_TEST_COPY") else { return };
+            unsafe {
+                CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), w!("Rustify"), WS_POPUP | WS_VISIBLE, -9999, -9999, 1, 1, None, None, None, None).unwrap();
+            }
+            let begun = Instant::now();
+            let hangs = Duration::from_secs(match how.as_str() {
+                "answers" => 0,
+                "is busy" => 3,
+                _ => 30,
+            });
+            while begun.elapsed() < Duration::from_secs(30) {
+                let mut message = MSG::default();
+                while begun.elapsed() >= hangs && unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    unsafe { DispatchMessageW(&message) };
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        struct Copy(Child);
+
+        impl Drop for Copy {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        /// Starts [`open_copy`], and waits for its window.
+        fn copy(how: &str) -> (Copy, HWND) {
+            let copy = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "instance::imp::tests::open_copy", "--ignored"])
+                .env("RUSTIFY_TEST_COPY", how)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let copy = Copy(copy);
+            let begun = Instant::now();
+            loop {
+                if let Some(hwnd) = player_windows(false).into_iter().find(|&w| window_pid(w) == copy.0.id()) {
+                    return (copy, hwnd);
+                }
+                assert!(begun.elapsed() < Duration::from_secs(20), "no window of the copy that {how}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        #[test]
+        fn a_start_does_not_wait_for_a_copy_that_hangs() {
+            let (_copy, hwnd) = copy("hangs");
+            let (raw, (done, is_done)) = (hwnd.0 as isize, mpsc::channel());
+            std::thread::spawn(move || done.send(focus(vec![HWND(raw as _)])));
+            assert_eq!(is_done.recv_timeout(Duration::from_secs(5)), Ok(false));
+        }
+
+        #[test]
+        fn a_copy_that_hangs_is_ended() {
+            let (mut copy, hwnd) = copy("hangs");
+            assert!(end(vec![hwnd], Duration::from_millis(200)));
+            let begun = Instant::now();
+            while copy.0.try_wait().unwrap().is_none() {
+                assert!(begun.elapsed() < Duration::from_secs(5), "it is still there");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        #[test]
+        fn a_copy_that_answers_goes_on() {
+            let (mut answering, hwnd) = copy("answers");
+            assert!(!end(vec![hwnd], Duration::from_millis(200)));
+            assert!(answering.0.try_wait().unwrap().is_none());
+            let (mut busy, hwnd) = copy("is busy");
+            assert!(end(vec![hwnd], Duration::from_secs(20)), "there was something to wait for");
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(busy.0.try_wait().unwrap().is_none(), "it was only busy");
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -360,6 +496,11 @@ mod imp {
             Ok(()) | Err(TryLockError::Error(_)) => Some(Guard { _file: Some(file) }),
             Err(TryLockError::WouldBlock) => None,
         }
+    }
+
+    /// Only Windows says whether a window still answers.
+    pub fn end_hanging() -> bool {
+        false
     }
 
     pub fn focus_existing() -> bool {
@@ -411,6 +552,10 @@ mod imp {
 
     pub fn try_acquire() -> Option<Guard> {
         Some(Guard)
+    }
+
+    pub fn end_hanging() -> bool {
+        false
     }
 
     pub fn focus_existing() -> bool {
