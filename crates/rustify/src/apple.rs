@@ -40,7 +40,7 @@ pub const TOP: f32 = 53.;
 const BAR: (f32, f32) = (738., 53.);
 const BAR_LIFT: f32 = 20.;
 /// Width of the volume in the player when it is open, and its height.
-const LOUD: (f32, f32) = (150., 40.);
+const LOUD: (f32, f32) = (184., 40.);
 /// How much of the song in the player is seen behind the time.
 const TRACE: f32 = 0.36;
 /// The player keeps this much next to the sheet on the right, which ends above it otherwise.
@@ -1976,14 +1976,18 @@ impl Desk {
         if t > 0.5 {
             let opacity = ui.opacity;
             ui.opacity = opacity * (t * 2. - 1.);
-            let line = rect(b.left() + 16., mid - 4., w - 58., 8.);
+            let label_t = ((w - 150.) / 34.).clamp(0., 1.);
+            let line = rect(b.left() + 16., mid - 4., (w - 92.).max(8.), 8.);
             let (to, _, _) = slim_in(ui, "volume", Rect::from_center_size(line.center(), vec2(line.width(), LOUD.1)), self.audio.volume, tr("Volume"), |_| line);
+            if label_t > 0.01 {
+                ui_kit::right(ui, rect(a.right() - 78., mid - 9., 34., 18.), &playback::volume_percent(self.audio.volume), 11., Weight::Medium, Color::white(0.82 * label_t))
+            }
             ui.opacity = opacity;
-            let mut to = to;
+            let mut to = to.map(playback::volume_snap);
             if ui.ctx.shows_focus(ui.make_id("volume")) {
-                for (key, step) in [(Key::Left, -0.05), (Key::Right, 0.05)] {
+                for (key, step) in [(Key::Left, -1.), (Key::Right, 1.)] {
                     if ui.ctx.input.take_key(key) {
-                        to = Some((self.audio.volume + step).clamp(0., 1.))
+                        to = Some(playback::volume_steps(self.audio.volume, step))
                     }
                 }
             }
@@ -2015,7 +2019,7 @@ impl Desk {
         let zone = Self::loud_zone(a, t > 0.5);
         let wheel = ui.scroll_wheel(ui.make_id("loud-wheel"), zone, false, true);
         if wheel.y != 0. {
-            self.set_volume_active((self.audio.volume + wheel.y / 56. * 0.05).clamp(0., 1.))
+            self.set_volume_active(playback::volume_steps(self.audio.volume, wheel.y / 56.))
         }
     }
     fn bar_apple(&mut self, ui: &mut Ui, a: Rect) {
@@ -2512,16 +2516,17 @@ impl Desk {
             }
 
             // Top-right Liquid Glass volume capsule (slider with thumb + speaker/mute icon).
-            let vol_w = 166.;
+            let vol_w = 200.;
             let vol_right = (a.right() - 14.).min(chrome::buttons(ui.ctx, self.v.whole_screen).left() - 8.);
             let vol_pill = rect(vol_right - vol_w, top_y - 16., vol_w, 32.);
             stage_glass(ui, "stage-vol-pill", vol_pill, glass_mat);
-            let track = rect(vol_pill.left() + 14., vol_pill.center().y - 2.5, vol_w - 50., 5.);
+            let track = rect(vol_pill.left() + 14., vol_pill.center().y - 2.5, vol_w - 84., 5.);
             let vol_hit = rect(track.left() - 6., vol_pill.top(), track.width() + 12., vol_pill.height());
             let (to, _, vh) = slim_in(ui, "stage-volume", vol_hit, self.audio.volume, tr("Volume"), |_| track);
             if let Some(v) = to {
-                self.set_volume_active(v)
+                self.set_volume_active(playback::volume_snap(v))
             }
+            ui_kit::right(ui, rect(track.right() + 6., vol_pill.top(), 34., vol_pill.height()), &playback::volume_percent(self.audio.volume), 11., Weight::Medium, Color::white(0.82));
             // Crisp white pill thumb on the volume slider, matching Apple Music.
             let knob_x = track.left() + track.width() * self.audio.volume.clamp(0., 1.);
             let knob_w = lerp(18., 20., vh);
@@ -2538,7 +2543,7 @@ impl Desk {
             }
             let wheel = ui.scroll_wheel(ui.make_id("stage-vol-wheel"), vol_pill, false, true);
             if wheel.y != 0. {
-                self.set_volume_active((self.audio.volume + wheel.y / 56. * 0.05).clamp(0., 1.))
+                self.set_volume_active(playback::volume_steps(self.audio.volume, wheel.y / 56.))
             }
 
             // Bottom-right Liquid Glass segmented toggle pill: [ Lyrics | Queue ].
