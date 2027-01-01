@@ -286,6 +286,55 @@ fn parse_buddylist(json: &Value) -> Result<Vec<FriendActivity>, FriendsError> {
     Ok(latest_per_friend(out, |f| &f.user_uri, |f| f.timestamp_ms, |f| f.playing))
 }
 
+fn order_activities(list: &mut [FriendActivity]) {
+    list.sort_by(|a, b| {
+        b.playing
+            .cmp(&a.playing)
+            .then(b.timestamp_ms.cmp(&a.timestamp_ms))
+            .then(a.user_uri.cmp(&b.user_uri))
+    });
+}
+
+/// Adds the friends only the old buddy list still knows about, and fills what the live
+/// feed could not name. The live feed wins for a friend it covers unless the buddy list
+/// has a newer play and the feed says they are not listening now.
+fn merge_activities(mut live: Vec<FriendActivity>, buddies: Vec<FriendActivity>) -> Vec<FriendActivity> {
+    for buddy in buddies {
+        let Some(index) = live.iter().position(|f| f.user_uri == buddy.user_uri) else {
+            live.push(buddy);
+            continue;
+        };
+        let current = &mut live[index];
+        if current.track_uri == buddy.track_uri {
+            if current.user_name.is_empty() || current.user_name == user_id(&current.user_uri) {
+                current.user_name = buddy.user_name;
+            }
+            if current.avatar.sources.is_empty() {
+                current.avatar = buddy.avatar;
+            }
+            if current.track_name.is_empty() {
+                current.track_name = buddy.track_name;
+            }
+            if current.artist_name.is_empty() {
+                current.artist_name = buddy.artist_name;
+            }
+            if current.artist_uri.is_empty() {
+                current.artist_uri = buddy.artist_uri;
+            }
+            if current.cover.sources.is_empty() {
+                current.cover = buddy.cover;
+            }
+            if buddy.timestamp_ms > current.timestamp_ms {
+                current.timestamp_ms = buddy.timestamp_ms;
+            }
+        } else if !current.playing && buddy.timestamp_ms > current.timestamp_ms {
+            live[index] = buddy;
+        }
+    }
+    order_activities(&mut live);
+    live
+}
+
 async fn feed(sp: &SpClient) -> Result<Vec<u8>, SpotifyError> {
     let body = serde_json::json!({ "unused": true, "resultLimit": FEED_LIMIT }).to_string();
     let client_token = sp.client_token_cached().await.ok();
@@ -299,27 +348,32 @@ async fn feed(sp: &SpClient) -> Result<Vec<u8>, SpotifyError> {
         .await
 }
 
-/// Reads what friends are listening to, newest first, with the live feed and,
-/// when that does not answer, the older buddy list.
+async fn read_feed(sp: &SpClient) -> Result<Vec<LiveEntry>, FriendsError> {
+    let bytes = feed(sp).await.map_err(|err| FriendsError::of(&err))?;
+    let json = serde_json::from_slice::<Value>(&bytes).map_err(|_| FriendsError::BadResponse)?;
+    parse_feed(&json)
+}
+
+async fn read_buddies(api: &ApiClient) -> Result<Vec<FriendActivity>, FriendsError> {
+    let bytes = api
+        .get_bytes(BUDDYLIST, "application/json")
+        .await
+        .map_err(|err| FriendsError::of(&err))?;
+    let json = serde_json::from_slice::<Value>(&bytes).map_err(|_| FriendsError::BadResponse)?;
+    parse_buddylist(&json)
+}
+
+/// Reads what friends are listening to, newest first, merging the live feed with
+/// the older buddy list. Spotify's live feed can omit friends that the buddy list
+/// still carries (and vice versa), so an empty feed is not treated as nobody.
 pub async fn load(api: &ApiClient, cache: &FriendsCache) -> Result<Vec<FriendActivity>, FriendsError> {
     let sp = SpClient::new(api.clone());
-    let live = match feed(&sp).await {
-        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
-            .map_err(|_| FriendsError::BadResponse)
-            .and_then(|json| parse_feed(&json)),
-        Err(err) => Err(FriendsError::of(&err)),
-    };
-    match live {
-        Ok(entries) => Ok(enrich(api, &sp, cache, entries).await),
-        Err(feed_error) => {
-            let buddy = match api.get_bytes(BUDDYLIST, "application/json").await {
-                Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
-                    .map_err(|_| FriendsError::BadResponse)
-                    .and_then(|json| parse_buddylist(&json)),
-                Err(err) => Err(FriendsError::of(&err)),
-            };
-            buddy.map_err(|buddy_error| FriendsError::worse(feed_error, buddy_error))
-        }
+    let (live, buddies) = tokio::join!(read_feed(&sp), read_buddies(api));
+    match (live, buddies) {
+        (Ok(entries), Ok(buddies)) => Ok(merge_activities(enrich(api, &sp, cache, entries).await, buddies)),
+        (Ok(entries), Err(_)) => Ok(enrich(api, &sp, cache, entries).await),
+        (Err(_), Ok(buddies)) => Ok(buddies),
+        (Err(feed_error), Err(buddy_error)) => Err(FriendsError::worse(feed_error, buddy_error)),
     }
 }
 
@@ -586,6 +640,64 @@ mod tests {
         assert_eq!(s(8 * 86_400), "1w");
         // A clock that is behind Spotify's does not show a negative time.
         assert_eq!(short_ago(ago(now + 5_000, now)), "now");
+    }
+
+    fn activity(user: &str, track: &str, timestamp_ms: i64, playing: bool, name: &str, track_name: &str, artist: &str) -> FriendActivity {
+        FriendActivity {
+            user_uri: format!("spotify:user:{user}"),
+            user_name: name.into(),
+            timestamp_ms,
+            playing,
+            track_uri: track.into(),
+            track_name: track_name.into(),
+            artist_name: artist.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn buddy_activity_shows_when_the_live_feed_is_empty() {
+        let buddy = vec![activity("reyzx", "spotify:track:1", 5_000, false, "REYZX", "Моряк", "FEDUK")];
+        let merged = merge_activities(Vec::new(), buddy);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].user_name, "REYZX");
+        assert_eq!(merged[0].track_name, "Моряк");
+        assert_eq!(merged[0].artist_name, "FEDUK");
+        assert!(!merged[0].playing);
+    }
+
+    #[test]
+    fn the_live_feed_and_buddy_list_are_merged() {
+        let live = vec![activity("a", "spotify:track:1", 2_000, true, "a", "", "")];
+        let buddies = vec![
+            activity("a", "spotify:track:1", 2_100, false, "Ann", "Song", "Band"),
+            activity("b", "spotify:track:2", 1_000, false, "Bob", "Older", "Artist"),
+        ];
+        let merged = merge_activities(live, buddies);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].user_name, "Ann");
+        assert_eq!(merged[0].track_name, "Song");
+        assert_eq!(merged[0].artist_name, "Band");
+        assert_eq!(merged[0].timestamp_ms, 2_100);
+        assert!(merged[0].playing);
+        assert_eq!(merged[1].user_name, "Bob");
+        assert!(!merged[1].playing);
+    }
+
+    #[test]
+    fn a_newer_buddy_play_replaces_an_older_paused_feed_entry() {
+        let live = vec![activity("a", "spotify:track:1", 1_000, false, "Ann", "Old", "")];
+        let buddies = vec![activity("a", "spotify:track:2", 2_000, false, "Ann", "New", "")];
+        let merged = merge_activities(live, buddies);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].track_uri, "spotify:track:2");
+        assert_eq!(merged[0].track_name, "New");
+
+        let live = vec![activity("a", "spotify:track:1", 1_000, true, "Ann", "Live", "")];
+        let buddies = vec![activity("a", "spotify:track:2", 2_000, false, "Ann", "New", "")];
+        let merged = merge_activities(live, buddies);
+        assert_eq!(merged[0].track_uri, "spotify:track:1");
+        assert!(merged[0].playing);
     }
 
     #[test]
