@@ -86,9 +86,9 @@ impl Paces {
         }
         let own = own.filter(|bpm| bpm.is_finite() && *bpm > 0.);
         match (self.unit, unit) {
-            (TempoUnit::Percent, TempoUnit::Bpm) if self.all != 1. => {
+            (TempoUnit::Percent, TempoUnit::Bpm) => {
                 if let Some(own) = own {
-                    self.all_bpm = Some(own * self.all);
+                    self.all_bpm = (self.all != 1.).then_some(own * self.all);
                     self.all = 1.;
                 }
             }
@@ -203,6 +203,11 @@ mod tests {
         p.all_bpm = Some(89.);
         p.switch_unit(TempoUnit::Percent, None);
         assert_eq!((p.unit, p.all, p.all_bpm), (TempoUnit::Percent, 1., Some(89.)));
+        p.record_bpm("next", 120.);
+        let before = p.of("next");
+        p.switch_unit(TempoUnit::Bpm, Some(120.));
+        assert_for(p.of("next"), before);
+        assert_eq!(p.all_bpm, None, "100% leaves each song at its recorded tempo");
     }
     fn assert_for(a: f32, b: f32) {
         assert!((a - b).abs() < 1e-5, "{a} instead of {b}");
