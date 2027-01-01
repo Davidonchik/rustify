@@ -115,6 +115,11 @@ pub fn item_line(i: &LibraryItem) -> String {
 pub fn member_name(m: &rustify_core::catalog::PlaylistMember) -> &str {
     if m.name.is_empty() { &m.username } else { &m.name }
 }
+/// The songs of an album, or the popular ones of an artist. How often they were played says more there than
+/// the album they are from.
+fn led_by_plays(list: &str) -> bool {
+    list.starts_with("spotify:album:") || list.starts_with("spotify:artist:")
+}
 /// Owners who never chose a name come as a generated id, which tells a reader nothing.
 pub fn readable(name: &str) -> bool {
     let generated = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
@@ -1062,17 +1067,18 @@ impl Desk {
         let (w, h) = (ui.available_width(), self.look.row);
         let ts = list.tracks;
         let len = list.order.map_or(ts.len(), |o| o.len().min(ts.len()));
-        let album = w > 640.
+        let mut album = w > 640.
             && !list.uri.starts_with("spotify:album:")
             && ts.iter().take(30).any(|t| t.album.as_ref().is_some_and(|a| !a.name.is_empty()));
         let mix = self.mixes(list.uri);
         if mix {
             self.want_tempos(list.uri, ts.len(), ts.iter().map(|t| t.uri.as_str()))
         }
-        // Tempo and key take the place of how often a song was played.
         let tempo_w = if mix && w > 520. { 76. + (ui.ctx.measure(tr("Key"), 12.5, Weight::Medium).x + 16.).clamp(74., 110.) } else { 0. };
-        let plays = !mix && w > 860. && ts.iter().take(30).any(|t| t.playcount.is_some());
-        let flat = css::spotify();
+        let (flat, led) = (css::spotify(), led_by_plays(list.uri));
+        let plays = w > if led { 560. } else { 860. } + tempo_w && ts.iter().take(30).any(|t| t.playcount.is_some());
+        // Where only one of them has room, and in Spotify always.
+        album &= !(led && plays && (flat || w <= 860. + tempo_w));
         if self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri {
             self.track_selection_bar(ui, &list);
         }
@@ -1087,6 +1093,8 @@ impl Desk {
         let cols_right = time_x - 40.;
         let date_x = if added { cols_right - DATE_W } else { cols_right };
         let plays_x = if plays { date_x - if flat && added { 28. } else { 8. } - 96. } else { date_x };
+        // Spotify has them in the middle of these lines. Mix needs that room for the tempo.
+        let plays_x = if plays && flat && !mix && led { plays_x.min(w * 0.67 - 92.) } else { plays_x };
         let text_x = if list.art { 46. + h } else { 46. };
         let free = plays_x - text_x - 8. - tempo_w;
         let title_w = (if album { free * 0.57 } else { free }).max(60.);

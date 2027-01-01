@@ -149,7 +149,8 @@ impl<'a> Head<'a> {
             }
             Page::Track(t) => {
                 h.artists = &t.artists;
-                h.facts = vec![t.album.as_ref().map_or_else(String::new, |a| a.name.clone()), format_ms(t.duration_ms)];
+                let plays = t.playcount.map(|n| format!("{}: {}", tr("Plays"), format_count(n)));
+                h.facts = vec![t.album.as_ref().map_or_else(String::new, |a| a.name.clone()), format_ms(t.duration_ms), plays.unwrap_or_default()];
             }
             Page::Show(s, _) => {
                 let book = s.show.is_audiobook;
@@ -3040,6 +3041,15 @@ fn a_page_with_missing_fields_shows_only_what_is_known() {
     assert_eq!(Head::of(&owned("Loop Collective")).unwrap().owner, "Loop Collective");
     assert_eq!(Head::of(&owned("31abcdefghijklmnopqrstuvw0xy")).unwrap().owner, "");
     assert!(Head::of(&owned("You")).unwrap().own);
+}
+#[test]
+fn the_page_of_a_song_says_how_often_it_was_played() {
+    let facts = |playcount| {
+        let page = Page::Track(Track { uri: "spotify:track:x".into(), duration_ms: 61_000, playcount, ..Default::default() });
+        Head::of(&page).unwrap().facts
+    };
+    assert_eq!(facts(Some(1_234_567)), ["1:01", "Plays: 1,234,567"]);
+    assert_eq!(facts(None), ["1:01"]);
 }
 #[test]
 fn a_day_reads_like_one() {
