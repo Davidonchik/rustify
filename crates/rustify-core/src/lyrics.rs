@@ -107,7 +107,7 @@ fn push_openlyrics_line(lines: &mut Vec<LyricLine>, text: &mut String) {
 }
 
 /// Parse an OpenLyrics 0.6–0.9 XML song into the plain-line lyrics model.
-/// Chords and comments are presentation metadata and are intentionally omitted.
+/// Keep the words inside chords. Chord names and comments are presentation metadata.
 pub fn parse_openlyrics(bytes: &[u8]) -> Option<Lyrics> {
     if bytes.len() > 128 * 1024 {
         return None;
@@ -152,7 +152,7 @@ pub fn parse_openlyrics(bytes: &[u8]) -> Option<Lyrics> {
                     b"br" if in_lines && ignored == 0 => {
                         push_openlyrics_line(&mut lines, &mut text);
                     }
-                    b"comment" | b"chord" if in_lines => ignored += 1,
+                    b"comment" if in_lines => ignored += 1,
                     _ => (),
                 }
             }
@@ -182,7 +182,7 @@ pub fn parse_openlyrics(bytes: &[u8]) -> Option<Lyrics> {
                         push_openlyrics_line(&mut lines, &mut text);
                         in_lines = false;
                     }
-                    b"comment" | b"chord" if ignored > 0 => ignored -= 1,
+                    b"comment" if ignored > 0 => ignored -= 1,
                     b"lyrics" => in_lyrics = false,
                     _ => (),
                 }
@@ -606,6 +606,14 @@ mod tests {
     fn openlyrics_keeps_named_and_numeric_references() {
         let xml = b"<song><lyrics><verse><lines>A &amp; B &#33; &#xE9;<comment>&amp;</comment></lines></verse></lyrics></song>";
         assert_eq!(parse_openlyrics(xml).unwrap().lines[0].words, "A & B ! \u{e9}");
+    }
+
+    #[test]
+    fn openlyrics_keeps_words_inside_chords() {
+        let xml = br#"<song version="0.9"><lyrics><verse name="v1"><lines>Some <chord root="C">blue<comment>quiet</comment> sky<br/>above</chord><chord root="G"/> us</lines></verse></lyrics></song>"#;
+        let lyrics = parse_openlyrics(xml).unwrap();
+        let words: Vec<_> = lyrics.lines.iter().map(|l| l.words.as_str()).collect();
+        assert_eq!(words, ["Some blue sky", "above us"]);
     }
 
     #[test]
