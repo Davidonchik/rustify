@@ -620,7 +620,7 @@ impl Desk {
         });
         self.track_line_tempo(ui, sub(a, 80., 20., side - 88., 48.), 14., tempo.as_ref());
         let mid = (w * 0.4).min(722.);
-        self.transport(ui, vec2(a.center().x, a.top() + 27.), 0.78);
+        self.transport(ui, vec2(a.center().x, a.top() + 27.), 0.78, true);
         if !speaking {
             self.progress(ui, sub(a, (w - mid) * 0.5, 45., mid, 32.));
         }

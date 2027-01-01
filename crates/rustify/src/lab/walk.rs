@@ -6201,6 +6201,76 @@ async fn player_bar_columns() {
     }
 }
 
+const MIX: &str = "Mix all songs";
+/// The buttons after play in the player, in no order. The lab plays at volume 0.
+const BAR_BUTTONS: [&str; 9] = ["Repeat is off", MIX, "Spotify DJ", "Lyrics", "Queue", "Devices", "Song details", "Unmute  ·  M", "More controls"];
+/// Which of those are in this `bar`. None of them may lie on another.
+fn buttons_apart(nodes: &[Node], bar: Rect, tag: &str) -> Vec<&'static str> {
+    let found: Vec<_> = BAR_BUTTONS.iter().filter_map(|b| nodes.iter().find(|n| n.label == *b && bar.contains(n.rect.center())).map(|n| (*b, n.rect))).collect();
+    for (i, (a, ra)) in found.iter().enumerate() {
+        for (b, rb) in &found[i + 1..] {
+            assert!(ra.right() <= rb.left() + 0.5 || rb.right() <= ra.left() + 0.5, "{tag}: {a} {ra:?} and {b} {rb:?} overlap");
+        }
+    }
+    found.into_iter().map(|(b, _)| b).collect()
+}
+/// Next to the DJ button too the Mix button keeps a place of its own, and what matters most stays.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn player_bar_buttons_keep_apart() {
+    struct Bar(Desk, ImageId, f32);
+    impl App for Bar {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            background(ctx, self.1, 0x8056fa);
+            let a = rect(8., 8., self.2, 84.);
+            Panel::new("bar", a).padding(0.).show(ctx, |ui| self.0.player_bar(ui, a, false));
+        }
+    }
+    let Walk { mut host, app: Demo(desk, glow, _), out, .. } = Walk::playing((1340, 100)).await;
+    let mut bar = Bar(desk, glow, 0.);
+    for (case, access, plays) in [("dj", true, false), ("none", false, false), ("set", true, true)] {
+        bar.0.dj_access = Some(access);
+        if plays {
+            Arc::make_mut(&mut bar.0.audio).context_uri = rustify_core::dj::URI.into()
+        }
+        // The smallest window at the usual size of everything has a bar of 694, and one of 900 a bar of 825.
+        for width in (playback::SMALL_BAR as u32..950).step_by(10).chain([694, 825, 1100, 1320]) {
+            bar.2 = width as f32;
+            host.step(&mut bar, 0.05, &[]);
+            let tag = format!("{case} {width}");
+            let found = buttons_apart(host.ctx.access_nodes(), rect(8., 8., bar.2, 84.), &tag);
+            assert_eq!(found.contains(&MIX), !plays, "{tag}: {found:?}");
+            if width >= 694 {
+                assert!(["Lyrics", "Queue", "More controls"].iter().all(|b| found.contains(b)), "{tag}: {found:?}");
+                assert_eq!(found.contains(&"Spotify DJ"), access, "{tag}: {found:?}");
+            }
+            if width >= 825 {
+                assert!(found.contains(&"Unmute  ·  M"), "{tag}: {found:?}");
+            }
+            if [694, 825, 890, 1100].contains(&width) {
+                let image = image::RgbaImage::from_raw(1340, 100, host.pixels()).unwrap();
+                image::imageops::crop_imm(&image, 0, 0, width + 16, 100).to_image().save(out.join(format!("bar-{case}-{width}.png"))).unwrap();
+            }
+        }
+    }
+}
+/// The same in whole windows that are narrow, in every version.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn player_buttons_keep_apart_in_narrow_windows() {
+    for size in [(710, 640), (841, 1399)] {
+        let mut w = Walk::playing(size).await;
+        for skin in [Skin::Glass, Skin::Spotify, Skin::Apple] {
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.wait().await;
+            let tag = format!("{skin:?}-{}", size.0);
+            w.save(&format!("bar-window-{tag}"));
+            let bar = w.desk().v.floating[0];
+            let found = buttons_apart(w.host.ctx.access_nodes(), bar, &tag);
+            assert!(found.contains(&"More controls"), "{tag}: {found:?}");
+        }
+    }
+}
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn equalizer() {
