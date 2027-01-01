@@ -3,7 +3,7 @@
   "reviewed": true,
   "version": "0.2.4",
   "reviewer": "Davidonchik",
-  "component_review": "Source-delta review for 0.2.4 after the PlayPlay replacement. The new PlayPlay engine source in winvm.rs, block.rs and mod.rs is original work covered by the Rustify Public Source and Binary License v1.0 under Schedule A.1; earlier MIT material inside block.rs/mod.rs and other MIT files remain MIT, and the Spotify-derived snapshot/tables remain separate with no Spotify license or commercial permission asserted. Live Ogg/FLAC, range/seek and streaming paths were verified; SpotiRip-derived files and notices were removed. Subsequent 0.2.4 fixes adjust profile action spacing and merge the listening-activity feed with the legacy buddy list; these changes remain MIT under the maintainer’s instructions.",
+  "component_review": "Source-delta review for 0.2.4 after the PlayPlay replacement. The new PlayPlay engine source in winvm.rs, block.rs and mod.rs is original work covered by the Rustify Public Source and Binary License v1.0 under Schedule A.1; earlier MIT material inside block.rs/mod.rs and other MIT files remain MIT, and the Spotify-derived snapshot/tables remain separate with no Spotify license or commercial permission asserted. Live Ogg/FLAC, range/seek and streaming paths were verified; SpotiRip-derived files and notices were removed. Subsequent 0.2.4 fixes adjust profile action spacing and merge the listening-activity feed with the legacy buddy list; these changes remain MIT under the maintainer’s instructions. Friend activity polling and relative-time rounding follow the reversed Spotify desktop behavior; these changes remain MIT under the maintainer’s instructions.",
   "changes": [
     {
       "path": ".gitattributes",
@@ -161,9 +161,9 @@
     },
     {
       "path": "crates/rustify-core/src/friends.rs",
-      "blob": "bbc332d7e70ef938411b43f1ab7c6dbf08e1ab5d",
+      "blob": "3ecc58a7f454b237c23e68e1aaf888b0dab33ff1",
       "status": "mit",
-      "description": "Spotify listening activity: reads the live feed and legacy buddy list together and merges friends and metadata missing from either source, with unit tests. MIT for original project changes under the maintainer’s instructions.",
+      "description": "Spotify listening activity: reads the live feed and legacy buddy list together and merges friends and metadata missing from either source; relative times follow Spotify rounded minute buckets. MIT for original project changes under the maintainer’s instructions.",
       "holder": "Rustify contributors"
     },
     {
@@ -353,6 +353,13 @@
       "blob": "a25cbb86431d7abe80c0b57bb112a687f4bb090a",
       "status": "mit",
       "description": "Changes to feed.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 279.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/friends.rs",
+      "blob": "cd0e4254ed0641f675010f2ccf5d565a0a790295",
+      "status": "mit",
+      "description": "Listening activity panel refreshes every five seconds while open and formats relative times with Spotify’s rounded buckets. MIT for original project changes under the maintainer’s instructions.",
       "holder": "Rustify contributors"
     },
     {
