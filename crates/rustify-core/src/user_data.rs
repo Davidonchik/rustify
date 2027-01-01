@@ -20,7 +20,40 @@ use std::time::Duration;
 /// files and keys apart from those of Rustify, and does not replace itself with a release of it.
 pub const OWN_NAME: Option<&str> = option_env!("RUSTIFY_OWN_NAME");
 
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Sets the base directory for local Rustify data on platforms without desktop data paths
+/// (such as Android app-private storage).
+///
+/// Call once at startup before reading or writing user data. The path must be absolute.
+/// Calling again with the same path returns `true`; a non-absolute or conflicting path
+/// leaves the setting unchanged and returns `false`.
+pub fn set_data_dir(dir: impl Into<PathBuf>) -> bool {
+    set_data_dir_in(&DATA_DIR, dir.into())
+}
+
+fn set_data_dir_in(slot: &OnceLock<PathBuf>, dir: PathBuf) -> bool {
+    if !dir.is_absolute() {
+        return false;
+    }
+    match slot.set(dir) {
+        Ok(()) => true,
+        Err(dir) => slot.get().is_some_and(|existing| existing == &dir),
+    }
+}
+
 pub fn data_dir() -> PathBuf {
+    resolve_data_dir(DATA_DIR.get().map(PathBuf::as_path))
+}
+
+fn resolve_data_dir(configured: Option<&Path>) -> PathBuf {
+    if let Some(dir) = configured {
+        return dir.to_path_buf();
+    }
+    default_data_dir()
+}
+
+fn default_data_dir() -> PathBuf {
     #[cfg(windows)]
     {
         let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
@@ -444,5 +477,27 @@ mod tests {
         assert_eq!(loaded.last_account, "listener");
         assert_eq!(loaded.last_track_uri, "spotify:track:test");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn configured_data_dir_requires_absolute_path_and_stays_idempotent() {
+        let slot = OnceLock::new();
+        assert_eq!(resolve_data_dir(slot.get().map(PathBuf::as_path)), default_data_dir());
+
+        // Relative and empty paths are rejected without locking the slot.
+        assert!(!set_data_dir_in(&slot, PathBuf::new()));
+        assert!(!set_data_dir_in(&slot, PathBuf::from("rustify/relative")));
+        assert!(slot.get().is_none());
+
+        let first = std::env::temp_dir().join("rustify-mobile-data-a");
+        let second = std::env::temp_dir().join("rustify-mobile-data-b");
+        assert!(set_data_dir_in(&slot, first.clone()));
+        assert_eq!(resolve_data_dir(slot.get().map(PathBuf::as_path)), first);
+
+        // Activity restarts in the same process may pass the same path again.
+        assert!(set_data_dir_in(&slot, first.clone()));
+        // Conflicting directories are rejected so state is not split mid-run.
+        assert!(!set_data_dir_in(&slot, second));
+        assert_eq!(resolve_data_dir(slot.get().map(PathBuf::as_path)), first);
     }
 }
