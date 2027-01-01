@@ -15,6 +15,8 @@ mod debug_info;
 mod device_names;
 mod devices;
 mod dj;
+#[cfg(windows)]
+mod dlls;
 mod equalizer;
 mod feed;
 mod friends;
@@ -1056,6 +1058,8 @@ fn a_saved_window_size_is_kept_within_reasonable_bounds() {
 }
 
 fn main() {
+    #[cfg(windows)]
+    dlls::only_from_windows();
     native::tune_allocator();
     let _ = i18n::init_for_launch();
     if std::env::var_os("RUST_GLASS_STARTUP_TRACE").is_none() {

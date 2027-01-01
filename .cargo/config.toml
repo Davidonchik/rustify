@@ -1,0 +1,4 @@
+# The C runtime becomes a part of the program. Windows does not come with VCRUNTIME140.dll, and one that
+# lies next to the program can be the wrong one.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
