@@ -141,8 +141,12 @@ fn clear_in(dir: &Path) -> std::io::Result<u64> {
         let path = entry.path();
         let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
         if ext == "img" || ext.starts_with("tmp-") {
-            removed = removed.saturating_add(entry.metadata().map(|m| m.len()).unwrap_or(0));
-            let _ = fs::remove_file(path);
+            let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            match fs::remove_file(path) {
+                Ok(()) => removed = removed.saturating_add(len),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e),
+            }
         }
     }
     Ok(removed)
@@ -179,9 +183,13 @@ mod tests {
         );
         assert_eq!(bytes_in(&dir).unwrap(), 14);
         prune_at(&dir, 10);
-        assert!(bytes_in(&dir).unwrap() <= 9);
-        clear_in(&dir).unwrap();
+        let bytes_before_clear = bytes_in(&dir).unwrap();
+        assert!(bytes_before_clear <= 9);
+        assert_eq!(clear_in(&dir).unwrap(), bytes_before_clear);
         assert_eq!(bytes_in(&dir).unwrap(), 0);
+        // A directory in place of a cover cannot be unlinked as a file, even as root.
+        fs::create_dir(dir.join("stuck.img")).unwrap();
+        assert!(clear_in(&dir).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
