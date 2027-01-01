@@ -155,6 +155,43 @@ impl OfflinePlaylist {
         }
         out
     }
+
+    /// Takes an episode out that Spotify has no sound of, by the `answer` to its download. Some
+    /// podcasts play only from their makers' servers, and the songs next to them can still be saved.
+    pub fn leave_out(&mut self, uri: &str, answer: &SpotifyError) -> bool {
+        // The request went well, and there was nothing in the answer.
+        let silent = matches!(answer, SpotifyError::Status { status: 200, .. });
+        silent && uri.starts_with("spotify:episode:") && self.remove(uri)
+    }
+
+    /// Takes a song or an episode out of the list, wherever it stands.
+    fn remove(&mut self, uri: &str) -> bool {
+        let mut kept = Vec::with_capacity(self.tracks.len());
+        let mut kept_uids = Vec::with_capacity(self.uids.len());
+        let mut kept_by = Vec::with_capacity(self.added_by.len());
+        for (i, track) in self.tracks.iter().enumerate() {
+            if track.uri != uri {
+                kept.push(track.clone());
+                if let Some(uid) = self.uids.get(i) {
+                    kept_uids.push(uid.clone());
+                }
+                if let Some(by) = self.added_by.get(i) {
+                    kept_by.push(by.clone());
+                }
+            }
+        }
+        if kept.len() == self.tracks.len() {
+            return false;
+        }
+        self.tracks = kept;
+        self.uids = kept_uids;
+        if !self.added_by.is_empty() {
+            self.added_by = kept_by;
+        }
+        self.total_tracks = self.tracks.len() as u64;
+        self.total_ms = self.tracks.iter().map(|t| t.duration_ms).sum();
+        true
+    }
 }
 
 /// Spotify Ogg streams can start with a small metadata page and carry trailing
@@ -422,31 +459,7 @@ impl OfflineManifest {
         let mut removed = self.downloaded_tracks.remove(uri);
         self.track_meta.remove(uri);
         for playlist in self.playlists.values_mut() {
-            let mut kept = Vec::with_capacity(playlist.tracks.len());
-            let mut kept_uids = Vec::with_capacity(playlist.uids.len());
-            let mut kept_by = Vec::with_capacity(playlist.added_by.len());
-            for (i, track) in playlist.tracks.iter().enumerate() {
-                if track.uri == uri {
-                    removed = true;
-                } else {
-                    kept.push(track.clone());
-                    if let Some(uid) = playlist.uids.get(i) {
-                        kept_uids.push(uid.clone());
-                    }
-                    if let Some(by) = playlist.added_by.get(i) {
-                        kept_by.push(by.clone());
-                    }
-                }
-            }
-            if kept.len() != playlist.tracks.len() {
-                playlist.tracks = kept;
-                playlist.uids = kept_uids;
-                if !playlist.added_by.is_empty() {
-                    playlist.added_by = kept_by;
-                }
-                playlist.total_tracks = playlist.tracks.len() as u64;
-                playlist.total_ms = playlist.tracks.iter().map(|t| t.duration_ms).sum();
-            }
+            removed |= playlist.remove(uri);
         }
         if !removed {
             return false;
@@ -730,6 +743,22 @@ mod tests {
         assert_eq!(p.total_tracks, 1);
         assert!(!manifest.remove_track_and_unpin("spotify:track:missing", &cache));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_episode_without_sound_does_not_keep_the_songs_from_being_saved() {
+        let episode = Track { uri: "spotify:episode:e".into(), ..track("e", "Part one") };
+        let mut list = OfflinePlaylist::from(&page("spotify:playlist:one", "One", vec![track("a", "A"), episode, track("b", "B")]));
+        let answer = |status| SpotifyError::Status { status, body: String::new() };
+        assert!(!list.leave_out("spotify:track:a", &answer(200)));
+        for status in [403, 429, 500] {
+            assert!(!list.leave_out("spotify:episode:e", &answer(status)), "{status}");
+        }
+        assert_eq!(list.tracks.len(), 3);
+        assert!(list.leave_out("spotify:episode:e", &answer(200)));
+        assert_eq!(list.download_uris(), ["spotify:track:a", "spotify:track:b"]);
+        assert_eq!(list.uids, ["uid0", "uid2"]);
+        assert_eq!((list.total_tracks, list.total_ms), (2, 246_000));
     }
 
     #[test]

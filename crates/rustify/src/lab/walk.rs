@@ -8600,6 +8600,8 @@ async fn every_entry_of_a_menu_has_a_symbol_of_its_own() {
         ("lib-folder", Menu::Library(item(&mut w, LibraryKind::Folder))),
         ("lib-artist", Menu::Library(artist)),
         ("record", Menu::Record(Box::new(record))),
+        ("episode", Menu::Details("spotify:episode:pod_city0".into(), "Episode".into(), false)),
+        ("podcast", Menu::Details("spotify:show:pod_city".into(), "Podcast".into(), false)),
     ];
     for (name, menu) in menus {
         let all = w.app.0.symbols(&menu, &w.host.ctx);
@@ -8618,6 +8620,67 @@ async fn every_entry_of_a_menu_has_a_symbol_of_its_own() {
             w.desk().v.menu = None;
             w.wait().await;
         }
+    }
+}
+/// An episode of a podcast has the menu of a song, also on its card and in the library.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn an_episode_has_the_menu_of_a_song() {
+    let (show, episode) = (Route::item("spotify:show:pod_city"), Route::item("spotify:episode:pod_city0"));
+    for (tag, skin) in [("glass", Skin::Glass), ("sp", Skin::Spotify), ("am", Skin::Apple)] {
+        let mut w = Walk::playing(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(show.clone()).await;
+        let Page::Show(s, _) = (*w.desk().pages[&show]).clone() else { panic!("a podcast") };
+        let e = s.episodes[0].clone();
+        assert_eq!(e.uri, episode.uri());
+        let here = |w: &Walk, label: &str| w.host.ctx.access_nodes().iter().any(|n| n.label == label && n.rect.height() < 40. && n.rect.width() > 120.);
+
+        // A row on the page of the podcast.
+        let at = w.find(&e.name).expect("the row");
+        w.right_press(at);
+        w.wait().await;
+        w.save(&format!("episode-menu-{tag}-row"));
+        menu_order(&w, tag, &["Play next", "Add to playlist", "Add to library", "Add to queue", "Download", "Download to…", "Sleep timer", "Go to podcast", "Share"]);
+        assert!(!here(&w, "Go to track radio") && !here(&w, "View credits"), "{tag}: only a song has these");
+        w.tap(Key::Escape);
+        w.wait().await;
+
+        // Its card among what was found. Only the address and the name are known there.
+        let card = Card { uri: e.uri.clone(), title: e.name.clone(), subtitle: format!("Episode · {}", e.show_name), kind: EntityKind::Other, art: e.art.clone(), color: None, round: false, track: None };
+        let found = Route::Search("метро".into());
+        w.go(found.clone()).await;
+        w.desk().pages.insert(found.clone(), Arc::new(Page::Search(SearchData { query: "метро".into(), episodes: vec![card], ..Default::default() })));
+        w.wait().await;
+        assert!(!w.desk().pages.contains_key(&episode), "{tag}: nothing has asked for the episode yet");
+        let at = w.find(&e.name).expect("the card");
+        w.right_press(at);
+        w.wait().await;
+        w.save(&format!("episode-menu-{tag}-card"));
+        menu_order(&w, tag, &["Open", "Play next", "Add to playlist", "Add to library", "Add to queue", "Download", "Download to…", "Sleep timer", "Go to podcast", "Share"]);
+        w.click("Add to queue");
+        w.wait().await;
+        let queued = w.desk().audio.upcoming.iter().find(|u| u.track.uri == e.uri).map(|u| (u.track.title.clone(), u.track.duration_ms));
+        assert_eq!(queued, Some((e.name.clone(), e.duration_ms)), "{tag}: the queue");
+        w.right_press(at);
+        w.wait().await;
+        w.click("Go to podcast");
+        w.wait().await;
+        assert_eq!(w.desk().route, show, "{tag}");
+
+        // In the library it can be pinned, and leave.
+        let item = LibraryItem { uri: e.uri.clone(), kind: LibraryKind::Episode, name: e.name.clone(), art: e.art.clone(), ..Default::default() };
+        let Some(Page::Library(l)) = w.desk().pages.get_mut(&Route::library()).map(Arc::make_mut) else { panic!("a library") };
+        l.items.insert(0, item.clone());
+        w.desk().v.membership.clear();
+        let labels: Vec<String> = w.app.0.symbols(&Menu::library_item(&item), &w.host.ctx).into_iter().map(|s| s.1).collect();
+        for label in ["Play", "Open", "Play next", "Add to playlist", "Remove from library", "Add to queue", "Sleep timer", "Go to podcast", "Pin to library", "Share"] {
+            assert!(labels.iter().any(|l| l == label), "{tag}: no {label:?} in {labels:?}");
+        }
+
+        // The podcast itself can be kept from its menu, and has the timer.
+        let labels: Vec<String> = w.app.0.symbols(&Menu::Details(show.uri().into(), e.show_name.clone(), false), &w.host.ctx).into_iter().map(|s| s.1).collect();
+        assert_eq!(labels, ["Play", "Open", "Add to library", "Sleep timer", "Copy link"], "{tag}");
     }
 }
 /// The BPM on the player open a menu that plays the song, or all songs, at another tempo.

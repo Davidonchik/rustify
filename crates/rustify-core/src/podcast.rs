@@ -245,7 +245,7 @@ fn parse_show(v: &Value) -> Option<Show> {
     })
 }
 
-fn parse_episode_data(data: &Value) -> Option<Episode> {
+pub(crate) fn parse_episode_data(data: &Value) -> Option<Episode> {
     let typename = data.get("__typename").and_then(|x| x.as_str()).unwrap_or("");
     if typename != "Episode" && typename != "Chapter" {
         return None;
@@ -287,6 +287,8 @@ fn parse_episode_data(data: &Value) -> Option<Episode> {
     let color = deep_color(cover);
     let duration_ms = data
         .pointer("/duration/totalMilliseconds")
+        // The rows of a playlist have another name for it.
+        .or_else(|| data.pointer("/episodeDuration/totalMilliseconds"))
         .and_then(|x| x.as_u64())
         .unwrap_or(0);
     let release_date = data

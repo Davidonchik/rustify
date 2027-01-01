@@ -137,6 +137,14 @@ impl Menu {
             ProfileEdit { username, .. } => format!("profile-edit:{username}"),
         }
     }
+    /// The episode of a podcast on its card or in the library. Its menu is that of a song, and needs its page.
+    fn episode(&self) -> Option<&str> {
+        match self {
+            Library(LibraryItem { uri, .. }) | Details(uri, ..) if uri.starts_with("spotify:episode:") => Some(uri),
+            Side(_, Some(menu)) => menu.episode(),
+            _ => None,
+        }
+    }
     pub fn same_target(&self, other: &Self) -> bool {
         self.key() == other.key()
     }
@@ -319,6 +327,37 @@ impl Entry {
         self.danger = true;
         self
     }
+    /// Without what it does, if that takes more of an episode than its address.
+    fn waits(mut self) -> Self {
+        if matches!(self.action, Some(Do::Queue(_) | Do::Change(Change::Like(_, true)) | Do::DownloadTrack(_) | Do::Export { .. } | Do::Open(_))) {
+            self.action = None
+        }
+        if matches!(self.submenu, Some(SubKind::Pick(_))) {
+            self.submenu = None
+        }
+        self
+    }
+}
+fn pin_entry(i: &LibraryItem) -> Entry {
+    let (icon, label) = if i.pinned { (Icon::PinOff, tr("Unpin")) } else { (Icon::Pin, tr("Pin to library")) };
+    Entry::new(icon, label, Do::Pin(i.uri.clone(), !i.pinned))
+}
+/// Stands for an episode until its page is there, so that the menu has all its lines from the start.
+fn unknown_episode(uri: &str) -> Track {
+    let album = Some(AlbumRef { uri: "spotify:show:".into(), name: String::new() });
+    Track { uri: uri.into(), playable: true, album, ..Default::default() }
+}
+/// Makes the menu of an episode on its card out of the one it has in a list. With `waits` its `page` is still on
+/// its way. `item` is its entry in the library.
+fn episode_entries(list: Vec<Entry>, page: Route, waits: bool, item: Option<&LibraryItem>) -> Vec<Entry> {
+    let mut list: Vec<Entry> = list.into_iter().map(|e| if waits { e.waits() } else { e }).collect();
+    // Playing it waits for the page by itself.
+    list[0].action = Some(Do::Play(page.clone()));
+    list.insert(1, Entry::new(Icon::Open, tr("Open"), Do::Open(page)));
+    if let Some(i) = item {
+        list.insert(list.len() - 1, pin_entry(i))
+    }
+    list
 }
 
 /// What the short menu of a song takes from the whole one. It is found by what it does, so a label can
@@ -537,6 +576,7 @@ impl Desk {
     }
     /// Opens `menu` out of the button at `from`, or out of what was pressed, or at the pointer.
     pub fn popup_from(&mut self, ctx: &mut Context, menu: Menu, from: Option<Rect>) {
+        self.before_menu(&menu);
         let from = if ctx.input.secondary_clicked { None } else { from.or(pressed_button(ctx)) };
         self.v.menu_anchor = from;
         ctx.set(open_button(), from.unwrap_or_default());
@@ -550,6 +590,35 @@ impl Desk {
         self.v.menu_from = ctx.key_focus().or(self.v.menu_from);
         ctx.set_focus(None);
         ctx.request_repaint()
+    }
+
+    fn before_menu(&mut self, menu: &Menu) {
+        if let Some(uri) = menu.episode() {
+            // Once more if it could not be loaded the last time.
+            self.errors.remove(&Route::item(uri));
+        } else if let Song(t, _) | Short(t, _) | Queued(t, _) = menu {
+            // Liked songs are known, but not which episodes are in the library.
+            if rustify_player::is_speech(t) {
+                self.check_saved(&t.uri)
+            }
+        }
+    }
+    /// The song that a menu is about. An episode comes with its page.
+    fn song_of(&self, menu: &Menu) -> Option<Track> {
+        if let Song(t, _) | Short(t, _) | Queued(t, _) = menu {
+            return Some((**t).clone());
+        }
+        match self.pages.get(&Route::item(menu.episode()?))?.as_ref() {
+            Page::Episode(e) => Some(e.as_track()),
+            _ => None,
+        }
+    }
+    fn sleep_entry(&self) -> Entry {
+        let entry = Entry::submenu(Icon::Sleep, tr("Sleep timer"), SubKind::Sleep);
+        match self.sleep_status() {
+            Some(hint) => entry.hint(hint),
+            None => entry,
+        }
     }
 
     /// Where a menu of this size is: over the button it opened from, or at the pointer.
@@ -817,10 +886,11 @@ impl Desk {
             Song(t, src) => {
                 let track = (**t).clone();
                 let local = local_files::is_local_uri(&track.uri);
+                let speech = rustify_player::is_speech(&track);
                 list.push(Entry::new(Icon::Play, tr("Play"), Do::PlayTrack));
                 list.push(Entry::new(Icon::PlayNext, tr("Play next"), Do::Queue(true)));
                 // Another device keeps its own speed.
-                if rustify_player::is_speech(&track) && self.current(&track.uri) && self.remote_target().is_none() {
+                if speech && self.current(&track.uri) && self.remote_target().is_none() {
                     list.push(Entry::new(Icon::Gauge, tr("Playback speed"), Do::Next(Pace)).hint(pace_label(self.audio.pace)))
                 }
                 if !local {
@@ -843,6 +913,10 @@ impl Desk {
                             },
                             Do::Change(Change::Like(track.clone(), !saved)),
                         ));
+                    } else if speech {
+                        let saved = self.saved(&track.uri);
+                        let (icon, label) = if saved { (Icon::MinusCircle, tr("Remove from library")) } else { (Icon::PlusCircle, tr("Add to library")) };
+                        list.push(Entry::new(icon, label, Do::Change(Change::Like(track.clone(), !saved))));
                     }
                     list.push(Entry::new(
                         Icon::Queue,
@@ -893,22 +967,19 @@ impl Desk {
                         },
                     ));
                 }
-                let sleep =
-                    Entry::submenu(Icon::Sleep, tr("Sleep timer"), SubKind::Sleep).divider();
-                list.push(if let Some(hint) = self.sleep_status() {
-                    sleep.hint(hint)
-                } else {
-                    sleep
-                });
+                list.push(self.sleep_entry().divider());
                 if !local {
-                    list.push(
-                        Entry::new(
-                            Icon::Broadcast,
-                            tr("Go to track radio"),
-                            Do::Radio(track.uri.clone()),
-                        )
-                        .divider(),
-                    );
+                    // There is no radio of an episode.
+                    if !speech {
+                        list.push(
+                            Entry::new(
+                                Icon::Broadcast,
+                                tr("Go to track radio"),
+                                Do::Radio(track.uri.clone()),
+                            )
+                            .divider(),
+                        );
+                    }
                     let artists: Vec<ArtistRef> = track
                         .artists
                         .iter()
@@ -929,11 +1000,12 @@ impl Desk {
                         ));
                     }
                     if let Some(al) = track.album.as_ref().filter(|a| !a.uri.is_empty()) {
-                        list.push(Entry::new(
-                            Icon::Disc,
-                            tr("Go to album"),
-                            Do::Open(Route::item(&al.uri)),
-                        ));
+                        let open = Do::Open(Route::item(&al.uri));
+                        list.push(if speech {
+                            Entry::new(Icon::Mic, tr("Go to podcast"), open).divider()
+                        } else {
+                            Entry::new(Icon::Disc, tr("Go to album"), open)
+                        });
                     }
                     if track.uri.starts_with("spotify:track:") {
                         list.push(Entry::new(
@@ -1094,6 +1166,18 @@ impl Desk {
                     .danger(),
                 );
             }
+            Library(_) | Details(..) if m.episode().is_some() => {
+                let page = Route::item(m.episode().unwrap_or_default());
+                let known = self.song_of(m);
+                let waits = known.is_none();
+                let t = known.unwrap_or_else(|| unknown_episode(page.uri()));
+                let item = self.library().iter().find(|i| i.uri == page.uri());
+                list = episode_entries(self.options(&Song(Box::new(t), None), ctx), page.clone(), waits, item);
+                // What could not be loaded is not offered.
+                if self.errors.contains_key(&page) {
+                    list.retain(|e| e.action.is_some() || e.submenu.is_some())
+                }
+            }
             Library(_) | Details(..) => {
                 let (u, name, own, item) = match m {
                     Library(i) => (
@@ -1121,15 +1205,7 @@ impl Desk {
                 };
                 list.push(Entry::new(Icon::Open, tr("Open"), Do::Open(route)));
                 if let Some(i) = item {
-                    list.push(Entry::new(
-                        if i.pinned { Icon::PinOff } else { Icon::Pin },
-                        if i.pinned {
-                            tr("Unpin")
-                        } else {
-                            tr("Pin to library")
-                        },
-                        Do::Pin(i.uri.clone(), !i.pinned),
-                    ));
+                    list.push(pin_entry(i));
                     if i.kind == LibraryKind::Playlist {
                         list.push(Entry::new(
                             Icon::FolderInto,
@@ -1146,6 +1222,13 @@ impl Desk {
                             Do::Change(Change::Save(i.clone(), false)),
                         ))
                     }
+                }
+                if u.starts_with("spotify:show:") {
+                    if !self.saved(&u) {
+                        let show = LibraryItem { uri: u.clone(), name: name.clone(), kind: LibraryKind::Show, ..Default::default() };
+                        list.push(Entry::new(Icon::PlusCircle, tr("Add to library"), Do::Change(Change::Save(show, true))))
+                    }
+                    list.push(self.sleep_entry())
                 }
                 if own {
                     list.push(Entry::new(
@@ -1588,6 +1671,9 @@ impl Desk {
         if let Record(i) = &m {
             self.want(&Route::item(&i.uri))
         }
+        if let Some(uri) = m.episode() {
+            self.ensure(&Route::item(uri))
+        }
         let mut entries = match &self.v.menu_exit {
             Some(exit) => exit.entries.iter().map(Entry::picture).collect(),
             None => self.options(&m, ctx),
@@ -1622,6 +1708,7 @@ impl Desk {
                         return;
                     }
                 } else {
+                    self.before_menu(&target_menu);
                     self.v.menu = Some(target_menu.clone());
                     self.v.menu_exit = None;
                     self.v.menu_time = ctx.time;
@@ -2275,7 +2362,7 @@ impl Desk {
                     ctx.toast(Some(Icon::Queue), tr("Added to queue"))
                 }
                 Do::Queue(next) => {
-                    if let Song(t, _) | Short(t, _) | Queued(t, _) = m {
+                    if let Some(t) = self.song_of(&m) {
                         if self.track_blocked(&t) {
                             ctx.toast(Some(Icon::Warning), tr("This artist is blocked."));
                         } else if next {
@@ -2785,4 +2872,47 @@ fn buttons(ui: &mut Ui, a: Rect, ok: &str, tone: Tone, close: &mut bool) -> bool
 #[test]
 fn an_embedded_song_has_its_own_address() {
     assert!(embed_code("spotify:track:abc").contains("src=\"https://open.spotify.com/embed/track/abc\""))
+}
+
+#[test]
+fn an_episode_is_known_on_its_card_and_in_the_library() {
+    let uri = "spotify:episode:a";
+    let kept = |uri: &str, kind| Menu::library_item(&LibraryItem { uri: uri.into(), kind, ..Default::default() });
+    let side = Side(SideHidden::default(), Some(Box::new(kept(uri, LibraryKind::Episode))));
+    for menu in [Details(uri.into(), "Episode".into(), false), kept(uri, LibraryKind::Episode), side] {
+        assert_eq!(menu.episode(), Some(uri))
+    }
+    // A song has its own menu, and a podcast is no episode.
+    let row = Menu::track(Track { uri: uri.into(), ..Default::default() }, None);
+    for menu in [row, kept("spotify:show:a", LibraryKind::Show), kept("spotify:album:a", LibraryKind::Album), Side(SideHidden::default(), None)] {
+        assert_eq!(menu.episode(), None)
+    }
+}
+#[test]
+fn an_episode_waits_only_with_what_needs_its_page() {
+    let t = unknown_episode("spotify:episode:a");
+    let menu = |waits, item: Option<&LibraryItem>| {
+        let keep = if item.is_some() { Icon::MinusCircle } else { Icon::PlusCircle };
+        let list = vec![
+            Entry::new(Icon::Play, "", Do::PlayTrack),
+            Entry::new(Icon::PlayNext, "", Do::Queue(true)),
+            Entry::submenu(Icon::ListPlus, "", SubKind::Pick(Arc::from([t.clone()]))),
+            Entry::new(keep, "", Do::Change(Change::Like(t.clone(), item.is_none()))),
+            Entry::new(Icon::DownloadCircle, "", Do::DownloadTrack(Box::new(t.clone()))),
+            Entry::new(Icon::FolderDown, "", Do::Export { tracks: vec![t.clone()], source: String::new(), pick: true }),
+            Entry::submenu(Icon::Sleep, "", SubKind::Sleep),
+            Entry::new(Icon::Mic, "", Do::Open(Route::item("spotify:show:"))),
+            Entry::new(Icon::Share, "", Do::Share(t.uri.clone())),
+        ];
+        episode_entries(list, Route::item(&t.uri), waits, item)
+    };
+    let ready = |list: &[Entry]| list.iter().filter(|e| e.action.is_some() || e.submenu.is_some()).filter_map(|e| e.icon).collect::<Vec<_>>();
+    let (early, late) = (menu(true, None), menu(false, None));
+    assert_eq!(ready(&early), [Icon::Play, Icon::Open, Icon::Sleep, Icon::Share]);
+    assert_eq!(ready(&late).len(), late.len());
+    assert_eq!(early.len(), late.len(), "no line comes later");
+    assert!(matches!(&early[0].action, Some(Do::Play(r)) if r.uri() == t.uri), "the page is played");
+    // One that is gone at Spotify can still leave the library.
+    let kept = menu(true, Some(&LibraryItem { uri: t.uri.clone(), pinned: true, ..Default::default() }));
+    assert_eq!(ready(&kept), [Icon::Play, Icon::Open, Icon::MinusCircle, Icon::Sleep, Icon::PinOff, Icon::Share]);
 }

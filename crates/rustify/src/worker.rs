@@ -907,7 +907,7 @@ async fn download_playlist_job(
     cancel: &AtomicBool,
     quality: AudioQuality,
 ) -> DownloadOutcome {
-    let playlist = match snapshot {
+    let mut playlist = match snapshot {
         Some(p) => p,
         None => {
             let sp = SpClient::new(j.api.clone()).with_quality(quality);
@@ -960,7 +960,9 @@ async fn download_playlist_job(
                     if cancel.load(Ordering::Relaxed) {
                         return DownloadOutcome::Cancelled;
                     }
-                    return DownloadOutcome::Failed(download_error(&e));
+                    if !playlist.leave_out(track_uri, &e) {
+                        return DownloadOutcome::Failed(download_error(&e));
+                    }
                 }
                 Some(Ok(())) => {}
             }
@@ -974,6 +976,9 @@ async fn download_playlist_job(
     }
     if cancel.load(Ordering::Relaxed) {
         return DownloadOutcome::Cancelled;
+    }
+    if playlist.download_uris().is_empty() {
+        return DownloadOutcome::Failed(tr("No playable tracks to download.").into());
     }
     DownloadOutcome::Done(Box::new(playlist))
 }
