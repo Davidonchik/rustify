@@ -16,7 +16,7 @@ categories = ["gui", "graphics"]
 marks = []
 
 [dependencies]
-wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "noop", "wgsl"] }
 winit = "0.30.13"
 accesskit = "0.25.2"
 accesskit_winit = "0.34.2"
@@ -31,3 +31,7 @@ log = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-clipboard = "0.7.2"
+
+[[test]]
+name = "driver"
+harness = false

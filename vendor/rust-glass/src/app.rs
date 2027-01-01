@@ -3,8 +3,10 @@
 //! no CPU or GPU time.
 
 use std::collections::VecDeque;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::{Seek as _, Write as _};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -201,13 +203,14 @@ pub struct Options {
     /// Title bar background for the light and the dark theme. Windows 11
     /// only; elsewhere the system draws the title bar.
     pub title_bar_colors: Option<[Color; 2]>,
-    /// Remembers a graphics driver that takes the program down. Windows only.
+    /// Remembers a graphics driver that takes the program down, and starts the program again without
+    /// it. Windows only.
     pub graphics_note: Option<GraphicsNote>,
 }
 
 /// A small file that is there while the graphics start. A driver that crashes ends the program, and
-/// no error comes back to try something else after. The next start finds the file and goes on with
-/// the next way. With another version of the app all of them get their chance again.
+/// no error comes back to try something else after. So the program is started again, finds the file
+/// and goes on with the next way. With another version of the app all of them get their chance again.
 #[derive(Clone, Debug)]
 pub struct GraphicsNote {
     /// Its folder has to exist.
@@ -216,20 +219,30 @@ pub struct GraphicsNote {
     pub version: String,
 }
 
-/// The ways to draw on Windows, in the order they are tried.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The ways to draw, in the order they are tried on Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Way {
     Dx12,
     Vulkan,
+    /// The processor draws, and no driver is needed.
     Software,
+    /// Whatever there is: on other systems, and where somebody chose a backend by hand.
+    Any,
 }
 
 impl Way {
+    fn all() -> &'static [Way] {
+        // Who chooses a backend by hand wants that one.
+        let by_hand = std::env::var_os("WGPU_BACKEND").is_some();
+        if cfg!(windows) && !by_hand { &[Way::Dx12, Way::Vulkan, Way::Software] } else { &[Way::Any] }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Way::Dx12 => "dx12",
             Way::Vulkan => "vulkan",
             Way::Software => "software",
+            Way::Any => "any",
         }
     }
 }
@@ -249,27 +262,79 @@ impl GraphicsNote {
         }
     }
 
-    fn write(&self, way: Way, state: &str) {
-        if let Err(e) = write_through(&self.file, &format!("{} {} {state}\n", self.version, way.name())) {
-            log::warn!("the note about the graphics: {e}");
-        }
+    fn text(&self, way: Way, state: &str) -> String {
+        format!("{} {} {state}\n", self.version, way.name())
     }
 
-    /// `made` says whether there are graphics now. An error is no crash, so it leaves no note.
-    fn done(&self, way: Way, made: bool) {
-        if made && way != Way::Dx12 {
-            self.write(way, "works");
-        } else {
-            let _ = std::fs::remove_file(&self.file);
+    /// Nobody else can read the note while it is open. A program that is started twice must not
+    /// take the first one for crashed. One that did crash still has it until the system is done
+    /// with that process, so the start after it has to `wait`.
+    fn open(&self, wait: bool) -> std::io::Result<File> {
+        const SHARING_VIOLATION: i32 = 32;
+        let mut options = File::options();
+        options.write(true).create(true).truncate(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        let until = Instant::now() + Duration::from_secs(if wait { 10 } else { 0 });
+        loop {
+            match options.open(&self.file) {
+                Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) && Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                opened => return opened,
+            }
+        }
+    }
+}
+
+/// Whether a graphics driver took this program down and it was started again, which it is with a
+/// [`GraphicsNote`]. The process that crashed may still be about to end. Wait for it before you
+/// ask for what only one can have, such as a lock.
+pub fn after_crash() -> bool {
+    crate::crash::before().is_some()
+}
+
+/// For as long as this is there, a crash is held against the way to draw.
+struct Trial {
+    /// The way that the next start begins with, unless this one crashes.
+    keep: Way,
+    note: GraphicsNote,
+    open: Option<File>,
+    _watch: crate::crash::Watch,
+}
+
+impl Trial {
+    /// Only for the ways of Windows. One that was chosen by hand has nothing to come after it.
+    fn new(options: &Options, way: Way, keep: Way) -> Option<Self> {
+        let note = options.graphics_note.clone().filter(|_| way != Way::Any)?;
+        let open = note.open(after_crash()).and_then(|mut file| write_through(&mut file, &note.text(way, "trying")).map(|()| file));
+        let open = open.inspect_err(|e| log::warn!("the note about the graphics: {e}")).ok();
+        Some(Self { keep, note, open, _watch: crate::crash::Watch::new(way.name()) })
+    }
+}
+
+impl Drop for Trial {
+    /// Also after an error or a panic, which are no crash.
+    fn drop(&mut self) {
+        // Without a file it is the note of another start.
+        let Some(mut file) = self.open.take() else { return };
+        if let Err(e) = write_through(&mut file, &self.note.text(self.keep, "works")) {
+            log::warn!("the note about the graphics: {e}");
+        }
+        drop(file);
+        if self.keep == Way::Dx12 {
+            // Every start begins with that one, also without a note.
+            let _ = std::fs::remove_file(&self.note.file);
         }
     }
 }
 
 /// Some drivers take the whole system down, so this waits for the disk.
-fn write_through(file: &Path, text: &str) -> std::io::Result<()> {
-    let mut f = std::fs::File::create(file)?;
-    f.write_all(text.as_bytes())?;
-    f.sync_all()
+fn write_through(file: &mut File, text: &str) -> std::io::Result<()> {
+    file.set_len(0)?;
+    file.rewind()?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
 }
 
 impl Default for Options {
@@ -297,25 +362,50 @@ fn a_driver_that_crashes_is_not_asked_again() {
     let file = std::env::temp_dir().join(format!("rust-glass-graphics-{}", std::process::id()));
     let _ = std::fs::remove_file(&file);
     let note = GraphicsNote { file: file.clone(), version: "1.2.3".into() };
-    // Every start here ends without `done`, as with a crash.
+    let options = Options { graphics_note: Some(note.clone()), ..Default::default() };
+    let on_trial = |way, keep| Trial::new(&options, way, keep).unwrap();
     for way in [Way::Dx12, Way::Vulkan, Way::Software, Way::Software] {
         assert_eq!(note.way(), way);
-        note.write(way, "trying");
+        let mut trial = on_trial(way, way);
+        if cfg!(windows) {
+            assert_eq!(note.way(), Way::Dx12, "one that goes on is no crash");
+            // The second start of two. It leaves the note of the first alone.
+            drop(on_trial(Way::Dx12, Way::Dx12));
+        }
+        // As a crash does it: the file is closed as it is.
+        trial.open = None;
     }
-    note.write(Way::Vulkan, "trying");
-    note.done(Way::Vulkan, true);
+    drop(on_trial(Way::Vulkan, Way::Vulkan));
     assert_eq!(note.way(), Way::Vulkan, "one that works is kept");
     let newer = GraphicsNote { version: "1.2.4".into(), ..note.clone() };
     assert_eq!(newer.way(), Way::Dx12, "another version starts afresh");
-    note.done(Way::Vulkan, false);
-    assert!(!file.exists(), "an error is no crash");
-    note.write(Way::Dx12, "trying");
-    note.done(Way::Dx12, true);
+    // DX12 crashed before, and now there is no Vulkan. That is an error and no crash.
+    drop(on_trial(Way::Software, Way::Vulkan));
+    assert_eq!(note.way(), Way::Vulkan, "only crashes are remembered");
+    drop(on_trial(Way::Dx12, Way::Dx12));
     assert!(!file.exists(), "nothing to remember when the first way works");
     for text in ["", "1.2.3", "1.2.3 metal trying", "\u{0}\u{0}"] {
         std::fs::write(&file, text).unwrap();
         assert_eq!(note.way(), Way::Dx12, "{text:?}");
     }
+    let _ = std::fs::remove_file(&file);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_program_that_crashed_still_has_the_note_for_a_moment() {
+    let file = std::env::temp_dir().join(format!("rust-glass-graphics-late-{}", std::process::id()));
+    let note = GraphicsNote { file: file.clone(), version: "1".into() };
+    let crashed = note.open(false).unwrap();
+    assert!(note.open(false).is_err(), "a second start does not wait for the first");
+    let end = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(crashed);
+    });
+    let open = note.open(true);
+    end.join().unwrap();
+    assert!(open.is_ok(), "{open:?}");
+    drop(open);
     let _ = std::fs::remove_file(&file);
 }
 
@@ -553,8 +643,11 @@ struct Host<A: App> {
     app: A,
     ctx: Context,
     options: Options,
-    /// How the graphics are made, also after a lost device.
+    /// How the window is drawn.
     way: Way,
+    /// The first way that did not crash.
+    from: Way,
+    trial: Option<Trial>,
     live: Option<Live>,
     /// Set instead of `live` while the window is hidden on Wayland.
     parked: Option<Parked>,
@@ -600,6 +693,8 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         ctx: Context::new(),
         options,
         way: Way::Dx12,
+        from: Way::Dx12,
+        trial: None,
         live: None,
         parked: None,
         away: None,
@@ -692,26 +787,51 @@ impl<A: App> Host<A> {
     }
 
     fn first_graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
-        // Who chooses a backend by hand wants that one.
-        let by_hand = std::env::var_os("WGPU_BACKEND").is_some();
-        let Some(note) = self.options.graphics_note.clone().filter(|_| cfg!(windows) && !by_hand) else {
-            return self.graphics(window);
-        };
-        self.way = note.way();
-        if self.way != Way::Dx12 {
-            log::warn!("an earlier start ended while the graphics were made, so this one uses {}", self.way.name());
+        if let Some(note) = &self.options.graphics_note {
+            // What the process before this one could not write down is known all the same.
+            let after = match crate::crash::before() {
+                Some("dx12") => Way::Vulkan,
+                Some("vulkan") => Way::Software,
+                Some(_) => return Err("it crashed with DX12, with Vulkan and without a graphics card".into()),
+                None => Way::Dx12,
+            };
+            self.from = note.way().max(after);
         }
-        note.write(self.way, "trying");
-        let made = self.graphics(window);
-        note.done(self.way, made.is_ok());
-        made
+        self.graphics(window)
     }
 
+    /// Makes the graphics the first way that works. They are on trial until the next frame is drawn.
     fn graphics(&mut self, window: &Arc<Window>) -> Result<Graphics, String> {
-        crate::gpu::trace("graphics start");
+        let (from, mut error) = (self.from, String::new());
+        // Without a graphics card there is still the adapter that Windows has made of software.
+        let mut made_of_software = None;
+        for &way in Way::all().iter().filter(|way| **way >= from) {
+            self.way = way;
+            // The old one writes its note first.
+            self.trial = None;
+            self.trial = Trial::new(&self.options, way, from);
+            // A driver that refuses a shader or a pipeline makes the renderer panic.
+            error = match catch_unwind(AssertUnwindSafe(|| self.graphics_by(way, window, &mut made_of_software))) {
+                Ok(Ok(made)) => return Ok(made),
+                Ok(Err(e)) => e,
+                Err(panic) => match panic.downcast::<String>() {
+                    Ok(e) => *e,
+                    Err(panic) => panic.downcast_ref::<&str>().unwrap_or(&"a panic").to_string(),
+                },
+            };
+            log::warn!("no graphics with {}: {error}", way.name());
+            crate::gpu::trace(&format!("no graphics with {}: {error}", way.name()));
+        }
+        self.trial = None;
+        Err(error)
+    }
+
+    fn graphics_by(&mut self, way: Way, window: &Arc<Window>, made_of_software: &mut Option<(Gpu, wgpu::Surface<'static>)>) -> Result<Graphics, String> {
+        crate::gpu::trace(&format!("graphics start: {}", way.name()));
         let o = &self.options;
+        let surface_of = |instance: &wgpu::Instance| instance.create_surface(window.clone()).map_err(|e| e.to_string());
         let open = |instance: wgpu::Instance, software: bool| {
-            let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+            let surface = surface_of(&instance)?;
             let gpu = if software {
                 Gpu::new_software(instance, Some(&surface), o.low_power)?
             } else {
@@ -719,71 +839,62 @@ impl<A: App> Host<A> {
             };
             Ok::<_, String>((gpu, surface))
         };
-        // Prefer the native DX12 stack on Windows, then Vulkan, then WARP.
+        // Prefer the native DX12 stack on Windows, then Vulkan, then the processor.
         // Some third-party Vulkan drivers crash while creating the device even
         // though DX12 works, so DX12 is the safer default.
-        let (gpu, surface) = if self.way == Way::Software {
-            // What is left when the drivers crash, so none of them gets a turn.
-            open(Gpu::instance_for(wgpu::Backends::DX12), true)
-                .or_else(|_| open(Gpu::instance_for(wgpu::Backends::VULKAN), true))?
-        } else if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
-            let dx = if self.way == Way::Dx12 {
-                open(Gpu::instance_for(wgpu::Backends::DX12), false)
-            } else {
-                Err("the driver crashed with DX12".into())
-            };
-            match dx {
-                Ok((gpu, surface)) if gpu.adapter.get_info().device_type != wgpu::DeviceType::Cpu => {
-                    (gpu, surface)
+        let no_card = |info: &wgpu::AdapterInfo| {
+            info.device_type == wgpu::DeviceType::Cpu || info.name.contains("Microsoft Basic Render")
+        };
+        let (gpu, surface) = match way {
+            Way::Dx12 | Way::Vulkan => {
+                let backend = if way == Way::Dx12 { wgpu::Backends::DX12 } else { wgpu::Backends::VULKAN };
+                let made = open(Gpu::instance_for(backend), false)?;
+                if no_card(&made.0.adapter.get_info()) {
+                    // Overlays such as RivaTuner go on using the first device they see, and crash without it.
+                    made_of_software.get_or_insert(made);
+                    return Err("there is no graphics card".into());
                 }
-                dx_soft => {
-                    let vk = open(Gpu::instance_for(wgpu::Backends::VULKAN), false);
-                    match vk {
-                        Ok((gpu, surface))
-                            if gpu.adapter.get_info().device_type != wgpu::DeviceType::Cpu =>
-                        {
-                            (gpu, surface)
-                        }
-                        vk_soft => dx_soft
-                            .ok()
-                            .or(vk_soft.ok())
-                            .or_else(|| open(Gpu::instance_for(wgpu::Backends::DX12), true).ok())
-                            .or_else(|| open(Gpu::instance_for(wgpu::Backends::VULKAN), true).ok())
-                            .ok_or_else(|| {
-                                "no usable Windows graphics adapter (DX12/Vulkan/WARP failed)"
-                                    .to_string()
-                            })?,
-                    }
+                made
+            }
+            Way::Software => match made_of_software.take() {
+                Some(made) => made,
+                // What is left when the drivers crash, so none of them gets a turn.
+                None => {
+                    let instance = Gpu::instance_without_driver();
+                    let surface = surface_of(&instance)?;
+                    (Gpu::new(instance, None, o.low_power)?, surface)
                 }
-            }
-        } else {
-            match open(Gpu::instance(), false) {
-                Ok(gpu) => gpu,
-                Err(_) => open(Gpu::instance(), true)?,
-            }
+            },
+            Way::Any => open(Gpu::instance(), false).or_else(|_| open(Gpu::instance(), true))?,
         };
         let info = gpu.adapter.get_info();
-        self.ctx.paint.software = info.device_type == wgpu::DeviceType::Cpu
-            || info.name.contains("Microsoft Basic Render");
+        self.ctx.paint.software = way == Way::Software || no_card(&info);
         let caps = surface.get_capabilities(&gpu.adapter);
+        let cpu = cfg!(windows) && self.ctx.paint.software;
         let format = caps
             .formats
             .iter()
             .copied()
             .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
-            .unwrap_or(caps.formats[0]);
-        let size = window.inner_size();
-        let mut config = surface
-            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
+            .or(caps.formats.first().copied())
+            // Pixels from the processor do not go through the surface.
+            .or(cpu.then_some(wgpu::TextureFormat::Bgra8Unorm))
             .ok_or("the surface is not supported by the adapter")?;
-        config.format = format;
-        let cpu = cfg!(windows) && self.ctx.paint.software;
-        config.present_mode =
-            if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-        // With a third buffer the CPU prepares the next frame while the GPU finishes the current one, so
-        // high-refresh displays (120/180 Hz) do not halve to 60/90 fps on minor overlap. It shows every
-        // frame one refresh later, so only the Mac, where two buffers are too few, has it.
-        config.desired_maximum_frame_latency = if cfg!(target_os = "macos") { 2 } else { 1 };
+        let size = window.inner_size();
+        let mut config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync },
+            // With a third buffer the CPU prepares the next frame while the GPU finishes the current one, so
+            // high-refresh displays (120/180 Hz) do not halve to 60/90 fps on minor overlap. It shows every
+            // frame one refresh later, so only the Mac, where two buffers are too few, has it.
+            desired_maximum_frame_latency: if cfg!(target_os = "macos") { 2 } else { 1 },
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: Vec::new(),
+        };
         let corner = round_corners(window, &caps, &mut config, self.app.corner_radius(), self.app.see_through());
         #[cfg(target_os = "macos")]
         let (split, scene_alpha) = {
@@ -819,7 +930,14 @@ impl<A: App> Host<A> {
         let raster = cpu.then(crate::raster::Raster::default);
         crate::gpu::trace(&format!("graphics ready: {}", gpu.describe()));
         log::info!("rendering on {}", gpu.describe());
-        self.ctx.graphics = format!("{}, {:?}, {:?}, driver {} {}", info.name, info.device_type, info.backend, info.driver, info.driver_info).trim_end().trim_end_matches(", driver").into();
+        self.ctx.graphics = if info.backend == wgpu::Backend::Noop {
+            "Software".into()
+        } else {
+            format!("{}, {:?}, {:?}, driver {} {}", info.name, info.device_type, info.backend, info.driver, info.driver_info).trim_end().trim_end_matches(", driver").into()
+        };
+        if self.from != Way::Dx12 && way != Way::Any {
+            self.ctx.graphics += ", after a crash";
+        }
         Ok(Graphics { gpu, surface, config, renderer, raster, corner, #[cfg(target_os = "macos")] split })
     }
 
@@ -841,6 +959,7 @@ impl<A: App> Host<A> {
                 break;
             }
             drop(made);
+            self.trial = None;
             std::thread::sleep(Duration::from_millis(250));
             made = self.graphics(&window);
         }
@@ -904,6 +1023,7 @@ impl<A: App> Host<A> {
             _ => return,
         };
         let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        self.trial = None;
         self.asleep = true;
         self.ctx.forget_drawing();
         self.app.sleep(&mut self.ctx);
@@ -918,6 +1038,8 @@ impl<A: App> Host<A> {
         }
         if live.raster.is_none() {
             let alpha = self.app.see_through() || (cfg!(target_os = "macos") && self.app.see_through_left().0 > 0.0);
+            // The driver makes every pipeline again, and it may have been updated or turned off since.
+            self.trial = Trial::new(&self.options, self.way, self.from);
             live.renderer = Some(Renderer::new(&live.gpu, live.config.format, alpha))
         }
         self.app.awake(&mut self.ctx);
@@ -1230,10 +1352,14 @@ impl<A: App> Host<A> {
                 || live.window.is_maximized()
                 || live.window.fullscreen().is_some();
             renderer.corner = if square { 0.0 } else { live.corner * ppp };
+            if self.trial.is_none() && renderer.lacks_pipeline(&self.ctx.paint.data) {
+                self.trial = Trial::new(&self.options, self.way, self.from);
+            }
             renderer.render(&self.ctx.paint.data, &view, width, height);
             self.info.gpu = renderer.frame_stats;
             live.window.pre_present_notify();
             live.gpu.queue.present(frame);
+            self.trial = None;
             self.paced = Paced::Display;
             self.exposed = false;
             }
@@ -1243,6 +1369,7 @@ impl<A: App> Host<A> {
                 let pixels = raster.draw(&self.ctx, width as usize, height as usize);
                 live.window.pre_present_notify();
                 crate::raster::present(&live.window, pixels, width, height);
+                self.trial = None;
                 // Drawn in full, and how long that took is in `encode_ms`.
                 self.info.gpu = crate::FrameStats { redrawn_px: u64::from(width) * u64::from(height), ..Default::default() };
             }

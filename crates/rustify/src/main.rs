@@ -910,6 +910,7 @@ fn run_app() -> Result<(), String> {
     if let Some(result) = setup::startup() {
         return result;
     }
+    let after_crash = rust_glass::after_crash();
     let handoff = std::env::args_os()
         .skip(1)
         .any(|arg| arg.to_str() == Some("--replace-instance"));
@@ -926,7 +927,8 @@ fn run_app() -> Result<(), String> {
     let background = startup != autostart::Mode::Off;
     #[cfg(not(windows))]
     let background = false;
-    let instance = match instance::acquire(handoff, background) {
+    // The copy that crashed is about to end, so it is no reason to stay away.
+    let instance = match instance::acquire(handoff || after_crash, background && !after_crash) {
         instance::Start::First(guard) => guard,
         instance::Start::Existing => return Ok(()),
     };

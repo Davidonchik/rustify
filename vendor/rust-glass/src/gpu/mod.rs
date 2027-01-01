@@ -71,6 +71,15 @@ impl Gpu {
         wgpu::Instance::new(desc.with_env())
     }
 
+    /// Loads no graphics driver, and nothing can be drawn with it. For a window that the processor
+    /// draws.
+    pub fn instance_without_driver() -> wgpu::Instance {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::NOOP;
+        desc.backend_options.noop = wgpu::NoopBackendOptions::enabled();
+        wgpu::Instance::new(desc)
+    }
+
     pub fn new(
         instance: wgpu::Instance,
         surface: Option<&wgpu::Surface<'_>>,
@@ -2170,6 +2179,11 @@ impl Renderer {
         self.scene_format == CLEAR_FORMAT
     }
 
+    /// Whether [`Self::render`] has to make a pipeline before it can draw this.
+    pub(crate) fn lacks_pipeline(&self, data: &DrawData) -> bool {
+        self.soft_pipe.is_none() && data.shapes.iter().any(|s| s.kind == SOFT_IMAGE)
+    }
+
     /// Makes the soft image pipeline. Older AMD drivers crash while compiling its shader, so
     /// pages that never draw a soft image do not ask them to.
     fn ensure_soft_pipe(&mut self) {
@@ -2236,7 +2250,7 @@ impl Renderer {
         w: u32,
         h: u32,
     ) {
-        if data.shapes.iter().any(|s| s.kind == SOFT_IMAGE) {
+        if self.lacks_pipeline(data) {
             self.ensure_soft_pipe();
         }
         if self.found.is_none() {
@@ -3201,5 +3215,78 @@ mod tests {
         let p = plan(&d);
         assert_eq!(p.passes.len(), 3);
         assert!(matches!(p.passes[2].items[..], [Item::Glass(1)]));
+    }
+
+    /// The functions of a shader with a `select` between two values that both come from a texture.
+    fn selects_between_samples(source: &str) -> Vec<String> {
+        use wgpu::naga::{Expression as E, Function, front::wgsl};
+        let module = wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        // Functions and expressions both stand after those they use.
+        let mut sampling = Vec::new();
+        let mut found = Vec::new();
+        let entries = module.entry_points.iter().map(|e| (&e.name, &e.function));
+        let named = module.functions.iter().map(|(_, f)| (f.name.as_ref().unwrap(), f));
+        for (name, Function { expressions, .. }) in named.chain(entries) {
+            let mut from: Vec<bool> = Vec::new();
+            for (_, e) in expressions.iter() {
+                let is = |h: &wgpu::naga::Handle<E>| from[h.index()];
+                let sampled = match e {
+                    E::ImageSample { .. } | E::ImageLoad { .. } => true,
+                    E::CallResult(f) => sampling[f.index()],
+                    E::Select { accept, reject, .. } => {
+                        if is(accept) && is(reject) {
+                            found.push(name.clone());
+                        }
+                        is(accept) || is(reject)
+                    }
+                    E::Access { base: a, .. }
+                    | E::AccessIndex { base: a, .. }
+                    | E::Splat { value: a, .. }
+                    | E::Swizzle { vector: a, .. }
+                    | E::Unary { expr: a, .. }
+                    | E::As { expr: a, .. } => is(a),
+                    E::Binary { left, right, .. } => is(left) || is(right),
+                    E::Compose { components, .. } => components.iter().any(is),
+                    E::Math { arg, arg1, arg2, arg3, .. } => is(arg) || [arg1, arg2, arg3].into_iter().flatten().any(is),
+                    _ => false,
+                };
+                from.push(sampled);
+            }
+            sampling.push(from.contains(&true));
+        }
+        found
+    }
+
+    /// AMD's compiler crashes on such a `select`, and the program is gone before it has a window
+    /// (#318, #321). An `if` draws the same and compiles.
+    #[test]
+    fn no_shader_selects_between_two_samples() {
+        let head = "@group(0) @binding(0) var image: texture_2d<f32>;
+            @group(0) @binding(1) var samp: sampler;
+            fn read(uv: vec2f, lod: f32) -> vec4f { return textureSampleLevel(image, samp, uv, lod); }\n";
+        let body = |lines: &str| format!("{head}fn f(uv: vec2f, near: bool) -> vec4f {{ {lines} }}");
+        for bad in [
+            "return select(read(uv, 1.0), textureSampleLevel(image, samp, uv, 0.0), near);",
+            "let a = read(uv, 1.0); let b = read(uv, 0.0) * 0.5; return vec4f(select(a.rgb, b.rgb, near), 1.0);",
+        ] {
+            assert_eq!(selects_between_samples(&body(bad)), ["f"], "{bad}");
+        }
+        for good in [
+            "if (near) { return read(uv, 0.0); } return read(uv, 1.0);",
+            "return read(uv, select(1.0, 0.0, near));",
+            "return select(read(uv, 1.0), vec4f(1.0), near);",
+        ] {
+            assert!(selects_between_samples(&body(good)).is_empty(), "{good}");
+        }
+        let common = include_str!("common.wgsl");
+        for (name, source) in [
+            ("shape", format!("{common}\n{}", include_str!("shape.wgsl"))),
+            ("glass", format!("{common}\n{}", include_str!("glass.wgsl"))),
+            ("blur", include_str!("blur.wgsl").into()),
+            ("stats", include_str!("stats.wgsl").into()),
+        ] {
+            let found = selects_between_samples(&source);
+            assert!(found.is_empty(), "{name}.wgsl does it in {found:?}");
+        }
     }
 }

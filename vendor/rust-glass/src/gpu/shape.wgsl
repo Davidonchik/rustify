@@ -139,6 +139,7 @@ fn soft_image(s: Shape, p: vec2f, uv: vec2f) -> vec4f {
     let r_px = max(s.color2.x, s.color2.y * pow(bt, 1.25));
     let texels = abs(s.uv.zw - s.uv.xy) * base;
     let ratio = max(texels.x / size.x, texels.y / size.y);
+    // Chosen with `if`. AMD's compiler crashes on a `select` between two samples.
     var t: vec4f;
     if (r_px < 0.35) {
         let lod = max(log2(max(ratio, 0.001)), 0.0);
