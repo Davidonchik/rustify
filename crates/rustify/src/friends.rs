@@ -19,8 +19,8 @@ pub struct FriendsState {
     pub in_flight: bool,
     pub fetched_at: Option<Instant>,
     pub request: u64,
-    /// Whether the main window is visible and in front, so polling only runs while someone looks at it.
-    pub focused: bool,
+    /// Whether the main window is on screen, so polling only runs while the panel can be seen.
+    pub visible: bool,
     /// Failed reads in a row; the next automatic try waits longer each time.
     pub failures: u32,
 }
@@ -65,10 +65,10 @@ impl Desk {
             }
         }
     }
-    /// While the panel is open in the focused window, the list is read again every 20 seconds.
-    /// A refusal is not asked again by itself, and other errors back off.
+    /// While the panel is open and the window is on screen, the list is read again every
+    /// five seconds. A refusal is not asked again by itself, and other errors back off.
     pub fn friends_tick(&mut self, ctx: &mut Context) {
-        if self.v.pane != Pane::Friends || self.friends.in_flight || !self.friends.focused {
+        if self.v.pane != Pane::Friends || self.friends.in_flight || !self.friends.visible {
             return;
         }
         let wait = match self.friends.error {
