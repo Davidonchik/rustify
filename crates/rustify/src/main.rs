@@ -129,6 +129,7 @@ struct Rustify {
     /// Saved interface settings used before the account session is ready.
     stored_zoom: i8,
     stored_reduce: bool,
+    stored_buttons: (bool, bool),
     stored_skin: Option<Skin>,
     /// Size and position of the main window as last left, before the account session is ready.
     window_place: (Option<[f32; 2]>, Option<[i32; 2]>),
@@ -578,8 +579,8 @@ impl App for Rustify {
             return (0.0, true);
         }
         match self.desk.as_ref() {
-            Some(d) if css::apple() => (apple::SIDE, !d.v.apple.bright),
-            None if self.stored_skin == Some(Skin::Apple) => (apple::SIDE, true),
+            Some(d) if css::apple() => (apple::sidebar_width(), !d.v.apple.bright),
+            None if self.stored_skin == Some(Skin::Apple) => (apple::sidebar_width(), true),
             _ => (0.0, true),
         }
     }
@@ -695,6 +696,9 @@ impl App for Rustify {
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
         ctx.request_repaint_after(Duration::from_millis(400));
         ctx.text.set_locale(i18n::current().glyphs());
+        // Before anything is laid out around the window buttons.
+        let (lights, left) = self.desk.as_ref().map_or(self.stored_buttons, |d| d.extra.window_buttons());
+        chrome::set_style(lights, left);
         if self.measure_display() {
             ctx.request_repaint()
         }
@@ -800,6 +804,7 @@ impl App for Rustify {
                     d.v.mini_lyrics.clear();
                     self.stored_zoom = d.extra.zoom;
                     self.stored_reduce = d.extra.reduce;
+                    self.stored_buttons = d.extra.window_buttons();
                     self.stored_skin = d.extra.skin;
                     d.extra.local_recent.clear();
                     d.extra.hidden_recent.clear();
@@ -817,6 +822,7 @@ impl App for Rustify {
             if let Some(d) = self.desk.as_mut().filter(|d| d.v.reconnect) {
                 self.stored_zoom = d.extra.zoom;
                 self.stored_reduce = d.extra.reduce;
+                self.stored_buttons = d.extra.window_buttons();
                 self.stored_skin = d.extra.skin;
                 d.shutdown(ctx);
                 self.desk = None;
@@ -953,6 +959,7 @@ fn run_app() -> Result<(), String> {
         display: None,
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
+        stored_buttons: stored.as_ref().map_or_else(Default::default, |e| e.window_buttons()),
         stored_skin: stored.as_ref().and_then(|e| e.skin).or(user_data::OWN_NAME.map(|_| Skin::Apple)),
         window_place: (
             stored.as_ref().and_then(|e| e.window_size),

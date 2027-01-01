@@ -2519,7 +2519,7 @@ impl Desk {
                 let area = ui.allocate(vec2(max + view.width(), view.height()));
                 for (i, c) in cards.iter().enumerate() {
                     let b = sub(area, bleed.0 + i as f32 * (w + gap), pad, w, w + 46.);
-                    if css::apple() && view.left() < apple::SIDE + 1. && b.left() < apple::SIDE {
+                    if css::apple() && view.left() < apple::sidebar_width() + 1. && b.left() < apple::sidebar_width() {
                         self.below_side(ui, sub(b, 0., 0., w, w), c, None)
                     }
                     if b.intersects(&ui.clip) {

@@ -360,9 +360,11 @@ impl Desk {
         region(ctx, "top-bar", a, |ui| {
             ui.opacity = shown;
             let w = a.width();
-            self.history_buttons(ui, sub(a, 12., 16., 72., 32.));
+            // The window buttons can be at this end, or before the picture of the listener.
+            let before = chrome::taken_left(ui.ctx, self.v.fullscreen);
+            self.history_buttons(ui, sub(a, 12. + before, 16., 72., 32.));
             // The picture of the listener stands before the buttons of the window.
-            let me = w - chrome::buttons(ui.ctx, self.v.fullscreen).width() - 8. - PLACE;
+            let me = w - chrome::taken_right(ui.ctx, self.v.fullscreen) - 8. - PLACE;
             let names = [0, 1, 2].map(|n| n as f32 * (PLACE + APART) + Self::named_place(ui, n)).into_iter().fold(0., f32::max);
             // Listening activity sits left of the picture, and the places stop before it.
             let edge = me - 8. - 36. - 8.;
@@ -370,8 +372,8 @@ impl Desk {
             // small window it goes to the left, and in the smallest there is room for the pictures alone.
             let usual = (w * 0.36).clamp(220., 474.);
             let middle = 2. * (edge - names) - w - 72.;
-            let field = usual.min(middle.max(320.)).min(edge - 3. * PLACE - 2. * APART - 160.).round();
-            let x = ((w - field - 56.) * 0.5).min(edge - names - 8. - field - 56.).max(96.).round();
+            let field = usual.min(middle.max(320.)).min(edge - 3. * PLACE - 2. * APART - 160. - before).round();
+            let x = ((w - field - 56.) * 0.5).min(edge - names - 8. - field - 56.).max(96. + before).round();
             let b = sub(a, x, 8., 48., 48.);
             let (r, h) = hit(ui, "Home", b, tr("Home"));
             let on = matches!(self.route, Route::Home(_));
