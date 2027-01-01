@@ -359,10 +359,11 @@ impl TempoBlock {
         pressed
     }
 }
-/// The pill of the Mix button next to repeat in the transport, `k` times its usual size.
-fn transport_mix_size(ui: &mut Ui, k: f32) -> Vec2 {
-    let text = ui.ctx.measure(tr("Mix"), 14. * k, Weight::Semibold).x;
-    vec2(text + 40. * k, 34. * k)
+/// The pill of the Mix button next to repeat in the transport, `k` times its usual size. Only its
+/// sign is left without the name.
+fn transport_mix_size(ui: &mut Ui, k: f32, named: bool) -> Vec2 {
+    let width = if named { ui.ctx.measure(tr("Mix"), 14. * k, Weight::Semibold).x + 40. * k } else { 34. * k };
+    vec2(width, 34. * k)
 }
 /// A narrower player puts the seek line on a row of its own.
 pub const SMALL_BAR: f32 = 640.;
@@ -386,17 +387,25 @@ impl Tool {
             _ => 36.,
         }
     }
-    /// What fits into `room`, and what is left of that then. The rest is in the menu behind More.
+    /// The slider gets shorter before it goes.
+    fn least(self) -> f32 {
+        if self == Self::Volume { 90. } else { self.width() }
+    }
+    /// What fits into `room`, and how wide the volume is then. The rest is in the menu behind More.
     fn fitting(room: f32, dj: bool) -> (Vec<Self>, f32) {
-        let mut left = room;
+        let (mut left, mut volume) = (room, 0.);
         let mut out = Vec::new();
         for tool in [Self::More, Self::Queue, Self::Lyrics, Self::Dj, Self::Volume, Self::Devices, Self::Details] {
-            if tool.width() <= left && (dj || tool != Self::Dj) {
-                left -= tool.width();
+            if tool.least() <= left && (dj || tool != Self::Dj) {
+                let width = tool.width().min(left);
+                left -= width;
+                if tool == Self::Volume {
+                    volume = width
+                }
                 out.push(tool)
             }
         }
-        (out, left)
+        (out, volume + left.min(50.))
     }
 }
 impl Desk {
@@ -802,8 +811,9 @@ impl Desk {
             self.popup(ui.ctx, Menu::track(t, None))
         }
     }
-    /// Shuffle, previous, play, next, repeat around `mid`. `k` scales the buttons.
-    pub fn transport(&mut self, ui: &mut Ui, mid: Vec2, k: f32) {
+    /// Shuffle, previous, play, next, repeat around `mid`, and Mix, with its name if `named`. `k`
+    /// scales the buttons.
+    pub fn transport(&mut self, ui: &mut Ui, mid: Vec2, k: f32, named: bool) {
         let a = self.audio.clone();
         if play_in(ui, "play", Rect::from_center_size(mid, Vec2::splat(44. * k)), a.is_playing(), a.audio_loading || self.v.pending_play.is_some(), true) {
             self.toggle()
@@ -840,11 +850,11 @@ impl Desk {
                 }
             }
         }
-        if !dj {
-            let size = transport_mix_size(ui, k);
+        if !dj && !self.extra.hide_mix {
+            let size = transport_mix_size(ui, k, named);
             let b = rect(mid.x + (123. + 4.) * k, mid.y - size.y * 0.5, size.x, size.y);
             self.v.mix_button = b;
-            if mixer::mix_pill(ui, "mix-all", b, tr("Mix all songs"), tr("Mix"), k, self.extra.global_mix.on) {
+            if mixer::mix_pill(ui, "mix-all", b, tr("Mix all songs"), if named { tr("Mix") } else { "" }, k, self.extra.global_mix.on) {
                 ui.ctx.toggle_popup(Self::mix_menu_id())
             }
         }
@@ -876,7 +886,7 @@ impl Desk {
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
         }
-        let dj = self.dj_access == Some(true);
+        let dj = self.dj_in_player();
         if small {
             let right = w - 44.;
             let mut mid = right - 62.;
@@ -899,16 +909,25 @@ impl Desk {
         let mid = (w * 0.5).max(track + 150. + 12. + mid_w * 0.5);
         let k = 0.86;
         self.track_line_tempo(ui, sub(a, track, 20., mid - mid_w * 0.5 - 12. - track, 48.), 14.5, tempo.as_ref());
-        self.transport(ui, vec2(a.left() + mid, a.top() + 30.), k);
+        // DJ plays a set without the Mix button. Having access to it is not enough for that.
+        let mixes = self.audio.context_uri != rustify_core::dj::URI && !self.extra.hide_mix;
+        let room = |ui: &mut Ui, named: bool| {
+            let mix = if mixes { (123. + 4.) * k + transport_mix_size(ui, k, named).x } else { 0. };
+            w - 10. - mid - mix.max(mid_w * 0.5) - 12.
+        };
+        let [long, short] = [true, false].map(|named| room(ui, named));
+        // The name of the Mix button goes first where one of the others would have to.
+        let kept = |room: f32| Tool::fitting(room, dj).0.into_iter().filter(|t| !matches!(t, Tool::Devices | Tool::Details)).count();
+        let named = kept(long) == kept(short);
+        self.transport(ui, vec2(a.left() + mid, a.top() + 30.), k, named);
         if !speaking {
             self.progress(ui, sub(a, mid - mid_w * 0.5, 47., mid_w, 32.));
         }
-        let transport_right = if dj { mid_w * 0.5 } else { ((123. + 4.) * k + transport_mix_size(ui, k).x).max(mid_w * 0.5) };
-        let (tools, spare) = Tool::fitting(w - 10. - mid - transport_right - 12., dj);
+        let (tools, volume) = Tool::fitting(if named { long } else { short }, dj);
         let loud = tools.contains(&Tool::Volume);
         let mut x = w - 10.;
         for tool in Tool::FROM_THE_RIGHT.into_iter().filter(|t| tools.contains(t)) {
-            let size = tool.width() + if tool == Tool::Volume { spare.min(50.) } else { 0. };
+            let size = if tool == Tool::Volume { volume } else { tool.width() };
             x -= size;
             let b = sub(a, x, 24., 36., 36.);
             let pane = |ui: &mut Ui, desk: &mut Self, i: Icon, label: &'static str, pane: Pane| {
@@ -1013,7 +1032,7 @@ impl Desk {
     /// The rare controls, and in a player of this `width` also what its bar has no room for.
     pub fn more_menu(&mut self, ctx: &mut Context, width: f32) {
         let id = Self::more_id();
-        let (mut close, mut song, mut key, mut tempo, mut mix) = (false, false, false, false, false);
+        let (mut close, mut song, mut key, mut tempo, mut mix, mut dj) = (false, false, false, false, false, false);
         let volume = self.v.more_has_volume;
         let [mini, full] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen].map(|a| self.extra.shortcuts.label(a));
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
@@ -1031,9 +1050,15 @@ impl Desk {
                 if ui.add(MenuItem::new(label).icon(i).checked(audio.repeat != RepeatMode::Off)).clicked() {
                     self.cycle_repeat_active()
                 }
-                if ui.add(MenuItem::new(tr("Mix all songs")).icon(Icon::Crossfade).checked(self.extra.global_mix.on)).clicked() {
-                    (close, mix) = (true, true)
-                }
+            }
+            if (width < SMALL_BAR || self.extra.hide_mix)
+                && audio.context_uri != rustify_core::dj::URI
+                && ui.add(MenuItem::new(tr("Mix all songs")).icon(Icon::Crossfade).checked(self.extra.global_mix.on)).clicked()
+            {
+                (close, mix) = (true, true)
+            }
+            if self.dj_access == Some(true) && self.extra.hide_dj && ui.add(MenuItem::new(tr("Spotify DJ")).icon(Icon::Disc).checked(self.dj.open)).clicked() {
+                (close, dj) = (true, true)
             }
             if let Some(t) = audio.now_playing.as_ref().filter(|t| width < SMALL_BAR && t.narration.is_none() && !local_files::is_local_uri(&t.uri)) {
                 if ui.add(MenuItem::new(tr("Liked")).icon(Icon::Heart).checked(self.saved(&t.uri))).clicked() {
@@ -1119,6 +1144,9 @@ impl Desk {
         if mix {
             self.v.mix_button = self.v.more;
             ctx.set_popup(Self::mix_menu_id(), true)
+        }
+        if dj {
+            self.toggle_dj(ctx)
         }
     }
     pub fn full_screen(&mut self) {

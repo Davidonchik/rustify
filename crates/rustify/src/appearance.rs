@@ -261,6 +261,15 @@ impl Desk {
             let next = !self.extra.compact;
             self.fold_library(next)
         }
+        if self.setting_switch(ui, tr("Mix button in the player"), !self.extra.hide_mix) {
+            self.extra.hide_mix ^= true;
+            self.save()
+        }
+        // Music has it on the Radio page, and the player there has none.
+        if self.dj_access == Some(true) && !css::apple() && self.setting_switch(ui, tr("DJ button in the player"), !self.extra.hide_dj) {
+            self.extra.hide_dj ^= true;
+            self.save()
+        }
         let labels = ArtworkQuality::ALL.map(|q| tr(q.label()));
         if let Some(b) = self.setting_of(ui, tr("Artwork quality"), &labels) {
             let mut quality = self.extra.artwork as usize;

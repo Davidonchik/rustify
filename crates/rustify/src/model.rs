@@ -914,6 +914,9 @@ pub struct Extras {
     pub mixes: HashMap<String, mixer::Mix>,
     /// Mix for every song, whichever list it plays from.
     pub global_mix: mix_all::GlobalMix,
+    /// Buttons left out of the player. They are in the menu behind More then.
+    pub hide_mix: bool,
+    pub hide_dj: bool,
     /// Semitones songs are moved by. Change it with [`Desk::change_transpose`].
     pub transpose: rustify_player::Transpose,
     /// How fast songs are played. Change it with [`Desk::change_paces`].

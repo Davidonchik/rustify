@@ -620,12 +620,12 @@ impl Desk {
         });
         self.track_line_tempo(ui, sub(a, 80., 20., side - 88., 48.), 14., tempo.as_ref());
         let mid = (w * 0.4).min(722.);
-        self.transport(ui, vec2(a.center().x, a.top() + 27.), 0.78);
+        self.transport(ui, vec2(a.center().x, a.top() + 27.), 0.78, true);
         if !speaking {
             self.progress(ui, sub(a, (w - mid) * 0.5, 45., mid, 32.));
         }
         // What the other tools leave next to the timeline. The slider gets shorter before it goes.
-        let dj = if self.dj_access == Some(true) { 42. } else { 0. };
+        let dj = if self.dj_in_player() { 42. } else { 0. };
         let room = (w - 146. - dj - (w + mid) * 0.5 - 8.).min(134.);
         let loud = room >= 90.;
         let mut x = w - 44.;

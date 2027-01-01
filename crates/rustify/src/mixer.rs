@@ -287,6 +287,7 @@ fn mix_button(ui: &mut Ui, a: Rect, on: bool) -> bool {
 }
 
 /// The capsule with the bars and `Mix` in it, at `s` times the usual size.
+/// Without a `text` it is round, and tells its `label` under the pointer.
 pub(crate) fn mix_pill(ui: &mut Ui, key: impl std::hash::Hash, a: Rect, label: &str, text: &str, s: f32, on: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
     let b = PressEffect::update(ui.ctx, &r, 1.).rect;
@@ -296,12 +297,19 @@ pub(crate) fn mix_pill(ui: &mut Ui, key: impl std::hash::Hash, a: Rect, label: &
     if !on {
         picture::rim(&mut p, b, Corner::Capsule)
     }
-    for (dx, dy) in [(16., -2.), (21., 3.), (26., -4.)] {
-        let x = b.left() + dx * s;
+    let sign = if text.is_empty() { b.center().x } else { b.left() + 21. * s };
+    for (dx, dy) in [(-5., -2.), (0., 3.), (5., -4.)] {
+        let x = sign + dx * s;
         p.line(vec2(x, b.center().y - 7. * s), vec2(x, b.center().y + 7. * s), 1.2 * s, WHITE);
         p.fill(Rect::from_center_size(vec2(x, b.center().y + dy * s), vec2(4. * s, 2. * s)), 0.5, WHITE);
     }
-    center(ui, sub(b, 23. * s, 0., b.width() - 23. * s, b.height()), text, 14. * s, Weight::Semibold, WHITE);
+    if text.is_empty() {
+        if r.hovered {
+            tooltip(ui.ctx, r.id, a, label)
+        }
+    } else {
+        center(ui, sub(b, 23. * s, 0., b.width() - 23. * s, b.height()), text, 14. * s, Weight::Semibold, WHITE);
+    }
     r.clicked()
 }
 

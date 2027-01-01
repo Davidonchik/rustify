@@ -1886,11 +1886,13 @@ impl Desk {
             if glyph(ui, "repeat", at[4], sizes[2], i, label, rest * 0.8, a.repeat != RepeatMode::Off).clicked() {
                 self.cycle_repeat_active()
             }
-            let on = self.extra.global_mix.on;
-            let r = glyph(ui, "mix", at[5], sizes[2], Icon::Crossfade, tr("Mix all songs"), rest * 0.8, on);
-            self.v.mix_button = r.rect;
-            if r.clicked() {
-                ui.ctx.toggle_popup(Self::mix_menu_id())
+            if !self.extra.hide_mix {
+                let on = self.extra.global_mix.on;
+                let r = glyph(ui, "mix", at[5], sizes[2], Icon::Crossfade, tr("Mix all songs"), rest * 0.8, on);
+                self.v.mix_button = r.rect;
+                if r.clicked() {
+                    ui.ctx.toggle_popup(Self::mix_menu_id())
+                }
             }
         }
         if speech {
@@ -2606,7 +2608,9 @@ impl Desk {
         let m = vec2(a.center().x, a.top() + 116.);
         let far = (w * 0.5 - 24.).min(176.);
         let step = (far / 2.5).min(72.);
-        self.transport_apple(ui, [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5].map(|n| m + vec2(n * step, 0.)), [43., 35., 18.], 0.92);
+        // Without Mix at the end, play is in the middle.
+        let by = if self.extra.hide_mix { 0.5 } else { 0. };
+        self.transport_apple(ui, [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5].map(|n| m + vec2((n + by) * step, 0.)), [43., 35., 18.], 0.92);
     }
     /// The plus or check that keeps a song, `size` points high, as much as `shown` says while it is
     /// not kept. On a line that is picked it has the color of what else is written there.

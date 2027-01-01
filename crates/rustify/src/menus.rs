@@ -1372,6 +1372,8 @@ impl Desk {
                         list.push(Entry::switch(icon, label, self.audio.repeat != RepeatMode::Off, Do::Repeat));
                         list.push(Entry::switch(Icon::Crossfade, tr("Mix all songs"), self.extra.global_mix.on, Do::Mix))
                     }
+                } else if self.extra.hide_mix && self.audio.context_uri != rustify_core::dj::URI && !self.audio.now_playing.as_ref().is_some_and(rustify_player::is_speech) {
+                    list.push(Entry::switch(Icon::Crossfade, tr("Mix all songs"), self.extra.global_mix.on, Do::Mix).divider())
                 }
                 for (n, (icon, label, pane)) in [(Icon::TrackDetails, tr("Song details"), Pane::Details), (Icon::Connect, tr("Devices"), Pane::Connect), (Icon::Speaker, tr("Audio output"), Pane::AudioOutput)].into_iter().enumerate() {
                     let entry = Entry::switch(icon, label, self.v.pane == pane, Do::Flip(pane));

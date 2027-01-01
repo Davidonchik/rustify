@@ -120,9 +120,13 @@ impl Desk {
     fn dj_speaks(&self) -> bool {
         self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some())
     }
+    /// Whether the player has a DJ button.
+    pub fn dj_in_player(&self) -> bool {
+        self.dj_access == Some(true) && !self.extra.hide_dj
+    }
     /// The DJ button. It belongs to the bar it is in, so what opens above that bar covers it too.
     pub fn dj_button(&mut self, ui: &mut Ui, a: Rect) {
-        if self.dj_access != Some(true) {
+        if !self.dj_in_player() {
             return;
         }
         let home = a.shrink(2.);
