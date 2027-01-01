@@ -2378,6 +2378,10 @@ impl Engine {
         self.end_blend();
     }
 
+    fn track_to_reload(&self) -> Option<Track> {
+        self.pending.clone().or_else(|| self.state.now_playing.clone()).or_else(|| self.queue.current_track())
+    }
+
     fn begin_track(&mut self, track: Track) -> Track {
         self.state.playback_generation = self.state.playback_generation.wrapping_add(1);
         self.state.ab_repeat_available = false;
@@ -2485,7 +2489,7 @@ impl Engine {
                 }
                 PlayerCommand::ReloadAudio => {
                     // Drop the old quality's download and start this track again.
-                    if let Some(t) = self.queue.current_track().or_else(|| self.state.now_playing.clone()) {
+                    if let Some(t) = self.track_to_reload() {
                         self.pending_paused = self.state.paused;
                         self.pending = Some(t);
                         self.pending_auto = false;
@@ -2960,7 +2964,7 @@ impl Engine {
                         if let Some(player) = self.player.as_ref() {
                             self.defer_seek(Some(player.position_ms()), false);
                             self.pending_paused = self.state.paused;
-                            self.pending = self.queue.current_track().or_else(|| self.state.now_playing.clone());
+                            self.pending = self.track_to_reload();
                             self.pending_auto = false;
                             self.auto_skips = 0;
                             self.release_load(None);
@@ -3297,7 +3301,7 @@ impl Engine {
                         // A paused track may still be loading. Start it again
                         // for the new quality and stay paused where it was.
                         if self.state.paused {
-                            if let Some(track) = self.queue.current_track().or_else(|| self.state.now_playing.clone()) {
+                            if let Some(track) = self.track_to_reload() {
                                 self.defer_seek(Some(self.pending_seek.unwrap_or(self.state.position_ms)), false);
                                 self.pending_paused = true;
                                 self.pending = Some(track);
@@ -4698,6 +4702,24 @@ mod blends {
         assert_eq!(engine.shared.lock().unwrap().seek_serial, 0);
         engine.apply_meta_command(PlayerCommand::PlayTrack(track("c")));
         assert!(engine.pending_seek.is_none() && !engine.pending_seek_notify);
+    }
+
+    #[test]
+    fn reloading_keeps_the_queued_song() {
+        let (mut engine, tx, _) = loading();
+        engine.queue.add_to_queue(track("queued"));
+        tx.send(PlayerCommand::Next).unwrap();
+        tx.send(PlayerCommand::ReloadAudio).unwrap();
+        assert!(engine.drain_during_load());
+        let queued = engine.pending.take().unwrap();
+        assert_eq!(queued.title, "queued");
+
+        engine.begin_track(queued);
+        engine.pending_seek = Some(1500);
+        tx.send(PlayerCommand::ReloadAudio).unwrap();
+        assert!(engine.drain_during_load());
+        assert_eq!(engine.pending.as_ref().unwrap().title, "queued");
+        assert_eq!(engine.pending_seek, Some(1500));
     }
 
     #[test]
