@@ -539,7 +539,7 @@ pub fn cover_art(path: &str) -> ImageSet {
 /// is not cached, so a file whose tags gain a picture later finds it on the next look.
 fn local_cover_art_in(dir: &Path, path: &Path) -> Option<ImageSet> {
     let meta = fs::metadata(path).ok()?;
-    let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
     let file = dir.join(format!("local-{}-{}-{}.img", path_hash(path), stamp, meta.len()));
     if !fs::metadata(&file).is_ok_and(|m| m.len() > 0) {
         let bytes = embedded_cover(path)?;
@@ -655,7 +655,11 @@ mod tests {
         wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data");
         wav.extend_from_slice(&1600u32.to_le_bytes());
         wav.extend_from_slice(&[0u8; 1600]);
-        fs::write(&path, wav).unwrap();
+        fs::write(&path, &wav).unwrap();
+        let second = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let stamp = |ms| fs::OpenOptions::new().write(true).open(&path).unwrap()
+            .set_modified(second + std::time::Duration::from_millis(ms)).unwrap();
+        stamp(100);
         #[cfg(unix)]
         let path = path.canonicalize().unwrap();
         let covers = dir.join("covers");
@@ -667,6 +671,14 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), b"synthetic-cover");
         let again = local_cover_art_in(&covers, &path).expect("cached picture");
         assert_eq!(again.sources[0].url, *url);
+
+        let at = wav.windows(15).position(|w| w == b"synthetic-cover").unwrap();
+        wav[at..at + 15].copy_from_slice(b"different-cover");
+        fs::write(&path, wav).unwrap();
+        stamp(600);
+        let updated = local_cover_art_in(&covers, &path).unwrap();
+        let cached = updated.sources[0].url.strip_prefix("rustify-cover:").unwrap();
+        assert_eq!(fs::read(cached).unwrap(), b"different-cover");
         assert!(local_cover_art_in(&covers, &folder.join("gone.wav")).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
