@@ -1025,6 +1025,14 @@ impl QueueModel {
         Some((next, *blend))
     }
 
+    /// The next track eligible for sample-accurate gapless handover when no Mix blend applies.
+    fn next_gapless(&self) -> Option<&Track> {
+        if !self.auto_advance || self.repeat == RepeatMode::Track {
+            return None;
+        }
+        self.peek_next().filter(|t| t.narration.is_none() && !is_speech(t))
+    }
+
     /// Advances to a song that already plays. The queue may have changed since it was chosen.
     fn advance_to(&mut self, uri: &str) {
         if self.peek_next().is_some_and(|t| t.uri == uri) {
@@ -1360,10 +1368,11 @@ struct PicksJob {
     job: AutoplayJob,
 }
 
-/// The song that is to be mixed into the end of the current one.
+/// The song that is to be mixed into or played gaplessly after the current one.
 struct ComingSong {
     track: Track,
-    blend: Blend,
+    /// `Some(blend)` for a Mix transition; `None` for sample-accurate gapless handover.
+    blend: Option<Blend>,
     stage: ComingStage,
 }
 
@@ -1990,25 +1999,43 @@ impl Engine {
         }
     }
 
-    /// Gets the next song ready for its blend, and takes it back when that is no longer wanted.
-    fn prepare_blend(&mut self, pos: u64) {
+    /// Gets the next song ready for its blend or gapless handover, and takes it back when that is no longer wanted.
+    fn prepare_blend(&mut self, pos: u64, duration_ms: u64) {
         let Some(player) = &self.player else { return };
         if self.state.mixing || self.bypassed_from.is_some() {
             return;
         }
+        let duration_ms = if duration_ms == 0 { player.total_ms() } else { duration_ms };
         let wanted = self.state.now_playing.as_ref()
             .filter(|_| self.state.ab_repeat == AbRepeat::Off)
-            .and_then(|current| self.queue.next_blend(current))
-            // At `leave_ms` itself the output is just about to begin.
-            .filter(|(_, blend)| pos <= blend.leave_ms && blend.leave_ms - pos <= BLEND_FETCH_MS);
+            .and_then(|current| {
+                self.queue.next_blend(current)
+                    // At `leave_ms` itself the output is just about to begin.
+                    .filter(|(_, blend)| pos <= blend.leave_ms && blend.leave_ms - pos <= BLEND_FETCH_MS)
+                    .map(|(track, blend)| (track, Some(blend)))
+                    .or_else(|| {
+                        (duration_ms > 0 && duration_ms.saturating_sub(pos) <= BLEND_FETCH_MS)
+                            .then(|| self.queue.next_gapless().map(|track| (track, None)))
+                            .flatten()
+                    })
+            });
         let same = match (&mut self.coming, &wanted) {
             (Some(coming), Some((track, blend))) if coming.track.uri == track.uri => {
                 if coming.blend == *blend {
                     true
-                } else if matches!(coming.stage, ComingStage::Fetching | ComingStage::Opening(_))
-                    || matches!(coming.stage, ComingStage::Ready(..)) && player.update_blend(*blend, false)
-                {
-                    coming.blend = *blend;
+                } else if let Some(b) = *blend {
+                    if matches!(coming.stage, ComingStage::Fetching | ComingStage::Opening(_))
+                        || coming.blend.is_some()
+                            && matches!(coming.stage, ComingStage::Ready(..))
+                            && player.update_blend(b, false)
+                    {
+                        coming.blend = Some(b);
+                        true
+                    } else {
+                        false
+                    }
+                } else if matches!(coming.stage, ComingStage::Fetching | ComingStage::Opening(_)) {
+                    coming.blend = None;
                     true
                 } else {
                     false
@@ -2031,8 +2058,9 @@ impl Engine {
         }
         let gain = self.coming.as_ref().map_or(1., |c| self.gain(&c.track.uri));
         let (Some(coming), Some(player)) = (&mut self.coming, &self.player) else { return };
+        let open_at = coming.blend.map_or(duration_ms, |b| b.leave_ms);
         match &coming.stage {
-            ComingStage::Fetching if coming.blend.leave_ms - pos <= BLEND_OPEN_MS => {
+            ComingStage::Fetching if open_at.saturating_sub(pos) <= BLEND_OPEN_MS => {
                 let uri = coming.track.uri.clone();
                 let cached = self.cache.open(&uri).or_else(|| self.cache.open(&known_relink(&uri)?));
                 if cached.is_none() && !rustify_core::local_files::is_local_uri(&uri) {
@@ -2057,7 +2085,11 @@ impl Engine {
                     let rate = audio.sample_rate();
                     let label = Self::audio_format_label(format, rate);
                     let audio = audio.transposed(self.transpose.shift(&coming.track)).paced(self.paces.pace(&coming.track)).vinyl(self.paces.vinyl).levelled(gain);
-                    coming.stage = if player.blend_into(audio, coming.track.duration_ms, coming.blend) {
+                    let queued = match coming.blend {
+                        Some(blend) => player.blend_into(audio, coming.track.duration_ms, blend),
+                        None => player.queue_gapless(audio, coming.track.duration_ms),
+                    };
+                    coming.stage = if queued {
                         ComingStage::Ready(label, format, rate)
                     } else {
                         ComingStage::Failed
@@ -2090,7 +2122,7 @@ impl Engine {
         self.state.mixing = mixing;
         let handed_over = coming.is_some();
         if let Some(ComingSong { track, blend, stage: ComingStage::Ready(format_label, format, sample_rate) }) = coming {
-            self.state.mixing_from = self.state.now_playing.as_ref().filter(|_| mixing).map(|a| (a.uri.clone(), blend));
+            self.state.mixing_from = blend.and_then(|blend| self.state.now_playing.as_ref().filter(|_| mixing).map(|a| (a.uri.clone(), blend)));
             self.queue.advance_to(&track.uri);
             self.auto_skips = 0;
             self.state.playback_generation = self.state.playback_generation.wrapping_add(1);
@@ -3043,7 +3075,7 @@ impl Engine {
                 warmed = false;
                 pos = self.state.position_ms;
             }
-            self.prepare_blend(pos);
+            self.prepare_blend(pos, duration_ms);
             self.follow_levels();
             let Some(player) = self.player.as_ref() else {
                 return;
@@ -3133,6 +3165,7 @@ impl Engine {
                     self.state.stream_format = None;
                     self.state.sample_rate = 0;
                     self.publish();
+                    self.end_blend();
                     self.player = None;
                     self.maybe_prefetch_autoplay();
                     if let Some(tracks) = self.wait_for_autoplay() {
@@ -3164,6 +3197,7 @@ impl Engine {
                     self.pending = Some(t);
                     self.pending_auto = true;
                 }
+                self.end_blend();
                 self.player = None;
                 return;
             }
@@ -4269,6 +4303,22 @@ mod blends {
         let generation = player.snapshot().playback_generation;
         player.send(PlayerCommand::SetAbRepeat { generation, action: AbRepeatAction::SetStart });
         no_blend(&player, "d");
+    }
+
+    #[test]
+    fn gapless_advances_to_next_song_without_loading_or_mixing() {
+        let (player, _) = play(0);
+        let before = until(&player, "first song", |s| title(s) == "a" && s.playing && !s.audio_loading);
+        let after = until(&player, "second song", |s| {
+            assert!(!s.audio_loading, "gapless must not drop into loading");
+            assert!(!s.mixing && s.mixing_from.is_none(), "gapless must not mix");
+            assert!(s.playing);
+            title(s) == "b"
+        });
+        assert_eq!(after.playback_generation, before.playback_generation + 1);
+        assert_eq!(after.finished_serial, before.finished_serial + 1);
+        assert!(after.position_ms < 500, "pos={}", after.position_ms);
+        assert_eq!(after.context_index, 1);
     }
 
     fn engine() -> (Engine, Sender<PlayerCommand>) {
