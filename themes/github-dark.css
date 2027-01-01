@@ -1,0 +1,28 @@
+/**
+ * @name Github Dark
+ * @author TianLang Hacker
+ * @description 
+ * @version 1.0.0
+ */
+:root {
+  --bg-top: #0D1117;
+  --bg-bottom: #0B111A;
+  --bg-glow: #0D1117;
+
+  --accent: #2F81F7;
+  --text: #E6EDF3;
+  --muted: #E6EDF3;
+  --faint: #2F81F7;
+  --ink: #11111b;
+
+  --surface-bg: #161B22;
+  --surface-border: rgba(205, 214, 244, 0.08);
+
+  --button-active-bg: #3FB950;
+  --button-active-color: #EDF6FF;
+  --play-bg: #121B27;
+  --play-color: #8E98A6;
+  --button-bg: #3FB950;
+  --icon-color: #8E98A6;
+  --button-color: #EDF6FF;
+}
