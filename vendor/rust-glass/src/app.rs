@@ -19,6 +19,7 @@ use winit::window::{CursorIcon, Window, WindowId};
 use crate::clipboard::Clipboard;
 use crate::color::Color;
 use crate::context::{Context, Cursor, HostCommand, Waker};
+use crate::cover::{self, Cover};
 use crate::geometry::{Rect, vec2};
 pub use crate::gpu::{FrameStats, Quality};
 use crate::gpu::{Gpu, Renderer};
@@ -575,6 +576,7 @@ struct Host<A: App> {
     asked: Option<Instant>,
     /// It has been on its way for so long that nobody can see the window.
     unseen: bool,
+    cover: Cover,
     /// When the refresh rate of the display is read again.
     look_at: Instant,
     error: Option<String>,
@@ -615,6 +617,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         exposed: true,
         asked: None,
         unseen: false,
+        cover: Cover::default(),
         look_at: start,
         error: None,
         asleep: false,
@@ -1560,6 +1563,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         if el.exiting() || self.live.as_ref().is_none_or(|l| l.window.id() != id) {
             return;
         }
+        self.cover.stir();
         if let Some(l) = &mut self.live {
             l.access.process_event(&l.window, &ev);
         }
@@ -1752,10 +1756,19 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             self.redraw = true;
         }
         if self.redraw {
-            if let Some(dt) = frame_interval(self.app.frame_limit(), self.paced, self.info.refresh_hz) {
+            // Motion behind another window is for nobody. A few frames a second are enough for the preview in
+            // the taskbar and for a program that records the window.
+            let covered = self.cover.covered(now, || cover::look(&live.window));
+            let interval = if covered {
+                Some(self.app.minimized_interval().unwrap_or(COVERED_INTERVAL))
+            } else {
+                frame_interval(self.app.frame_limit(), self.paced, self.info.refresh_hz)
+            };
+            if let Some(dt) = interval {
                 let ready = self.last + dt;
                 if now < ready {
-                    el.set_control_flow(ControlFlow::WaitUntil(ready));
+                    let until = if covered { ready.min(now + cover::SOON) } else { ready };
+                    el.set_control_flow(ControlFlow::WaitUntil(until));
                     return;
                 }
             }
