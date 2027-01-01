@@ -648,6 +648,18 @@ fn time_seed(extra: usize) -> u64 {
     nanos ^ ((extra as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) ^ 0xA5A5_5A5A_1234_5678
 }
 
+fn shuffle_index(seed: &mut u64, len: usize) -> usize {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    (*seed as usize) % len
+}
+
+/// Pick the first track from the playable songs before shuffling the rest.
+pub fn shuffle_start(len: usize) -> usize {
+    shuffle_index(&mut time_seed(len), len.max(1))
+}
+
 fn shuffle_with_seed(len: usize, first: usize, mut seed: u64) -> Vec<usize> {
     if len == 0 {
         return Vec::new();
@@ -655,10 +667,7 @@ fn shuffle_with_seed(len: usize, first: usize, mut seed: u64) -> Vec<usize> {
     let first = first.min(len - 1);
     let mut rest: Vec<usize> = (0..len).filter(|i| *i != first).collect();
     for i in (1..rest.len()).rev() {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        let j = (seed as usize) % (i + 1);
+        let j = shuffle_index(&mut seed, i + 1);
         rest.swap(i, j);
     }
     let mut order = Vec::with_capacity(len);
@@ -926,7 +935,7 @@ impl QueueModel {
                 n += 1;
             }
             if self.repeat == RepeatMode::Context {
-                let start = (time_seed(2) as usize) % self.own_len().max(1);
+                let start = shuffle_start(self.own_len());
                 self.shuffle_order = self.new_order(start, time_seed(start));
                 self.shuffle_pos = 0;
                 return Some(start);
@@ -3550,6 +3559,17 @@ mod tests {
         assert_eq!(q.next_track(true).unwrap().title, "q2");
         assert_eq!(q.next_track(true).unwrap().title, "b");
         assert_eq!(q.context_index, 1);
+    }
+
+    #[test]
+    fn shuffle_can_start_at_any_position_even_with_coarse_clock_ticks() {
+        assert_eq!(shuffle_start(1), 0);
+        let mut seen = [false; 8];
+        for tick in 0..128 {
+            let first = shuffle_index(&mut (tick * 100), seen.len());
+            seen[first] = true;
+        }
+        assert!(seen.into_iter().all(|visited| visited));
     }
 
     #[test]
