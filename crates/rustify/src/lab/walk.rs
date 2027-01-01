@@ -625,6 +625,49 @@ async fn songs_are_mixed() {
         assert!(w.find("Transition: Auto").is_none());
     }
 }
+/// Without Mix, the end of a song fades into one that was queued.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_crossfade_plays_through() {
+    i18n::set(i18n::Language::English);
+    let mut w = Walk::new(NORMAL).await;
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Apple, "apple"), (Skin::Spotify, "spotify")] {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().extra.crossfade_secs = if skin == Skin::Spotify { 3 } else { 0 };
+        w.desk().v.settings_query = "Crossfade".into();
+        w.go(Route::Settings).await;
+        w.save(&format!("crossfade-{tag}"));
+    }
+    w.desk().v.settings_query.clear();
+    let route = list("m_road");
+    w.go(route.clone()).await;
+    let page = w.desk().pages[&route].clone();
+    let (label, uri, tracks) = page.playback().expect("a playable page");
+    w.desk().extra.mixes.remove(uri);
+    w.desk().start(label, uri, tracks, 0);
+    w.wait().await;
+    let queued = tracks[4].clone();
+    w.desk().player.play_next(queued.clone());
+    w.wait().await;
+    let (_, songs, blend) = w.desk().mixer.sent.clone().expect("the player knows how the first song ends");
+    assert_eq!((songs, blend.length_ms), ([tracks[0].uri.clone(), queued.uri.clone()], 3_000));
+    w.desk().player.seek_ms(blend.leave_ms - 3_000);
+    let (start, mut mixed) = (Instant::now(), false);
+    loop {
+        w.frames(1);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let a = w.desk().local.clone();
+        mixed |= a.mixing;
+        if a.now_playing.as_ref().is_some_and(|t| t.uri == queued.uri) {
+            assert!(mixed && a.position_ms < 400, "at {}", a.position_ms);
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 15, "still at {} of the first song", a.position_ms);
+    }
+    w.desk().extra.crossfade_secs = 0;
+    w.wait().await;
+    assert!(w.desk().mixer.sent.is_none(), "it is off again");
+}
 /// The whole way: a list with Mix on, the tempos, the plan, and the player that follows it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

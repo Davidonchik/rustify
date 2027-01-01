@@ -9,6 +9,8 @@ pub const GAP: f32 = 36.;
 /// Beats and waveforms are only needed around what plays and what is edited.
 const MAX_GRIDS: usize = 8;
 const RETRY: Duration = Duration::from_secs(30);
+/// Seconds, as in Spotify.
+pub const MAX_CROSSFADE: u8 = 12;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -470,13 +472,15 @@ impl Desk {
         let mixed = self.global_mix() || self.mixes(&audio.context_uri);
         let next = next_in_mix(&audio).filter(|_| !whole).filter(|(a, b)| mixed && mixable(a) && mixable(b));
         let context = &audio.context_uri;
+        // What Mix takes over is up to Mix, also where it was told to leave out a transition.
+        let plain = if next.is_some() || whole { None } else { crossfade(&audio, self.extra.crossfade_secs) };
         let blend = next.and_then(|(a, b)| {
             if self.tempo(&a.uri).is_none() || self.tempo(&b.uri).is_none() {
                 let ahead = audio.upcoming.iter().map(|i| i.track.uri.as_str());
                 self.want_tempos(&a.uri, audio.upcoming.len(), ahead.chain([a.uri.as_str()]))
             }
             Some(([a.uri.clone(), b.uri.clone()], self.blend(context, [a, b])?))
-        });
+        }).or(plain);
         let known = self.mixer.sent.as_ref().map(|s| (&s.0, &s.1, &s.2));
         if known == blend.as_ref().map(|(songs, blend)| (context, songs, blend)) {
             return;
@@ -723,6 +727,18 @@ fn next_in_mix(audio: &PlayerState) -> Option<(&Track, &Track)> {
     };
     audio.now_playing.as_ref().zip(follows.then_some(&next.track))
 }
+/// The song that plays and whatever is heard after it, and how the end of one fades into the beginning of
+/// the other. Short songs keep at least half of their length to themselves.
+fn crossfade(audio: &PlayerState, secs: u8) -> Option<([String; 2], Blend)> {
+    let a = audio.now_playing.as_ref()?;
+    let b = &audio.upcoming.iter().find(|i| i.track.is_playable())?.track;
+    if secs == 0 || a.uri == b.uri || !mixable(a) || !mixable(b) {
+        return None;
+    }
+    let length_ms = (secs.min(MAX_CROSSFADE) as u64 * 1000).min(a.duration_ms / 2).min(b.duration_ms / 2);
+    let blend = Blend { leave_ms: a.duration_ms - length_ms, length_ms, speed: 1., ..Default::default() };
+    Some(([a.uri.clone(), b.uri.clone()], blend))
+}
 pub(crate) fn mixable(track: &Track) -> bool {
     track.is_playable() && track.narration.is_none() && track.duration_ms >= 1250
         && (track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:local:"))
@@ -746,6 +762,29 @@ fn a_mix_goes_on_into_autoplay() {
     assert!(!next(Context(0), false), "repeat begins the list again");
     assert!(!next(Autoplay(0), true));
     assert!(next(UserQueue(0), false) && next(UserQueue(4), true), "a queued song is mixed too");
+}
+#[test]
+fn a_crossfade_takes_the_end_of_a_song_into_whatever_is_next() {
+    use rustify_player::UpcomingItem;
+    use UpcomingSource::*;
+    let track = |id: &str, duration_ms| Track { uri: format!("spotify:track:{id}"), playable: true, duration_ms, ..Default::default() };
+    let audio = |b: Track, source| PlayerState {
+        now_playing: Some(track("a", 200_000)),
+        shuffle: true,
+        upcoming: Arc::new(vec![UpcomingItem { source, track: b }]),
+        ..Default::default()
+    };
+    for source in [Context(0), Context(7), Autoplay(0), UserQueue(0)] {
+        let (songs, blend) = crossfade(&audio(track("b", 180_000), source), 5).unwrap();
+        assert_eq!(songs, ["spotify:track:a", "spotify:track:b"]);
+        assert_eq!((blend.leave_ms, blend.enter_ms, blend.length_ms, blend.speed), (195_000, 0, 5_000, 1.));
+    }
+    let next = |b, secs| crossfade(&audio(b, Context(1)), secs).map(|(_, b)| b.length_ms);
+    assert_eq!(next(track("b", 180_000), 0), None, "off");
+    assert_eq!(next(track("b", 180_000), 99), Some(12_000));
+    assert_eq!(next(track("b", 6_000), 12), Some(3_000), "a short song is not only a fade");
+    assert_eq!(next(track("a", 200_000), 5), None, "a song does not go over into itself");
+    assert_eq!(next(Track { uri: "spotify:episode:b".into(), ..track("b", 180_000) }, 5), None, "podcasts begin on their own");
 }
 #[test]
 fn spotify_mix_brings_transitions_and_respects_local_choices() {

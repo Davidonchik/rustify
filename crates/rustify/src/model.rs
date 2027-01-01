@@ -914,6 +914,8 @@ pub struct Extras {
     pub mixes: HashMap<String, mixer::Mix>,
     /// Mix for every song, whichever list it plays from.
     pub global_mix: mix_all::GlobalMix,
+    /// For how many seconds a song fades into the next where Mix is off. 0 lets it play to its end.
+    pub crossfade_secs: u8,
     /// Semitones songs are moved by. Change it with [`Desk::change_transpose`].
     pub transpose: rustify_player::Transpose,
     /// How fast songs are played. Change it with [`Desk::change_paces`].
