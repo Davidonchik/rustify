@@ -1,7 +1,7 @@
 name: rustify
 title: Rustify
 base: core24
-version: '0.2.3'
+version: '0.2.4'
 summary: Independent Spotify client with Liquid Glass UI
 description: |
   Rustify is an independent native Spotify client written in Rust with its
@@ -12,7 +12,7 @@ description: |
   Discord Rich Presence.
 grade: stable
 confinement: strict
-license: MIT AND CC-BY-NC-SA-4.0
+license: Proprietary  # Includes Rustify License v1.0 contributions, MIT code and separate components.
 website: https://github.com/Davidonchik/rustify
 source-code: https://github.com/Davidonchik/rustify
 issues: https://github.com/Davidonchik/rustify/issues
@@ -89,6 +89,14 @@ parts:
       install -Dm644 assets/rustify_logo_512.png \
         "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps/io.github.davidonchik.Rustify.png"
       install -Dm644 LICENSE "$CRAFT_PART_INSTALL/usr/share/doc/rustify/LICENSE"
+      install -Dm644 docs/licensing-v1/LICENSES/Onest-OFL.txt \
+        "$CRAFT_PART_INSTALL/usr/share/doc/rustify/Onest-OFL.txt"
+      install -Dm644 docs/licensing-v1/LICENSE.md \
+        "$CRAFT_PART_INSTALL/usr/share/doc/rustify/RUSTIFY-LICENSE.md"
+      install -Dm644 docs/licensing-v1/THIRD-PARTY-NOTICES.md \
+        "$CRAFT_PART_INSTALL/usr/share/doc/rustify/THIRD-PARTY-NOTICES.md"
+      cp LICENSE docs/licensing-v1/BUILD.txt docs/licensing-v1/LICENSE.md docs/licensing-v1/scope.json "$CRAFT_PART_INSTALL/usr/share/doc/rustify/"
+      cp -a docs/licensing-v1/LICENSES "$CRAFT_PART_INSTALL/usr/share/doc/rustify/"
       if [ -f crates/rustify-core/src/playplay/data/NOTICE.md ]; then
         install -Dm644 crates/rustify-core/src/playplay/data/NOTICE.md \
           "$CRAFT_PART_INSTALL/usr/share/doc/rustify/PLAYPLAY_NOTICE.md"

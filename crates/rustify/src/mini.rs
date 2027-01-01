@@ -957,6 +957,7 @@ pub fn draw(
                 Slider::new(&mut volume,0.0..=1.0).scale(0.46).width(l.slider.width())
                     .tint(text_color()).track_color(Color::white(0.13))));
             ui.ctx.access_label_since(from,tr("Volume"));
+            winter::rail(ui, &r, volume, true, 0.46);
             if snapshot.can_volume && r.changed() { action=Some(MiniAction::Volume(volume)); }
         });
         if snapshot.can_volume {
@@ -979,6 +980,7 @@ pub fn draw(
                 Slider::new(&mut pos,0.0..=1.0).tracking().scale(0.46).width(l.seek.width())
                     .tint(mini_accent()).track_color(Color::white(0.14))));
             ui.ctx.access_label_since(from,tr("Playback position"));
+            winter::rail(ui, &r, pos, false, 0.46);
             if can_seek && r.held { ui.ctx.set(mem,Some(pos)); }
             else { ui.ctx.set(mem,None::<f32>); }
             if can_seek && (r.released || r.changed()&&!r.held) {

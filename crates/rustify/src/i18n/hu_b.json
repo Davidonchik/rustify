@@ -1,4 +1,5 @@
 {
+ "Save documents": "Dokumentumok mentése",
  "Muffled low-pass with slow underwater drift": "Tompa aluláteresztő szűrő lassú, víz alatti hullámzással",
  "Music": "Zene",
  "Mute  ·  M": "Némítás  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Ellenőrizd a kapcsolatot, és próbáld újra.",
  "No listening activity": "Nincs zenehallgatási tevékenység",
  "What the people you follow play on Spotify shows here.": "Itt jelenik meg, mit hallgatnak a Spotifyon azok, akiket követsz.",
- "now": "most"
+ "now": "most",
+ "Snow": "Hó",
+ "Happy New Year!": "Boldog új évet!",
+ "Enjoying Rustify?": "Tetszik a Rustify?",
+ "Star Rustify on GitHub": "Adj csillagot a Rustifynak a GitHubon",
+ "Open GitHub and click Star": "Nyisd meg a GitHubot, és kattints a Star gombra",
+ "Done": "Kész"
 }

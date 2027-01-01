@@ -1,0 +1,29 @@
+# Maintainer: Davidonchik <davidonchik@users.noreply.github.com>
+pkgname=rustify-bin
+pkgver=UNRELEASED
+pkgrel=1
+pkgdesc="Independent Spotify client with Liquid Glass UI"
+arch=('x86_64')
+url="https://github.com/Davidonchik/rustify"
+license=('LicenseRef-Rustify-1.0' 'MIT' 'MPL-2.0' 'CC-BY-NC-SA-4.0' 'OFL-1.1')
+depends=('alsa-lib' 'gcc-libs' 'glibc' 'libx11' 'libxkbcommon' 'openssl' 'vulkan-icd-loader' 'wayland' 'zlib' 'zstd')
+options=(!strip !debug)
+optdepends=('xdg-utils: open links in browser' 'zenity: folder picker' 'kdialog: folder picker' 'mesa: software Vulkan fallback')
+source=("$url/releases/download/v$pkgver/rustify-$pkgver-linux-x86_64.tar.gz"
+        'io.github.davidonchik.Rustify.desktop'
+        'io.github.davidonchik.Rustify.metainfo.xml')
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000'
+            '0000000000000000000000000000000000000000000000000000000000000000'
+            '0000000000000000000000000000000000000000000000000000000000000000')
+
+package() {
+  cd "$srcdir/rustify-$pkgver-linux-x86_64"
+  for exe in Rustify rustify-cli; do
+    install -Dm755 "$exe" "$pkgdir/usr/bin/$exe"
+  done
+  install -Dm644 "$srcdir/io.github.davidonchik.Rustify.desktop" "$pkgdir/usr/share/applications/io.github.davidonchik.Rustify.desktop"
+  install -Dm644 "$srcdir/io.github.davidonchik.Rustify.metainfo.xml" "$pkgdir/usr/share/metainfo/io.github.davidonchik.Rustify.metainfo.xml"
+  install -Dm644 rustify_logo_512.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/io.github.davidonchik.Rustify.png"
+  mkdir -p "$pkgdir/usr/share/licenses/$pkgname"
+  cp -R LICENSE LICENSE.md RUSTIFY-LICENSE.md scope.json BUILD.txt THIRD-PARTY-NOTICES.md LICENSES "$pkgdir/usr/share/licenses/$pkgname/"
+}

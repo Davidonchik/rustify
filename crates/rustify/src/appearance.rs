@@ -252,6 +252,11 @@ impl Desk {
         if icons::TO_CHOOSE && self.finds(&["App icon", "icon", "logo", "Glass", "Dark", "Graphite", "Silver", "Midnight", "Classic"]) {
             self.app_icon(ui)
         }
+        let snow = self.extra.snow.unwrap_or(true);
+        if self.setting_switch(ui, tr("Snow"), snow) {
+            self.extra.snow = Some(!snow);
+            self.save();
+        }
         if self.setting_switch(ui, tr("Library as covers only"), self.extra.compact) {
             let next = !self.extra.compact;
             self.fold_library(next)

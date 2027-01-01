@@ -1,6 +1,8 @@
+LICENSE text eol=lf
+docs/licensing-v1/** text eol=lf
 *.sh text eol=lf
 *.py text eol=lf
-packaging/aur/PKGBUILD text eol=lf
+packaging/aur/PKGBUILD.in text eol=lf
 packaging/aur/.SRCINFO text eol=lf
 packaging/**/*.desktop text eol=lf
 packaging/**/*.xml text eol=lf

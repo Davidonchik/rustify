@@ -129,7 +129,7 @@ impl Dbrts {
         let key_wrap = parse_fields(bytes_field(&dpop, 1)?)?;
         let pem_private_key = string_field(&key_wrap, 1)?;
         let nonce = string_field(&dpop, 2)?;
-        let username = string_field(&item_fields, 3)?;
+        let username = string_field(&item_fields, 3).unwrap_or_default();
 
         Ok(Self {
             refresh_token,
@@ -328,15 +328,6 @@ impl AuthSession {
     pub async fn from_default() -> Result<Self, SpotifyError> {
         let dbrts = Dbrts::load_default().ok();
         let stored = load_stored_session();
-        let stored_username = stored
-            .as_ref()
-            .and_then(|s| s.username.clone())
-            .or_else(|| {
-                dbrts
-                    .as_ref()
-                    .map(|d| d.username.clone())
-                    .filter(|u| !u.is_empty())
-            });
         let env_username = dbrts
             .as_ref()
             .map(|d| d.username.clone())
@@ -361,26 +352,24 @@ impl AuthSession {
                 }),
             });
         }
+        let desktop_name = dbrts
+            .as_ref()
+            .map(|d| d.username.as_str())
+            .filter(|u| !u.trim().is_empty());
         // A desktop DPoP session for the same account is preferred over a
         // device-flow bearer session: Spotify rate-limits `/playplay/v1/key`
         // licenses for the latter with HTTP 429 even after token refresh.
-        let same_account = matches!(
-            (
-                stored.as_ref().and_then(|s| s.username.as_deref()),
-                dbrts.as_ref().map(|d| d.username.as_str()),
-            ),
-            (Some(a), Some(b)) if !a.is_empty() && !b.is_empty() && a.eq_ignore_ascii_case(b)
-        );
-        if same_account {
+        let stored_known = stored.as_ref().and_then(|s| s.username.as_deref());
+        let tried_desktop = confirmed_same_account(stored_known, desktop_name);
+        if tried_desktop {
             if let Some(dbrts) = dbrts.clone() {
                 if let Ok(session) = Self::from_dbrts(dbrts).await {
                     return Ok(session);
                 }
-                // If the desktop refresh fails, fall back to the stored
-                // device-flow session below when one is available.
             }
         }
         if let Some(stored) = stored {
+            let mut username = stored.username.filter(|u| !u.trim().is_empty());
             let state = SessionState {
                 access_token: stored.access_token,
                 expires_at_ms: stored.expires_at_ms,
@@ -390,23 +379,28 @@ impl AuthSession {
             let session = Self {
                 inner: Arc::new(SessionInner {
                     dbrts: None,
-                    username: std::sync::Mutex::new(stored_username.clone()),
+                    username: std::sync::Mutex::new(username.clone()),
                     persist_standard: true,
                     state: tokio::sync::Mutex::new(state),
                 }),
             };
             match session.token().await {
                 Ok(token) => {
-                    if session.username().is_none() {
-                        if let Some(username) = crate::login::fetch_current_username(&token).await {
-                            if let Ok(mut g) = session.inner.username.lock() {
-                                *g = Some(username.clone());
-                            }
-                            if let Some(mut persisted) = load_stored_session() {
-                                if persisted.username.is_none() {
-                                    persisted.username = Some(username);
-                                    let _ = crate::login::save_stored_session(&persisted);
+                    if username.is_none() {
+                        let refresh_token = session.inner.state.lock().await.refresh_token.clone();
+                        if let Some(name) = crate::login::fetch_current_username(&token).await {
+                            if let Some(name) = crate::login::bind_stored_username(&refresh_token, &name) {
+                                if let Ok(mut g) = session.inner.username.lock() {
+                                    *g = Some(name.clone());
                                 }
+                                username = Some(name);
+                            }
+                        }
+                    }
+                    if !tried_desktop && confirmed_same_account(username.as_deref(), desktop_name) {
+                        if let Some(dbrts) = dbrts.clone() {
+                            if let Ok(desktop) = Self::from_dbrts(dbrts).await {
+                                return Ok(desktop);
                             }
                         }
                     }
@@ -466,9 +460,7 @@ impl AuthSession {
             // `dbrts`. Reload it before every refresh so an already running
             // Rustify does not keep using a stale refresh token or nonce.
             let fresh = Dbrts::load_default().ok().filter(|fresh| {
-                let old = cached.username.trim();
-                let new = fresh.username.trim();
-                new.is_empty() || old.is_empty() || old.eq_ignore_ascii_case(new)
+                confirmed_same_account(Some(&cached.username), Some(&fresh.username))
             });
             let dbrts = fresh.as_ref().unwrap_or(&cached);
             let nonce = if fresh.is_some() && !dbrts.nonce.is_empty() {
@@ -544,6 +536,12 @@ impl AuthSession {
         }
         Ok(state.access_token.clone())
     }
+}
+
+fn confirmed_same_account(a: Option<&str>, b: Option<&str>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else { return false };
+    let (a, b) = (a.trim(), b.trim());
+    !a.is_empty() && a.eq_ignore_ascii_case(b)
 }
 
 /// Whether Spotify itself refused a refresh token, as opposed to the request
@@ -819,5 +817,36 @@ mod tests {
         let io = std::io::Error::other("offline");
         assert!(!login_rejected(&SpotifyError::Io(io)));
         assert!(!login_rejected(&SpotifyError::MissingToken));
+    }
+
+    #[test]
+    fn rereading_dbrts_requires_the_same_known_account() {
+        assert!(confirmed_same_account(Some("Alice"), Some(" alice ")));
+        assert!(!confirmed_same_account(Some("Alice"), Some("")));
+        assert!(!confirmed_same_account(Some(""), Some("Alice")));
+        assert!(!confirmed_same_account(Some(""), Some("")));
+        assert!(!confirmed_same_account(Some("Alice"), Some("Bob")));
+        assert!(!confirmed_same_account(None, Some("Alice")));
+    }
+
+    #[test]
+    fn a_dbrts_without_username_is_still_usable() {
+        use crate::proto::{field_bytes, field_string};
+        let mut refresh = Vec::new();
+        field_string(&mut refresh, 1, "refresh-token");
+        let mut key = Vec::new();
+        field_string(&mut key, 1, "-----BEGIN PRIVATE KEY-----");
+        let mut dpop = Vec::new();
+        field_bytes(&mut dpop, 1, &key);
+        field_string(&mut dpop, 2, "nonce");
+        let mut item = Vec::new();
+        field_bytes(&mut item, 1, &refresh);
+        field_bytes(&mut item, 2, &dpop);
+        let mut outer = Vec::new();
+        field_bytes(&mut outer, 1, &item);
+        let parsed = Dbrts::parse(&outer).unwrap();
+        assert_eq!(parsed.refresh_token, "refresh-token");
+        assert!(parsed.username.is_empty());
+        assert_eq!(parsed.nonce, "nonce");
     }
 }

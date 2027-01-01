@@ -1,4 +1,5 @@
 {
+ "Save documents": "Documenten opslaan",
  "Muffled low-pass with slow underwater drift": "Gedempt laagdoorlaatfilter met trage onderwatergolving",
  "Music": "Muziek",
  "Mute  ·  M": "Dempen  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Controleer je verbinding en probeer het opnieuw.",
  "No listening activity": "Geen luisteractiviteit",
  "What the people you follow play on Spotify shows here.": "Hier verschijnt wat de mensen die je volgt op Spotify afspelen.",
- "now": "nu"
+ "now": "nu",
+ "Snow": "Sneeuw",
+ "Happy New Year!": "Gelukkig nieuwjaar!",
+ "Enjoying Rustify?": "Bevalt Rustify je?",
+ "Star Rustify on GitHub": "Geef Rustify een ster op GitHub",
+ "Open GitHub and click Star": "Open GitHub en klik op Star",
+ "Done": "Klaar"
 }

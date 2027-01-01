@@ -1,4 +1,5 @@
 {
+ "Save documents": "Uložiť dokumenty",
  "Muffled low-pass with slow underwater drift": "Tlmený zvuk s pomalým vlnením ako pod vodou",
  "Music": "Hudba",
  "Mute  ·  M": "Stlmiť  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Skontroluj pripojenie a skús to znova.",
  "No listening activity": "Žiadna aktivita počúvania",
  "What the people you follow play on Spotify shows here.": "Tu sa zobrazí, čo na Spotify počúvajú ľudia, ktorých sleduješ.",
- "now": "teraz"
+ "now": "teraz",
+ "Snow": "Sneh",
+ "Happy New Year!": "Šťastný nový rok!",
+ "Enjoying Rustify?": "Páči sa vám Rustify?",
+ "Star Rustify on GitHub": "Dajte Rustify hviezdičku na GitHube",
+ "Open GitHub and click Star": "Otvorte GitHub a kliknite na Star",
+ "Done": "Hotovo"
 }

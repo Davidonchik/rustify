@@ -89,6 +89,59 @@ impl LikedSync {
     }
 }
 
+impl SharedSync {
+    /// Only the open shared playlist is checked, and only while its window is focused.
+    fn due(&mut self, now: Instant, focused: bool, uri: Option<&str>, blocked: bool) -> bool {
+        let Some(uri) = uri else {
+            self.uri.clear();
+            self.checked = None;
+            self.in_flight = None;
+            self.failures = 0;
+            return false;
+        };
+        if self.uri != uri {
+            self.uri = uri.to_string();
+            self.checked = None;
+            self.in_flight = None;
+            self.failures = 0;
+        }
+        if !focused || blocked || self.in_flight.is_some() {
+            return false;
+        }
+        let wait = Duration::from_secs(20 << self.failures.min(3));
+        self.checked.is_none_or(|at| now.saturating_duration_since(at) >= wait)
+    }
+
+    fn accept(&mut self, id: u64, success: bool) -> bool {
+        if self.in_flight != Some(id) {
+            return false;
+        }
+        self.in_flight = None;
+        self.checked = Some(Instant::now());
+        self.failures = if success { 0 } else { self.failures.saturating_add(1) };
+        true
+    }
+}
+
+#[test]
+fn shared_playlist_polling_backs_off_and_forgets_a_closed_playlist() {
+    let mut sync = SharedSync::default();
+    let now = Instant::now();
+    assert!(sync.due(now, true, Some("spotify:playlist:p"), false));
+    sync.in_flight = Some(4);
+    assert!(!sync.due(now, true, Some("spotify:playlist:p"), false));
+    assert!(sync.accept(4, false));
+    assert!(!sync.accept(4, true));
+    assert_eq!(sync.failures, 1);
+    assert!(!sync.due(now, true, Some("spotify:playlist:p"), false));
+    // A blocked poll does not reset or start one.
+    assert!(!sync.due(now, true, Some("spotify:playlist:p"), true));
+    // Leaving the playlist forgets it so returning checks right away.
+    assert!(!sync.due(now, true, None, false));
+    assert!(sync.uri.is_empty() && sync.failures == 0);
+    assert!(sync.due(now, true, Some("spotify:playlist:p"), false));
+}
+
 fn active_remote_id_in(local_id: &str, disabled: bool, state: &connect::ConnectState, local: &PlayerState) -> Option<String> {
     if disabled || !state.enabled || !state.connected || local.is_playing() || local.audio_loading {
         return None;
@@ -790,6 +843,12 @@ impl Desk {
             p.last_context_label = a.context_label.clone();
         }
         self.v.unsaved = user_data::save_preferences(p).is_err();
+        self.save_interface();
+    }
+    pub fn save_interface(&self) {
+        if cfg!(test) {
+            return;
+        }
         if let Ok(bytes) = serde_json::to_vec(&self.extra) {
             let _ = user_data::write_settings(&extras_path(), &bytes);
         }
@@ -817,6 +876,26 @@ impl Desk {
         if let Ok(b) = serde_json::to_vec(&self.extra) {
             let _ = user_data::write_settings(&extras_path(), &b);
         }
+    }
+    fn check_shared(&mut self, focused: bool) {
+        let uri = match self.pages.get(&Route::item(self.route.uri())).map(AsRef::as_ref) {
+            Some(Page::List(l)) if l.is_shared(&self.jobs.user) && l.uri.starts_with("spotify:playlist:") => Some(l.uri.clone()),
+            _ => None,
+        };
+        let editing = matches!(
+            self.v.menu.as_ref(),
+            Some(menus::Menu::Edit { uri: u, .. }) if Some(u) == uri.as_ref()
+        );
+        let blocked = self.pending.is_some() || editing || self.loading.contains_key(&Route::item(self.route.uri()));
+        if !self.v.shared_sync.due(Instant::now(), focused, uri.as_deref(), blocked) {
+            return;
+        }
+        let Some(uri) = uri else { return };
+        let key = Route::item(&uri);
+        let Some(page) = self.pages.get(&key).cloned() else { return };
+        self.serial += 1;
+        self.v.shared_sync.in_flight = Some(self.serial);
+        self.jobs.refresh_shared_playlist(self.serial, page);
     }
     fn check_likes(&mut self, focused: bool) {
         if !self.v.liked_sync.due(Instant::now(), focused, shows_likes(&self.route)) || self.pending.is_some() {
@@ -882,6 +961,12 @@ impl Desk {
         self.jobs.load(r, self.serial)
     }
     pub fn ensure(&mut self, r: &Route) {
+        if *r != self.route && !r.is_local() {
+            self.v.panel_pages.insert(Id::new(r));
+        }
+        self.ensure_loaded(r)
+    }
+    fn ensure_loaded(&mut self, r: &Route) {
         if !r.is_local()
             && !self.pages.contains_key(r)
             && !self.loading.contains_key(r)
@@ -904,10 +989,7 @@ impl Desk {
         if r != self.route {
             // A radio that was asked for on the page before does not take the listener away from this one.
             self.v.radio_seq = self.v.radio_seq.wrapping_add(1);
-            self.v.past.push(self.route.clone());
-            if self.v.past.len() > 100 {
-                self.v.past.remove(0);
-            }
+            self.remember_route();
             self.v.forward.clear();
             self.switch(r)
         } else {
@@ -1049,8 +1131,9 @@ impl Desk {
         if matches!(r, Route::Theme(_)) {
             self.themes.adjusting = false
         }
-        self.ensure(&r);
+        self.ensure_loaded(&r);
         self.route = r;
+        self.trim_pages();
         if matches!(self.route, Route::Recents(_))
             && self.pages.contains_key(&self.route)
             && !self.loading.contains_key(&self.route)
@@ -1180,7 +1263,7 @@ impl Desk {
         let Some(r) = self.v.forward.pop() else {
             return;
         };
-        self.v.past.push(self.route.clone());
+        self.remember_route();
         if self.step_artist(&r, true) {
             return;
         }
@@ -1379,6 +1462,7 @@ impl Desk {
         }
     }
     pub fn seek_active(&mut self, ms: u64) {
+        self.v.winter.shake(winter::Control::Seek);
         if let Some(id) = self.remote_target().map(str::to_owned) {
             if self.v.remote_ab.markers() != rustify_player::AbRepeat::Off {
                 let key = connect::AbKey::current(&self.v.connect, &id);
@@ -2027,6 +2111,7 @@ impl Desk {
         self.pages.clear();
         self.loading.clear();
         self.v.liked_sync = LikedSync::default();
+        self.v.shared_sync = SharedSync::default();
         self.errors.clear();
         if had_library {
             self.reload(Route::library());
@@ -2088,6 +2173,7 @@ impl Desk {
         }
     }
     pub fn toggle(&mut self) {
+        self.v.winter.shake(winter::Control::Play);
         self.v.starts = None;
         // What waits for its page has not begun yet, so there is only the song before it to stop.
         if self.v.pending_play.take().is_some() && !self.audio.is_on() {
@@ -2190,6 +2276,9 @@ impl Desk {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Art(url, ..) => self.art.forget(&url),
+                // Both video tasks were cancelled at rest. A result already
+                // queued at that instant can otherwise hold a whole movie.
+                Event::Movie(..) => {}
                 event => self.waiting.push_back(event),
             }
         }
@@ -2277,6 +2366,9 @@ impl Desk {
                 Event::SearchMore(r, group, offset, result) => {
                     let key = (r, group);
                     self.v.search_loading.remove(&key);
+                    if !self.pages.contains_key(&key.0) {
+                        continue;
+                    }
                     match result {
                         Ok(more) => {
                             // Skip a reply for a page that was loaded again since.
@@ -2297,6 +2389,7 @@ impl Desk {
                             self.v.search_errors.insert(key, e);
                         }
                     }
+                    self.trim_pages();
                     ctx.request_repaint();
                 }
                 Event::Likes(id, result) => {
@@ -2307,6 +2400,33 @@ impl Desk {
                         self.accept_likes(&page);
                         self.pages.insert(Route::item(LIKED), page);
                         self.sync_like_count();
+                    }
+                }
+                Event::SharedPlaylist(id, result) => {
+                    if !self.v.shared_sync.accept(id, result.is_ok()) {
+                        continue;
+                    }
+                    if let Ok(Some(mut page)) = result {
+                        if !self.extra.playlist_covers.is_empty() {
+                            apply_playlist_covers(Arc::make_mut(&mut page), &self.extra.playlist_covers);
+                        }
+                        if let Page::List(l) = page.as_ref() {
+                            let key = Route::item(&l.uri);
+                            let editing = matches!(
+                                self.v.menu.as_ref(),
+                                Some(menus::Menu::Edit { uri, .. }) if *uri == l.uri
+                            );
+                            if self.pending.is_none()
+                                && !editing
+                                && self.pages.contains_key(&key)
+                                && !self.loading.contains_key(&key)
+                            {
+                                let uri = l.uri.clone();
+                                self.pages.insert(key, page);
+                                self.jobs.playlist_mix(uri);
+                                ctx.request_repaint();
+                            }
+                        }
                     }
                 }
                 Event::Page(r, id, result) => {
@@ -2342,23 +2462,6 @@ impl Desk {
                             if r.uri() == LIKED {
                                 self.accept_likes(&p);
                             }
-                            if self.pages.len() > 32 {
-                                // The way back is short: those are the last to go.
-                                let near = |k: &Route| self.v.past.iter().rev().chain(self.v.forward.iter().rev()).take(12).any(|r| r == k);
-                                self.pages.retain(|k, _| {
-                                    *k == self.route
-                                        || near(k)
-                                        || *k == Route::Profile
-                                        || matches!(k, Route::Home(_) | Route::Library(_))
-                                        || k.uri() == LIKED
-                                        || (matches!(k, Route::Search(_))
-                                            && (self.v.past.contains(k)
-                                                || self.v.forward.contains(k)))
-                                        || Some(k) == self.v.restore.as_ref()
-                                        || Some(k) == self.v.pending_play.as_ref()
-                                        || self.v.apple.wants.contains(k)
-                                });
-                            }
                             if self.v.edit_when_ready.as_deref() == Some(r.uri()) && self.route == r
                             {
                                 if let Page::List(l) = p.as_ref() {
@@ -2369,6 +2472,8 @@ impl Desk {
                                                 uri: l.uri.clone(),
                                                 name: l.title.clone(),
                                                 desc: l.description.clone(),
+                                                original_name: l.title.clone(),
+                                                original_desc: l.description.clone(),
                                                 folder: false,
                                             },
                                         );
@@ -2419,8 +2524,20 @@ impl Desk {
                                 Page::List(l) if l.uri.starts_with("spotify:playlist:") => Some(l.uri.clone()),
                                 _ => None,
                             };
+                            if let Page::List(l) = p.as_ref() {
+                                if l.is_shared(&self.jobs.user) {
+                                    self.v.shared_sync.uri = l.uri.clone();
+                                    self.v.shared_sync.checked = Some(Instant::now());
+                                    // A page loaded after a poll started is newer than its answer.
+                                    self.v.shared_sync.in_flight = None;
+                                    self.v.shared_sync.failures = 0;
+                                } else if l.uri == self.v.shared_sync.uri {
+                                    self.v.shared_sync = SharedSync::default();
+                                }
+                            }
                             let update_count = library || r.uri() == LIKED;
                             self.pages.insert(r, p);
+                            self.trim_pages();
                             if let Some(uri) = mix_sync {
                                 self.jobs.playlist_mix(uri);
                             }
@@ -2464,6 +2581,7 @@ impl Desk {
                             }
                             if !self.pages.contains_key(&r) {
                                 self.errors.insert(r, e);
+                                self.trim_pages();
                             }
                         }
                     }
@@ -2718,7 +2836,9 @@ impl Desk {
                 }
             }
         }
+        self.v.panel_pages.clear();
         self.check_likes(ctx.input.focused);
+        self.check_shared(ctx.input.focused);
         self.art.trim(ctx);
         self.sync_canvas(ctx);
         self.resolve(ctx);

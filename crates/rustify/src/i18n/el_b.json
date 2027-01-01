@@ -1,4 +1,5 @@
 {
+ "Save documents": "Αποθήκευση εγγράφων",
  "Muffled low-pass with slow underwater drift": "Πνιχτό χαμηλοπερατό φίλτρο με αργή υποβρύχια κίνηση",
  "Music": "Μουσική",
  "Mute  ·  M": "Σίγαση  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Έλεγξε τη σύνδεσή σου και δοκίμασε ξανά.",
  "No listening activity": "Καμία δραστηριότητα ακρόασης",
  "What the people you follow play on Spotify shows here.": "Εδώ εμφανίζεται τι ακούν στο Spotify τα άτομα που ακολουθείς.",
- "now": "τώρα"
+ "now": "τώρα",
+ "Snow": "Χιόνι",
+ "Happy New Year!": "Καλή χρονιά!",
+ "Enjoying Rustify?": "Σου αρέσει το Rustify;",
+ "Star Rustify on GitHub": "Δώσε ένα αστέρι στο Rustify στο GitHub",
+ "Open GitHub and click Star": "Άνοιξε το GitHub και πάτησε Star",
+ "Done": "Τέλος"
 }

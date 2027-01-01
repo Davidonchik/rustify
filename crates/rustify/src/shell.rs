@@ -197,6 +197,9 @@ impl Desk {
     fn begin(&mut self, ctx: &mut Context) -> bool {
         self.v.right_targets.clear();
         self.v.library_drop_over = false;
+        if self.v.winter.open() {
+            return false;
+        }
         let show_news = self.news.as_ref().is_some_and(|news| {
             news.visible()
                 || (matches!(self.route, Route::Home(_))
@@ -283,8 +286,10 @@ impl Desk {
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
         #[cfg(feature = "lab")]
         self.lab_keys(ctx);
+        self.winter_prompt(ctx);
         let show_news = self.begin(ctx);
         self.apply_look(ctx);
+        self.v.winter.start(ctx, self.extra.snow);
         if css::spotify() {
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
@@ -299,7 +304,14 @@ impl Desk {
             }
             self.layout(ctx)
         }
-        self.overlays(ctx, show_news);
+        let winter = self.v.winter.open();
+        if winter {
+            self.winter_dialog(ctx);
+        }
+        self.v.winter.paint(ctx, self.extra.snow);
+        if !winter {
+            self.overlays(ctx, show_news);
+        }
         #[cfg(feature = "lab")]
         self.tuner(ctx);
     }
@@ -365,6 +377,7 @@ impl Desk {
 
         if away < 0.999 && !alone {
             Panel::new("library", shelf).padding(0.).corner(t.radius).presence(1. - mix_full).show(ctx, |ui| {
+                winter::ledge(ui, shelf, t.radius);
                 ui.clip = ui.clip.intersect(shelf);
                 let opacity = ui.opacity;
                 ui.opacity = opacity * lang_alpha;
@@ -399,6 +412,7 @@ impl Desk {
             // Denser than other glass: bright covers scroll right below the times.
             let dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
             Panel::new("player", bar).padding(0.).corner(t.radius).material(dense).presence(1. - expand).show(ctx, |ui| {
+                winter::ledge(ui, bar, t.radius);
                 let opacity = ui.opacity;
                 ui.opacity = opacity * lang_alpha;
                 self.player_bar(ui, bar, small);
@@ -419,12 +433,14 @@ impl Desk {
             // Over the page it has to be easier to read than glass is.
             let dense = Material { dark_range: (0.05, 0.16), ..ctx.theme.thick };
             Panel::new("mix-panel", mix.now).padding(0.).corner(t.radius).material(dense).presence(1. - expand).show(ctx, |ui| {
+                winter::ledge(ui, mix.now, t.radius);
                 ui.clip = ui.clip.intersect(mix.now);
                 self.mix_panel(ui)
             });
         }
         if pane > 0.001 {
             Panel::new("inspector", inspector).padding(16.).corner(t.radius).show(ctx, |ui| {
+                winter::ledge(ui, inspector, t.radius);
                 let opacity = ui.opacity;
                 ui.opacity = opacity * lang_alpha;
                 self.inspector(ui, inspector.snap(ui.ctx.pixels_per_point));
@@ -907,6 +923,8 @@ impl Desk {
         let submit = !self.pick_suggestion(ui.ctx) && submit;
         let field = TextEdit::new(&mut self.v.query).search().hint(hint).width(w);
         let r = ui.add(if css::apple() { field.bare() } else { field });
+        let rim = if css::spotify() { r.rect } else if css::apple() { r.rect.expand(2.) } else { r.rect.expand(4.) };
+        winter::field(ui, &r, rim, css::active().button_radius.unwrap_or(rim.height() * 0.5));
         ui.ctx.access_label(r.id, tr("Search"));
         (self.v.search_rect, self.v.search_id) = (r.rect, Some(r.id));
         let sent = std::mem::take(&mut self.v.focus_search);

@@ -1,4 +1,5 @@
 {
+ "Save documents": "Įrašyti dokumentus",
  "Muffled low-pass with slow underwater drift": "Duslus garsas su lėtu povandeniniu bangavimu",
  "Music": "Muzika",
  "Mute  ·  M": "Nutildyti  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Patikrinkite ryšį ir bandykite dar kartą.",
  "No listening activity": "Klausymosi veiklos nėra",
  "What the people you follow play on Spotify shows here.": "Čia rodoma, ką Spotify klausosi žmonės, kuriuos sekate.",
- "now": "dabar"
+ "now": "dabar",
+ "Snow": "Sniegas",
+ "Happy New Year!": "Laimingų Naujųjų metų!",
+ "Enjoying Rustify?": "Patinka „Rustify“?",
+ "Star Rustify on GitHub": "Skirkite „Rustify“ žvaigždutę „GitHub“",
+ "Open GitHub and click Star": "Atverkite „GitHub“ ir spustelėkite „Star“",
+ "Done": "Atlikta"
 }

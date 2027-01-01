@@ -1,4 +1,5 @@
 {
+ "Save documents": "Belgeleri kaydet",
  "Muffled low-pass with slow underwater drift": "Su altındaymış gibi yavaşça salınan boğuk alçak geçiren filtre",
  "Music": "Müzik",
  "Mute  ·  M": "Sesi kapat  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Bağlantını kontrol edip tekrar dene.",
  "No listening activity": "Dinleme etkinliği yok",
  "What the people you follow play on Spotify shows here.": "Takip ettiğin kişilerin Spotify'da çaldıkları burada görünür.",
- "now": "şimdi"
+ "now": "şimdi",
+ "Snow": "Kar",
+ "Happy New Year!": "Mutlu yıllar!",
+ "Enjoying Rustify?": "Rustify'ı beğendin mi?",
+ "Star Rustify on GitHub": "GitHub'da Rustify'a yıldız ver",
+ "Open GitHub and click Star": "GitHub'ı aç ve Star'a tıkla",
+ "Done": "Bitti"
 }

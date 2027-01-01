@@ -1,4 +1,5 @@
 {
+ "Save documents": "שמירת מסמכים",
  "Muffled low-pass with slow underwater drift": "צליל עמום בלי גבוהים, עם סחיפה איטית כמו מתחת למים",
  "Music": "מוזיקה",
  "Mute  ·  M": "השתקה  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "יש לבדוק את החיבור ולנסות שוב.",
  "No listening activity": "אין פעילות האזנה",
  "What the people you follow play on Spotify shows here.": "כאן יופיע מה שמנגנים ב-Spotify האנשים שבמעקב שלך.",
- "now": "עכשיו"
+ "now": "עכשיו",
+ "Snow": "שלג",
+ "Happy New Year!": "שנה טובה!",
+ "Enjoying Rustify?": "אהבת את Rustify?",
+ "Star Rustify on GitHub": "אפשר לתת כוכב ל־Rustify ב־GitHub",
+ "Open GitHub and click Star": "יש לפתוח את GitHub וללחוץ על Star",
+ "Done": "סיום"
 }

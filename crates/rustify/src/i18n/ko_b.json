@@ -1,4 +1,5 @@
 {
+ "Save documents": "문서 저장",
  "Muffled low-pass with slow underwater drift": "물속처럼 천천히 일렁이는 먹먹한 로우패스",
  "Music": "음악",
  "Mute  ·  M": "음소거  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "연결 상태를 확인하고 다시 시도하세요.",
  "No listening activity": "청취 활동 없음",
  "What the people you follow play on Spotify shows here.": "팔로우하는 사람들이 Spotify에서 재생하는 내용이 여기에 표시됩니다.",
- "now": "방금"
+ "now": "방금",
+ "Snow": "눈",
+ "Happy New Year!": "새해 복 많이 받으세요!",
+ "Enjoying Rustify?": "Rustify가 마음에 드시나요?",
+ "Star Rustify on GitHub": "GitHub에서 Rustify에 별표 달기",
+ "Open GitHub and click Star": "GitHub를 열고 Star를 클릭하세요",
+ "Done": "완료"
 }

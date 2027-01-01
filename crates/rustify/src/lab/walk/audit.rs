@@ -380,9 +380,9 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
         let item = |w: &mut Walk, kind: LibraryKind| w.desk().library().iter().find(|i| i.kind == kind).cloned();
         let mut menus = vec![
             ("create", Menu::Create),
-            ("edit-new", Menu::Edit { uri: String::new(), name: "Road trip".into(), desc: String::new(), folder: false }),
-            ("edit", Menu::Edit { uri: "spotify:playlist:m_road".into(), name: "Road trip".into(), desc: "Songs".into(), folder: false }),
-            ("edit-folder", Menu::Edit { uri: String::new(), name: "Trips".into(), desc: String::new(), folder: true }),
+            ("edit-new", Menu::Edit { uri: String::new(), name: "Road trip".into(), desc: String::new(), original_name: String::new(), original_desc: String::new(), folder: false }),
+            ("edit", Menu::Edit { uri: "spotify:playlist:m_road".into(), name: "Road trip".into(), desc: "Songs".into(), original_name: "Road trip".into(), original_desc: "Songs".into(), folder: false }),
+            ("edit-folder", Menu::Edit { uri: String::new(), name: "Trips".into(), desc: String::new(), original_name: "Trips".into(), original_desc: String::new(), folder: true }),
             ("delete", Menu::Delete("spotify:playlist:m_road".into(), "Дорога домой".into())),
             ("block", Menu::Block("loop".into(), "Loop".into())),
             ("logout", Menu::Logout),
@@ -478,6 +478,28 @@ async fn screens_of(a: &mut Audit, w: &mut Walk, name: &str, screens: usize) {
             break;
         }
         before = now
+    }
+}
+
+#[test]
+fn rustify_sans_faces() {
+    let mut ctx = Context::new();
+    load_fonts(&mut ctx);
+    fonts(&mut ctx, Skin::Glass);
+    for (size, weight, family, expected) in [
+        (13., Weight::Regular, "Rustify Sans", 400),
+        (16., Weight::Semibold, "Rustify Sans", 700),
+        (22., Weight::Bold, "Rustify Sans Display", 700),
+        (60., Weight::Black, "Rustify Sans Display", 800),
+    ] {
+        let style = TextStyle::new(size).weight(weight);
+        let layout = ctx.text.layout("Rustify·Ёжик·Їжак·Ґанок·Łódź·Đà·03:19", &style);
+        let faces = ctx.text.faces(&layout);
+        assert!(!faces.is_empty());
+        for face in faces {
+            assert!(!face.missing);
+            assert_eq!((face.family.as_str(), face.weight), (family, expected));
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 {
+ "Save documents": "Lưu tài liệu",
  "Muffled low-pass with slow underwater drift": "Âm nghẹt qua bộ lọc thông thấp, trôi chậm như dưới nước",
  "Music": "Nhạc",
  "Mute  ·  M": "Tắt tiếng  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Hãy kiểm tra kết nối rồi thử lại.",
  "No listening activity": "Chưa có hoạt động nghe",
  "What the people you follow play on Spotify shows here.": "Những gì người bạn theo dõi đang phát trên Spotify sẽ hiện ở đây.",
- "now": "vừa xong"
+ "now": "vừa xong",
+ "Snow": "Tuyết",
+ "Happy New Year!": "Chúc mừng năm mới!",
+ "Enjoying Rustify?": "Bạn thích Rustify chứ?",
+ "Star Rustify on GitHub": "Tặng sao cho Rustify trên GitHub",
+ "Open GitHub and click Star": "Mở GitHub và nhấn Star",
+ "Done": "Xong"
 }

@@ -2207,6 +2207,8 @@ impl Desk {
         let art = sub(b, 0., 0., w, w);
         self.card(ui, key, b, c, menu, (art, c.round), |d, ui, r, h| {
             let (down, flat) = (press(ui, r), css::spotify());
+            let frame = if css::apple() { art } else { art.translate(raised(ui, h)).shrink(down * 2.) };
+            winter::field(ui, r, frame, if c.round { w * 0.5 } else { cover_radius(w) });
             if css::apple() {
                 d.cover(ui, art, &c.art, c.round, fallback(c));
                 let corner = if c.round { Corner::Capsule } else { Corner::Radius(cover_radius(w)) };
@@ -2229,7 +2231,7 @@ impl Desk {
             }
             let (size, weight, small) = if flat { (14.5, Weight::Regular, 12.5) } else { (14.5, Weight::Semibold, 13.) };
             let up = raised(ui, h);
-            d.cover(ui, art.translate(up).shrink(down * 2.), &c.art, c.round, fallback(c));
+            d.cover(ui, frame, &c.art, c.round, fallback(c));
             let on = d.audio.is_context_active(&c.uri);
             text(ui, sub(b, 1., w + 7., w - 2., 21.), item_title(&c.uri, &c.title), size, weight, if on { accent_color() } else { WHITE });
             text(ui, sub(b, 1., w + 27., w - 2., 19.), &i18n::subtitle(&strip_html(&c.subtitle)), small, Weight::Regular, MUTED);

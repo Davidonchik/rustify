@@ -43,6 +43,7 @@ pub(crate) fn phase(time: f64, start: f64, duration: f64) -> f32 {
 }
 impl Desk {
     pub fn skip(&mut self, step: i8) {
+        self.v.winter.shake(if step < 0 { winter::Control::Previous } else { winter::Control::Next });
         self.v.stage.requested = step;
         if let Some(id) = self.remote_target().map(str::to_owned) {
             self.v.remote_ab.clear();

@@ -873,6 +873,7 @@ fn switch(ui: &mut Ui, key: &str, a: Rect, on: &mut bool, label: &str) -> bool {
     *on ^= line.clicked();
     let r = ui.in_rect(key, sub(a, 0., 4.5, 52., 27.5), |ui| ui.add(Toggle::new(on).scale(0.86).tint(accent_color())));
     ui.ctx.access_label(r.id, label);
+    winter::button_snow(ui, &r);
     before != *on
 }
 fn picker(ui: &mut Ui, key: &str, a: Rect, selected: &mut usize, options: &[&str]) -> bool {

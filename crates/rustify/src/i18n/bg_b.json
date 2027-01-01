@@ -1,4 +1,5 @@
 {
+ "Save documents": "Запази документите",
  "Muffled low-pass with slow underwater drift": "Приглушен звук с бавно подводно полюшване",
  "Music": "Музика",
  "Mute  ·  M": "Без звук  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Проверете връзката си и опитайте отново.",
  "No listening activity": "Няма активност на слушане",
  "What the people you follow play on Spotify shows here.": "Тук се показва какво слушат в Spotify хората, които следвате.",
- "now": "сега"
+ "now": "сега",
+ "Snow": "Сняг",
+ "Happy New Year!": "Честита Нова година!",
+ "Enjoying Rustify?": "Харесва ли ти Rustify?",
+ "Star Rustify on GitHub": "Дай звезда на Rustify в GitHub",
+ "Open GitHub and click Star": "Отвори GitHub и натисни Star",
+ "Done": "Готово"
 }

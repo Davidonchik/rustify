@@ -1,4 +1,5 @@
 {
+ "Save documents": "Saglabāt dokumentus",
  "Muffled low-pass with slow underwater drift": "Slāpēta skaņa ar lēnu zemūdens viļņošanos",
  "Music": "Mūzika",
  "Mute  ·  M": "Izslēgt skaņu  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Pārbaudi savienojumu un mēģini vēlreiz.",
  "No listening activity": "Nav klausīšanās aktivitātes",
  "What the people you follow play on Spotify shows here.": "Šeit būs redzams, ko Spotify klausās cilvēki, kuriem tu seko.",
- "now": "tagad"
+ "now": "tagad",
+ "Snow": "Sniegs",
+ "Happy New Year!": "Laimīgu Jauno gadu!",
+ "Enjoying Rustify?": "Vai tev patīk Rustify?",
+ "Star Rustify on GitHub": "Piešķir Rustify zvaigzni vietnē GitHub",
+ "Open GitHub and click Star": "Atver GitHub un noklikšķini uz Star",
+ "Done": "Gatavs"
 }

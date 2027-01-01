@@ -1,4 +1,5 @@
 {
+ "Save documents": "Simpan dokumen",
  "Columns": "Kolom",
  "Discography": "Diskografi",
  "Popular releases": "Rilisan populer",
@@ -992,5 +993,11 @@
  "Check your connection and try again.": "Periksa koneksimu lalu coba lagi.",
  "No listening activity": "Belum ada aktivitas mendengarkan",
  "What the people you follow play on Spotify shows here.": "Apa yang diputar orang yang kamu ikuti di Spotify akan muncul di sini.",
- "now": "baru saja"
+ "now": "baru saja",
+ "Snow": "Salju",
+ "Happy New Year!": "Selamat Tahun Baru!",
+ "Enjoying Rustify?": "Suka Rustify?",
+ "Star Rustify on GitHub": "Beri Rustify bintang di GitHub",
+ "Open GitHub and click Star": "Buka GitHub dan klik Star",
+ "Done": "Selesai"
 }

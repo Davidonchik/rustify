@@ -1,4 +1,5 @@
 {
+ "Save documents": "Simpan dokumen",
  "Muffled low-pass with slow underwater drift": "Penapis laluan rendah teredam yang hanyut perlahan seperti di dalam air",
  "Music": "Muzik",
  "Mute  ·  M": "Redam  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Semak sambungan anda dan cuba lagi.",
  "No listening activity": "Tiada aktiviti mendengar",
  "What the people you follow play on Spotify shows here.": "Apa yang dimainkan di Spotify oleh orang yang anda ikuti akan dipaparkan di sini.",
- "now": "baru sahaja"
+ "now": "baru sahaja",
+ "Snow": "Salji",
+ "Happy New Year!": "Selamat Tahun Baharu!",
+ "Enjoying Rustify?": "Suka Rustify?",
+ "Star Rustify on GitHub": "Berikan bintang kepada Rustify di GitHub",
+ "Open GitHub and click Star": "Buka GitHub dan klik Star",
+ "Done": "Selesai"
 }

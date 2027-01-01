@@ -1,4 +1,5 @@
 {
+ "Save documents": "Enregistrer les fichiers",
  "Columns": "Colonnes",
  "Discography": "Discographie",
  "Popular releases": "Sorties populaires",
@@ -984,5 +985,11 @@
  "Check your connection and try again.": "Vérifiez votre connexion et réessayez.",
  "No listening activity": "Aucune activité d'écoute",
  "What the people you follow play on Spotify shows here.": "Ce que les personnes que vous suivez écoutent sur Spotify s'affiche ici.",
- "now": "à l'instant"
+ "now": "à l'instant",
+ "Snow": "Neige",
+ "Happy New Year!": "Bonne année !",
+ "Enjoying Rustify?": "Vous aimez Rustify ?",
+ "Star Rustify on GitHub": "Donnez une étoile à Rustify sur GitHub",
+ "Open GitHub and click Star": "Ouvrez GitHub et cliquez sur Star",
+ "Done": "Terminé"
 }

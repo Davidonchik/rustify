@@ -374,6 +374,9 @@ pub struct PlaylistPage {
     pub uids: Vec<String>,
     /// People who can add songs to the playlist, the owner first.
     pub members: Vec<PlaylistMember>,
+    /// The response did not include a members list, so a collaborative list
+    /// owned by the viewer cannot be told apart from a private one yet.
+    pub members_unknown: bool,
     /// Who added each row, aligned with `tracks`; empty names where unknown.
     pub added_by: Vec<PlaylistMember>,
     pub total_tracks: u64,
@@ -384,6 +387,77 @@ pub struct PlaylistPage {
     pub made_for: String,
     /// Whether everybody can see it, when that is known.
     pub public: Option<bool>,
+}
+
+impl PlaylistPage {
+    /// A collaborative playlist has people besides its owner who may change it.
+    pub fn is_collaborative(&self) -> bool {
+        self.members.len() > 1
+    }
+
+    /// An open playlist that somebody else can change: a collaborative one or
+    /// one owned by another account. Own playlists and Liked Songs are not
+    /// polled on the chance that they changed elsewhere. An own playlist whose
+    /// members list is missing stays eligible: it may be collaborative, and a
+    /// later GraphQL read can establish that.
+    pub fn is_shared(&self, viewer: &str) -> bool {
+        if matches!(self.uri.as_str(), COLLECTION_TRACKS_URI | LIKED_SONGS_URI) {
+            return false;
+        }
+        if self.is_collaborative() {
+            return true;
+        }
+        if viewer.is_empty() || self.owner_id.is_empty() || self.owner_id.eq_ignore_ascii_case("spotify") {
+            return false;
+        }
+        if self.owner_id.eq_ignore_ascii_case(viewer) {
+            self.members_unknown
+        } else {
+            true
+        }
+    }
+}
+
+/// A custom local cover hides the server picture, so comparing it would make
+/// every poll look like a change and then drop the local picture.
+fn same_art(a: &ImageSet, b: &ImageSet) -> bool {
+    let local = |art: &ImageSet| art.sources.iter().any(|s| s.url.starts_with("rustify-cover:"));
+    local(a)
+        || local(b)
+        || a.sources.iter().map(|s| s.url.as_str()).eq(b.sources.iter().map(|s| s.url.as_str()))
+}
+
+/// Whether a refreshed playlist still shows the same thing.
+pub fn same_playlist(a: &PlaylistPage, b: &PlaylistPage) -> bool {
+    a.uri == b.uri
+        && a.title == b.title
+        && a.description == b.description
+        && a.owner == b.owner
+        && a.owner_id == b.owner_id
+        && a.color == b.color
+        && a.total_tracks == b.total_tracks
+        && a.total_ms == b.total_ms
+        && a.uids == b.uids
+        && a.members == b.members
+        && a.members_unknown == b.members_unknown
+        && a.added_by == b.added_by
+        && a.made_for == b.made_for
+        && a.public == b.public
+        && same_art(&a.art, &b.art)
+        && a.tracks.len() == b.tracks.len()
+        && a.tracks.iter().zip(&b.tracks).all(|(x, y)| {
+            x.uri == y.uri
+                && x.title == y.title
+                && x.artist_names == y.artist_names
+                && x.duration_ms == y.duration_ms
+                && x.added_at == y.added_at
+                && x.playable == y.playable
+                && x.explicit == y.explicit
+                && x.color == y.color
+                && same_art(&x.art, &y.art)
+                && x.album.as_ref().map(|a| (a.uri.as_str(), a.name.as_str()))
+                    == y.album.as_ref().map(|a| (a.uri.as_str(), a.name.as_str()))
+        })
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1750,6 +1824,7 @@ pub fn parse_playlist_page(v: &Value, uri: &str) -> PlaylistPage {
         tracks: Vec::new(),
         uids: Vec::new(),
         members: Vec::new(),
+        members_unknown: true,
         added_by: Vec::new(),
         total_tracks,
         total_ms: 0,
@@ -2876,6 +2951,24 @@ fn is_public(pl: &Value) -> Option<bool> {
     Some(!level.eq_ignore_ascii_case("BLOCKED"))
 }
 
+fn playlist_members(pl: &Value) -> (Vec<PlaylistMember>, bool) {
+    let Some(items) = pl.pointer("/members/items").and_then(Value::as_array) else {
+        return (Vec::new(), true);
+    };
+    let mut members = Vec::with_capacity(items.len());
+    let mut complete = match pl.pointer("/members/totalCount") {
+        Some(total) => total.as_u64() == Some(items.len() as u64),
+        None => true,
+    };
+    for item in items {
+        match item.pointer("/user/data").and_then(playlist_member) {
+            Some(member) => members.push(member),
+            None => complete = false,
+        }
+    }
+    (members, !complete)
+}
+
 fn graphql_playlist_meta(pl: &Value, uri: &str) -> PlaylistPage {
     let title = pl
         .get("name")
@@ -2897,16 +2990,7 @@ fn graphql_playlist_meta(pl: &Value, uri: &str) -> PlaylistPage {
         .and_then(|x| x.as_u64())
         .or_else(|| pl.get("length").and_then(|x| x.as_u64()))
         .unwrap_or(0);
-    let members = pl
-        .pointer("/members/items")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.pointer("/user/data").and_then(playlist_member))
-                .collect()
-        })
-        .unwrap_or_default();
+    let (members, members_unknown) = playlist_members(pl);
     PlaylistPage {
         uri: uri.to_string(),
         title,
@@ -2918,6 +3002,7 @@ fn graphql_playlist_meta(pl: &Value, uri: &str) -> PlaylistPage {
         tracks: Vec::new(),
         uids: Vec::new(),
         members,
+        members_unknown,
         added_by: Vec::new(),
         total_tracks,
         total_ms: 0,
@@ -2978,22 +3063,137 @@ pub fn parse_graphql_playlist_page(pl: &Value, page: &mut PlaylistPage) -> usize
     items.len()
 }
 
+const PLAYLIST_PAGE_LIMIT: u64 = 500;
+const PLAYLIST_MAX_ROWS: u64 = 100_000;
+
+struct PlaylistPager {
+    uri: String,
+    offset: u64,
+    total: Option<u64>,
+    page: Option<PlaylistPage>,
+    strict: bool,
+    max_rows: u64,
+}
+
+impl PlaylistPager {
+    fn new(uri: &str, strict: bool) -> Self {
+        Self {
+            uri: uri.to_string(),
+            offset: 0,
+            total: None,
+            page: None,
+            strict,
+            max_rows: PLAYLIST_MAX_ROWS,
+        }
+    }
+
+    fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    fn push(&mut self, pl: &Value) -> Result<bool, SpotifyError> {
+        if self.strict {
+            return self.push_strict(pl);
+        }
+        Ok(self.push_lenient(pl))
+    }
+
+    fn push_lenient(&mut self, pl: &Value) -> bool {
+        if self.page.is_none() {
+            self.page = Some(graphql_playlist_meta(pl, &self.uri));
+        }
+        let page = self.page.as_mut().expect("page initialized");
+        let raw = parse_graphql_playlist_page(pl, page) as u64;
+        let total = pl
+            .pointer("/content/totalCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(raw);
+        self.offset = self.offset.saturating_add(raw);
+        raw == 0 || self.offset >= total || self.offset >= self.max_rows
+    }
+
+    fn push_strict(&mut self, pl: &Value) -> Result<bool, SpotifyError> {
+        let incomplete = || SpotifyError::Status {
+            status: 200,
+            body: "fetchPlaylist returned an incomplete page".into(),
+        };
+        let content = pl.get("content").ok_or_else(incomplete)?;
+        let total = content
+            .get("totalCount")
+            .and_then(Value::as_u64)
+            .ok_or_else(incomplete)?;
+        let items = content
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or_else(incomplete)?;
+        if self.total.is_some_and(|expected| expected != total) {
+            return Err(SpotifyError::Status {
+                status: 200,
+                body: "playlist changed while paging".into(),
+            });
+        }
+        if total > self.max_rows {
+            return Err(SpotifyError::Status {
+                status: 200,
+                body: "playlist is too long to load in full".into(),
+            });
+        }
+        let raw = items.len() as u64;
+        let next = self.offset.checked_add(raw).ok_or_else(incomplete)?;
+        if next > total || (items.is_empty() && self.offset < total) {
+            return Err(incomplete());
+        }
+        if self.page.is_none() {
+            self.page = Some(graphql_playlist_meta(pl, &self.uri));
+        }
+        let page = self.page.as_mut().expect("page initialized");
+        if parse_graphql_playlist_page(pl, page) as u64 != raw {
+            return Err(incomplete());
+        }
+        self.total = Some(total);
+        self.offset = next;
+        Ok(self.offset >= total)
+    }
+
+    fn finish(self) -> Result<PlaylistPage, SpotifyError> {
+        let mut page = self.page.ok_or_else(|| SpotifyError::Status {
+            status: 200,
+            body: "empty fetchPlaylist response".into(),
+        })?;
+        let total = page.total_tracks.max(self.offset);
+        page.total_tracks = total.max(page.tracks.len() as u64);
+        page.total_ms = page.tracks.iter().map(|t| t.duration_ms).sum();
+        if page.art.sources.is_empty() {
+            if let Some(first) = page.tracks.iter().find(|t| !t.art.sources.is_empty()) {
+                page.art = first.art.clone();
+            }
+        }
+        Ok(page)
+    }
+}
+
 async fn fetch_graphql_playlist_page(
     pf: &Pathfinder,
     uri: &str,
 ) -> Result<PlaylistPage, SpotifyError> {
+    fetch_graphql_playlist_page_with(pf, uri, false).await
+}
+
+async fn fetch_graphql_playlist_page_with(
+    pf: &Pathfinder,
+    uri: &str,
+    strict: bool,
+) -> Result<PlaylistPage, SpotifyError> {
     let gql_uri = gql_playlist_uri(uri);
-    let limit = 500u64;
-    let mut offset = 0u64;
-    let mut page: Option<PlaylistPage> = None;
+    let mut pager = PlaylistPager::new(uri, strict);
     loop {
         let v = pf
             .web(
                 "fetchPlaylist",
                 serde_json::json!({
                     "uri": gql_uri,
-                    "offset": offset,
-                    "limit": limit,
+                    "offset": pager.offset(),
+                    "limit": PLAYLIST_PAGE_LIMIT,
                     "enableWatchFeedEntrypoint": true,
                     "includeEpisodeContentRatingsV2": false
                 }),
@@ -3006,33 +3206,11 @@ async fn fetch_graphql_playlist_page(
                 status: 200,
                 body: "fetchPlaylist returned no playable playlist".into(),
             })?;
-        if page.is_none() {
-            page = Some(graphql_playlist_meta(pl, uri));
-        }
-        let p = page.as_mut().expect("page initialized");
-        let raw_count = parse_graphql_playlist_page(pl, p);
-        let total = pl
-            .pointer("/content/totalCount")
-            .and_then(|x| x.as_u64())
-            .unwrap_or(raw_count as u64);
-        offset += raw_count as u64;
-        if raw_count == 0 || offset >= total || offset >= 100_000 {
+        if pager.push(pl)? {
             break;
         }
     }
-    let mut page = page.ok_or_else(|| SpotifyError::Status {
-        status: 200,
-        body: "empty fetchPlaylist response".into(),
-    })?;
-    let total = page.total_tracks.max(offset);
-    page.total_tracks = total.max(page.tracks.len() as u64);
-    page.total_ms = page.tracks.iter().map(|t| t.duration_ms).sum();
-    if page.art.sources.is_empty() {
-        if let Some(first) = page.tracks.iter().find(|t| !t.art.sources.is_empty()) {
-            page.art = first.art.clone();
-        }
-    }
-    Ok(page)
+    pager.finish()
 }
 
 /// Offsets count even the rows Spotify can't play in this market. An incomplete
@@ -3208,6 +3386,20 @@ pub async fn load_playlist_for(
             page.art = first.art.clone();
         }
     }
+    Ok(page)
+}
+
+/// Reloads a collaborative playlist through the same GraphQL path it was
+/// loaded with, so members/uids and collaborative detection stay intact.
+/// The spclient fallback lacks those fields and must not replace the page.
+pub async fn refresh_shared_playlist_page(
+    api: &ApiClient,
+    uri: &str,
+    viewer: Option<&str>,
+) -> Result<PlaylistPage, SpotifyError> {
+    let pf = Pathfinder::new(api.clone());
+    let mut page = fetch_graphql_playlist_page_with(&pf, uri, true).await?;
+    normalize_playlist_owner(&mut page, viewer);
     Ok(page)
 }
 
@@ -4904,6 +5096,39 @@ mod tests {
         assert_eq!(page.tracks[0].duration_ms, 1000);
         assert_eq!(page.tracks[0].added_at, "2026-01-02T03:04:05Z");
         assert_eq!(page.members.len(), 2);
+        assert!(!page.members_unknown);
+        assert!(page.is_collaborative());
+        assert!(page.is_shared("someone"));
+        let mut solo = page.clone();
+        solo.members.truncate(1);
+        solo.owner_id = "owner".into();
+        assert!(!solo.is_collaborative());
+        assert!(!solo.is_shared("owner"));
+        assert!(solo.is_shared("someone"), "a playlist owned by another listener can change too");
+        solo.owner_id.clear();
+        assert!(!solo.is_shared("someone"), "unknown ownership must not poll every playlist");
+        solo.owner_id = "spotify".into();
+        assert!(!solo.is_shared("someone"), "Spotify's own playlists are not shared with the listener");
+        solo.uri = LIKED_SONGS_URI.into();
+        solo.members = page.members.clone();
+        assert!(!solo.is_shared("someone"), "Liked Songs has its own refresh path");
+        assert!(same_playlist(&page, &page.clone()));
+        for mutate in [
+            |p: &mut PlaylistPage| p.description = "other".into(),
+            |p: &mut PlaylistPage| p.public = Some(false),
+            |p: &mut PlaylistPage| p.added_by[0].name = "Changed".into(),
+            |p: &mut PlaylistPage| p.total_ms += 1,
+            |p: &mut PlaylistPage| p.members_unknown = true,
+            |p: &mut PlaylistPage| p.tracks[0].explicit = false,
+            |p: &mut PlaylistPage| p.tracks[0].album.as_mut().unwrap().name = "Other".into(),
+        ] {
+            let mut changed = page.clone();
+            mutate(&mut changed);
+            assert!(!same_playlist(&page, &changed));
+        }
+        let mut covered = page.clone();
+        covered.art.sources[0].url = "rustify-cover:local.img".into();
+        assert!(same_playlist(&page, &covered), "a local cover masks the server picture");
         assert_eq!((page.members[1].name.as_str(), page.members[1].username.as_str()), ("Anna", "anna"));
         assert_eq!(page.added_by.len(), 2);
         assert_eq!((page.added_by[0].name.as_str(), page.added_by[0].username.as_str()), ("Anna", "anna"));
@@ -4915,6 +5140,130 @@ mod tests {
         assert_eq!(page.tracks[1].duration_ms, 2000);
         assert!(page.tracks[1].added_at.is_empty());
         assert!(!page.tracks[1].playable);
+    }
+
+    #[test]
+    fn missing_members_keeps_an_own_playlist_eligible_for_refresh() {
+        let partial = json!({"data": {"playlistV2": {
+            "__typename": "Playlist",
+            "name": "Mine",
+            "ownerV2": {"data": {"username": "viewer", "name": "Viewer"}}
+        }}});
+        let mut page = graphql_playlist_meta(partial.pointer("/data/playlistV2").unwrap(), "spotify:playlist:p");
+        normalize_playlist_owner(&mut page, Some("viewer"));
+        assert!(page.members_unknown);
+        assert!(!page.is_collaborative());
+        assert!(page.is_shared("viewer"), "an own playlist with unknown members may be collaborative");
+        // Once the members list is known, an own non-collaborative list is not polled.
+        page.members_unknown = false;
+        assert!(!page.is_shared("viewer"));
+        // The spclient fallback also has no members list.
+        let fallback = parse_playlist_page(&json!({}), "spotify:playlist:p");
+        assert!(fallback.members_unknown);
+        assert!(!fallback.is_shared("viewer"), "without an owner it is not safe to poll every list");
+    }
+
+    #[test]
+    fn graphql_members_distinguish_confirmed_empty_from_missing_or_partial() {
+        let parse = |members: Option<Value>| {
+            let mut pl = json!({"name": "P", "ownerV2": {"data": {"username": "viewer"}}});
+            if let Some(m) = members {
+                pl["members"] = m;
+            }
+            graphql_playlist_meta(&pl, "spotify:playlist:p")
+        };
+        let empty = parse(Some(json!({"items": []})));
+        assert!(!empty.members_unknown && empty.members.is_empty());
+        let zero_counted = parse(Some(json!({"items": [], "totalCount": 0})));
+        assert!(!zero_counted.members_unknown);
+        let complete = parse(Some(json!({"totalCount": 2, "items": [
+            {"user": {"data": {"username": "a", "name": "A"}}},
+            {"user": {"data": {"username": "b", "name": "B"}}}
+        ]})));
+        assert!(!complete.members_unknown);
+        assert_eq!(complete.members.len(), 2);
+        for bad in [
+            None,
+            Some(json!({})),
+            Some(json!({"items": "bad"})),
+            Some(json!({"items": [], "totalCount": null})),
+            Some(json!({"items": [], "totalCount": "0"})),
+            Some(json!({"items": [], "totalCount": 1})),
+            Some(json!({"totalCount": 2, "items": [{"user": {"data": {"username": "a", "name": "A"}}}]})),
+            Some(json!({"items": [{"user": {"data": {"username": "a", "name": "A"}}}, {"user": {}}]})),
+            Some(json!({"items": [null]})),
+        ] {
+            assert!(parse(bad).members_unknown);
+        }
+    }
+
+    #[test]
+    fn playlist_pager_rejects_truncated_pages_and_accepts_confirmed_zero() {
+        let track = |n: u32| json!({"uid": format!("u{n}"), "itemV2": {"data": {
+            "__typename": "Track", "uri": format!("spotify:track:{n}"), "name": format!("T{n}")
+        }}});
+        let chunk = |total: u64, items: Vec<Value>| json!({"content": {"totalCount": total, "items": items}});
+
+        for bad in [
+            json!({}),
+            json!({"content": {}}),
+            json!({"content": {"items": []}}),
+            json!({"content": {"totalCount": 0}}),
+            json!({"content": {"totalCount": "0", "items": []}}),
+        ] {
+            let mut strict = PlaylistPager::new("spotify:playlist:p", true);
+            assert!(strict.push(&bad).is_err());
+            let mut lenient = PlaylistPager::new("spotify:playlist:p", false);
+            assert!(lenient.push(&bad).unwrap());
+            let page = lenient.finish().unwrap();
+            assert!(page.tracks.is_empty());
+        }
+        let mut zero = PlaylistPager::new("spotify:playlist:p", true);
+        assert!(zero.push(&chunk(0, vec![])).unwrap());
+        let page = zero.finish().unwrap();
+        assert_eq!(page.total_tracks, 0);
+        assert!(page.tracks.is_empty());
+
+        let mut pager = PlaylistPager::new("spotify:playlist:p", true);
+        let first = json!({"content": {"totalCount": 3, "items": [
+            track(1),
+            {"uid": "u-ep", "itemV2": {"data": {"__typename": "Episode", "uri": "spotify:episode:e"}}}
+        ]}});
+        assert!(!pager.push(&first).unwrap());
+        assert_eq!(pager.offset(), 2);
+        assert!(pager.push(&chunk(3, vec![track(2)])).unwrap());
+        let page = pager.finish().unwrap();
+        assert_eq!((page.tracks.len(), page.total_tracks), (2, 3));
+
+        let no_total = json!({"content": {"items": [track(1), track(2)]}});
+        let mut lenient = PlaylistPager::new("spotify:playlist:p", false);
+        assert!(lenient.push(&no_total).unwrap());
+        let page = lenient.finish().unwrap();
+        assert_eq!((page.tracks.len(), page.total_tracks), (2, 2));
+        let mut strict = PlaylistPager::new("spotify:playlist:p", true);
+        assert!(strict.push(&no_total).is_err());
+
+        let wrong_total = json!({"content": {"totalCount": "2", "items": [track(1)]}});
+        let mut lenient = PlaylistPager::new("spotify:playlist:p", false);
+        assert!(lenient.push(&wrong_total).unwrap());
+        assert_eq!(lenient.finish().unwrap().total_tracks, 1);
+        let mut strict = PlaylistPager::new("spotify:playlist:p", true);
+        assert!(strict.push(&wrong_total).is_err());
+
+        let mut early = PlaylistPager::new("spotify:playlist:p", true);
+        assert!(!early.push(&chunk(2, vec![track(1)])).unwrap());
+        assert!(early.push(&chunk(2, vec![])).is_err());
+        let mut changed = PlaylistPager::new("spotify:playlist:p", true);
+        assert!(!changed.push(&chunk(2, vec![track(1)])).unwrap());
+        assert!(changed.push(&chunk(3, vec![track(2)])).is_err());
+        let mut over = PlaylistPager::new("spotify:playlist:p", true);
+        assert!(over.push(&chunk(1, vec![track(1), track(2)])).is_err());
+        let mut long = PlaylistPager::new("spotify:playlist:p", true);
+        long.max_rows = 2;
+        assert!(long.push(&chunk(3, vec![track(1), track(2)])).is_err());
+        let mut exact = PlaylistPager::new("spotify:playlist:p", true);
+        exact.max_rows = 2;
+        assert!(exact.push(&chunk(2, vec![track(1), track(2)])).unwrap());
     }
 
     #[test]

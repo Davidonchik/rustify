@@ -4,7 +4,7 @@
   <name>Rustify</name>
   <summary>Independent native Spotify client</summary>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT AND CC-BY-NC-SA-4.0</project_license>
+  <project_license>LicenseRef-proprietary AND MIT AND CC-BY-NC-SA-4.0 AND OFL-1.1 AND MPL-2.0</project_license>
   <description>
     <p>
       Rustify is an independent native Spotify client written in Rust with its own
@@ -47,7 +47,7 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="0.2.3" date="2026-12-30"/>
+    <release version="0.2.4" date="2027-01-01" type="stable"/>
   </releases>
   <content_rating type="oars-1.1"/>
 </component>

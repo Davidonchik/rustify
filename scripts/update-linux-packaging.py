@@ -2,16 +2,14 @@
 """Keep Linux packaging metadata in sync with the workspace version.
 
 Updates:
-  - packaging/aur/PKGBUILD (metadata hashes; version and source tarball hash together, only
+  - packaging/aur/PKGBUILD (metadata hashes; version and official binary archive hash together, only
     with --source-sha256)
   - packaging/aur/.SRCINFO
   - copies of the desktop file and AppStream metainfo for AUR and Flatpak
   - packaging/linux/io.github.davidonchik.Rustify.metainfo.xml release entry
-  - packaging/flatpak/io.github.davidonchik.Rustify.yml source tag
   - snap/snapcraft.yaml version
 
-The release workflow runs this before building Linux packages and before
-pushing to AUR. It is idempotent, so it is also safe to run locally.
+The release workflow runs this before building Linux packages. Binary recipe generation is manual. It is idempotent, so it is also safe to run locally.
 """
 
 from __future__ import annotations
@@ -79,7 +77,7 @@ def update_metainfo(version: str, date: str) -> list[str]:
 
 def parse_pkgbuild(text: str) -> dict[str, str | list[str]]:
     values: dict[str, str | list[str]] = {}
-    for key in ("arch", "license", "depends", "makedepends", "optdepends", "source", "sha256sums"):
+    for key in ("arch", "license", "depends", "makedepends", "optdepends", "options", "source", "sha256sums"):
         match = re.search(rf"^{key}=\((.*?)\)[ \t]*$", text, re.M | re.S)
         if not match:
             continue
@@ -128,7 +126,7 @@ def render_srcinfo(pkgbuild: dict[str, str | list[str]]) -> str:
         f"\tpkgrel = {variables['pkgrel']}",
         f"\turl = {variables['url']}",
     ]
-    for key in ("arch", "license", "makedepends", "depends", "optdepends"):
+    for key in ("arch", "license", "makedepends", "depends", "optdepends", "options"):
         for item in array(key):
             lines.append(f"\t{key} = {item}")
     for item in array("source"):
@@ -140,14 +138,12 @@ def render_srcinfo(pkgbuild: dict[str, str | list[str]]) -> str:
 
 
 def update_aur(version: str, source_sha: str | None) -> list[str]:
+    if not source_sha:
+        return []
+    if tuple(map(int, version.split("-")[0].split("."))) <= (0, 2, 3) or "-" in version:
+        raise SystemExit("binary template requires a designated stable release newer than 0.2.3")
     path = AUR_DIR / "PKGBUILD"
-    text = path.read_text(encoding="utf-8")
-    packaged = parse_pkgbuild(text).get("pkgver")
-    if not source_sha and packaged != version:
-        # The checksum in there is that of the packaged archive, so its version has to stay too.
-        print(f"PKGBUILD stays at {packaged}; pass --source-sha256 to change its version")
-        version = str(packaged)
-
+    text = (AUR_DIR / "PKGBUILD.in").read_text(encoding="utf-8")
     text, count = re.subn(
         r"^pkgver=.*$", f"pkgver={version}", text, count=1, flags=re.M
     )
@@ -187,20 +183,6 @@ def update_aur(version: str, source_sha: str | None) -> list[str]:
     return changed
 
 
-def update_flatpak_manifest(version: str) -> list[str]:
-    path = FLATPAK_MANIFEST
-    text = path.read_text(encoding="utf-8")
-    new_text, count = re.subn(
-        r"(\n\s*- type: git\n\s+url: [^\n]+\n\s+tag: )v[^\n]+",
-        rf"\1v{version}",
-        text,
-        count=1,
-    )
-    if count != 1:
-        raise SystemExit(f"{path}: git source tag not found")
-    return [str(path.relative_to(ROOT))] if write_if_changed(path, new_text) else []
-
-
 def update_snap(version: str) -> list[str]:
     path = SNAPCRAFT
     text = path.read_text(encoding="utf-8")
@@ -209,6 +191,10 @@ def update_snap(version: str) -> list[str]:
     )
     if count != 1:
         raise SystemExit(f"{path}: version field not found")
+    grade = "devel" if "-" in version else "stable"
+    new_text, count = re.subn(r"^grade: .*$", f"grade: {grade}", new_text, count=1, flags=re.M)
+    if count != 1:
+        raise SystemExit(f"{path}: grade field not found")
     return [str(path.relative_to(ROOT))] if write_if_changed(path, new_text) else []
 
 
@@ -222,7 +208,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--source-sha256",
-        help="SHA-256 of the GitHub tag archive for the AUR source package",
+        help="SHA-256 of the official Linux portable tar.gz for a reviewed AUR binary recipe",
     )
     args = parser.parse_args()
 
@@ -237,7 +223,6 @@ def main() -> None:
     changed += update_metainfo(args.version, args.date)
     changed += sync_metadata()
     changed += update_aur(args.version, args.source_sha256)
-    changed += update_flatpak_manifest(args.version)
     changed += update_snap(args.version)
 
     # Keep copies in sync after any metainfo edit.

@@ -1,4 +1,5 @@
 {
+ "Save documents": "บันทึกเอกสาร",
  "Muffled low-pass with slow underwater drift": "โลว์พาสเสียงอู้อี้ที่ไหวช้าๆ เหมือนอยู่ใต้น้ำ",
  "Music": "เพลง",
  "Mute  ·  M": "ปิดเสียง  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
  "No listening activity": "ไม่มีกิจกรรมการฟัง",
  "What the people you follow play on Spotify shows here.": "สิ่งที่คนที่คุณติดตามเล่นบน Spotify จะแสดงที่นี่",
- "now": "ตอนนี้"
+ "now": "ตอนนี้",
+ "Snow": "หิมะ",
+ "Happy New Year!": "สวัสดีปีใหม่!",
+ "Enjoying Rustify?": "ชอบ Rustify ไหม",
+ "Star Rustify on GitHub": "ให้ดาว Rustify บน GitHub",
+ "Open GitHub and click Star": "เปิด GitHub แล้วคลิก Star",
+ "Done": "เสร็จสิ้น"
 }

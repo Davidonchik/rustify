@@ -660,6 +660,7 @@ fn app_mark(ui: &mut Ui, a: Rect) {
 pub fn glyph(ui: &mut Ui, key: impl Hash, at: Vec2, size: f32, i: Icon, label: &str, rest: f32, on: bool) -> Response {
     let a = Rect::from_center_size(at, Vec2::splat((size + 8.).max(28.)));
     let (r, h) = hit(ui, key, a, label);
+    winter::icon_snow(ui, &r, i, size);
     let d = press(ui, &r);
     let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP).clamp(0., 1.);
     let stays = menus::button_stays(ui.ctx, r.id, a);
@@ -769,6 +770,7 @@ fn slim_in(ui: &mut Ui, key: impl Hash, a: Rect, value: f32, label: &str, line: 
     let r = ui.interact(id, a, Sense::Drag);
     let h = ui.ctx.animate_bool(id.with("hover"), r.hovered || r.held, Tuning::SNAP).clamp(0., 1.);
     let line = line(h);
+    winter::track(ui, &r, line, value, label == tr("Volume"));
     let value = value.clamp(0., 1.);
     ui.painter().fill(line, Corner::Capsule, Color::white(0.2));
     // As a part of the whole bar, so that both ends keep its shape.
@@ -943,7 +945,10 @@ impl Desk {
             self.tools_apple(ctx, main, free, 1.);
             // The covers that scroll below it are bright at times, and its text is white.
             let glass = Material { dark_range: (0.07, 0.3), ..ctx.theme.thick };
-            Panel::new("player", bar).padding(0.).corner(Corner::Capsule).material(glass).presence(1.).show(ctx, |ui| self.bar_apple(ui, bar));
+            Panel::new("player", bar).padding(0.).corner(Corner::Capsule).material(glass).presence(1.).show(ctx, |ui| {
+                winter::ledge(ui, bar, bar.height() * 0.5);
+                self.bar_apple(ui, bar)
+            });
         }
         if expand > 0.001 {
             let was = ctx.set_negative(false);
@@ -1996,6 +2001,7 @@ impl Desk {
         let label = if open { label } else { tr("Volume") };
         let at = vec2(a.right() - 27., mid);
         let (r, h) = hit(ui, "loud", Rect::from_center_size(at, Vec2::splat(32.)), label);
+        winter::icon_snow(ui, &r, i, 18.);
         let d = press(ui, &r);
         ui.painter().icon(at, 18. * (1. - 0.1 * d), i, Color::white(lerp(0.92, 1., h)));
         if r.clicked() {
@@ -3729,6 +3735,7 @@ impl Desk {
         let color = self.pick_color(c);
         let was = ui.ctx.set_negative(false);
         self.card(ui, ("pick", n, &c.uri), b, c, self.card_target(c), (art, false), |d, ui, r, h| {
+            winter::field(ui, r, b, 12.);
             ui.painter().shadow(b, 12., 16., Color::black(0.16));
             ui.painter().fill(b, 12., color);
             let old = (ui.mask, ui.clip);
@@ -4057,10 +4064,13 @@ impl Desk {
     }
     /// Shows another artist on the page of artists, from where "Back" leads to the one before.
     fn pick_artist(&mut self, uri: String) {
-        self.v.past.push(self.route.clone());
+        self.remember_route();
         self.v.forward.clear();
         let before = std::mem::replace(&mut self.v.apple.artist, uri);
         self.v.apple.artists[0].push(before);
+        if self.v.apple.artists[0].len() > self.v.past.len() {
+            self.v.apple.artists[0].remove(0);
+        }
         self.v.apple.artists[1].clear()
     }
     /// Goes back to the artist that was picked before, or `forward` again, where the next page of the

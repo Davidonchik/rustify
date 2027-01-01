@@ -1,66 +1,28 @@
-# Rustify 0.2.3
+# Rustify 0.2.4
 
-A focused update after 0.2.2: Canvas in every theme, playlist mixes synced from Spotify, tempo targets in BPM, and fixes across playback, Connect, downloads and the interface.
+Changes since [v0.2.3](https://github.com/Davidonchik/rustify/releases/tag/v0.2.3).
 
 ## What’s new
 
-- **Canvas in every theme:** the Now Playing view shows the track’s Canvas video behind its header in Spotify, Liquid Glass and Apple Music, with the title and artists over it and a smooth fade into the panel.
-- **Playlist Mix sync:** playlists with Mix enabled on Spotify bring their custom transitions into Rustify, and your own changes stay on this computer.
-- **Tempo targets:** switch every song at once between percent and a target BPM, including from Auto.
-- **Queue and window:** remove songs from the user queue, and Rustify remembers its window size and position between launches.
+- **Winter mode** adds falling snow that settles on controls. You can turn it off in Settings.
+- **Shared playlists** refresh while you keep the page open, without overwriting newer local edits.
+- **Lower memory use** when you search, switch pages or minimize the player.
 
-## Interface and themes
+## Playback and playlists
 
-- The song details view now has the Canvas header, Lyrics preview, a compact About the artist card with follow button, Credits and Next in queue.
-- Liquid Glass stays dark over bright covers instead of turning white on the glass panels.
-- Check marks and plus buttons use each theme’s own symbols everywhere.
-- Scroll bars stay clear of covers and rows, wheel scrolling stops bouncing at list edges, and Themes is aligned with Settings.
-- The active Mix button is highlighted without a glow, the player bar leaves room for the quality line, and the library loading spinner is centered.
-- Hover no longer passes through an overlay to the page below it.
-- macOS finds Xcode 26+ for layered icons and treats miniaturized windows as minimized.
+- Fixed a stall that could prevent playback from moving to the next song.
+- Playlist Mix reads more transition settings from Spotify and keeps local overrides across restarts.
+- Fixed missing artwork in local files with older ID3 picture tags.
 
-## Playback and Connect
+## Interface and memory
 
-- Tracks that stall while loading are skipped, and the load timeout only counts while waiting for a track.
-- The sleep timer pauses a loading track when it expires, and track endings are caught even between sleep-timer polls.
-- The current position is kept when no next track can play; unplayable tracks are skipped in the upcoming queue.
-- Autoplay joins the queue without a context, shuffle repeat shows each queue position once, and removing queue items works from the user queue.
-- When the last track ends, the playback position is preserved, including when the duration is unknown.
-- Connect keeps a play from disappearing when a song is paused, moved or cut off, evicts stale tracks from the transfer cache, and keeps pending requests and metadata lookups in flight.
-- Failed Connect lookups are retried, refused formats expire, and GraphQL errors and empty replies are rejected.
-- 5.1 audio downmixes now include the center and surround channels.
-- Starting a song while Rustify was hidden restores the window.
-- Playback no longer crashes on AMD GPUs at startup; startup stages are recorded in the GPU trace for crash reports.
+- Snow falls away as you use the controls. The New Year greeting appears once from January 1 through January 7, 2027, in your local time zone. In subsequent years it appears on January 1.
+- Search history keeps fewer full result sets in memory. Going back to an older search can reload it.
+- Inactive artwork and closed popups release memory sooner. Minimized windows discard video frames, including late arrivals.
+- Updated graphics initialization and recovery on Windows. The bundled Rustify Sans fonts are derived from Onest under the SIL Open Font License 1.1.
 
-## Downloads, files and fixes
+## Licensing and installation
 
-- Download exports keep Unicode file names within the filename byte limit, publish without replacing another file, and leave partial exports untouched.
-- Removing downloads runs in a worker and saves the manifest before deleting offline audio.
-- The selected download quality is used for cache lookups, and replacing a pinned file keeps the previous copy if the replacement fails.
-- Local files show embedded cover art.
-- OpenLyrics files are identified by their XML root, and XML character references are preserved.
-- Lyrics word endings are found only where a word tag can end.
-- Date added sorting respects UTC offsets and rejects invalid dates.
-- Search continues loading tracks after a video-only page.
-- Library refreshes Liked Songs changed on other devices, rejects incomplete saved status replies, and keeps saved playlist state in the list.
-- Playlist editing keeps the reported total while previewing and keeps contributors with their rows.
-- Settings keep damaged files when their backup fails.
-- The CLI requires an explicit playlist visibility and rejects invalid playlist move destinations.
-- Windows release builds can be signed through SignPath.
+Rustify uses [MIT for the base and the Rustify Public Source and Binary License v1.0 for contributions in Schedule A.1](https://github.com/Davidonchik/rustify/blob/v0.2.4/LICENSE). Personal noncommercial builds and use are permitted. Redistribution of covered code or binaries containing it requires authorization. Bundled resources, fonts and other components retain their own licenses, including noncommercial terms for certain resources. See THIRD-PARTY-NOTICES.md in the release. Save the documents via Settings → View license or print them with `rustify-cli --license`.
 
-## Updating
-
-Choose **Update Now** when prompted or open **Settings → Check for updates**. This works from 0.2.1 and earlier releases with the built-in updater.
-
-## Downloads
-
-| Platform | Files |
-| --- | --- |
-| Windows x64 | `Rustify-0.2.3-windows-x86_64-Setup.exe` (installer) or `Rustify-0.2.3-windows-x86_64.exe` (portable) |
-| macOS 12+ (Apple Silicon and Intel) | `Rustify-0.2.3-macos-universal.dmg` or `.zip` |
-| Linux x86_64 (glibc 2.39+) | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage, Flatpak, Snap, `.tar.gz`, or the standalone binary |
-| NixOS / Nix | `nix run github:Davidonchik/rustify` or `nix profile install github:Davidonchik/rustify` |
-
-The macOS app is ad-hoc signed. See the [macOS guide](https://github.com/Davidonchik/rustify/blob/v0.2.3/MACOS.md#running-on-a-mac) for first-launch instructions.
-
-[Full changelog](https://github.com/Davidonchik/rustify/compare/v0.2.2...v0.2.3) · [License and third-party resources](https://github.com/Davidonchik/rustify/tree/v0.2.3#license-and-third-party-resources)
+For a published build, verify the filenames and SHA-256 digests against [RUSTIFY-RELEASE.json](https://github.com/Davidonchik/rustify/releases/download/v0.2.4/RUSTIFY-RELEASE.json). That record is available only upon publication. Local test builds and CI artifacts are unofficial.

@@ -276,6 +276,15 @@ impl Desk {
             f.clips.insert(url, Some(Arc::new(data.unwrap_or_default())));
         }
     }
+    /// No video is visible in the tray. Keep metadata and the user's position
+    /// so the next visible frame can request just the video it needs.
+    pub fn release_videos(&mut self, ctx: &mut Context) {
+        self.movie.release_video(ctx);
+        if let Some(feed) = &mut self.v.feed {
+            feed.movie.release_video(ctx);
+        }
+    }
+
     /// The frames of a video, if it is the one that is seen here.
     pub fn feed_movie(&mut self, uri: &str, token: u64, now: f64, frames: &mut Vec<Arc<Vec<u8>>>) {
         if let Some(m) = self.v.feed.as_mut().map(|f| &mut f.movie).filter(|m| m.uri == uri && m.token == token && m.task.is_some()) {

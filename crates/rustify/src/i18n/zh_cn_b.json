@@ -1,4 +1,5 @@
 {
+ "Save documents": "保存文档",
  "Muffled low-pass with slow underwater drift": "低沉的低通滤波，伴随缓慢的水下漂移感",
  "Music": "音乐",
  "Mute  ·  M": "静音  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "请检查网络连接，然后重试。",
  "No listening activity": "暂无收听动态",
  "What the people you follow play on Spotify shows here.": "你关注的人在 Spotify 上播放的内容会显示在这里。",
- "now": "刚刚"
+ "now": "刚刚",
+ "Snow": "飘雪",
+ "Happy New Year!": "新年快乐！",
+ "Enjoying Rustify?": "喜欢 Rustify 吗？",
+ "Star Rustify on GitHub": "在 GitHub 上为 Rustify 点星",
+ "Open GitHub and click Star": "打开 GitHub 并点击 Star",
+ "Done": "完成"
 }

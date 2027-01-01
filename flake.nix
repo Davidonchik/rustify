@@ -69,6 +69,11 @@
             install -Dm644 packaging/linux/io.github.davidonchik.Rustify.metainfo.xml \
               $out/share/metainfo/io.github.davidonchik.Rustify.metainfo.xml
 
+            docs=$out/share/doc/rustify
+            mkdir -p "$docs"
+            cp LICENSE docs/licensing-v1/{BUILD.txt,LICENSE.md,scope.json,THIRD-PARTY-NOTICES.md} "$docs/"
+            cp "$docs/LICENSE.md" "$docs/RUSTIFY-LICENSE.md"
+            cp -R docs/licensing-v1/LICENSES "$docs/"
             wrapProgram $out/bin/Rustify \
               --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs}
           '';
@@ -76,7 +81,7 @@
           meta = with lib; {
             description = "Independent native Spotify client with a Liquid Glass UI";
             homepage = "https://github.com/Davidonchik/rustify";
-            license = with licenses; [ mit cc-by-nc-sa-40 ];
+            license = with licenses; [ unfree mit cc-by-nc-sa-40 ofl mpl20 ];
             platforms = platforms.linux;
             mainProgram = "Rustify";
           };

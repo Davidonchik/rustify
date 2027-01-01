@@ -1,4 +1,5 @@
 {
+ "Save documents": "दस्तावेज़ सहेजें",
  "Muffled low-pass with slow underwater drift": "पानी के नीचे जैसी धीमी लहर वाला दबा हुआ लो-पास",
  "Music": "म्यूज़िक",
  "Mute  ·  M": "म्यूट करें  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "अपना कनेक्शन चेक करें और फिर से कोशिश करें.",
  "No listening activity": "कोई सुनने की ऐक्टिविटी नहीं",
  "What the people you follow play on Spotify shows here.": "जिन लोगों को आप फ़ॉलो करते हैं, वे Spotify पर क्या चलाते हैं, वह यहाँ दिखेगा.",
- "now": "अभी"
+ "now": "अभी",
+ "Snow": "बर्फ़",
+ "Happy New Year!": "नव वर्ष की शुभकामनाएँ!",
+ "Enjoying Rustify?": "क्या आपको Rustify पसंद है?",
+ "Star Rustify on GitHub": "GitHub पर Rustify को स्टार दें",
+ "Open GitHub and click Star": "GitHub खोलें और Star पर क्लिक करें",
+ "Done": "हो गया"
 }

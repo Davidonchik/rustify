@@ -1,4 +1,5 @@
 {
+ "Save documents": "Сохранить документы",
  "Columns": "Столбцы",
  "Discography": "Дискография",
  "Popular releases": "Популярные релизы",
@@ -985,5 +986,11 @@
  "Check your connection and try again.": "Проверьте подключение и попробуйте ещё раз.",
  "No listening activity": "Нет активности друзей",
  "What the people you follow play on Spotify shows here.": "Здесь будет то, что слушают в Spotify люди, на которых вы подписаны.",
- "now": "сейчас"
+ "now": "сейчас",
+ "Snow": "Снег",
+ "Happy New Year!": "С Новым годом!",
+ "Enjoying Rustify?": "Нравится Rustify?",
+ "Star Rustify on GitHub": "Поставить звезду Rustify на GitHub",
+ "Open GitHub and click Star": "Откройте GitHub и нажмите Star",
+ "Done": "Готово"
 }

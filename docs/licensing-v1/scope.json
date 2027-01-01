@@ -1,0 +1,863 @@
+{
+  "base": "f2034037bcfe8d8c7f9a217f61ccf9cd31c3b2f0",
+  "reviewed": false,
+  "version": "0.2.4",
+  "reviewer": null,
+  "component_review": null,
+  "changes": [
+    {
+      "path": ".gitattributes",
+      "blob": "99e0a8a49828ac7a04cd2f4a92fbeabea016068d",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 1, 5.",
+      "holder": ""
+    },
+    {
+      "path": ".github/workflows/packages.yml",
+      "blob": "8473ee8f58a57095ba26b53d49a967f6ec721245",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 7, 33, 55, 66, 84, 89.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "blob": "020e3445f0573491249ee4995ee0005310428de0",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 23, 51, 60, 77, 83, 105, 122, 145, 165, 177, 181, 191, 222, 235, 242, 272, 288, 291, 314, 327.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": ".github/workflows/test.yml",
+      "blob": "7d38b0ab35e0855de26aca535a48722557f86e4b",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 9, 15, 59.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "CODE_SIGNING.md",
+      "blob": "495282bbbc84a5e629b226f97911a648b8f13038",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 3, 5, 20, 38.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "blob": "5eaccf30bf82f2d2e6fab46603e7d91573a6f57d",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 3.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "Cargo.lock",
+      "blob": "a6c51e84810a913da8c6a292705c920896b6eea8",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 3177, 3211, 3225, 3237, 3257, 3268.",
+      "holder": ""
+    },
+    {
+      "path": "Cargo.toml",
+      "blob": "8b697a4399d055575d253b714b01d78ffd9aeb3a",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 13.",
+      "holder": ""
+    },
+    {
+      "path": "LICENSE",
+      "blob": "3127f92f16b47d20c720a5bc278740cdfa24b2fc",
+      "status": "mit",
+      "description": "Component scope summary, existing MIT notice excluded. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "LINUX.md",
+      "blob": "c62d15b57d087853331886244a204ff12e2502ee",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 8, 38, 40, 42, 44, 68.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "MACOS.md",
+      "blob": "be73fc84fcc725b62f9845b9b18dcf1fc5e29e99",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 6.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "README.md",
+      "blob": "4da724f0070636d99874df63505d4dc87ff568d0",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 21, 146, 174, 179, 298, 337, 348, 350, 352, 354, 356, 358.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "README_RU.md",
+      "blob": "95d8f05eaf0b7b0425172608aa12a6783dcaa981",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 21, 146, 170, 286, 325, 336, 338, 340, 342, 344, 346.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "RELEASE_NOTES.md",
+      "blob": "079edaebbe5c931ce4cb625a57786d6761308809",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1, 3, 7, 11, 13, 17, 19, 24, 26, 28.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-audio/Cargo.toml",
+      "blob": "16334ed7b40acfd0af9063fb446f427a1dabaab9",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 6.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-audio/src/local.rs",
+      "blob": "d4063df0f894f9c1b9ef9a2caf0d40277e36f7d8",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Local artwork and ID3 picture parsing. New-side hunk starts 705, 711, 852, 855, 865, 868, 908. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-cli/Cargo.toml",
+      "blob": "47181330d1517dddb32d04c7f0ac9cdb7411c78f",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 6.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-cli/src/main.rs",
+      "blob": "d8e99a32753c391b21624d8ed3a739f5facf2529",
+      "status": "mit",
+      "description": "Changes to main.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 8, 108.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-core/Cargo.toml",
+      "blob": "e7468199d97921c30861c5591f39987d187b2c2c",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 5.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/auth.rs",
+      "blob": "770758cfcc7b9b2810ecaafcca3fe5af96641a8e",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Account identity checks on session refresh. New-side hunk starts 132, 330, 355, 362, 368, 372, 382, 389, 396, 463, 541, 821. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/catalog.rs",
+      "blob": "347570eeb80a280a5e472e691726b53b08339267",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Shared playlist membership and pagination. New-side hunk starts 377, 392, 1827, 2954, 2993, 3005, 3066, 3178, 3188, 3195, 3209, 3213, 3392, 5099, 5145. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/downloads.rs",
+      "blob": "732f3f3b84a852e61c6610a258b01c998ecc0101",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Changes to downloads.rs. New-side hunk starts 130. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/lib.rs",
+      "blob": "1c6d3589a18f603b4464f7299694ffc29dc1b9d2",
+      "status": "mit",
+      "description": "Changes to lib.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 4.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-core/src/licensing.rs",
+      "blob": "f994a6202644b67134379947177656036471236b",
+      "status": "mit",
+      "description": "Bundled notices and offline document export. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-core/src/login.rs",
+      "blob": "7ae214d7b2196d312c66cebf5eb1a2db57819256",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Bind a stored session to its own account. New-side hunk starts 110, 465. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/mix.rs",
+      "blob": "aff496912828f227db81b6d8b9536d118d0e7883",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Playlist transition metadata and tests. New-side hunk starts 4, 134, 243, 246, 252, 257, 331, 344, 812, 817. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-player/Cargo.toml",
+      "blob": "0fe8da1bd16fc9d42bba36f2b2eb38ccdce794c7",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 6.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-proto/Cargo.toml",
+      "blob": "202fdecb360e9e86aec3bc4673245a47bf5079eb",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 6.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/Cargo.toml",
+      "blob": "707d115b502b9ca82fcef137a5cd373425dfdb93",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 5, 36, 40.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/appearance.rs",
+      "blob": "7beb8b7ce714d806783c9804fdeb8287b7c3650f",
+      "status": "mit",
+      "description": "Changes to appearance.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 255.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/apple.rs",
+      "blob": "8a0d7ff915c9ebf2dec75fde65f5dfd2fbffdf24",
+      "status": "mit",
+      "description": "Changes to apple.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 663, 773, 948, 2004, 3736, 4065, 4069.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/changes.rs",
+      "blob": "728743bd7fb09f35e72881463da4e2ab0dc5f347",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Changes to changes.rs. New-side hunk starts 11, 49, 87, 92, 96, 98, 124, 129, 162, 208, 260, 284, 426, 432. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/equalizer.rs",
+      "blob": "d39f86560d465c1ae6cac2e85e75e8711218ba3a",
+      "status": "mit",
+      "description": "Changes to equalizer.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 876.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/feed.rs",
+      "blob": "a25cbb86431d7abe80c0b57bb112a687f4bb090a",
+      "status": "mit",
+      "description": "Changes to feed.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 279.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ar_b.json",
+      "blob": "48205684603d1540065ea94c1608e8f0559e846c",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/bg_b.json",
+      "blob": "17f1ee35fba127e1fd6daa1eb7d79e7875c0c42d",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/cs_b.json",
+      "blob": "2fe0c2efe9d3890e71909ab75f9577124e0e3fab",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/da_b.json",
+      "blob": "e3afd1ce35fdedde1b3ff8c01c0233311aafb953",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/de_b.json",
+      "blob": "65181741ed2980c89be6a5da67dd38de60733c37",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 989.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/el_b.json",
+      "blob": "1e4e712e4781998b38a17533b4e9974273c87d3b",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/es_b.json",
+      "blob": "38c74f695532a4ebb519979e786c79d4019bbf66",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 989.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/et_b.json",
+      "blob": "d3d7a01093135554309641cb63b1e9c80476c548",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/fi_b.json",
+      "blob": "fbac96c925097d9ac901d1180dd8f97308f5bac6",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/fil_b.json",
+      "blob": "3a4de46d9733d326467e4cf8c62ade6270d86d4d",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/fr_b.json",
+      "blob": "66db490360f7330e8f0c78bf178348cafe1f073b",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 988.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/he_b.json",
+      "blob": "2402d23ba235c069372496de860241f3c7cab9c1",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/hi_b.json",
+      "blob": "1c39ea3c98d641b31a0e86dd3fbdaaeb4d88a61b",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/hr_b.json",
+      "blob": "65b20252411d15a2f478cf81bbd3b765ddddca3c",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/hu_b.json",
+      "blob": "822a557dda0471619f1e7ba674d6bf20c0676cd3",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/id_b.json",
+      "blob": "a754b67f59edb338883fe5a5f52e8585bfe44f7f",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 996.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/it_b.json",
+      "blob": "da7e4bdc340a0a411d6bbaaaf0e00f4f1acb4944",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ja_b.json",
+      "blob": "e5a2a045bc4405824697df235d27cc050ef8c8dc",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ko_b.json",
+      "blob": "d200ff164278ddba77994fef77a5fe71f86df5ab",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/lt_b.json",
+      "blob": "07e80a440d2abf78287cf84b897613f913bf5ff3",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/lv_b.json",
+      "blob": "12bdc2e9ea7f9bb7b5ff080c5e9049baba6a8b64",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ms_b.json",
+      "blob": "9a78f217428c652dfa68ed2e5cb0ec3717b75999",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/nb_b.json",
+      "blob": "75e3396ec41070c46c38ac441eed046eeec1bd43",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/nl_b.json",
+      "blob": "7461ece5a4cdd87b90bc52063efd9600813f9646",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/pl_b.json",
+      "blob": "e01809156e33214da00867a53e63c77e723e5054",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 989.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/pt_br_b.json",
+      "blob": "9c398ca5d0a39878eb5be11350907d926d5153b1",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/pt_pt_b.json",
+      "blob": "d3ac7ec81b4c164bca841375d60c9a4edf8804c5",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ro_b.json",
+      "blob": "5498c4b64d4bc53b0d8f4e9d69df613fd22a27c4",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ru_b.json",
+      "blob": "72817ff52dbc1b252b0aa809a1ad2bf0c7ffe500",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 989.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/sk_b.json",
+      "blob": "e1a50031967d688e4b615c57dd704f4157422fb5",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/sr_b.json",
+      "blob": "e4575cb1c017f6f8fc1c0ec9eaa518cfcd01c73b",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/sv_b.json",
+      "blob": "2cfd7c1226c0b676eae27586194da66e0da2e7b2",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/th_b.json",
+      "blob": "b1714c4a8863e2aa2d86312270be706349d831f7",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/tr_b.json",
+      "blob": "fdcc61841393ec05329b9252bff5c43c045ada11",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/uk_b.json",
+      "blob": "1b568a053e1080970f2c74de9d031b0697b4c185",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/vi_b.json",
+      "blob": "d2f0d24cf75694eb1815ea1f858249eecfa4143c",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/zh_cn_b.json",
+      "blob": "9e1cd55d67fb4295ba0db47b3f01888ddf632ccb",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/zh_tw_b.json",
+      "blob": "29379f2de98b536a229bfb44ab026b2358c727a1",
+      "status": "mit",
+      "description": "Localized license controls and winter messages. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2, 991.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/lab/fixture.rs",
+      "blob": "cc33d055c00a6212e8893d980acd75b8cee44b7b",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Changes to fixture.rs. New-side hunk starts 231. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/lab/walk.rs",
+      "blob": "a239b627e01be19580bfec5afe0b8abb1e3e8c74",
+      "status": "mit",
+      "description": "Changes to walk.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 7, 8172, 9884.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/lab/walk/audit.rs",
+      "blob": "7abaaae5cfbbf57db2243ef9407f144cecae5662",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Changes to audit.rs. New-side hunk starts 383. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/lab/walk/memory.rs",
+      "blob": "c1f6ececf3cbce0af05eac5b9c3694016f4d560f",
+      "status": "mit",
+      "description": "Offline memory and background video regression tests. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/library.rs",
+      "blob": "eadff7b5afd9d958110b231210aee45a19b2ac12",
+      "status": "mit",
+      "description": "Library and settings changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1529, 2079, 2087, 2497, 2505, 2510.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/license_ui.rs",
+      "blob": "ef47ea19e11f691469b4dc0975e654793903c898",
+      "status": "mit",
+      "description": "Optional theme-aware license viewer. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/main.rs",
+      "blob": "ea67e29477d392d244857476e73bf6acd9cbd68c",
+      "status": "mit",
+      "description": "Changes to main.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 42, 44, 73, 617, 625, 757, 889, 906, 939, 1071.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/menus.rs",
+      "blob": "d11816d5ec1ae5c077666f423fc43c63c0ff50d5",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Changes to menus.rs. New-side hunk starts 20, 747, 1083, 1752, 1783, 1800, 2158, 2250. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/mini.rs",
+      "blob": "e0e41dfa2f209ac1dcfe234e17e4c8ed061baab6",
+      "status": "mit",
+      "description": "Changes to mini.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 960, 983.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/mixer.rs",
+      "blob": "97f298fcf8e15fde9bb8d05274afbf68c3d35e79",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Changes to mixer.rs. New-side hunk starts 5, 21, 350, 352, 354, 357, 573, 656, 676, 683, 686, 714, 722, 747, 762, 771. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/model.rs",
+      "blob": "d52b731593df742e547ecafb6c176ce4ad6776eb",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Changes to model.rs. New-side hunk starts 744, 1034, 1042, 1057, 1295. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/page_cache.rs",
+      "blob": "1a764a657ddfa706166f027263cea0390e3a8b7f",
+      "status": "mit",
+      "description": "Page cache budgets, navigation and tests. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/pages.rs",
+      "blob": "b49e541a69cf4f3d0adc4a8657a75efd28b16f22",
+      "status": "mit",
+      "description": "Changes to pages.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2210, 2234.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/playback.rs",
+      "blob": "17097230cb3a48cdb9a9385e006c614f676e5de7",
+      "status": "mit",
+      "description": "Changes to playback.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 419, 562.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/session.rs",
+      "blob": "d5faab2511323acfb88bfa51c692a5e7903d0ece",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Session state, playlist updates, cache and video cleanup. New-side hunk starts 92, 846, 880, 964, 992, 1134, 1136, 1266, 1465, 2114, 2176, 2279, 2369, 2392, 2405, 2464, 2475, 2527, 2540, 2584, 2839, 2841. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/setup.rs",
+      "blob": "2f265bf1f96c64df25501499fc3a3ffbc787bc2f",
+      "status": "mit",
+      "description": "Changes to setup.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 41.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/setup/install.rs",
+      "blob": "58c12bd2e84790b29d6bcea977c631e432df771f",
+      "status": "mit",
+      "description": "Export of installation documents. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 370.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/shell.rs",
+      "blob": "ef00e5bce4ded4e92c15dc8f9c312def858fab66",
+      "status": "mit",
+      "description": "Changes to shell.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 200, 289, 292, 307, 380, 415, 436, 443, 926.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/spotify.rs",
+      "blob": "ca5f82d625baeeaacd3e90fdd0879c6ad7f99ea2",
+      "status": "mit",
+      "description": "Changes to spotify.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 140, 172, 188, 206, 300, 381.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/stage.rs",
+      "blob": "1766c64035c6b2957e94b114e5afa6b6e90acb30",
+      "status": "mit",
+      "description": "Changes to stage.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 46.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/ui_kit.rs",
+      "blob": "32d2650e89afcece4b893bca99712c4e0d7e3d2a",
+      "status": "mit",
+      "description": "Image cache management and UI changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 945, 958, 1122, 1702, 1712, 1814, 1817, 1835, 1841, 1861, 1863, 1920, 1938, 1982, 2037, 2712.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/winter.rs",
+      "blob": "184c467c484d3da837e9662acc81f3e8e8d832df",
+      "status": "covered",
+      "description": "Winter settings, annual greeting and transitions. Owner confirmed original contribution in Schedule A.1 for this version. Excludes earlier, third-party and independently licensed material. New-side hunk starts 1.",
+      "holder": "Davidonchik"
+    },
+    {
+      "path": "crates/rustify/src/winter/snow.rs",
+      "blob": "ffcd7fe3df39f841673be028b9259669a8406fef",
+      "status": "covered",
+      "description": "Snow rendering, hit surfaces, accumulation and tests. Owner confirmed original contribution in Schedule A.1 for this version. Excludes earlier, third-party and independently licensed material. New-side hunk starts 1.",
+      "holder": "Davidonchik"
+    },
+    {
+      "path": "crates/rustify/src/worker.rs",
+      "blob": "9fe4e92f4a2f031464a3a5f2337740439eba135b",
+      "status": "pending",
+      "description": "Confirm provenance before distributing. Background tasks and bounded video decoding. New-side hunk starts 42, 109, 264, 836, 844, 1131. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "holder": ""
+    },
+    {
+      "path": "docs/LICENSING.md",
+      "blob": "46a9aedb7c3f9e2a762755e1816e749de96de293",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "docs/licensing-v1/BUILD.txt",
+      "blob": "23e318506b8d96d928cff167a0a8c97024e6a0a9",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 1.",
+      "holder": ""
+    },
+    {
+      "path": "docs/licensing-v1/LICENSE.md",
+      "blob": "5e0e947c7f7abb74ba92558538d1b60c3bc84624",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 3, 6, 8, 17, 31, 51, 61, 63, 65, 69, 77, 79, 81, 89, 107, 153, 210, 213, 220, 222, 227, 229, 233, 235.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "docs/licensing-v1/LICENSES/Cargo-headers.md",
+      "blob": "ba565f3a93bddd4c7ea88e52c89d6a101fe3a228",
+      "status": "separate",
+      "description": "Source headers, upstream license texts and pinned references for 67 registry dependencies. Each notice retains its upstream terms. New-side hunk starts 1.",
+      "holder": ""
+    },
+    {
+      "path": "docs/licensing-v1/THIRD-PARTY-NOTICES.md",
+      "blob": "a91cacecfd6d2fc7933f4074de36852b18af9fba",
+      "status": "mit",
+      "description": "Component register, project credits and notice references. MIT for original project documentation only. Third-party terms are preserved. New-side hunk starts 1, 3, 15, 18, 32, 34.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "flake.nix",
+      "blob": "13ab06981ed8fb3703c581b4ee9c1ca8a4cc584a",
+      "status": "mit",
+      "description": "Changes to flake.nix. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 72, 84.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "packaging/aur/.SRCINFO",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed legacy packaging file. No rights claimed.",
+      "holder": ""
+    },
+    {
+      "path": "packaging/aur/PKGBUILD",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed legacy packaging file. No rights claimed.",
+      "holder": ""
+    },
+    {
+      "path": "packaging/aur/PKGBUILD.in",
+      "blob": "f4de2a3c977ca24bc19bd3baeb016dbe2eb5b09b",
+      "status": "mit",
+      "description": "Distribution metadata or package contents. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "packaging/aur/io.github.davidonchik.Rustify.metainfo.xml",
+      "blob": "213ebb9639d1e835e1df415ecf32dea4597cd967",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 7, 50.",
+      "holder": ""
+    },
+    {
+      "path": "packaging/flatpak/README.md",
+      "blob": "ec5a5dd47aca5755ae7300cc61e86210b3ca6251",
+      "status": "mit",
+      "description": "Distribution metadata or package contents. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 4, 11, 16, 38, 40, 42.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "packaging/flatpak/io.github.davidonchik.Rustify.metainfo.xml",
+      "blob": "213ebb9639d1e835e1df415ecf32dea4597cd967",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 7, 50.",
+      "holder": ""
+    },
+    {
+      "path": "packaging/flatpak/io.github.davidonchik.Rustify.yml",
+      "blob": "df343025e363623fd99c4eb9563b358d8458a30a",
+      "status": "mit",
+      "description": "Distribution metadata or package contents. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 40, 43.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "packaging/linux/io.github.davidonchik.Rustify.metainfo.xml",
+      "blob": "213ebb9639d1e835e1df415ecf32dea4597cd967",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 7, 50.",
+      "holder": ""
+    },
+    {
+      "path": "scripts/check-linux-licenses.sh",
+      "blob": "b68e2e01fcddeba19a3f2e4211720de4b1306552",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/licensing.py",
+      "blob": "94bfc81ac4dc209ca41e958933a4ade7c3f867d3",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/package-flatpak.sh",
+      "blob": "f632acde02a3acc85960a6758b2c98edf48d0d8d",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 11, 43, 49, 58, 62, 65.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/package-linux.sh",
+      "blob": "041febeca592209544858e335d2dc38d241740e1",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 60, 65, 79, 115, 156, 173, 215, 223, 245, 284, 286.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/package-macos.sh",
+      "blob": "8163ae455f732b56022082814e3d51237fece20c",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 32.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/package-windows.ps1",
+      "blob": "ae70a00651672adc8cd2a1208974ce6f8b09dbf2",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 19.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/test_licensing.py",
+      "blob": "24fa79c43e91293e1962b3184dac454faca5750d",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/update-linux-packaging.py",
+      "blob": "d7bcda87d2d93404db4fa812f755da439e32ed54",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 5, 9, 12, 80, 129, 141, 146, 185, 194, 211, 225.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "snap/snapcraft.yaml",
+      "blob": "1be88ce0cda2cf8f0e44f5c76e4720392b9581f9",
+      "status": "mit",
+      "description": "Distribution metadata or package contents. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 4, 15, 98.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "themes/README.md",
+      "blob": "05313e8b2e68836cde310ea0e5baf984bff5a192",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 3.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "vendor/rust-glass/src/app.rs",
+      "blob": "18e0aca62bef1981b12b20d855ea84206c3b4363",
+      "status": "separate",
+      "description": "Third-party material and notices. No new Rustify claim. New-side hunk starts 187, 284.",
+      "holder": ""
+    },
+    {
+      "path": "vendor/rust-glass/src/context.rs",
+      "blob": "ea9966f9a1879580c5cbfe6196f33f345eba76da",
+      "status": "separate",
+      "description": "Third-party material and notices. No new Rustify claim. New-side hunk starts 460, 1532, 1593.",
+      "holder": ""
+    }
+  ]
+}

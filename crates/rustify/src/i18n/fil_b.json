@@ -1,4 +1,5 @@
 {
+ "Save documents": "I-save ang mga file",
  "Muffled low-pass with slow underwater drift": "Kulob na low-pass na may mabagal na galaw na parang nasa ilalim ng tubig",
  "Music": "Musika",
  "Mute  ·  M": "I-mute  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Tingnan ang koneksyon mo at subukan ulit.",
  "No listening activity": "Walang aktibidad sa pakikinig",
  "What the people you follow play on Spotify shows here.": "Dito lalabas kung ano ang pinapatugtog sa Spotify ng mga taong fina-follow mo.",
- "now": "ngayon"
+ "now": "ngayon",
+ "Snow": "Niyebe",
+ "Happy New Year!": "Manigong Bagong Taon!",
+ "Enjoying Rustify?": "Nagustuhan mo ba ang Rustify?",
+ "Star Rustify on GitHub": "Bigyan ng bituin ang Rustify sa GitHub",
+ "Open GitHub and click Star": "Buksan ang GitHub at i-click ang Star",
+ "Done": "Tapos na"
 }

@@ -18,7 +18,7 @@
   <a href="https://github.com/Davidonchik/rustify/releases/latest"><img src="https://img.shields.io/github/v/release/Davidonchik/rustify?style=flat-square&label=release" alt="Последний релиз"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-5A67D8?style=flat-square" alt="Платформы: Windows, Linux, macOS">
   <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Davidonchik/rustify?style=flat-square" alt="Лицензия MIT"></a>
+  <a href="LICENSE">MIT + Rustify License</a> · <a href="docs/licensing-v1/THIRD-PARTY-NOTICES.md">Лицензии компонентов</a>
   <a href="https://buymeacoffee.com/Davidonchik"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat-square&amp;logo=buymeacoffee&amp;logoColor=black" alt="Buy Me a Coffee"></a>
   <a href="https://t.me/rustify_official"><img src="https://img.shields.io/badge/Telegram-@rustify__official-26A5E4?style=flat-square&amp;logo=telegram&amp;logoColor=white" alt="Telegram: @rustify_official"></a>
 </p>
@@ -143,7 +143,9 @@ chmod +x Rustify.AppImage &&
 
 ### NixOS / Nix (flake)
 
-Пользователи NixOS и Nix могут собрать или запустить Rustify напрямую из ветки `main` при включённых flakes:
+> Перед распространением сборок проверьте [условия сторонних компонентов](docs/licensing-v1/THIRD-PARTY-NOTICES.md).
+
+Команды ниже предназначены для разработчиков с разрешением. В Nix необходимо разрешить обработку несвободного пакета.
 
 ```sh
 nix run github:Davidonchik/rustify
@@ -165,7 +167,7 @@ environment.systemPackages = [ inputs.rustify.packages.${pkgs.system}.default ];
 
 Пакеты `.deb`, `.rpm`, Arch, AppImage и `.tar.gz` остаются стандартными вариантами загрузки для остальных дистрибутивов Linux.
 
-Rustify также подготовлен для публикации в Linux-репозиториях и магазинах: AUR (`rustify`), Flatpak/Flathub (`io.github.davidonchik.Rustify`), Snap Store (`rustify`) и Nix/NixOS flake. Пакеты `.flatpak` и `.snap` прикладываются к релизам на GitHub; автоматическая публикация в AUR и Snap Store включается секретами `AUR_SSH_PRIVATE_KEY` и `SNAPCRAFT_STORE_CREDENTIALS`, а первичная отправка в Flathub выполняется вручную. Подробности, команды установки и настройка — в [LINUX.md](LINUX.md#package-repositories-and-stores).
+Автопубликация сборок из исходников в AUR отключена. См. [LINUX.md](LINUX.md).
 
 ## Возможности
 
@@ -281,6 +283,8 @@ Rustify загружает галерею и её картинки из этог
 
 ## Сборка из исходников
 
+> Перед распространением сборок проверьте [условия сторонних компонентов](docs/licensing-v1/THIRD-PARTY-NOTICES.md).
+
 Нужны Rust (edition 2021) и системные библиотеки для звука и графики:
 
 - Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `libssl-dev`, `build-essential`, `pkg-config`;
@@ -318,7 +322,7 @@ Spotify Connect включён по умолчанию. Он регистрир�
 
 ## Подпись кода
 
-Windows-сборки релизов собираются из этого публичного репозитория через GitHub Actions и подписываются через SignPath.io для SignPath Foundation: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* Политика подписи описана в [CODE_SIGNING.md](CODE_SIGNING.md).
+Подпись Windows-сборок зависит от разрешения на подписание включённых компонентов. Проверяйте подпись самого файла и [политику подписи](CODE_SIGNING.md).
 
 ## Ограничения
 
@@ -329,4 +333,14 @@ Windows-сборки релизов собираются из этого пуб�
 
 ## Лицензия и сторонние ресурсы
 
-Код проекта распространяется по лицензии [MIT](LICENSE). Бинарник содержит clean-room PlayPlay-ресурсы из [SpotiRip-Lossless](https://github.com/mcbabel/SpotiRip-Lossless) под лицензией CC BY-NC-SA 4.0; подробности — в `crates/rustify-core/src/playplay/data/NOTICE.md`.
+Базовый код Rustify и обычные исправления доступны под [MIT](LICENSE). Сохраняйте текст лицензии и уведомления об авторских правах. [Rustify Public Source and Binary License v1.0](docs/licensing-v1/LICENSE.md) действует только для авторского кода из приложения A.1. Сейчас в нём указаны `crates/rustify/src/winter.rs` и `crates/rustify/src/winter/snow.rs`. Личная некоммерческая сборка и запуск разрешены. Для переноса этих модулей в другой проект и распространения их копий, включая сборки с ними, требуется письменное разрешение, если у вас нет самостоятельного права на это. См. [историю лицензирования](docs/LICENSING.md).
+
+Готовые сборки включают материалы с отдельными условиями. Среди них ресурсы SpotiRip-Lossless под CC BY-NC-SA 4.0, шрифты на основе Onest под SIL OFL 1.1, компоненты Symphonia под MPL 2.0, данные IPADIC и Unihan. Перед распространением сборки проверьте [лицензии компонентов](docs/licensing-v1/THIRD-PARTY-NOTICES.md), в том числе ограничения коммерческого использования.
+
+Rustify — независимый неофициальный клиент. Spotify не является разработчиком или спонсором проекта. Лицензия Rustify не предоставляет права на сервис, товарные знаки или контент Spotify.
+
+### Лицензия и разрешения
+
+Через [официальную форму Rustify](https://contact.rustify.fearlink.cc/) можно запросить письменное разрешение, проверить выданное разрешение или отправить юридическое уведомление. Сам запрос не даёт разрешения.
+
+Откройте **Настройки → Посмотреть лицензию** или запустите `Rustify --license`, чтобы сохранить документы. Команда `rustify-cli --license` выводит их в терминал.

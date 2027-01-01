@@ -1,4 +1,5 @@
 {
+ "Save documents": "Salvează documente",
  "Muffled low-pass with slow underwater drift": "Filtru trece-jos înfundat, cu unduire lentă, ca sub apă",
  "Music": "Muzică",
  "Mute  ·  M": "Dezactivează sunetul  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Verifică-ți conexiunea și încearcă din nou.",
  "No listening activity": "Nicio activitate de ascultare",
  "What the people you follow play on Spotify shows here.": "Aici apare ce ascultă pe Spotify persoanele pe care le urmărești.",
- "now": "acum"
+ "now": "acum",
+ "Snow": "Zăpadă",
+ "Happy New Year!": "La mulți ani!",
+ "Enjoying Rustify?": "Îți place Rustify?",
+ "Star Rustify on GitHub": "Oferă o stea proiectului Rustify pe GitHub",
+ "Open GitHub and click Star": "Deschide GitHub și apasă pe Star",
+ "Done": "Gata"
 }

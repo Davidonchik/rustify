@@ -1,4 +1,5 @@
 {
+ "Save documents": "حفظ المستندات",
  "Muffled low-pass with slow underwater drift": "صوت مكتوم منخفض الترددات مع تموج بطيء كأنه تحت الماء",
  "Music": "موسيقى",
  "Mute  ·  M": "كتم الصوت  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "تحقق من اتصالك وحاول مرة أخرى.",
  "No listening activity": "لا يوجد نشاط استماع",
  "What the people you follow play on Spotify shows here.": "ما يشغّله على Spotify الأشخاص الذين تتابعهم يظهر هنا.",
- "now": "الآن"
+ "now": "الآن",
+ "Snow": "الثلج",
+ "Happy New Year!": "سنة جديدة سعيدة!",
+ "Enjoying Rustify?": "هل يعجبك Rustify؟",
+ "Star Rustify on GitHub": "امنح Rustify نجمة على GitHub",
+ "Open GitHub and click Star": "افتح GitHub واضغط على Star",
+ "Done": "تم"
 }

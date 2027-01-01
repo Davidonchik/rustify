@@ -1,4 +1,5 @@
 {
+ "Save documents": "Salvesta dokumendid",
  "Muffled low-pass with slow underwater drift": "Summutatud heli aeglase veealuse hõljumisega",
  "Music": "Muusika",
  "Mute  ·  M": "Vaigista  ·  M",
@@ -987,5 +988,11 @@
  "Check your connection and try again.": "Kontrolli ühendust ja proovi uuesti.",
  "No listening activity": "Kuulamistegevust pole",
  "What the people you follow play on Spotify shows here.": "Siin kuvatakse, mida sinu jälgitavad inimesed Spotifys kuulavad.",
- "now": "praegu"
+ "now": "praegu",
+ "Snow": "Lumi",
+ "Happy New Year!": "Head uut aastat!",
+ "Enjoying Rustify?": "Kas sulle meeldib Rustify?",
+ "Star Rustify on GitHub": "Anna Rustifyle GitHubis täht",
+ "Open GitHub and click Star": "Ava GitHub ja klõpsa nupul Star",
+ "Done": "Valmis"
 }

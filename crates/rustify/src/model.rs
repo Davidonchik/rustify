@@ -741,6 +741,9 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
 pub struct Extras {
     /// Version of the interface. `None` until the listener has chosen one.
     pub skin: Option<Skin>,
+    /// None until the snow preference has been presented once.
+    pub snow: Option<bool>,
+    pub greeted_year: i32,
     #[serde(default)]
     pub appearance: Appearance,
     /// Change it with [`icons::set`].
@@ -1028,7 +1031,15 @@ pub struct LikedSync {
     pub failures: u32,
 }
 #[derive(Default)]
+pub struct SharedSync {
+    pub uri: String,
+    pub checked: Option<Instant>,
+    pub in_flight: Option<u64>,
+    pub failures: u32,
+}
+#[derive(Default)]
 pub struct View {
+    pub winter: winter::State,
     pub apple: apple::State,
     pub card_seq: u64,
     pub eq: equalizer::Editor,
@@ -1043,6 +1054,7 @@ pub struct View {
     pub moods: Moods,
     checking_membership: HashSet<String>,
     pub liked_sync: LikedSync,
+    pub shared_sync: SharedSync,
     pub radio_seq: u64,
     /// The radio of an artist or a song that was asked for: the playlist by what it is made from.
     pub radios: HashMap<String, String>,
@@ -1280,6 +1292,8 @@ pub struct View {
     /// Scroll position of each search page and filter. The state of a scroll
     /// area is forgotten when it is not drawn for a while.
     pub search_scroll: HashMap<(Route, usize), Place>,
+    /// Dependencies drawn outside the main route, such as a sidebar lyrics preview.
+    pub panel_pages: HashSet<Id>,
     /// Where the endless list of the search page drawn last starts on screen.
     pub search_list: Option<(ListKind, f32)>,
     pub search_loading: HashSet<(Route, SearchGroup)>,

@@ -1,5 +1,7 @@
 # Contributing
 
+By submitting original code to Rustify, you agree to license it under the [MIT License](LICENSE) and confirm that you have the right to do so. You retain your copyright. The [Rustify Public Source and Binary License v1.0](docs/licensing-v1/LICENSE.md) covers the original contributions listed in Schedule A.1. Obtain permission for public patches containing their restricted code. New contributions remain under their submitted terms unless explicitly agreed otherwise. Identify third-party code, data and assets and provide their sources, applicable licenses and notices. See the [distribution checklist](docs/LICENSING.md).
+
 You need Rust 1.90 or newer and the libraries listed in
 [Building from source](README.md#building-from-source).
 

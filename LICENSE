@@ -1,3 +1,26 @@
+Rustify licensing by component
+
+The MIT License below applies to Rustify contributors' base code,
+the existing interface and ordinary fixes, subject to prior grants
+and the exclusions described here.
+
+Rustify Public Source and Binary License v1.0 (LicenseRef-Rustify-1.0)
+applies only to original contributions identified in Schedule A.1
+and their compiled form. The current entries are:
+  crates/rustify/src/winter.rs
+  crates/rustify/src/winter/snow.rs
+
+See docs/licensing-v1/LICENSE.md or RUSTIFY-LICENSE.md in a package.
+Personal noncommercial local builds and use are permitted.
+Porting covered portions to another project or redistributing copies,
+including builds containing them, requires written permission unless
+independently authorized. Earlier MIT grants remain intact.
+
+Third-party material remains under its own terms. See
+docs/licensing-v1/THIRD-PARTY-NOTICES.md or THIRD-PARTY-NOTICES.md
+in the package. Distributing a combined build requires permission
+for every included component.
+
 MIT License
 
 Copyright (c) 2026 Rustify contributors
