@@ -451,13 +451,15 @@ fn parse_lyricsfile(file: &str) -> Option<Vec<LyricLine>> {
 
 fn parse_lrclib(v: &Value) -> Option<Lyrics> {
     let text = |key: &str| v[key].as_str().filter(|s| !s.trim().is_empty());
+    // Empty lines mark pauses, but timestamps alone must not hide another source of text.
+    let has_text = |lines: &[LyricLine]| lines.iter().any(|line| !line.words.is_empty());
     let mut l = if v["instrumental"] == true {
         Lyrics::default()
-    } else if let Some(lines) = text("lyricsfile").and_then(parse_lyricsfile) {
+    } else if let Some(lines) = text("lyricsfile").and_then(parse_lyricsfile).filter(|lines| has_text(lines)) {
         Lyrics { sync_type: "LINE_SYNCED".into(), lines, ..Default::default() }
     } else {
         let synced = text("syncedLyrics").and_then(|s| parse_lrc(true, s.as_bytes()));
-        synced.or_else(|| parse_lrc(false, text("plainLyrics")?.as_bytes()))?
+        synced.filter(|l| has_text(&l.lines)).or_else(|| parse_lrc(false, text("plainLyrics")?.as_bytes()))?
     };
     l.is_rtl = l.lines.iter().flat_map(|l| l.words.chars()).find(|c| c.is_alphabetic()).is_some_and(|c| ('\u{590}'..='\u{8ff}').contains(&c));
     l.provider_display_name = Some("LRCLIB".into());
@@ -669,6 +671,24 @@ mod tests {
         assert!(parse_lrclib(&json!({"instrumental": true})).unwrap().lines.is_empty());
         assert!(parse_lrclib(&json!({"instrumental": false, "plainLyrics": null})).is_none());
         assert_eq!(precision(&parse_lrclib(&json!({"plainLyrics": "One\nTwo"})).unwrap()), 1);
+    }
+
+    #[test]
+    fn empty_timings_do_not_hide_the_text_of_another_format() {
+        let mut v = lyricsfile("- text: '  '\n  start_ms: 0\n");
+        let l = parse_lrclib(&v).unwrap();
+        assert_eq!((l.lines[0].words.as_str(), l.lines[0].start_ms), ("From the LRC", 1000));
+
+        v["syncedLyrics"] = json!("[00:00.00]\n[00:02.00]");
+        assert!(parse_lrclib(&v).is_none());
+        v["plainLyrics"] = json!("Plain text");
+        let l = parse_lrclib(&v).unwrap();
+        assert_eq!((l.sync_type.as_str(), l.lines[0].words.as_str()), ("UNSYNCED", "Plain text"));
+
+        v["syncedLyrics"] = json!("[00:00.00]\n[00:02.00]Text");
+        let l = parse_lrclib(&v).unwrap();
+        assert!(l.lines[0].words.is_empty());
+        assert_eq!((l.lines[1].words.as_str(), l.lines[1].start_ms), ("Text", 2000));
     }
 
     #[test]
