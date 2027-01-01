@@ -1,6 +1,6 @@
 # Rustify dependency inventory · 1.0
 
-This snapshot lists all 510 registry packages in [Cargo.lock](https://github.com/Davidonchik/rustify/blob/8e735ca55ae3baf5ad3df8a71b4b633b2edb4bbb/Cargo.lock) across targets, including optional, build and test dependencies. A row does not establish inclusion in a particular executable. Local packages are documented in the [component register](../THIRD-PARTY-NOTICES.md).
+This snapshot lists all 520 registry packages in [Cargo.lock](https://github.com/Davidonchik/rustify/blob/8e735ca55ae3baf5ad3df8a71b4b633b2edb4bbb/Cargo.lock) across targets, including optional, build and test dependencies. A row does not establish inclusion in a particular executable. Local packages are documented in the [component register](../THIRD-PARTY-NOTICES.md).
 
 Licenses are manifest declarations. Each package link points to its versioned source listing. Search [Cargo notices](Cargo-notices.txt) for the identifier after each filename to read the corresponding copyright and permission text. Identifiers are the first 16 hexadecimal digits of the SHA-256 digest of each original file. Identical texts appear once. No choice among alternative licenses is implied.
 
@@ -68,6 +68,7 @@ The scan covers top-level license, copying, copyright, notice and unlicense file
 | [cc 1.15.0](https://docs.rs/crate/cc/1.15.0/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #a60eea8175145316, LICENSE-MIT #378f5840b258e277 |
 | [cfg-if 1.0.5](https://docs.rs/crate/cfg-if/1.0.5/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #a60eea8175145316, LICENSE-MIT #378f5840b258e277 |
 | [cfg_aliases 0.2.2](https://docs.rs/crate/cfg_aliases/0.2.2/source/) | MIT | LICENSE #31b94860253d8ec7, NOTICES.md #1e2b7ade3fb22813 |
+| [chacha20 0.10.2](https://docs.rs/crate/chacha20/0.10.2/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #a9040321c3712d8f, LICENSE-MIT #b8c6939380a400f5 |
 | [claxon 0.4.3](https://docs.rs/crate/claxon/0.4.3/source/) | Apache-2.0 | license #cfc7749b96f63bd3 |
 | [clipboard-win 5.5.0](https://docs.rs/crate/clipboard-win/5.5.0/source/) | BSL-1.0 | Review source headers and upstream notices |
 | [codespan-reporting 0.13.1](https://docs.rs/crate/codespan-reporting/0.13.1/source/) | Apache-2.0 | LICENSE #c71d239df91726fc |
@@ -83,6 +84,7 @@ The scan covers top-level license, copying, copyright, notice and unlicense file
 | [cosmic-text 0.19.0](https://docs.rs/crate/cosmic-text/0.19.0/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #000b4962e6b27176, LICENSE-MIT #95557bafe728379e |
 | [cpal 0.18.2](https://docs.rs/crate/cpal/0.18.2/source/) | Apache-2.0 | LICENSE #c71d239df91726fc |
 | [cpufeatures 0.2.17](https://docs.rs/crate/cpufeatures/0.2.17/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #a9040321c3712d8f, LICENSE-MIT #ae9baa7beea91027 |
+| [cpufeatures 0.3.2](https://docs.rs/crate/cpufeatures/0.3.2/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #a9040321c3712d8f, LICENSE-MIT #73b9dc2e79c73089 |
 | [crc32fast 1.5.6](https://docs.rs/crate/crc32fast/1.5.6/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #c6596eb7be8581c1, LICENSE-MIT #61d383b05b87d78f |
 | [crossbeam-utils 0.8.23](https://docs.rs/crate/crossbeam-utils/0.8.23/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #a60eea8175145316, LICENSE-MIT #5734ed989dfca1f6 |
 | [crunchy 0.2.4](https://docs.rs/crate/crunchy/0.2.4/source/) | MIT | LICENSE #3eab77734a181b2a |
@@ -195,6 +197,7 @@ The scan covers top-level license, copying, copyright, notice and unlicense file
 | [litrs 1.1.0](https://docs.rs/crate/litrs/1.1.0/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #62c7a1e35f564068, LICENSE-MIT #7dc1552e88f49132 |
 | [lock_api 0.4.14](https://docs.rs/crate/lock_api/0.4.14/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #a60eea8175145316, LICENSE-MIT #c9a75f18b9ab2927 |
 | [log 0.4.35](https://docs.rs/crate/log/0.4.35/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #a60eea8175145316, LICENSE-MIT #6485b8ed310d3f03 |
+| [lru-slab 0.1.3](https://docs.rs/crate/lru-slab/0.1.3/source/) | MIT OR Apache-2.0 OR Zlib | LICENSE-APACHE #cfc7749b96f63bd3, LICENSE-MIT #1466d9b4f3a59bb8, LICENSE-ZLIB #09785877275ffada |
 | [mach2 0.6.0](https://docs.rs/crate/mach2/0.6.0/source/) | BSD-2-Clause OR MIT OR Apache-2.0 | LICENSE-APACHE #62c7a1e35f564068, LICENSE-BSD #044983df14c97f2f, LICENSE-MIT #3f9f0f7e5a5911a8 |
 | [memchr 2.8.4](https://docs.rs/crate/memchr/2.8.4/source/) | Unlicense OR MIT | COPYING #01c266bced4a434d, LICENSE-MIT #0f96a83840e146e4, UNLICENSE #7e12e5df4bae12cb |
 | [memmap2 0.9.12](https://docs.rs/crate/memmap2/0.9.12/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #04ea4849dba9dcae, LICENSE-MIT #0d25d03b5ab49576 |
@@ -292,12 +295,18 @@ The scan covers top-level license, copying, copyright, notice and unlicense file
 | [pxfm 0.2.2](https://docs.rs/crate/pxfm/0.2.2/source/) | BSD-3-Clause OR Apache-2.0 | LICENSE-APACHE.md #90bf2d659c430451, LICENSE.md #2aa92cada6431e75 |
 | [quick-error 2.0.1](https://docs.rs/crate/quick-error/2.0.1/source/) | MIT/Apache-2.0 | LICENSE-APACHE #c6596eb7be8581c1, LICENSE-MIT #058f01fe181608d0 |
 | [quick-xml 0.41.0](https://docs.rs/crate/quick-xml/0.41.0/source/) | MIT | LICENSE-MIT.md #5b2c207dcf571267 |
+| [quinn 0.11.12](https://docs.rs/crate/quinn/0.11.12/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #c71d239df91726fc, LICENSE-MIT #4b2d0aca6789fa39 |
+| [quinn-proto 0.11.19](https://docs.rs/crate/quinn-proto/0.11.19/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #c71d239df91726fc, LICENSE-MIT #4b2d0aca6789fa39 |
+| [quinn-udp 0.5.16](https://docs.rs/crate/quinn-udp/0.5.16/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #c71d239df91726fc, LICENSE-MIT #4b2d0aca6789fa39 |
 | [quote 1.0.47](https://docs.rs/crate/quote/1.0.47/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #62c7a1e35f564068, LICENSE-MIT #23f18e03dc49df91 |
 | [r-efi 5.3.0](https://docs.rs/crate/r-efi/5.3.0/source/) | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Review source headers and upstream notices |
 | [r-efi 7.2.0](https://docs.rs/crate/r-efi/7.2.0/source/) | MIT OR Apache-2.0 OR LGPL-2.1-or-later | Review source headers and upstream notices |
+| [rand 0.10.5](https://docs.rs/crate/rand/0.10.5/source/) | MIT OR Apache-2.0 | COPYRIGHT #b45e2cf53cd85e1c, LICENSE-APACHE #35242e7a83f69875, LICENSE-MIT #209fbbe0ad52d923 |
 | [rand 0.9.5](https://docs.rs/crate/rand/0.9.5/source/) | MIT OR Apache-2.0 | COPYRIGHT #90eb64f0279b0d94, LICENSE-APACHE #35242e7a83f69875, LICENSE-MIT #209fbbe0ad52d923 |
 | [rand_chacha 0.9.0](https://docs.rs/crate/rand_chacha/0.9.0/source/) | MIT OR Apache-2.0 | COPYRIGHT #90eb64f0279b0d94, LICENSE-APACHE #35242e7a83f69875, LICENSE-MIT #209fbbe0ad52d923 |
+| [rand_core 0.10.1](https://docs.rs/crate/rand_core/0.10.1/source/) | MIT OR Apache-2.0 | COPYRIGHT #92b81db30f7ab6d6, LICENSE-APACHE #6df43f6f4b5d4587, LICENSE-MIT #8b6e9feec03e7c9a |
 | [rand_core 0.9.5](https://docs.rs/crate/rand_core/0.9.5/source/) | MIT OR Apache-2.0 | COPYRIGHT #90eb64f0279b0d94, LICENSE-APACHE #6df43f6f4b5d4587, LICENSE-MIT #209fbbe0ad52d923 |
+| [rand_pcg 0.10.3](https://docs.rs/crate/rand_pcg/0.10.3/source/) | MIT OR Apache-2.0 | COPYRIGHT #90eb64f0279b0d94, LICENSE-APACHE #6df43f6f4b5d4587, LICENSE-MIT #2234e3cefee876ae |
 | [range-alloc 0.1.5](https://docs.rs/crate/range-alloc/0.1.5/source/) | MIT OR Apache-2.0 | LICENSE.APACHE #a6cba85bc92e0cff, LICENSE.MIT #ba00052102ed8794 |
 | [rangemap 1.10.0](https://docs.rs/crate/rangemap/1.10.0/source/) | MIT/Apache-2.0 | LICENSE-APACHE #1c7745cc26c7294b, LICENSE-MIT #29a4c3823ee29ee5 |
 | [raw-window-handle 0.6.2](https://docs.rs/crate/raw-window-handle/0.6.2/source/) | MIT OR Apache-2.0 OR Zlib | LICENSE-APACHE.md #0d542e0c8804e39a, LICENSE-MIT.md #9c5a80639a57c1c9, LICENSE-ZLIB.md #ae895c8576e682f3 |
@@ -444,6 +453,7 @@ The scan covers top-level license, copying, copyright, notice and unlicense file
 | [wayland-sys 0.31.11](https://docs.rs/crate/wayland-sys/0.31.11/source/) | MIT | LICENSE.txt #1cb6f4dee8c649f1 |
 | [web-sys 0.3.107](https://docs.rs/crate/web-sys/0.3.107/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #a60eea8175145316, LICENSE-MIT #378f5840b258e277 |
 | [web-time 1.1.0](https://docs.rs/crate/web-time/1.1.0/source/) | MIT OR Apache-2.0 | LICENSE-APACHE #54a744942eb3fa63, LICENSE-MIT #f428305bbf2e70fb |
+| [webpki-roots 1.0.12](https://docs.rs/crate/webpki-roots/1.0.12/source/) | CDLA-Permissive-2.0 | LICENSE #e271993808fec50a |
 | [wgpu 30.0.2](https://docs.rs/crate/wgpu/30.0.2/source/) | MIT OR Apache-2.0 | LICENSE.APACHE #a6cba85bc92e0cff, LICENSE.MIT #dc0d97139e820581 |
 | [wgpu-core 30.0.2](https://docs.rs/crate/wgpu-core/30.0.2/source/) | MIT OR Apache-2.0 | LICENSE.APACHE #a6cba85bc92e0cff, LICENSE.MIT #dc0d97139e820581 |
 | [wgpu-core-deps-apple 30.0.2](https://docs.rs/crate/wgpu-core-deps-apple/30.0.2/source/) | MIT OR Apache-2.0 | LICENSE.APACHE #a6cba85bc92e0cff, LICENSE.MIT #dc0d97139e820581 |

@@ -23,7 +23,7 @@ rust_h264 = "0.6.1"
 serde.workspace = true
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-reqwest = { workspace = true, features = ["blocking"] }
+reqwest = { workspace = true, features = ["blocking", "default-tls"] }
 ring = "0.17"
 protobuf = "3.7"
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
