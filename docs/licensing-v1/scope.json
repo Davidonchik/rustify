@@ -1,9 +1,9 @@
 {
   "base": "f2034037bcfe8d8c7f9a217f61ccf9cd31c3b2f0",
-  "reviewed": false,
+  "reviewed": true,
   "version": "0.2.4",
-  "reviewer": null,
-  "component_review": null,
+  "reviewer": "Davidonchik",
+  "component_review": "Source-delta provenance reviewed 2027-01-01 against the 2026-12-31 project patches; third-party SpotiRip rights remain unconfirmed. Owner decision: keep the current SpotiRip resources in v0.2.4 and replace them in the next release.",
   "changes": [
     {
       "path": ".gitattributes",
@@ -113,9 +113,9 @@
     {
       "path": "crates/rustify-audio/src/local.rs",
       "blob": "d4063df0f894f9c1b9ef9a2caf0d40277e36f7d8",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Local artwork and ID3 picture parsing. New-side hunk starts 705, 711, 852, 855, 865, 868, 908. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Local ID3 cover parsing and picture validation. The project work log records tests for APIC and PIC and a different approach from PR #313. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify-cli/Cargo.toml",
@@ -141,22 +141,22 @@
     {
       "path": "crates/rustify-core/src/auth.rs",
       "blob": "770758cfcc7b9b2810ecaafcca3fe5af96641a8e",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Account identity checks on session refresh. New-side hunk starts 132, 330, 355, 362, 368, 372, 382, 389, 396, 463, 541, 821. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Session identity checks and refresh handling from the local issue-fix session and its follow-up review. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify-core/src/catalog.rs",
       "blob": "347570eeb80a280a5e472e691726b53b08339267",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Shared playlist membership and pagination. New-side hunk starts 377, 392, 1827, 2954, 2993, 3005, 3066, 3178, 3188, 3195, 3209, 3213, 3392, 5099, 5145. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Shared playlist membership, pagination and incomplete responses. Retain the MIT notice and Erorr40 credit for PR #341. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify-core/src/downloads.rs",
       "blob": "732f3f3b84a852e61c6610a258b01c998ecc0101",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Changes to downloads.rs. New-side hunk starts 130. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "status": "preserved",
+      "description": "Existing MIT offline playlist constructor. Only initializes the new membership field. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
       "holder": ""
     },
     {
@@ -176,16 +176,16 @@
     {
       "path": "crates/rustify-core/src/login.rs",
       "blob": "7ae214d7b2196d312c66cebf5eb1a2db57819256",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Bind a stored session to its own account. New-side hunk starts 110, 465. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Stored-account binding and regression tests added during the follow-up review. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify-core/src/mix.rs",
       "blob": "aff496912828f227db81b6d8b9536d118d0e7883",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Playlist transition metadata and tests. New-side hunk starts 4, 134, 243, 246, 252, 257, 331, 344, 812, 817. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Playlist Mix transition parsing and tests. Maintainer-confirmed Mix work. Retain the MIT notice and Erorr40 credit for PR #340, including matching material. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify-player/Cargo.toml",
@@ -225,9 +225,9 @@
     {
       "path": "crates/rustify/src/changes.rs",
       "blob": "728743bd7fb09f35e72881463da4e2ab0dc5f347",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Changes to changes.rs. New-side hunk starts 11, 49, 87, 92, 96, 98, 124, 129, 162, 208, 260, 284, 426, 432. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Shared playlist edits and stale poll handling. Retain the MIT notice and Erorr40 credit for PR #341. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify/src/equalizer.rs",
@@ -512,8 +512,8 @@
     {
       "path": "crates/rustify/src/lab/fixture.rs",
       "blob": "cc33d055c00a6212e8893d980acd75b8cee44b7b",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Changes to fixture.rs. New-side hunk starts 231. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "status": "preserved",
+      "description": "Existing MIT lab fixture. Only initializes the new membership field. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
       "holder": ""
     },
     {
@@ -526,8 +526,8 @@
     {
       "path": "crates/rustify/src/lab/walk/audit.rs",
       "blob": "7abaaae5cfbbf57db2243ef9407f144cecae5662",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Changes to audit.rs. New-side hunk starts 383. Exclude existing material, copies, third-party work and unauthorized contributions.",
+      "status": "preserved",
+      "description": "Three existing MIT UI test constructors now initialize original name and description fields from their test inputs. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
       "holder": ""
     },
     {
@@ -561,9 +561,9 @@
     {
       "path": "crates/rustify/src/menus.rs",
       "blob": "d11816d5ec1ae5c077666f423fc43c63c0ff50d5",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Changes to menus.rs. New-side hunk starts 20, 747, 1083, 1752, 1783, 1800, 2158, 2250. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Preserve unedited playlist fields. Retain the MIT notice and Erorr40 credit for PR #341. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify/src/mini.rs",
@@ -575,16 +575,16 @@
     {
       "path": "crates/rustify/src/mixer.rs",
       "blob": "97f298fcf8e15fde9bb8d05274afbf68c3d35e79",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Changes to mixer.rs. New-side hunk starts 5, 21, 350, 352, 354, 357, 573, 656, 676, 683, 686, 714, 722, 747, 762, 771. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Playlist Mix state, manual queue handling and tests. Maintainer-confirmed Mix work. Retain the MIT notice and Erorr40 credit for PR #339. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify/src/model.rs",
       "blob": "d52b731593df742e547ecafb6c176ce4ad6776eb",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Changes to model.rs. New-side hunk starts 744, 1034, 1042, 1057, 1295. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Shared refresh state related to PR #341. Later project edits add winter preferences and page-cache state outside Schedule A.1. Compared with the 2026-12-31 project patch and subsequent maintainer-directed work. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify/src/page_cache.rs",
@@ -610,9 +610,9 @@
     {
       "path": "crates/rustify/src/session.rs",
       "blob": "d5faab2511323acfb88bfa51c692a5e7903d0ece",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Session state, playlist updates, cache and video cleanup. New-side hunk starts 92, 846, 880, 964, 992, 1134, 1136, 1266, 1465, 2114, 2176, 2279, 2369, 2392, 2405, 2464, 2475, 2527, 2540, 2584, 2839, 2841. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Shared playlist refresh related to PR #341. Later project edits persist settings, notify winter controls and limit cached pages and video frames. Compared with the 2026-12-31 project patch and subsequent maintainer-directed work. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify/src/setup.rs",
@@ -673,9 +673,9 @@
     {
       "path": "crates/rustify/src/worker.rs",
       "blob": "9fe4e92f4a2f031464a3a5f2337740439eba135b",
-      "status": "pending",
-      "description": "Confirm provenance before distributing. Background tasks and bounded video decoding. New-side hunk starts 42, 109, 264, 836, 844, 1131. Exclude existing material, copies, third-party work and unauthorized contributions.",
-      "holder": ""
+      "status": "mit",
+      "description": "Shared playlist refresh and regression tests related to PR #341. Later project edits bound concurrent video decoding. Compared with the 2026-12-31 project patch and subsequent maintainer-directed work. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "docs/LICENSING.md",
