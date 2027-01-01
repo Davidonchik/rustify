@@ -11,7 +11,7 @@ const MAX_ENTRY: u64 = 16 * 1024 * 1024;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
-fn cache_root() -> PathBuf {
+pub fn cache_root() -> PathBuf {
     if let Ok(p) = std::env::var("RUSTIFY_CACHE") {
         PathBuf::from(p)
     } else {
@@ -32,7 +32,7 @@ fn key(url: &str) -> String {
     format!("{hash:016x}.img")
 }
 
-fn load_at(dir: &Path, url: &str) -> Option<Vec<u8>> {
+pub fn load_at(dir: &Path, url: &str) -> Option<Vec<u8>> {
     let path = dir.join(key(url));
     let meta = fs::metadata(&path).ok()?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_ENTRY {
@@ -46,7 +46,7 @@ fn load_at(dir: &Path, url: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn store_at(dir: &Path, url: &str, bytes: &[u8], do_prune: bool) {
+pub fn store_at(dir: &Path, url: &str, bytes: &[u8], do_prune: bool) {
     if bytes.is_empty() || bytes.len() as u64 > MAX_ENTRY || fs::create_dir_all(dir).is_err() {
         return;
     }
@@ -105,7 +105,7 @@ fn entries(dir: &Path) -> Vec<(SystemTime, u64, PathBuf)> {
     out
 }
 
-fn prune_at(dir: &Path, budget: u64) {
+pub fn prune_at(dir: &Path, budget: u64) {
     let mut list = entries(dir);
     let mut total = list.iter().map(|(_, len, _)| *len).sum::<u64>();
     if total <= budget {
@@ -122,7 +122,7 @@ fn prune_at(dir: &Path, budget: u64) {
     }
 }
 
-fn bytes_in(dir: &Path) -> std::io::Result<u64> {
+pub fn bytes_in(dir: &Path) -> std::io::Result<u64> {
     let mut total = 0u64;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -134,7 +134,7 @@ fn bytes_in(dir: &Path) -> std::io::Result<u64> {
     Ok(total)
 }
 
-fn clear_in(dir: &Path) -> std::io::Result<u64> {
+pub fn clear_in(dir: &Path) -> std::io::Result<u64> {
     let mut removed = 0u64;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;

@@ -930,8 +930,11 @@ impl Desk {
     }
     fn accept_likes(&mut self, page: &Page) {
         if let Page::List(list) = page {
-            self.likes = list.tracks.iter().map(|t| t.uri.clone()).collect();
-            self.v.moods.asked = None;
+            let likes = list.tracks.iter().map(|t| t.uri.clone()).collect();
+            if self.likes != likes {
+                self.likes = likes;
+                self.v.moods.asked = None;
+            }
         }
     }
     pub fn reload(&mut self, r: Route) {
@@ -958,7 +961,32 @@ impl Desk {
         self.serial += 1;
         self.errors.remove(&r);
         self.loading.insert(r.clone(), self.serial);
+        if !self.pages.contains_key(&r) {
+            self.jobs.recall(&r, self.serial)
+        }
         self.jobs.load(r, self.serial)
+    }
+    /// Shows a list from the last visit, unless the answer of Spotify was faster.
+    fn show_recalled(&mut self, ctx: &Context, r: Route, id: u64, mut page: Arc<Page>) {
+        if self.loading.get(&r) != Some(&id) || self.pages.contains_key(&r) {
+            return;
+        }
+        if r == self.route {
+            self.v.entered = ctx.time;
+            self.v.page_in_at = ctx.time;
+            self.v.loading_since = None;
+        }
+        if !self.extra.playlist_covers.is_empty() {
+            apply_playlist_covers(Arc::make_mut(&mut page), &self.extra.playlist_covers);
+        }
+        let liked = r.uri() == LIKED;
+        if liked {
+            self.accept_likes(&page);
+        }
+        self.pages.insert(r, page);
+        if liked {
+            self.sync_like_count();
+        }
     }
     pub fn ensure(&mut self, r: &Route) {
         if *r != self.route && !r.is_local() {
@@ -1141,6 +1169,10 @@ impl Desk {
         {
             let recents = self.route.clone();
             self.reload(recents);
+        }
+        // For a list from the last visit there was no answer yet.
+        if self.pages.get(&self.route).is_some_and(|p| p.is_recalled()) && !self.loading.contains_key(&self.route) {
+            self.reload(self.route.clone());
         }
         // Spotify reorders Home's shelves between loads, so reloading it while the
         // listener is away shifts the feed they come back to. Keep the Home they left.
@@ -2564,14 +2596,15 @@ impl Desk {
                             if self.v.edit_when_ready.as_deref() == Some(r.uri()) {
                                 self.v.edit_when_ready = None;
                             }
-                            if self.pages.contains_key(&r) {
+                            if self.pages.get(&r).is_some_and(|p| r == self.route || !p.is_recalled()) {
                                 ctx.toast(
                                     Some(Icon::Warning),
                                     tr("Couldn’t refresh. Showing the previous result."),
                                 )
                             }
                             if r == self.route {
-                                let out = self.v.loading_since.map_or(0., |t| {
+                                // No spinner blinks on top of a page that stays.
+                                let out = self.v.loading_since.filter(|_| !self.pages.contains_key(&r)).map_or(0., |t| {
                                     let v = ((ctx.time - t) / SPINNER_FADE).clamp(0., 1.) as f32;
                                     1. - (1. - v).powi(3)
                                 });
@@ -2586,6 +2619,7 @@ impl Desk {
                         }
                     }
                 }
+                Event::Recalled(r, id, page) => self.show_recalled(ctx, r, id, page),
                 Event::Art(u, img, cached) => self.art.insert_with(ctx, u, img, cached),
                 Event::Canvas(u, token, result) => {
                     if self.movie.uri == u

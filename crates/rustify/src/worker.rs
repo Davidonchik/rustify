@@ -36,6 +36,8 @@ pub enum Event {
     Outputs(Vec<(String, String)>),
     Account(String, String),
     Saved(String, Option<bool>),
+    /// A list from the last visit, for the page with this number that is still loading.
+    Recalled(Route, u64, Arc<Page>),
     Page(Route, u64, Result<Arc<Page>, &'static str>),
     /// An unchanged collection needs no new page. A failed check keeps the last good one.
     Likes(u64, Result<Option<Arc<Page>>, ()>),
@@ -223,6 +225,26 @@ impl Jobs {
             j.send(Event::ArtistYear(uri, year));
         });
     }
+    /// Hands over a list as it was on the last visit, for the time that Spotify takes to answer.
+    pub fn recall(&self, r: &Route, id: u64) {
+        if self.user.is_empty() || !matches!(r, Route::Item(..)) {
+            return;
+        }
+        let (j, r) = (self.clone(), r.clone());
+        tokio::task::spawn_blocking(move || {
+            if let Some(list) = recall::load(&j.user, r.uri()) {
+                j.send(Event::Recalled(r, id, Arc::new(Page::List(list))))
+            }
+        });
+    }
+    /// Remembers a list for the next visit.
+    fn remember(&self, list: PlaylistPage) -> Page {
+        if !self.user.is_empty() {
+            let (user, list) = (self.user.clone(), list.clone());
+            tokio::task::spawn_blocking(move || recall::store(&user, &list));
+        }
+        Page::List(list)
+    }
     pub fn load(&self, r: Route, id: u64) {
         let j = self.clone();
         if r == Route::Profile {
@@ -257,7 +279,7 @@ impl Jobs {
             }
             let pf = Pathfinder::new(j.api.clone());
             let result = in_time(refresh_liked_songs(&pf, list)).await
-                .ok_or(()).map(|p| p.map(|l| Arc::new(Page::List(l))));
+                .ok_or(()).map(|p| p.map(|l| Arc::new(j.remember(l))));
             j.send(Event::Likes(id, result));
         });
     }
@@ -379,9 +401,9 @@ impl Jobs {
                 Some("episode") => Page::Episode(podcast::load_episode(&pf, u).await?),
                 Some("track") => Page::Track(load_track(&pf, u).await?),
                 Some("collection") if u == LIKED => {
-                    Page::List(load_liked_songs_for(&sp, api, user).await?)
+                    self.remember(load_liked_songs_for(&sp, api, user).await?)
                 }
-                _ => Page::List(load_playlist_for(&sp, api, u, user).await?),
+                _ => self.remember(load_playlist_for(&sp, api, u, user).await?),
             },
             Route::User(u) => {
                 let (profile, follow) = tokio::join!(
@@ -636,9 +658,10 @@ impl Jobs {
                     }
                 }
                 if clear {
+                    recall::clear();
                     cover_cache::clear()?;
-                } else if let Ok(cover_bytes) = cover_cache::bytes() {
-                    bytes = bytes.saturating_add(cover_bytes);
+                } else {
+                    bytes += recall::bytes() + cover_cache::bytes().unwrap_or(0);
                 }
                 Ok(bytes)
             })();

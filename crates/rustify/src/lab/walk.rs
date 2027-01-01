@@ -1083,6 +1083,94 @@ async fn liked_songs_sync_on_open_and_focus() {
     assert!(w.desk_ref().saved(added));
     assert_eq!(w.desk_ref().v.liked_sync.failures, 1);
 }
+/// A list from the last visit is there at once, and the answer of Spotify takes its place. Where no
+/// answer comes the list stays, and the next visit asks again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn lists_of_the_last_visit() {
+    let mut w = Walk::new(NORMAL).await;
+    let (road, endless, offline) = (list("m_road"), Route::item(BAD_ENDLESS), Route::item(BAD_OFFLINE));
+    w.go(road.clone()).await;
+    let Page::List(whole) = w.desk_ref().pages[&road].as_ref().clone() else { panic!("no list") };
+    let user = w.desk_ref().jobs.user.clone();
+    // Since then a song was added at the top.
+    let before = |r: &Route| PlaylistPage {
+        uri: r.uri().into(),
+        tracks: whole.tracks[1..].to_vec(),
+        uids: whole.uids[1..].to_vec(),
+        total_tracks: whole.total_tracks - 1,
+        ..whole.clone()
+    };
+    let songs = |w: &Walk, r: &Route| match w.desk_ref().pages.get(r).map(AsRef::as_ref) {
+        Some(Page::List(l)) => Some((l.recalled, l.tracks.len())),
+        _ => None,
+    };
+    let (old, new) = (whole.tracks.len() - 1, whole.tracks.len());
+    async fn until(w: &mut Walk, what: &str, there: impl Fn(&Walk) -> bool) {
+        let start = Instant::now();
+        while !there(w) {
+            assert!(start.elapsed() < Duration::from_secs(5), "{what}");
+            w.frames(1);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    for (skin, look) in [(Skin::Glass, "glass"), (Skin::Spotify, "spotify"), (Skin::Apple, "apple")] {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(Route::home()).await;
+        for r in [&road, &endless, &offline] {
+            recall::store(&user, &before(r));
+            w.desk().pages.remove(r);
+            w.desk().loading.remove(r);
+        }
+        // Spotify does not answer at all.
+        w.desk().go(endless.clone());
+        until(&mut w, "the list waits for Spotify", |w| songs(w, &endless).is_some()).await;
+        assert_eq!(songs(&w, &endless), Some((true, old)));
+        w.host.settle(&mut w.app, 1.2);
+        w.save(&format!("recalled-{look}"));
+        assert!(w.desk_ref().loading.contains_key(&endless), "the answer is still to come");
+        // The one of the page, and not that of the player.
+        let play = w.top("Play");
+        w.press(play);
+        until(&mut w, "the list does not play", |w| w.desk_ref().audio.is_context_active(endless.uri())).await;
+        w.desk().player.stop();
+
+        // The answer takes its place, and a list that is there is not replaced by an older one.
+        w.go(road.clone()).await;
+        assert_eq!(songs(&w, &road), Some((false, new)));
+        w.desk().reload(road.clone());
+        until(&mut w, "no answer", |w| {
+            assert_eq!(songs(w, &road), Some((false, new)));
+            !w.desk_ref().loading.contains_key(&road)
+        })
+        .await;
+
+        // No network: the list stays, with a word about it, and the next visit tries again.
+        for visit in 0..2 {
+            w.go(Route::home()).await;
+            w.desk().go(offline.clone());
+            assert!(w.desk_ref().loading.contains_key(&offline), "visit {visit} does not ask");
+            until(&mut w, "no answer", |w| !w.desk_ref().loading.contains_key(&offline)).await;
+            assert_eq!(songs(&w, &offline), Some((true, old)));
+            assert!(!w.desk_ref().errors.contains_key(&offline));
+            assert_eq!(w.desk_ref().v.loading_out_from, 0., "a spinner on top of the list");
+        }
+        w.frames(20);
+        w.save(&format!("recalled-offline-{look}"));
+    }
+    // The hearts are there as soon as the liked songs are.
+    let liked = Route::item(LIKED);
+    let Page::List(likes) = w.desk_ref().pages[&liked].as_ref().clone() else { panic!("no Liked Songs") };
+    let (newest, second) = (likes.tracks[0].uri.clone(), likes.tracks[1].uri.clone());
+    recall::store(&user, &PlaylistPage { tracks: likes.tracks[1..].to_vec(), total_tracks: likes.total_tracks - 1, ..likes.clone() });
+    w.desk().pages.remove(&liked);
+    w.desk().likes.clear();
+    w.desk().reload(liked.clone());
+    until(&mut w, "no hearts", |w| w.desk_ref().saved(&second)).await;
+    w.wait().await;
+    assert!(w.desk_ref().saved(&newest));
+    assert_eq!(songs(&w, &liked), Some((false, likes.tracks.len())));
+}
 /// The chips above the liked songs show only the songs of a mood, and Play takes those.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

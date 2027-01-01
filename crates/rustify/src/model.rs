@@ -199,6 +199,10 @@ impl Page {
             _ => false,
         }
     }
+    /// Whether it is a list from the last visit, for which Spotify has not answered yet.
+    pub fn is_recalled(&self) -> bool {
+        matches!(self, Self::List(l) if l.recalled)
+    }
     pub fn playback(&self) -> Option<(&str, &str, &[Track])> {
         Some(match self {
             Self::List(p) => (item_title(&p.uri, &p.title), &p.uri, &p.tracks),

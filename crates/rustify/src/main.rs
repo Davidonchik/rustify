@@ -51,6 +51,7 @@ mod pages;
 mod picture;
 mod playback;
 mod proxy;
+mod recall;
 mod session;
 mod shows;
 #[cfg(windows)]
@@ -803,6 +804,7 @@ impl App for Rustify {
                     self.stored_skin = d.extra.skin;
                     d.extra.local_recent.clear();
                     d.extra.hidden_recent.clear();
+                    recall::clear();
                     d.shutdown(ctx);
                     self.desk = None;
                     #[cfg(windows)]

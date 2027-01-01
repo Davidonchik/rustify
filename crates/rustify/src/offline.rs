@@ -354,7 +354,8 @@ impl Desk {
             return;
         }
         let snapshot = match self.pages.get(&Route::item(&uri)).map(AsRef::as_ref) {
-            Some(Page::List(l)) => Some(OfflinePlaylist::from(l)),
+            // One from the last visit may miss the newest songs.
+            Some(Page::List(l)) if !l.recalled => Some(OfflinePlaylist::from(l)),
             Some(Page::Album(a)) => Some(OfflinePlaylist::from_album(a)),
             _ => None,
         };

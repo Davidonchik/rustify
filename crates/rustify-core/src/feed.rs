@@ -6,6 +6,7 @@ use crate::catalog::{image_set_from_sources, parse_track, ArtistRef, ImageSet, T
 use crate::client::ApiClient;
 use crate::error::SpotifyError;
 use crate::pathfinder::{ensure_no_errors, Pathfinder};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Most songs asked for at once, as in the client of Spotify.
@@ -16,7 +17,7 @@ const MAX_AUDIO: usize = 8 * 1024 * 1024;
 const TAG: &str = "spotify:watch-feed:discovery-feed:";
 
 /// Where the previews of a page are, and the small picture on the button that opens them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FeedLink {
     pub uri: String,
     pub art: ImageSet,
