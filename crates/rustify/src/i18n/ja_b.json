@@ -347,6 +347,8 @@
  "Romanization": "ローマ字",
  "Furigana above kanji": "漢字の上にふりがなを表示",
  "Japanese, Korean and Chinese in Latin letters": "日本語、韓国語、中国語をローマ字で表示",
+ "Translation": "翻訳",
+ "Translation below each line (Google Translate)": "各行の下に翻訳を表示（Google Translate）",
  "Hide Now Playing view": "再生中画面を非表示",
  "Show Now Playing view": "再生中画面を表示",
  "Panel width": "パネルの幅",

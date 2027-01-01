@@ -75,6 +75,7 @@ pub enum Event {
     /// The sound of a preview by its address.
     Clip(String, Option<Vec<u8>>),
     Readings(String, Vec<rustify_core::readings::LineReading>),
+    Meanings((u64, Language), Option<Vec<String>>),
     ConnectTracks(Vec<String>, Vec<(String, Track)>),
     DownloadProgress(String, String, usize, usize),
     DownloadDone(String, DownloadOutcome),
@@ -715,6 +716,18 @@ impl Jobs {
     pub fn readings(&self, uri: String, lines: Vec<String>) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::Readings(uri, rustify_core::readings::read(&lines))));
+    }
+    /// Asks Google what the lines of a song mean.
+    pub fn meanings(&self, key: (u64, Language), lines: Vec<String>) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            #[cfg(feature = "lab")]
+            if lab::fixture::active() {
+                return j.send(Event::Meanings(key, lab::fixture::meanings(&lines).await));
+            }
+            let found = in_time(rustify_core::translation::translate(&j.api, &lines, key.1.tag())).await;
+            j.send(Event::Meanings(key, found))
+        });
     }
     pub fn transcript(&self, uri: String, url: String) {
         let j = self.clone();

@@ -4668,6 +4668,153 @@ async fn lyrics_are_sung() {
         w.desk().extra.no_furigana = false
     }
 }
+/// The lines of [`lab::fixture::FOREIGN`], said to be in this language.
+fn foreign_lyrics(language: &str) -> Arc<Page> {
+    let line = |&(start_ms, words, _): &(u64, &str, &str)| lyrics::LyricLine { start_ms, words: words.into(), ..Default::default() };
+    let lines = lab::fixture::FOREIGN.iter().map(line).collect();
+    Arc::new(Page::Lyrics(lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), lines, provider_display_name: Some("LRCLIB".into()), language: Some(language.into()), ..Default::default() }))
+}
+/// Steps until Google would have answered, and says how often it was asked so far.
+async fn answered(w: &mut Walk) -> usize {
+    let start = Instant::now();
+    w.frames(2);
+    while w.desk().v.meanings.values().any(Option::is_none) {
+        assert!(start.elapsed().as_secs() < 20, "no answer");
+        w.frames(1);
+        tokio::time::sleep(Duration::from_millis(5)).await
+    }
+    w.frames(1);
+    lab::fixture::asked()
+}
+/// What the lines mean stands below them once somebody wants to know, in every look and in small windows.
+/// Google is not asked before that, and a song in the language of the app does not offer it.
+async fn lyrics_are_translated(skin: Skin, look: &str) {
+    let [_, (_, sung, _), (_, same, _), _, (_, japanese, _), _] = lab::fixture::FOREIGN;
+    let place = |w: &Walk, name: &str| w.node(name).unwrap_or_else(|| panic!("nothing is called {name:?}")).rect;
+    let height = |w: &Walk, line: &str| place(w, line).height().round();
+    // Only two of them fit into a small window with large letters.
+    let apart = |w: &Walk, tag: &str| {
+        let lines: Vec<Rect> = lab::fixture::FOREIGN.iter().filter_map(|l| w.node(l.1)).map(|n| n.rect).collect();
+        assert!(lines.len() > 1 && lines.windows(2).all(|l| l[0].bottom() < l[1].top()), "{tag}: the lines overlap: {lines:?}")
+    };
+    for (size, wide) in [(NORMAL, "normal"), (SMALL, "small")] {
+        let mut w = Walk::playing(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.desk().player.send(PlayerCommand::SetPaused(true));
+        let page = Route::Lyrics(w.desk().audio.now_playing.as_ref().unwrap().uri.clone());
+        for (big, view) in [(false, "panel"), (true, "large")] {
+            let tag = format!("tr-{look}-{wide}-{view}");
+            w.desk().pages.insert(page.clone(), foreign_lyrics("en"));
+            w.desk().extra.lyric_translated = false;
+            w.desk().v.meanings.clear();
+            let asked = lab::fixture::asked();
+            w.desk().player.seek_ms(6_500);
+            if big {
+                w.desk().v.pane = Pane::None;
+                w.desk().expand_player();
+                w.desk().show_mode(1)
+            } else {
+                w.desk().v.pane = Pane::Lyrics
+            }
+            w.wait().await;
+            assert!(w.find("Translation").is_none(), "{tag}: there is nothing to translate");
+            let plain = [sung, same].map(|l| height(&w, l));
+            w.desk().pages.insert(page.clone(), foreign_lyrics("es"));
+            w.wait().await;
+            assert_eq!([sung, same].map(|l| height(&w, l)), plain, "{tag}: off until somebody wants it");
+            assert_eq!(lab::fixture::asked(), asked, "{tag}: Google was asked before somebody wanted it");
+            w.save(&format!("{tag}-0-off"));
+            let button = place(&w, "Translation");
+            w.click("Translation");
+            assert_eq!(answered(&mut w).await, asked + 1, "{tag}: once is enough");
+            w.wait().await;
+            assert!(w.desk().extra.lyric_translated);
+            assert!(height(&w, sung) > plain[0] + 10., "{tag}: the translation is not below its line");
+            assert_eq!(height(&w, same), plain[1], "{tag}: a line that says the same leaves no gap");
+            apart(&w, &tag);
+            assert_eq!(place(&w, "Translation"), button, "{tag}: the button moves away from the pointer");
+            w.save(&format!("{tag}-1-on"));
+            w.desk().player.seek_ms(16_000);
+            w.wait().await;
+            w.save(&format!("{tag}-2-long"));
+            // With the kana and the Latin letters there are three things to read.
+            w.desk().player.seek_ms(22_000);
+            w.wait().await;
+            let two = height(&w, japanese);
+            w.click("Romanization");
+            w.wait().await;
+            assert!(height(&w, japanese) > two + 10., "{tag}: both are shown");
+            apart(&w, &tag);
+            assert_eq!(lab::fixture::asked(), asked + 1, "{tag}: it is asked once for a song");
+            w.save(&format!("{tag}-3-both"));
+            if !big {
+                // As narrow as somebody can make the panel, and in languages with long words. None of them is
+                // the one of this song.
+                w.desk().pages.insert(page.clone(), foreign_lyrics("la"));
+                w.desk().extra.side_width = 1.;
+                for language in i18n::Language::ALL {
+                    i18n::set(language);
+                    w.desk().extra.language = Some(language);
+                    (0..4).for_each(|_| w.host.step(&mut w.app, 0.1, &[]));
+                    let line = place(&w, japanese);
+                    let chips = ["Furigana", "Romanization", "Translation"].map(|name| place(&w, tr(name)));
+                    let inside = chips[0].left() > line.left() - 1. && chips[2].right() < line.right() + 1.;
+                    let beside = chips.windows(2).all(|c| c[0].right() < c[1].left());
+                    assert!(inside && beside, "{tag}, {language:?}: {chips:?} below {line:?}");
+                }
+                i18n::set(i18n::Language::English);
+                w.desk().extra.language = Some(i18n::Language::English);
+                assert_eq!(answered(&mut w).await, asked + i18n::Language::ALL.len(), "{tag}: every language has an answer of its own");
+                w.wait().await;
+                w.save(&format!("{tag}-4-narrow"));
+                w.desk().extra.side_width = 0.;
+                w.wait().await;
+            }
+            w.click("Romanization");
+            w.desk().player.seek_ms(6_500);
+            w.click("Translation");
+            w.wait().await;
+            assert!(!w.desk().extra.lyric_translated);
+            assert_eq!(height(&w, sung), plain[0], "{tag}: off again");
+            // Nobody answers, as without a connection. That is said once, and pressing it again asks again.
+            let Page::Lyrics(mut other) = foreign_lyrics("es").as_ref().clone() else { unreachable!() };
+            other.lines[0].words = "Nadie contesta".into();
+            w.desk().pages.insert(page.clone(), Arc::new(Page::Lyrics(other)));
+            w.wait().await;
+            let (before, asked) = (w.host.pixels(), lab::fixture::asked());
+            w.click("Translation");
+            assert_eq!(answered(&mut w).await, asked + 1, "{tag}: another song");
+            w.frames(40);
+            w.save(&format!("{tag}-5-message"));
+            // Messages are only painted, in the middle of the upper edge.
+            let (now, wide) = (w.host.pixels(), size.0 as usize);
+            let spot = (30..64).flat_map(|y| (wide / 2 - 100..wide / 2 + 100).map(move |x| (y * wide + x) * 4));
+            let painted = spot.filter(|&i| (i..i + 3).any(|i| now[i].abs_diff(before[i]) > 40)).count();
+            assert!(painted > 400, "{tag}: it says nothing about it, {painted}");
+            w.wait().await;
+            assert_eq!(height(&w, sung), plain[0], "{tag}: this is what another song means");
+            assert_eq!(lab::fixture::asked(), asked + 1, "{tag}: asked again and again");
+            w.click("Translation");
+            w.click("Translation");
+            assert_eq!(answered(&mut w).await, asked + 2, "{tag}: it is not asked again");
+        }
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn lyrics_are_translated_in_spotify() {
+    lyrics_are_translated(Skin::Spotify, "spotify").await
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn lyrics_are_translated_in_glass() {
+    lyrics_are_translated(Skin::Glass, "glass").await
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn lyrics_are_translated_in_apple() {
+    lyrics_are_translated(Skin::Apple, "apple").await
+}
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
 async fn podcast_order_can_be_chosen() {

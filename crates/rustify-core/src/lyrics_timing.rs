@@ -51,9 +51,12 @@ fn distances(ours: &[(String, i64)], other: &Lyrics) -> Vec<Option<i64>> {
     }
     out
 }
+/// The letters of a line, which is all that two people write the same.
+pub(crate) fn key(words: &str) -> String {
+    words.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
 fn keys(l: &Lyrics) -> Vec<(String, i64)> {
-    let key = |l: &LyricLine| l.words.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
-    l.lines.iter().map(|l| (key(l), l.start_ms as i64)).collect()
+    l.lines.iter().map(|l| (key(&l.words), l.start_ms as i64)).collect()
 }
 fn median(mut v: Vec<i64>) -> Option<i64> {
     v.sort_unstable();

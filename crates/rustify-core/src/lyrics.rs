@@ -11,8 +11,8 @@ use rustify_proto::endpoints::SPCLIENT_BASE;
 use serde_json::Value;
 use std::time::Duration;
 
-/// LRCLIB asks clients to say who they are.
-const LRCLIB_AGENT: &str = concat!("Rustify/", env!("CARGO_PKG_VERSION"), " (https://github.com/Davidonchik/rustify)");
+/// Who asks. LRCLIB wants to know that.
+pub(crate) const AGENT: &str = concat!("Rustify/", env!("CARGO_PKG_VERSION"), " (https://github.com/Davidonchik/rustify)");
 /// How long LRCLIB may still take once Spotify has answered, with lyrics and without.
 const LRCLIB_WAIT: [Duration; 2] = [Duration::from_millis(1500), Duration::from_secs(5)];
 /// How long its other records may still take once the best one is there.
@@ -493,7 +493,7 @@ async fn load_lrclib(api: &ApiClient, track_uri: &str) -> Option<(Lyrics, Vec<Ly
     let album = t.album.as_ref().map_or("", |a| &a.name);
     let query = [("track_name", t.title.as_str()), ("artist_name", artist), ("album_name", album), ("duration", &seconds)];
     let ask = |url: reqwest::Url| async move {
-        let bytes = api.get_public_bytes(url.as_str(), &[("User-Agent", LRCLIB_AGENT)]).await.ok()?;
+        let bytes = api.get_public_bytes(url.as_str(), &[("User-Agent", AGENT)]).await.ok()?;
         serde_json::from_slice::<Value>(&bytes).ok()
     };
     let exact = ask(reqwest::Url::parse_with_params("https://lrclib.net/api/get", query).ok()?);
@@ -533,6 +533,21 @@ fn precision(l: &Lyrics) -> u8 {
     }
 }
 
+/// The lyrics that are timed more closely, and the other records of the song.
+fn closest(spotify: Result<Lyrics, SpotifyError>, lrclib: Option<(Lyrics, Vec<Lyrics>)>) -> Result<(Lyrics, Vec<Lyrics>), SpotifyError> {
+    Ok(match (spotify, lrclib) {
+        (Ok(a), Some((mut b, mut records))) if precision(&b) > precision(&a) => {
+            // LRCLIB does not say what language its lyrics are in.
+            b.language.clone_from(&a.language);
+            records.push(a);
+            (b, records)
+        }
+        (Ok(a), Some((_, records))) => (a, records),
+        (Err(_), Some(lrclib)) => lrclib,
+        (spotify, None) => (spotify?, Vec::new()),
+    })
+}
+
 /// Loads the lyrics of a track (`spotify:track:<id>`) from whoever has them timed more closely.
 pub async fn load_lyrics(api: &ApiClient, track_uri: &str) -> Result<Lyrics, SpotifyError> {
     let (spotify, lrclib) = (load_spotify(api, track_uri), load_lrclib(api, track_uri));
@@ -547,15 +562,7 @@ pub async fn load_lyrics(api: &ApiClient, track_uri: &str) -> Result<Lyrics, Spo
         None if best => None,
         None => tokio::time::timeout(LRCLIB_WAIT[spotify.is_err() as usize], lrclib).await.ok().flatten(),
     };
-    let (mut best, records) = match (spotify, lrclib) {
-        (Ok(a), Some((b, mut records))) if precision(&b) > precision(&a) => {
-            records.push(a);
-            (b, records)
-        }
-        (Ok(a), Some((_, records))) => (a, records),
-        (Err(_), Some(lrclib)) => lrclib,
-        (spotify, None) => (spotify?, Vec::new()),
-    };
+    let (mut best, records) = closest(spotify, lrclib)?;
     mend(&mut best, &records);
     Ok(best)
 }
@@ -578,6 +585,29 @@ async fn load_spotify(api: &ApiClient, track_uri: &str) -> Result<Lyrics, Spotif
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn lyrics_from_lrclib_have_the_language_that_spotify_says() {
+        let lyrics = |from: &str, sync_type: &str, language: Option<&str>| Lyrics {
+            sync_type: sync_type.into(),
+            lines: vec![LyricLine { words: "Buenas noches".into(), ..Default::default() }],
+            provider: Some(from.into()),
+            language: language.map(String::from),
+            ..Default::default()
+        };
+        let spotify = |sync_type: &str| Ok(lyrics("Spotify", sync_type, Some("es")));
+        let lrclib = || Some((lyrics("LRCLIB", "LINE_SYNCED", None), vec![]));
+        let best = |spotify, lrclib| {
+            let (best, records) = closest(spotify, lrclib).unwrap();
+            (best.provider.unwrap(), best.language, records.len())
+        };
+        assert_eq!(best(spotify("UNSYNCED"), lrclib()), ("LRCLIB".into(), Some("es".into()), 1));
+        // Spotify's own are kept when they are as good, and without them nobody knows.
+        assert_eq!(best(spotify("LINE_SYNCED"), lrclib()), ("Spotify".into(), Some("es".into()), 0));
+        assert_eq!(best(Err(SpotifyError::MissingToken), lrclib()), ("LRCLIB".into(), None, 0));
+        assert_eq!(best(spotify("UNSYNCED"), None), ("Spotify".into(), Some("es".into()), 0));
+        assert!(closest(Err(SpotifyError::MissingToken), None).is_err());
+    }
 
     #[test]
     fn parses_synced_lyrics() {

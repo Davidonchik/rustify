@@ -347,6 +347,8 @@
  "Romanization": "로마자 표기",
  "Furigana above kanji": "한자 위에 후리가나 표시",
  "Japanese, Korean and Chinese in Latin letters": "일본어, 한국어, 중국어를 로마자로 표시",
+ "Translation": "번역",
+ "Translation below each line (Google Translate)": "각 줄 아래에 번역 표시 (Google Translate)",
  "Hide Now Playing view": "지금 재생 중 화면 숨기기",
  "Show Now Playing view": "지금 재생 중 화면 표시",
  "Panel width": "패널 너비",

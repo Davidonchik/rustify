@@ -4,6 +4,7 @@
 //! build without the variable still talks to Spotify. Paste one of the `BAD_*` links into
 //! search to open a failing, endless, empty, malformed or very long page.
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub const BAD_OFFLINE: &str = "spotify:album:offline";
 pub const BAD_ENDLESS: &str = "spotify:album:endless";
@@ -343,6 +344,27 @@ pub fn credits(uri: &str) -> rustify_core::catalog::TrackCredits {
         sources: vec!["Small Hours Records".into()],
     }
 }
+/// A song in Spanish with a line in Japanese, so there is all that can be shown below the words.
+pub const FOREIGN: [(u64, &str, &str); 6] = [
+    (1_000, "Las luces del puerto se apagan", "The lights of the harbour go out"),
+    (6_000, "Vuelve conmigo, vuelve", "Come back with me, come back"),
+    (10_000, "Oh, oh, oh", ""),
+    (14_000, "Y si la noche se hace larga y no encuentras el camino, te espero donde empieza el mar", "And if the night grows long and you do not find the way, I wait for you where the sea begins"),
+    (21_000, "海まで歩いて行く　朝が来る", "I walk down to the sea, the morning is coming"),
+    (27_000, "Hasta mañana", "See you tomorrow"),
+];
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+/// How often Google would have been asked so far.
+pub fn asked() -> usize {
+    ASKED.load(Ordering::Relaxed)
+}
+/// What Google would say. It knows that song only.
+pub async fn meanings(lines: &[String]) -> Option<Vec<String>> {
+    ASKED.fetch_add(1, Ordering::Relaxed);
+    tokio::time::sleep(LATENCY).await;
+    lines.iter().map(|l| FOREIGN.iter().find(|f| f.1 == l).map(|f| f.2.to_owned())).collect()
+}
+
 /// An hour of two people.
 pub fn transcript() -> podcast::Transcript {
     let lines = ["Добрый вечер, это «Город говорит».", "Сегодня говорим о том, что мы слышим каждый день и давно не замечаем. Начнём с самого простого: как звучит двор, в котором никого нет.", "Он никогда не бывает пустым. Всегда есть лифт, вентиляция, чей-то телевизор."];

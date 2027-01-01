@@ -876,6 +876,9 @@ pub struct Extras {
     /// Japanese, Korean and Chinese in Latin letters below the words.
     #[serde(default)]
     pub lyric_latin: bool,
+    /// What the lines mean, below the words.
+    #[serde(default)]
+    pub lyric_translated: bool,
     /// From before there were modes. [`Desk::new`] turns it into one.
     #[serde(skip_serializing)]
     pub no_sweep: bool,
@@ -1163,6 +1166,9 @@ pub struct View {
     pub played_known: bool,
     /// By song. `None` while they are worked out.
     pub readings: HashMap<String, Option<Arc<Vec<rustify_core::readings::LineReading>>>>,
+    /// What the lines of a song mean, by their words and the language. `None` while Google is asked, and
+    /// empty if it did not answer.
+    pub meanings: HashMap<(u64, Language), Option<Arc<Vec<String>>>>,
     /// The song that went into the played ones last.
     pub played_last: String,
     /// The button the player menu grows from, and whether volume is in reach without it.

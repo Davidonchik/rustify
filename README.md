@@ -194,6 +194,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - Songs in another key or at another tempo, each without changing the other: press the BPM or the key on the player;
 - Lyrics from Spotify and LRCLIB, highlighted by word, by line, or as a fill;
 - Furigana above kanji, and Japanese, Korean and Chinese lyrics in Latin letters, worked out offline;
+- what each line means in your language, from Google Translate, once you turn that on;
 - Canvas and Discord Rich Presence with a built-in application;
 - system media keys and headphone controls: SMTC on Windows, MPRIS2 on Linux, Now Playing on macOS;
 - shortcuts of your choice, in Rustify and in other windows: turn on **Settings → Keyboard → Shortcuts in other windows**;
@@ -323,6 +324,8 @@ Spotify Connect is enabled by default. It registers this installation with Spoti
 When Connect is enabled, Rustify also reports completed plays to Spotify (recently played / play history, stream summaries, and listening-activity presence) so Recents, Last.fm and stats match the official client. It sends two playback events plus resume-point and presence updates per play, not the full desktop telemetry stream.
 
 Rustify keeps a local `connect.log` in its data directory for troubleshooting. It records timestamps, connection and playback events, status codes, and retry delays. It resets at 64 KiB and excludes tokens, device IDs, and track details.
+
+The translation of lyrics is off by default. Once you turn it on, Rustify sends the words of songs that are not in the language of the app to Google Translate. The only other thing in the request is the language of the app: nothing about your account or the song.
 
 Tokens and settings are stored locally:
 

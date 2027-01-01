@@ -263,7 +263,7 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
     let mut w = Walk::playing(size).await;
     w.app.0.set_skin(&mut w.host.ctx, skin);
     w.wait().await;
-    let part = |a: &Audit, s: &str| a.only.as_ref().is_none_or(|o| !o.iter().any(|s| ["pages", "settings", "panes", "menus", "player"].contains(&s.as_str())) || o.iter().any(|p| p == s));
+    let part = |a: &Audit, s: &str| a.only.as_ref().is_none_or(|o| !o.iter().any(|s| ["pages", "settings", "panes", "lyrics", "menus", "player"].contains(&s.as_str())) || o.iter().any(|p| p == s));
     if part(a, "pages") {
         for (name, route, screens) in [
             ("home", Route::home(), 2),
@@ -334,6 +334,22 @@ async fn audit(a: &mut Audit, skin: Skin, size: (u32, u32)) {
             w.wait().await;
             a.look(&mut w, &format!("pane-{name}"));
         }
+        w.desk().v.pane = Pane::None;
+        w.wait().await;
+    }
+    if part(a, "lyrics") {
+        // With kana, Latin letters and a translation to choose from. No language of the app is the one of this song.
+        let page = Route::Lyrics(w.desk().audio.now_playing.as_ref().unwrap().uri.clone());
+        w.go(list("m_road")).await;
+        w.desk().v.pane = Pane::Lyrics;
+        w.wait().await;
+        let plain = w.desk().pages.insert(page.clone(), foreign_lyrics("la")).expect("lyrics");
+        w.desk().extra.lyric_translated = true;
+        answered(&mut w).await;
+        w.wait().await;
+        a.look(&mut w, "pane-lyrics-foreign");
+        w.desk().pages.insert(page, plain);
+        w.desk().extra.lyric_translated = false;
         w.desk().v.pane = Pane::None;
         w.wait().await;
     }

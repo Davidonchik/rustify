@@ -347,6 +347,8 @@
  "Romanization": "羅馬拼音",
  "Furigana above kanji": "在漢字上方顯示振假名",
  "Japanese, Korean and Chinese in Latin letters": "以拉丁字母顯示日文、韓文和中文",
+ "Translation": "翻譯",
+ "Translation below each line (Google Translate)": "在每行下方顯示翻譯（Google Translate）",
  "Hide Now Playing view": "隱藏「現正播放」畫面",
  "Show Now Playing view": "顯示「現正播放」畫面",
  "Panel width": "面板寬度",

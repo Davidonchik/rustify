@@ -2703,6 +2703,13 @@ impl Desk {
                     self.v.readings.insert(uri, Some(Arc::new(found)));
                     ctx.request_repaint()
                 }
+                Event::Meanings(key, found) => {
+                    if found.is_none() {
+                        ctx.toast(Some(Icon::Warning), tr("Check your connection and try again."))
+                    }
+                    self.v.meanings.insert(key, Some(Arc::new(found.unwrap_or_default())));
+                    ctx.request_repaint()
+                }
                 Event::Played(songs) => {
                     for i in self.extra.played.iter_mut().filter(|i| i.artists.is_empty()) {
                         if let Some(t) = songs.iter().find(|t| t.uri == i.uri) {

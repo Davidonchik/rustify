@@ -6,6 +6,7 @@ use rust_glass::{
     widgets::scroll::{restore_scroll_offset, scroll_to},
 };
 use rustify_core::readings::{self, LineReading};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use sung::{look_of, looks, rest, rows, Row};
 
@@ -61,11 +62,12 @@ struct Stack {
     base: f32,
     /// First and last byte, where it goes, and the kana.
     ruby: Vec<(usize, usize, Vec2, Rc<TextLayout>)>,
-    latin: Option<Rc<TextLayout>>,
+    /// The words in Latin letters, and below them what they mean.
+    under: [Option<Rc<TextLayout>>; 2],
     height: f32,
 }
 impl Stack {
-    fn new(ui: &mut Ui, words: &str, reading: Option<&LineReading>, show: [bool; 2], style: &TextStyle) -> Self {
+    fn new(ui: &mut Ui, words: &str, reading: Option<&LineReading>, meaning: Option<&String>, show: [bool; 2], style: &TextStyle) -> Self {
         let size = style.size;
         let kana = reading.map_or(&[][..], |r| if show[0] { &r.ruby } else { &[] });
         let main = ui.layout_text(words, &if kana.is_empty() { *style } else { style.leading(RUBY_LEADING) });
@@ -78,12 +80,20 @@ impl Stack {
             ruby.push((r.start, r.end, vec2((a + b - l.size.x) * 0.5, top + height * 0.5 - size * 0.46 - l.size.y), l))
         }
         let below = TextStyle { size: (size * 0.52).max(12.), weight: Weight::Semibold, ..*style };
-        let latin = reading.filter(|r| show[1] && !r.roman.is_empty()).map(|r| ui.layout_text(&r.roman, &below));
+        let under = [reading.map(|r| &r.roman).filter(|_| show[1]), meaning];
+        let under = under.map(|text| text.filter(|t| !t.is_empty()).map(|t| ui.layout_text(t, &below)));
         // The last line has no kana below it that need room.
         let base = main.size.y.max(size) - if ruby.is_empty() { 0. } else { size * 0.24 };
-        let height = base + latin.as_ref().map_or(0., |l| l.size.y);
-        Self { main, base, ruby, latin, height }
+        let height = base + under.iter().flatten().map(|l| l.size.y).sum::<f32>();
+        Self { main, base, ruby, under, height }
     }
+}
+
+/// Whether a song may be in another language than the app.
+fn foreign(l: &lyrics::Lyrics) -> bool {
+    let short = |tag: &str| tag.split(['-', '_']).next().unwrap_or(tag).to_ascii_lowercase();
+    let own = l.language.as_deref().is_some_and(|language| short(language) == short(i18n::current().tag()));
+    !own && l.lines.iter().any(|l| l.words.contains(char::is_alphabetic))
 }
 
 /// Three dots that light up one after the other until the singing goes on.
@@ -128,27 +138,71 @@ impl Desk {
         self.jobs.readings(uri.to_owned(), l.lines.iter().map(|l| l.words.clone()).collect());
         None
     }
-    /// Who wrote the lyrics down, and how they can be read.
-    fn verse_foot(&mut self, ui: &mut Ui, a: Rect, l: &lyrics::Lyrics, flat: bool) {
+    /// What the lines of a song mean, once Google has said that. It is asked only if somebody wants to know.
+    fn meanings(&mut self, l: &lyrics::Lyrics) -> Option<Arc<Vec<String>>> {
+        if !self.extra.lyric_translated || !foreign(l) {
+            return None;
+        }
+        let mut words = std::hash::DefaultHasher::new();
+        l.lines.iter().for_each(|l| l.words.hash(&mut words));
+        let key = (words.finish(), i18n::current());
+        if let Some(found) = self.v.meanings.get(&key) {
+            return found.clone();
+        }
+        if self.v.meanings.len() >= 60 {
+            self.v.meanings.clear()
+        }
+        self.v.meanings.insert(key, None);
+        self.jobs.meanings(key, l.lines.iter().map(|l| l.words.clone()).collect());
+        None
+    }
+    /// Who wrote the lyrics down and translated them, and how they can be read.
+    fn verse_foot(&mut self, ui: &mut Ui, a: Rect, l: &lyrics::Lyrics, meanings: Option<&[String]>, flat: bool) {
         let provider = l.provider_display_name.as_deref().or(l.provider.as_deref()).unwrap_or(tr("Lyrics"));
+        let both = format!("{provider} · Google Translate");
         let (furigana, latin) = readings::wanted(l.lines.iter().map(|l| l.words.as_str()));
-        let chips = [(furigana, tr("Furigana"), &mut self.extra.no_furigana, false), (latin, tr("Romanization"), &mut self.extra.lyric_latin, true)];
-        let chips: Vec<_> = chips.into_iter().filter(|c| c.0).map(|c| (c.1, ui.ctx.measure(c.1, 12., Weight::Semibold).x + 20., c.2, c.3)).collect();
-        let taken = chips.iter().map(|c| c.1 + 6.).sum::<f32>();
+        let chips = [
+            (furigana, tr("Furigana"), &mut self.extra.no_furigana, false),
+            (latin, tr("Romanization"), &mut self.extra.lyric_latin, true),
+            (foreign(l), tr("Translation"), &mut self.extra.lyric_translated, true),
+        ];
+        let chips: Vec<_> = chips.into_iter().filter(|c| c.0).map(|c| (c.1, ui.ctx.measure(c.1, 12., Weight::Semibold).x, c.2, c.3)).collect();
+        let (count, words) = (chips.len() as f32, chips.iter().map(|c| c.1).sum::<f32>());
+        // In a narrow panel the words get closer to the edges of their chips, and then smaller.
+        let room = a.width() - 6. * (count - 1.).max(0.);
+        let edges = ((room - words) / count.max(1.)).clamp(12., 20.);
+        let scale = ((room - edges * count) / words.max(1.)).min(1.);
+        let taken = a.width() - room + words * scale + edges * count;
         let (size, color) = if flat { (13., Color::white(0.7)) } else { (12., MUTED) };
-        let wide = (ui.ctx.measure(provider, size, Weight::Medium).x + 2.).min((a.width() - taken - 12.).max(0.));
-        let mut x = if flat { 6. } else { (a.width() - wide - taken) * 0.5 };
-        text(ui, sub(a, x, 0., wide, a.height()), provider, size, Weight::Medium, color);
-        x = if flat { a.width() - taken } else { x + wide };
+        let mut gap = if chips.is_empty() { 0. } else { 6. };
+        let [short, long] = [provider, &both].map(|name| ui.ctx.measure(name, size, Weight::Medium).x + 2.);
+        let room = a.width() - taken - gap - 12.;
+        // Google has its place before it is asked, so no button moves away when somebody presses it.
+        let google = foreign(l) && long <= room;
+        let mut wide = if google { long } else { short };
+        if wide > room {
+            // Two letters of the name say nothing.
+            (wide, gap) = if room > 48. { (room, gap) } else { (0., 0.) }
+        }
+        let mut x = if flat { 6. } else { (a.width() - wide - gap - taken) * 0.5 };
+        let translated = google && meanings.is_some_and(|m| m.iter().any(|m| !m.is_empty()));
+        let (name, own) = if translated { (&both[..], long) } else { (provider, short.min(wide)) };
+        if wide > 0. {
+            text(ui, sub(a, if flat { x } else { x + wide - own }, 0., own, a.height()), name, size, Weight::Medium, color)
+        }
+        x = if flat { a.width() - taken } else { x + wide + gap };
         let mut pressed = false;
-        for (label, w, flag, on) in chips {
-            if chip(ui, label, sub(a, x + 6., a.height() * 0.5 - 12., w, 24.), label, *flag == on) {
+        for (label, words, flag, on) in chips {
+            let w = words * scale + edges;
+            if chip(ui, label, sub(a, x, a.height() * 0.5 - 12., w, 24.), label, *flag == on) {
                 *flag ^= true;
                 pressed = true
             }
             x += w + 6.
         }
         if pressed {
+            // What Google did not answer is asked for again.
+            self.v.meanings.retain(|_, m| m.as_ref().is_none_or(|m| !m.is_empty()));
             self.save()
         }
     }
@@ -190,6 +244,7 @@ impl Desk {
             return;
         };
         let found = self.readings(&song.uri, l);
+        let meanings = self.meanings(l);
         let show = [!self.extra.no_furigana, self.extra.lyric_latin];
         let synced = l.sync_type != "UNSYNCED";
         let playing = self.audio.is_playing();
@@ -235,7 +290,7 @@ impl Desk {
         let paper = card.map(|_| self.cover_color(Some((&song.art, song.color))).lerp(Color::WHITE, 0.72));
         let done = ui.in_rect(("verse", &song.uri, big, card.is_some()), b, |ui| {
             let now = clock(ui, pos, playing).saturating_add_signed(self.extra.offset as i64);
-            let source = (Arc::as_ptr(page.as_ref().unwrap()) as usize, found.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize));
+            let source = (Arc::as_ptr(page.as_ref().unwrap()) as usize, found.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize), meanings.as_ref().map_or(0, |m| Arc::as_ptr(m) as usize));
             let metric = ui.make_id(("metric", wrap.to_bits(), size.to_bits(), source, show, song.duration_ms));
             // What moves is kept apart from that, so it goes on when the lines are laid out anew.
             let id = ui.make_id(("motion", source.0));
@@ -250,13 +305,14 @@ impl Desk {
             let pad = size * if preview { 0.58 } else { 0.78 };
             let voice_gap = size * 0.24;
             let reading = |i: usize| found.as_ref().and_then(|r| r.get(i));
+            let meaning = |i: usize| meanings.as_ref().and_then(|m| m.get(i));
             // The rows and how high they are while they are shown.
             let laid: Rc<Vec<(Row, f32)>> = ui.ctx.try_get(metric).unwrap_or_else(|| {
                 let height = |r: &Row| match r.line {
                     Some(i) => {
-                        let mut h = Stack::new(ui, &l.lines[i].words, reading(i), show, &style).height;
+                        let mut h = Stack::new(ui, &l.lines[i].words, reading(i), meaning(i), show, &style).height;
                         for (j, _) in &r.also {
-                            h += voice_gap + Stack::new(ui, &l.lines[*j].words, reading(*j), show, &small_style).height;
+                            h += voice_gap + Stack::new(ui, &l.lines[*j].words, reading(*j), meaning(*j), show, &small_style).height;
                         }
                         h
                     }
@@ -377,8 +433,8 @@ impl Desk {
                     let mut voice_y = r.top() + pad * 0.5;
                     for (j, vwords, vstyle) in voices {
                         let text = &l.lines[j].words;
-                        let stack = Stack::new(ui, text, reading(j), show, vstyle);
-                        let Stack { main, base, ruby, latin, height } = stack;
+                        let stack = Stack::new(ui, text, reading(j), meaning(j), show, vstyle);
+                        let Stack { main, base, ruby, under, height } = stack;
                         let vr = rect(r.left(), voice_y, r.width(), height);
                         voice_y += height + voice_gap;
                         let (pressed, h) = if card == Some(false) {
@@ -448,8 +504,10 @@ impl Desk {
                                 ui.painter().text_scaled(at + *to, kana, bright, scale, origin)
                             }
                         }
-                        if let Some(l) = &latin {
-                            ui.painter().text_scaled(vec2(left(l), at.y + base), l, dim.lerp(WHITE, lit).fade(0.72), scale, origin)
+                        let mut y = at.y + base;
+                        for l in under.iter().flatten() {
+                            ui.painter().text_scaled(vec2(left(l), y), l, dim.lerp(WHITE, lit).fade(0.72), scale, origin);
+                            y += l.size.y
                         }
                     }
                 }
@@ -467,7 +525,7 @@ impl Desk {
         if card.is_some() {
             return;
         }
-        self.verse_foot(ui, rect(b.left(), a.top() + full + 6., width, 26.), l, flat || css::apple())
+        self.verse_foot(ui, rect(b.left(), a.top() + full + 6., width, 26.), l, meanings.as_ref().map(|m| &m[..]), flat || css::apple())
     }
 }
 

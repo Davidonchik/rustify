@@ -1905,6 +1905,10 @@ impl Desk {
             self.extra.lyric_latin ^= true;
             self.save()
         }
+        if self.setting_switch(ui, tr("Translation below each line (Google Translate)"), self.extra.lyric_translated) {
+            self.extra.lyric_translated ^= true;
+            self.save()
+        }
         if let Some(b) = self.setting(ui, tr("Timing adjustment")) {
             if icon(
                 ui,

@@ -227,6 +227,11 @@ impl ApiClient {
         decode_bytes(resp).await
     }
 
+    /// Sends a form to somebody else than Spotify, so without the token.
+    pub async fn post_public_form(&self, url: &str, agent: &str, form: &[(&str, &str)]) -> Result<Value, SpotifyError> {
+        decode_json(self.http.post(url).header(USER_AGENT, agent).form(form).send().await?).await
+    }
+
     /// Unauthenticated GET that hands over the body as it arrives. `offset`
     /// asks for the rest of a file after an interrupted download.
     pub async fn open_public(

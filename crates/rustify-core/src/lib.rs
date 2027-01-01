@@ -27,6 +27,7 @@ pub mod proxy;
 pub mod readings;
 pub mod spclient;
 pub mod time_zone;
+pub mod translation;
 pub mod user_data;
 mod proto;
 pub mod friends;

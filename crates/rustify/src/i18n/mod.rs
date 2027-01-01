@@ -90,6 +90,11 @@ languages! {
 }
 
 impl Language {
+    /// As in "pt-BR".
+    pub fn tag(self) -> &'static str {
+        self.info().tag
+    }
+
     /// Name shown in the language picker, always in that language.
     pub fn native_name(self) -> &'static str {
         self.info().name
@@ -214,7 +219,7 @@ pub fn current() -> Language {
 
 pub fn set(language: Language) {
     CURRENT.store(language.index() as u8, Ordering::Relaxed);
-    let tag = language.info().tag;
+    let tag = language.tag();
     let short = tag.split('-').next().unwrap_or(tag);
     let more = if language == Language::English { "" } else { ",en;q=0.8" };
     rustify_core::client::set_accept_language(Some(format!("{tag},{short};q=0.9{more}")));
