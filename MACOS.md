@@ -3,6 +3,8 @@
 Download the universal DMG or ZIP from [Releases](https://github.com/Davidonchik/rustify/releases/latest).
 Both support Apple Silicon and Intel Macs running macOS 12 or later.
 
+> The base uses [MIT](LICENSE). The [Rustify Public Source and Binary License v1.0](docs/licensing-v1/LICENSE.md) permit personal noncommercial builds and restrict redistribution. Review the [separate component terms](docs/licensing-v1/THIRD-PARTY-NOTICES.md) before redistribution.
+
 ## Building with GitHub Actions
 
 The **Release** workflow (`.github/workflows/release.yml`) builds both Mac

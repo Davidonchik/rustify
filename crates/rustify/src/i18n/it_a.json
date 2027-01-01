@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Impossibile installare l’aggiornamento",
  "Install zenity or kdialog to choose files.": "Installa zenity o kdialog per scegliere i file.",
  "Couldn’t load this item. Check your connection and try again.": "Impossibile caricare questo elemento. Controlla la connessione e riprova.",
+ "Couldn’t play this track. Skipping to the next one.": "Impossibile riprodurre questo brano. Passo al successivo.",
  "Couldn’t open Setup.": "Impossibile aprire il Setup.",
  "Couldn’t open this page": "Impossibile aprire questa pagina",
  "Couldn’t reach Spotify DJ. Try again.": "Impossibile raggiungere il DJ di Spotify. Riprova.",

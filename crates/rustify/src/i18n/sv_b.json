@@ -1,4 +1,5 @@
 {
+ "Save documents": "Spara dokument",
  "Muffled low-pass with slow underwater drift": "Dämpat lågpassfilter med långsam undervattenskänsla",
  "Music": "Musik",
  "Mute  ·  M": "Stäng av ljudet  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Spela mina gamla favoriter",
  "Play next": "Spela härnäst",
  "Play or pause": "Spela eller pausa",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "PlayPlay-resurser från SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "PlayPlay-resurser härledda från Spotify 1.3.14.3042.",
  "Playback": "Uppspelning",
  "Remove these files from the list": "Ta bort de här filerna från listan",
  "Separate files: {count}": "Separata filer: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Ta bort från biblioteket",
  "Remove from library?": "Vill du ta bort från biblioteket?",
  "Remove from playlist": "Ta bort från spellistan",
+ "Remove from queue": "Ta bort från kön",
  "Remove from search history": "Ta bort från sökhistoriken",
  "Removing Rustify…": "Tar bort Rustify…",
  "Rename": "Byt namn",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Kontrollera anslutningen och försök igen.",
  "No listening activity": "Ingen lyssningsaktivitet",
  "What the people you follow play on Spotify shows here.": "Här visas vad personer du följer spelar på Spotify.",
- "now": "nu"
+ "now": "nu",
+ "Snow": "Snö",
+ "Happy New Year!": "Gott nytt år!",
+ "Enjoying Rustify?": "Gillar du Rustify?",
+ "Star Rustify on GitHub": "Ge Rustify en stjärna på GitHub",
+ "Open GitHub and click Star": "Öppna GitHub och klicka på Star",
+ "Done": "Klar"
 }

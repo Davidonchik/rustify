@@ -1,4 +1,5 @@
 {
+ "Save documents": "Lưu tài liệu",
  "Muffled low-pass with slow underwater drift": "Âm nghẹt qua bộ lọc thông thấp, trôi chậm như dưới nước",
  "Music": "Nhạc",
  "Mute  ·  M": "Tắt tiếng  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Phát những bài tôi từng yêu thích",
  "Play next": "Phát tiếp theo",
  "Play or pause": "Phát hoặc tạm dừng",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Tài nguyên PlayPlay của SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Tài nguyên PlayPlay có nguồn gốc từ Spotify 1.3.14.3042.",
  "Playback": "Phát nhạc",
  "Remove these files from the list": "Xóa các tệp này khỏi danh sách",
  "Separate files: {count}": "Tệp riêng lẻ: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Xóa khỏi thư viện",
  "Remove from library?": "Xóa khỏi thư viện?",
  "Remove from playlist": "Xóa khỏi danh sách phát",
+ "Remove from queue": "Xóa khỏi danh sách chờ",
  "Remove from search history": "Xóa khỏi lịch sử tìm kiếm",
  "Removing Rustify…": "Đang gỡ Rustify…",
  "Rename": "Đổi tên",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Hãy kiểm tra kết nối rồi thử lại.",
  "No listening activity": "Chưa có hoạt động nghe",
  "What the people you follow play on Spotify shows here.": "Những gì người bạn theo dõi đang phát trên Spotify sẽ hiện ở đây.",
- "now": "vừa xong"
+ "now": "vừa xong",
+ "Snow": "Tuyết",
+ "Happy New Year!": "Chúc mừng năm mới!",
+ "Enjoying Rustify?": "Bạn thích Rustify chứ?",
+ "Star Rustify on GitHub": "Tặng sao cho Rustify trên GitHub",
+ "Open GitHub and click Star": "Mở GitHub và nhấn Star",
+ "Done": "Xong"
 }

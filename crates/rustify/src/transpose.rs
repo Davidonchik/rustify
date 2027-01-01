@@ -148,10 +148,14 @@ impl Desk {
     pub fn key_menu_id() -> Id {
         Id::new("key-menu")
     }
+    /// The song that plays, if it is one that can be moved into another key when played here.
+    pub fn adjustable(&self) -> Option<&Track> {
+        let t = self.audio.now_playing.as_ref()?;
+        (t.narration.is_none() && Transpose::moves(&t.uri)).then_some(t)
+    }
     /// The song that plays on this computer, if it can be moved into another key.
     pub fn movable(&self) -> Option<&Track> {
-        let t = self.audio.now_playing.as_ref()?;
-        (self.remote_target().is_none() && t.narration.is_none() && Transpose::moves(&t.uri)).then_some(t)
+        self.adjustable().filter(|_| self.remote_target().is_none())
     }
     /// How many semitones the song that plays here is moved.
     pub fn transposed(&self, uri: &str) -> i8 {

@@ -1,4 +1,5 @@
 {
+ "Save documents": "Simpan dokumen",
  "Muffled low-pass with slow underwater drift": "Penapis laluan rendah teredam yang hanyut perlahan seperti di dalam air",
  "Music": "Muzik",
  "Mute  ·  M": "Redam  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Mainkan lagu kegemaran lama saya",
  "Play next": "Mainkan seterusnya",
  "Play or pause": "Main atau jeda",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Sumber PlayPlay oleh SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Sumber PlayPlay diperoleh daripada Spotify 1.3.14.3042.",
  "Playback": "Main balik",
  "Remove these files from the list": "Alih keluar fail ini daripada senarai",
  "Separate files: {count}": "Fail berasingan: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Alih keluar daripada pustaka",
  "Remove from library?": "Alih keluar daripada pustaka?",
  "Remove from playlist": "Alih keluar daripada senarai main",
+ "Remove from queue": "Alih keluar daripada baris gilir",
  "Remove from search history": "Alih keluar daripada sejarah carian",
  "Removing Rustify…": "Mengalih keluar Rustify…",
  "Rename": "Namakan semula",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Semak sambungan anda dan cuba lagi.",
  "No listening activity": "Tiada aktiviti mendengar",
  "What the people you follow play on Spotify shows here.": "Apa yang dimainkan di Spotify oleh orang yang anda ikuti akan dipaparkan di sini.",
- "now": "baru sahaja"
+ "now": "baru sahaja",
+ "Snow": "Salji",
+ "Happy New Year!": "Selamat Tahun Baharu!",
+ "Enjoying Rustify?": "Suka Rustify?",
+ "Star Rustify on GitHub": "Berikan bintang kepada Rustify di GitHub",
+ "Open GitHub and click Star": "Buka GitHub dan klik Star",
+ "Done": "Selesai"
 }

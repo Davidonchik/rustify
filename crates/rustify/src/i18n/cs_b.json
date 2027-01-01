@@ -1,4 +1,5 @@
 {
+ "Save documents": "Uložit dokumenty",
  "Muffled low-pass with slow underwater drift": "Tlumený zvuk s pomalým vlněním jako pod vodou",
  "Music": "Hudba",
  "Mute  ·  M": "Ztlumit  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Pusť moje staré oblíbené skladby",
  "Play next": "Přehrát jako další",
  "Play or pause": "Přehrát nebo pozastavit",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Zdroje PlayPlay od SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Zdroje PlayPlay odvozené z Spotify 1.3.14.3042.",
  "Playback": "Přehrávání",
  "Remove these files from the list": "Odebrat tyto soubory ze seznamu",
  "Separate files: {count}": "Samostatné soubory: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Odebrat z knihovny",
  "Remove from library?": "Odebrat z knihovny?",
  "Remove from playlist": "Odebrat z playlistu",
+ "Remove from queue": "Odebrat z fronty",
  "Remove from search history": "Odebrat z historie hledání",
  "Removing Rustify…": "Odebírání Rustify…",
  "Rename": "Přejmenovat",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Zkontroluj připojení a zkus to znovu.",
  "No listening activity": "Žádná aktivita poslechu",
  "What the people you follow play on Spotify shows here.": "Tady se zobrazí, co na Spotify poslouchají lidé, které sleduješ.",
- "now": "teď"
+ "now": "teď",
+ "Snow": "Sníh",
+ "Happy New Year!": "Šťastný nový rok!",
+ "Enjoying Rustify?": "Líbí se vám Rustify?",
+ "Star Rustify on GitHub": "Dejte Rustify hvězdičku na GitHubu",
+ "Open GitHub and click Star": "Otevřete GitHub a klikněte na Star",
+ "Done": "Hotovo"
 }

@@ -1,4 +1,5 @@
 {
+ "Save documents": "Зберегти документи",
  "Muffled low-pass with slow underwater drift": "Приглушений звук із повільним підводним плином",
  "Music": "Музика",
  "Mute  ·  M": "Без звуку  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Увімкни мої давні улюблені пісні",
  "Play next": "Відтворити наступним",
  "Play or pause": "Відтворення або пауза",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Ресурси PlayPlay від SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Ресурси PlayPlay отримані з Spotify 1.3.14.3042.",
  "Playback": "Відтворення",
  "Remove these files from the list": "Прибрати ці файли зі списку",
  "Separate files: {count}": "Окремі файли: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Вилучити з медіатеки",
  "Remove from library?": "Вилучити з медіатеки?",
  "Remove from playlist": "Вилучити з плейліста",
+ "Remove from queue": "Вилучити з черги",
  "Remove from search history": "Вилучити з історії пошуку",
  "Removing Rustify…": "Видалення Rustify…",
  "Rename": "Перейменувати",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Перевірте з’єднання й спробуйте ще раз.",
  "No listening activity": "Немає активності прослуховування",
  "What the people you follow play on Spotify shows here.": "Тут буде те, що слухають у Spotify люди, на яких ви підписані.",
- "now": "зараз"
+ "now": "зараз",
+ "Snow": "Сніг",
+ "Happy New Year!": "З Новим роком!",
+ "Enjoying Rustify?": "Подобається Rustify?",
+ "Star Rustify on GitHub": "Поставити зірку Rustify на GitHub",
+ "Open GitHub and click Star": "Відкрийте GitHub і натисніть Star",
+ "Done": "Готово"
 }

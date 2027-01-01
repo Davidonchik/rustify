@@ -1,4 +1,5 @@
 {
+ "Save documents": "Dokumente speichern",
  "Columns": "Spalten",
  "Discography": "Diskografie",
  "Popular releases": "Beliebte Veröffentlichungen",
@@ -76,7 +77,7 @@
  "Play my old favorites": "Meine alten Favoriten abspielen",
  "Play next": "Als Nächstes abspielen",
  "Play or pause": "Abspielen oder pausieren",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "PlayPlay-Ressourcen von SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "PlayPlay-Ressourcen abgeleitet von Spotify 1.3.14.3042.",
  "Playback": "Wiedergabe",
  "Remove these files from the list": "Diese Dateien aus der Liste entfernen",
  "Separate files: {count}": "Einzelne Dateien: {count}",
@@ -134,6 +135,7 @@
  "Remove from library": "Aus Bibliothek entfernen",
  "Remove from library?": "Aus Bibliothek entfernen?",
  "Remove from playlist": "Aus Playlist entfernen",
+ "Remove from queue": "Aus Warteschlange entfernen",
  "Remove from search history": "Aus Suchverlauf entfernen",
  "Removing Rustify…": "Rustify wird entfernt…",
  "Rename": "Umbenennen",
@@ -984,5 +986,11 @@
  "Check your connection and try again.": "Prüfe deine Verbindung und versuche es erneut.",
  "No listening activity": "Keine Höraktivität",
  "What the people you follow play on Spotify shows here.": "Was die Leute, denen du folgst, auf Spotify hören, erscheint hier.",
- "now": "jetzt"
+ "now": "jetzt",
+ "Snow": "Schnee",
+ "Happy New Year!": "Frohes neues Jahr!",
+ "Enjoying Rustify?": "Gefällt dir Rustify?",
+ "Star Rustify on GitHub": "Gib Rustify einen Stern auf GitHub",
+ "Open GitHub and click Star": "Öffne GitHub und klicke auf Star",
+ "Done": "Fertig"
 }

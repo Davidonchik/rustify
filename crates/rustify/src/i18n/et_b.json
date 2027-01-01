@@ -1,4 +1,5 @@
 {
+ "Save documents": "Salvesta dokumendid",
  "Muffled low-pass with slow underwater drift": "Summutatud heli aeglase veealuse hõljumisega",
  "Music": "Muusika",
  "Mute  ·  M": "Vaigista  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Mängi mu vanu lemmikuid",
  "Play next": "Esita järgmisena",
  "Play or pause": "Esita või peata",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "PlayPlay ressursid: SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "PlayPlay ressursid, tuletatud Spotify 1.3.14.3042-st.",
  "Playback": "Esitus",
  "Remove these files from the list": "Eemalda need failid loendist",
  "Separate files: {count}": "Eraldi failid: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Eemalda kogust",
  "Remove from library?": "Kas eemaldada kogust?",
  "Remove from playlist": "Eemalda esitusloendist",
+ "Remove from queue": "Eemalda järjekorrast",
  "Remove from search history": "Eemalda otsinguajaloost",
  "Removing Rustify…": "Rustify eemaldamine…",
  "Rename": "Nimeta ümber",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Kontrolli ühendust ja proovi uuesti.",
  "No listening activity": "Kuulamistegevust pole",
  "What the people you follow play on Spotify shows here.": "Siin kuvatakse, mida sinu jälgitavad inimesed Spotifys kuulavad.",
- "now": "praegu"
+ "now": "praegu",
+ "Snow": "Lumi",
+ "Happy New Year!": "Head uut aastat!",
+ "Enjoying Rustify?": "Kas sulle meeldib Rustify?",
+ "Star Rustify on GitHub": "Anna Rustifyle GitHubis täht",
+ "Open GitHub and click Star": "Ava GitHub ja klõpsa nupul Star",
+ "Done": "Valmis"
 }

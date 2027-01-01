@@ -1,4 +1,5 @@
 {
+ "Save documents": "שמירת מסמכים",
  "Muffled low-pass with slow underwater drift": "צליל עמום בלי גבוהים, עם סחיפה איטית כמו מתחת למים",
  "Music": "מוזיקה",
  "Mute  ·  M": "השתקה  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "להשמיע שירים ישנים שאהבתי",
  "Play next": "השמעה כבא בתור",
  "Play or pause": "הפעלה או השהיה",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "משאבי PlayPlay מאת SpotiRip-Lossless, ברישיון CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "משאבי PlayPlay נגזרו מ-Spotify 1.3.14.3042.",
  "Playback": "השמעה",
  "Remove these files from the list": "הסרת הקבצים האלה מהרשימה",
  "Separate files: {count}": "קבצים נפרדים: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "הסרה מהספרייה",
  "Remove from library?": "להסיר מהספרייה?",
  "Remove from playlist": "הסרה מהפלייליסט",
+ "Remove from queue": "הסרה מהתור",
  "Remove from search history": "הסרה מהיסטוריית החיפושים",
  "Removing Rustify…": "מתבצעת הסרה של Rustify…",
  "Rename": "שינוי שם",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "יש לבדוק את החיבור ולנסות שוב.",
  "No listening activity": "אין פעילות האזנה",
  "What the people you follow play on Spotify shows here.": "כאן יופיע מה שמנגנים ב-Spotify האנשים שבמעקב שלך.",
- "now": "עכשיו"
+ "now": "עכשיו",
+ "Snow": "שלג",
+ "Happy New Year!": "שנה טובה!",
+ "Enjoying Rustify?": "אהבת את Rustify?",
+ "Star Rustify on GitHub": "אפשר לתת כוכב ל־Rustify ב־GitHub",
+ "Open GitHub and click Star": "יש לפתוח את GitHub וללחוץ על Star",
+ "Done": "סיום"
 }

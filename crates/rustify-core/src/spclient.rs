@@ -18,8 +18,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
-const PLAYPLAY_APP_VERSION: &str = "130800620";
-const PLAYPLAY_USER_AGENT: &str = "Spotify/130800620 Linux/0 (PC desktop)";
+const PLAYPLAY_APP_VERSION: &str = "131403042";
+const PLAYPLAY_USER_AGENT: &str =
+    "Spotify/131403042 Win32_x86_64/Windows 10 (10.0.26300; x64)";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
@@ -244,8 +245,10 @@ pub fn restore_format_access(dir: &Path, account: &str) {
             if let Ok(mut access) = shared_format_access().lock() {
                 access.granted = saved.granted.into_iter().filter(|f| *f <= 32).collect();
                 for (format, until) in saved.refused {
-                    if format <= 32 && until > now {
-                        access.refused.insert(format, Instant::now() + Duration::from_secs(until - now));
+                    // The clock may have been wrong when this was written.
+                    let left = Duration::from_secs(until.saturating_sub(now)).min(REFUSAL_TTL);
+                    if format <= 32 && !left.is_zero() {
+                        access.refused.insert(format, Instant::now() + left);
                     }
                 }
             }
@@ -263,8 +266,8 @@ fn remember_format_access() {
         let refused = access
             .refused
             .iter()
-            .filter_map(|(&format, &at)| {
-                let left = REFUSAL_TTL.saturating_sub(at.elapsed());
+            .filter_map(|(&format, until)| {
+                let left = until.saturating_duration_since(Instant::now());
                 (!left.is_zero()).then(|| (format, now + left.as_secs()))
             })
             .collect();
@@ -300,6 +303,7 @@ const REFUSAL_TTL: Duration = Duration::from_secs(60 * 60);
 #[derive(Default)]
 struct FormatAccess {
     granted: HashSet<u32>,
+    /// Until when each refusal holds.
     refused: HashMap<u32, Instant>,
 }
 
@@ -317,7 +321,7 @@ impl FormatAccess {
     fn is_refused(&self, format: u32) -> bool {
         self.refused
             .get(&format)
-            .is_some_and(|at| at.elapsed() < REFUSAL_TTL)
+            .is_some_and(|&until| Instant::now() < until)
     }
 
     /// Records one track's outcome. A track that is refused in every format is
@@ -326,7 +330,7 @@ impl FormatAccess {
     fn learn(&mut self, granted: u32, refused: &[u32]) {
         for &format in refused {
             self.granted.remove(&format);
-            self.refused.insert(format, Instant::now());
+            self.refused.insert(format, Instant::now() + REFUSAL_TTL);
         }
         self.granted.insert(granted);
         self.refused.remove(&granted);
@@ -426,13 +430,6 @@ fn shared_memory_cache() -> &'static Mutex<VecDeque<MemoryAudio>> {
     CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
-// One PlayPlay VM copy at a time keeps background fetches from stacking
-// several large decryption memory images.
-fn shared_playplay() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
 impl SpClient {
     pub fn new(api: ApiClient) -> Self {
         Self { api, quality: None }
@@ -507,6 +504,23 @@ impl SpClient {
             .unwrap_or(playlist_id);
         let url = format!("{SPCLIENT_BASE}{PATH_PLAYLIST_V2}{id}?format=json");
         self.api.get_json(&url).await
+    }
+
+    /// Raw protobuf of GET /playlist/v2/playlist/{id} through the `mix` and `auto` lenses.
+    pub(crate) async fn playlist_v2_mix(&self, playlist_id: &str) -> Result<Vec<u8>, SpotifyError> {
+        let id = playlist_id
+            .strip_prefix("spotify:playlist:")
+            .unwrap_or(playlist_id);
+        let url = format!("{SPCLIENT_BASE}{PATH_PLAYLIST_V2}{id}");
+        self.api
+            .get_with_headers(
+                &url,
+                &[
+                    ("Accept", "application/x-protobuf"),
+                    ("spotify-apply-lenses", "mix,auto"),
+                ],
+            )
+            .await
     }
 
     /// `[verified]` GET /playlist/v2/user/{username}/rootlist?format=json
@@ -820,19 +834,28 @@ impl SpClient {
                 }
             };
             loop {
-                match resp.chunk().await {
-                    Ok(Some(data)) => {
+                // A stalled CDN connection must not keep the decoder waiting forever.
+                let next = tokio::time::timeout(Duration::from_secs(8), resp.chunk()).await;
+                match next {
+                    Err(_) => {
+                        last = Some(SpotifyError::Io(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "audio download stalled",
+                        )));
+                        break;
+                    }
+                    Ok(Ok(Some(data))) => {
                         offset += data.len() as u64;
                         if out.send(Chunk::Data(data.to_vec())).is_err() {
                             // The reason is reported by the decryption side.
                             return Ok(());
                         }
                     }
-                    Ok(None) => {
+                    Ok(Ok(None)) => {
                         let _ = out.send(Chunk::End);
                         return Ok(());
                     }
-                    Err(e) => {
+                    Ok(Err(e)) => {
                         last = Some(e.into());
                         break;
                     }
@@ -962,14 +985,13 @@ impl SpClient {
     }
 
     /// Whether `other` is the song `uri` under another address. Spotify also answers
-    /// with songs that only stand in for one that is gone. When nothing can be asked
-    /// right now the answer is yes, as playing the song would fail just the same.
-    async fn is_same_song(&self, uri: &str, other: &str) -> bool {
+    /// with songs that only stand in for one that is gone.
+    async fn is_same_song(&self, uri: &str, other: &str) -> Result<bool, SpotifyError> {
         let (uri, other) = ([uri], [other]);
         let (a, b) = tokio::join!(self.extended_metadata(&uri, 10), self.extended_metadata(&other, 10));
-        let (Ok(a), Ok(b)) = (a, b) else { return true };
+        let (a, b) = (a?, b?);
         let song = |raw: &[u8]| extension_value(raw).ok().and_then(Identity::parse);
-        matches!((song(&a), song(&b)), (Some(a), Some(b)) if a.is(&b))
+        Ok(matches!((song(&a), song(&b)), (Some(a), Some(b)) if a.is(&b)))
     }
 
     /// Fetch extended-metadata audio file entries (Ogg/FLAC/AAC formats), and how loud the song is.
@@ -1036,10 +1058,11 @@ impl SpClient {
                 body,
                 &[
                     ("Client-Token", client_token),
-                    ("App-Platform", "Linux"),
+                    ("App-Platform", "Win32_x86_64"),
                     ("Spotify-App-Version", PLAYPLAY_APP_VERSION),
                     ("User-Agent", PLAYPLAY_USER_AGENT),
-                    ("Content-Type", "application/x-www-form-urlencoded"),
+                    ("Content-Type", "application/x-protobuf"),
+                    ("Accept", "application/protobuf"),
                     ("Origin", SPCLIENT_BASE),
                 ],
             )
@@ -1177,21 +1200,12 @@ impl SpClient {
         let mut enc = self
             .download_audio_interactive(chosen.format, &chosen.file_id)
             .await?;
-        {
-            let _playplay = shared_playplay()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let mut engine = PlayPlayEngine::new()
-                .map_err(|e| SpotifyError::Io(std::io::Error::other(e.to_string())))?;
-            let key = engine
-                .derive(&license)
-                .map_err(|e| SpotifyError::Io(std::io::Error::other(e.to_string())))?;
-            engine
-                .init_cipher(&key)
-                .map_err(|e| SpotifyError::Io(std::io::Error::other(e.to_string())))?;
-            engine
-                .decrypt(0, &mut enc)
-                .map_err(|e| SpotifyError::Io(std::io::Error::other(e.to_string())))?;
+        let mut engine = PlayPlayEngine::new().map_err(engine_error)?;
+        let key = engine.derive(&license).map_err(engine_error)?;
+        engine.init_cipher(&key).map_err(engine_error)?;
+        engine.decrypt(0, &mut enc).map_err(engine_error)?;
+        if !(enc.starts_with(b"OggS") || enc.starts_with(b"fLaC")) {
+            return Err(engine_error("decrypted data is not audio"));
         }
         // Some Spotify Ogg objects carry trailing container padding; decode
         // handles trimming, but keep decryption output byte-exact here.
@@ -1200,6 +1214,7 @@ impl SpClient {
 
     /// Fetches what the first track of a session would otherwise wait for.
     pub async fn warm_up(&self) {
+        crate::playplay::preload();
         let _ = self.client_token_cached().await;
     }
 
@@ -1260,7 +1275,8 @@ impl SpClient {
             result => return result,
         };
         for uri in self.alternative_tracks(track_uri).await.unwrap_or_default() {
-            if !self.is_same_song(track_uri, &uri).await {
+            // When it can't be asked right now, playing the song would fail just the same.
+            if !self.is_same_song(track_uri, &uri).await.unwrap_or(true) {
                 continue;
             }
             match self
@@ -1293,10 +1309,8 @@ impl SpClient {
                 ),
             });
         }
+        crate::playplay::preload();
         let memory_key = format!("{}|{cache_uri}", quality.cache_tag());
-        // Unpacking the decryption engine takes about as long as a request, so
-        // it runs next to them.
-        let engine = tokio::task::spawn_blocking(PlayPlayEngine::new);
         let (files, loudness, token) = match files {
             Some(Ok((files, loudness))) => (files, loudness, self.client_token_cached().await?),
             Some(Err(e)) => return Err(e),
@@ -1353,7 +1367,7 @@ impl SpClient {
                     Ok(license) => {
                         let format = file.format;
                         learn_format_access(format, &refused);
-                        let engine = engine.await.map_err(engine_error)?.map_err(engine_error)?;
+                        let engine = PlayPlayEngine::new().map_err(engine_error)?;
                         let entry = cache.and_then(|c| c.begin_tagged(cache_uri, format, quality.cache_tag()).ok());
                         let audio = match entry.as_ref().and_then(|e| e.file().ok()) {
                             Some(file) => GrowingAudio::in_file(file),
@@ -1449,18 +1463,19 @@ impl SpClient {
 
     /// Official track relinking. Returns the playable audio track URI when
     /// Spotify maps a track to another edition (e.g. explicit -> clean), or
-    /// provides a separate video version alongside the audio track.
-    pub async fn resolved_track_uri(&self, uri: &str) -> Option<String> {
+    /// provides a separate video version alongside the audio track. `None` is
+    /// Spotify's answer that there is no other one, not a failed request.
+    pub async fn resolved_track_uri(&self, uri: &str) -> Result<Option<String>, SpotifyError> {
         if !uri.starts_with("spotify:track:") {
-            return None;
+            return Ok(None);
         }
         let url = format!(
             "{SPCLIENT_BASE}{PATH_TRACK_PLAYBACK_MEDIA}{}?manifestFileFormat=file_ids_mp3",
             encode_segment(uri)
         );
-        let v = self.api.get_json(&url).await.ok()?;
-        let other = playback_audio_uri(&v, uri)?;
-        self.is_same_song(uri, &other).await.then_some(other)
+        let v = self.api.get_json(&url).await?;
+        let Some(other) = playback_audio_uri(&v, uri) else { return Ok(None) };
+        Ok(self.is_same_song(uri, &other).await?.then_some(other))
     }
 }
 
@@ -1924,8 +1939,27 @@ mod tests {
             assert!(access.granted.contains(&1));
             assert!(access.is_refused(2));
         }
+        // A restart does not start the hour again, and neither does a clock that was wrong.
+        let path = format_store().lock().unwrap().clone().unwrap();
+        let refused = || serde_json::from_slice::<SavedFormatAccess>(&std::fs::read(&path).unwrap()).unwrap().refused;
+        let hour = REFUSAL_TTL.as_secs();
+        for (left, most) in [(60, 60), (u64::from(u32::MAX), hour)] {
+            let saved = SavedFormatAccess { granted: vec![1], refused: vec![(2, unix_seconds() + left)] };
+            std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+            restore_format_access(&dir, "night");
+            learn_format_access(0, &[]);
+            assert!(matches!(refused()[..], [(2, until)] if until <= unix_seconds() + most), "{:?}", refused());
+        }
         reset_format_access();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_an_answer_a_song_is_not_taken_for_another() {
+        // Without a token the requests fail before they are sent.
+        let sp = SpClient::new(ApiClient::new(""));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(rt.block_on(sp.is_same_song("spotify:track:a", "spotify:track:b")).is_err());
     }
 
     #[test]
@@ -1998,10 +2032,8 @@ mod tests {
         assert_eq!(order(&access, AudioQuality::VeryHigh, &offered), [1, 0, 2]);
         assert!(access.granted.contains(&1) && !access.granted.contains(&2));
 
-        if let Some(old) = Instant::now().checked_sub(REFUSAL_TTL) {
-            access.refused.insert(2, old);
-            assert_eq!(order(&access, AudioQuality::VeryHigh, &offered), [2, 1, 0]);
-        }
+        access.refused.insert(2, Instant::now());
+        assert_eq!(order(&access, AudioQuality::VeryHigh, &offered), [2, 1, 0]);
         // Granted after all, for example after an upgrade.
         access.learn(22, &[]);
         let lossless = order(&access, AudioQuality::Lossless, &offered);

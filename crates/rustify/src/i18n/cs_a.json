@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Aktualizaci se nepodařilo nainstalovat",
  "Install zenity or kdialog to choose files.": "Pro výběr souborů si nainstaluj zenity nebo kdialog.",
  "Couldn’t load this item. Check your connection and try again.": "Položku se nepodařilo načíst. Zkontroluj připojení a zkus to znovu.",
+ "Couldn’t play this track. Skipping to the next one.": "Skladbu se nepodařilo přehrát. Přesouvám na další.",
  "Couldn’t open Setup.": "Instalátor se nepodařilo otevřít.",
  "Couldn’t open this page": "Tuto stránku se nepodařilo otevřít",
  "Couldn’t reach Spotify DJ. Try again.": "Spotify DJ není dostupný. Zkus to znovu.",

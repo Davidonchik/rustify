@@ -2,13 +2,15 @@
 name = "rustify-core"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file = "../../docs/licensing-v1/THIRD-PARTY-NOTICES.md"
+publish = false
 
 [features]
 # Reports of what Spotify answers, for the lab of the app.
 lab = []
 
 [dependencies]
+tempfile = "3"
 rustify-proto = { path = "../rustify-proto" }
 rustify-audio = { path = "../rustify-audio" }
 serde.workspace = true
@@ -24,12 +26,6 @@ flate2 = { version = "1", features = ["zlib-rs"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 zeroize = "1"
 
-[target.'cfg(windows)'.dev-dependencies]
-tempfile = "3"
-
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
 zeroize = "1"
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-tempfile = "3"

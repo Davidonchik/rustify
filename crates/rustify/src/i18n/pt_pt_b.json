@@ -1,4 +1,5 @@
 {
+ "Save documents": "Guardar documentos",
  "Muffled low-pass with slow underwater drift": "Passa-baixo abafado com uma lenta oscilação subaquática",
  "Music": "Música",
  "Mute  ·  M": "Silenciar  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Põe a tocar as minhas favoritas de antigamente",
  "Play next": "Reproduzir a seguir",
  "Play or pause": "Reproduzir ou pausar",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Recursos do PlayPlay por SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Recursos do PlayPlay derivados do Spotify 1.3.14.3042.",
  "Playback": "Reprodução",
  "Remove these files from the list": "Remover estes ficheiros da lista",
  "Separate files: {count}": "Ficheiros avulsos: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Remover da biblioteca",
  "Remove from library?": "Remover da biblioteca?",
  "Remove from playlist": "Remover da playlist",
+ "Remove from queue": "Remover da fila",
  "Remove from search history": "Remover do histórico de pesquisas",
  "Removing Rustify…": "A remover o Rustify…",
  "Rename": "Mudar o nome",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Verifica a tua ligação e tenta novamente.",
  "No listening activity": "Sem atividade de audição",
  "What the people you follow play on Spotify shows here.": "O que as pessoas que segues estão a ouvir no Spotify aparece aqui.",
- "now": "agora"
+ "now": "agora",
+ "Snow": "Neve",
+ "Happy New Year!": "Feliz Ano Novo!",
+ "Enjoying Rustify?": "Gostas do Rustify?",
+ "Star Rustify on GitHub": "Dá uma estrela ao Rustify no GitHub",
+ "Open GitHub and click Star": "Abre o GitHub e clica em Star",
+ "Done": "Concluído"
 }

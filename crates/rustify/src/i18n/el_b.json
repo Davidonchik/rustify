@@ -1,4 +1,5 @@
 {
+ "Save documents": "Αποθήκευση εγγράφων",
  "Muffled low-pass with slow underwater drift": "Πνιχτό χαμηλοπερατό φίλτρο με αργή υποβρύχια κίνηση",
  "Music": "Μουσική",
  "Mute  ·  M": "Σίγαση  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Παίξε τα παλιά αγαπημένα μου",
  "Play next": "Αναπαραγωγή αμέσως μετά",
  "Play or pause": "Αναπαραγωγή ή παύση",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Πόροι PlayPlay από το SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Πόροι PlayPlay προερχόμενοι από το Spotify 1.3.14.3042.",
  "Playback": "Αναπαραγωγή",
  "Remove these files from the list": "Αφαίρεση αυτών των αρχείων από τη λίστα",
  "Separate files: {count}": "Μεμονωμένα αρχεία: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Αφαίρεση από τη βιβλιοθήκη",
  "Remove from library?": "Αφαίρεση από τη βιβλιοθήκη;",
  "Remove from playlist": "Αφαίρεση από την playlist",
+ "Remove from queue": "Αφαίρεση από την ουρά",
  "Remove from search history": "Αφαίρεση από το ιστορικό αναζήτησης",
  "Removing Rustify…": "Κατάργηση του Rustify…",
  "Rename": "Μετονομασία",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Έλεγξε τη σύνδεσή σου και δοκίμασε ξανά.",
  "No listening activity": "Καμία δραστηριότητα ακρόασης",
  "What the people you follow play on Spotify shows here.": "Εδώ εμφανίζεται τι ακούν στο Spotify τα άτομα που ακολουθείς.",
- "now": "τώρα"
+ "now": "τώρα",
+ "Snow": "Χιόνι",
+ "Happy New Year!": "Καλή χρονιά!",
+ "Enjoying Rustify?": "Σου αρέσει το Rustify;",
+ "Star Rustify on GitHub": "Δώσε ένα αστέρι στο Rustify στο GitHub",
+ "Open GitHub and click Star": "Άνοιξε το GitHub και πάτησε Star",
+ "Done": "Τέλος"
 }

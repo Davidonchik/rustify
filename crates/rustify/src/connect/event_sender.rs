@@ -18,6 +18,9 @@ const APP_ID: [u8; 16] = [
     0x4c, 0x26, 0x9c, 0xe7, 0xad, 0xd4, 0x77, 0x76, 0xa4, 0x1a, 0xf1, 0x4c, 0xf6, 0x8d, 0x9c, 0xac,
 ];
 
+/// How long to wait before a play is sent again.
+const RETRY: [Duration; 4] = [Duration::from_secs(2), Duration::from_secs(15), Duration::from_secs(60), Duration::from_secs(300)];
+
 #[derive(Serialize, Deserialize, Default)]
 struct Saved {
     installation_id: String,
@@ -43,16 +46,36 @@ pub struct PlayReport {
     pub duration_ms: u64,
 }
 
+/// Longer gaps between two looks at the player are not heard, as when the computer sleeps.
+const MAX_TICK: Duration = Duration::from_secs(2);
+
 struct Playing {
     track_uri: String,
     context_uri: String,
-    finished_serial: u64,
+    /// The start of the song and how often one had finished by then, which are new for each play.
+    play: (u64, u64),
     context_index: u32,
     shuffle: bool,
     listened_ms: u64,
     duration_ms: u64,
     last_tick: Instant,
     was_playing: bool,
+    /// When it was last heard.
+    heard_ms: u64,
+}
+
+impl Playing {
+    fn report(self) -> Option<PlayReport> {
+        should_report(self.listened_ms, self.duration_ms).then(|| PlayReport {
+            track_uri: self.track_uri,
+            context_uri: self.context_uri,
+            context_index: self.context_index,
+            shuffle: self.shuffle,
+            start_ms: self.heard_ms.saturating_sub(self.listened_ms),
+            end_ms: self.heard_ms,
+            duration_ms: self.listened_ms,
+        })
+    }
 }
 
 pub struct PlayTracker {
@@ -64,70 +87,93 @@ impl PlayTracker {
         Self { current: None }
     }
 
+    /// Counts what was heard since the last look, and returns the play that is over by now.
     pub fn observe(&mut self, s: &PlayerState, now: Instant, wall_ms: u64) -> Option<PlayReport> {
-        let uri = s.now_playing.as_ref().map(|t| t.uri.clone());
-        let valid = uri.as_deref().is_some_and(reportable);
-        let context = if s.context_uri.starts_with("spotify:")
-            && !s.context_uri.starts_with("spotify:local")
-        {
-            s.context_uri.clone()
-        } else {
-            uri.clone().unwrap_or_default()
-        };
-        let same = valid
-            && self.current.as_ref().is_some_and(|c| {
-                Some(c.track_uri.as_str()) == uri.as_deref()
-                    && c.finished_serial == s.finished_serial
-                    && c.context_index as usize == s.context_index
-                    && c.context_uri == context
-            });
+        let uri = s.now_playing.as_ref().map(|t| t.uri.as_str()).filter(|u| reportable(u));
+        let play = (s.playback_generation, s.finished_serial);
         let playing = s.is_playing() && !s.audio_loading;
-        let mut report = None;
-        if let Some(mut cur) = self.current.take() {
-            let elapsed = now.saturating_duration_since(cur.last_tick).as_millis() as u64;
+        if let Some(cur) = &mut self.current {
             if cur.was_playing {
-                cur.listened_ms = cur.listened_ms.saturating_add(elapsed);
+                let elapsed = now.saturating_duration_since(cur.last_tick).min(MAX_TICK);
+                cur.listened_ms += elapsed.as_millis() as u64;
+                cur.heard_ms = wall_ms;
             }
-            if same {
+            cur.last_tick = now;
+            // Its place in the list may change while it plays, and is no new play.
+            if uri == Some(&cur.track_uri) && cur.play == play {
                 cur.duration_ms = s.duration_ms;
                 cur.shuffle = s.shuffle;
-                cur.last_tick = now;
                 cur.was_playing = playing;
-                self.current = Some(cur);
                 return None;
             }
-            if cur.was_playing && should_report(cur.listened_ms, cur.duration_ms) {
-                report = Some(PlayReport {
-                    track_uri: cur.track_uri,
-                    context_uri: cur.context_uri,
-                    context_index: cur.context_index,
-                    shuffle: cur.shuffle,
-                    start_ms: wall_ms.saturating_sub(cur.listened_ms),
-                    end_ms: wall_ms,
-                    duration_ms: cur.listened_ms.max(1),
-                });
+        }
+        let over = self.finish();
+        self.current = uri.map(|uri| Playing {
+            track_uri: uri.into(),
+            context_uri: Some(s.context_uri.as_str())
+                .filter(|c| c.starts_with("spotify:") && !c.starts_with("spotify:local"))
+                .unwrap_or(uri)
+                .into(),
+            play,
+            context_index: s.context_index as u32,
+            shuffle: s.shuffle,
+            listened_ms: 0,
+            duration_ms: s.duration_ms,
+            last_tick: now,
+            was_playing: playing,
+            heard_ms: wall_ms,
+        });
+        over
+    }
+
+    /// The play so far, as nothing more is heard of it.
+    pub fn finish(&mut self) -> Option<PlayReport> {
+        self.current.take()?.report()
+    }
+}
+
+/// Reports what is played while Connect is on. It does not need the connection to other devices, which
+/// may be lost in the middle of a song. `idle` is false until the last play is on its way to Spotify.
+pub async fn run(session: AuthSession, player: Player, id: String, mut on: watch::Receiver<bool>, idle: watch::Sender<bool>) {
+    loop {
+        if on.wait_for(|on| *on).await.is_err() {
+            return;
+        }
+        idle.send_replace(false);
+        let sender = http_client().ok().map(|http| Sender::new(&session, http, &id));
+        let last = follow(|| player.snapshot(), &mut on, |report| {
+            if let Some(sender) = &sender {
+                sender.report(report)
             }
+        })
+        .await;
+        if let (Some(report), Some(sender)) = (last, &sender) {
+            let _ = timeout(Duration::from_secs(3), sender.send(report)).await;
         }
-        if valid {
-            let track_uri = uri.unwrap();
-            let context_uri = if context.is_empty() {
-                track_uri.clone()
-            } else {
-                context
-            };
-            self.current = Some(Playing {
-                track_uri,
-                context_uri,
-                finished_serial: s.finished_serial,
-                context_index: s.context_index as u32,
-                shuffle: s.shuffle,
-                listened_ms: 0,
-                duration_ms: s.duration_ms,
-                last_tick: now,
-                was_playing: playing,
-            });
+        idle.send_replace(true);
+        // Nobody is left who could turn it off.
+        if on.has_changed().is_err() {
+            return;
         }
-        report
+    }
+}
+
+/// Hands over each play when it ends, until `on` is false. The last one is returned.
+async fn follow(state: impl Fn() -> Arc<PlayerState>, on: &mut watch::Receiver<bool>, mut out: impl FnMut(PlayReport)) -> Option<PlayReport> {
+    let mut tracker = PlayTracker::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        let stop = tokio::select! {
+            _ = on.wait_for(|on| !*on) => true,
+            _ = tick.tick() => false,
+        };
+        if let Some(report) = tracker.observe(&state(), Instant::now(), timestamp()) {
+            out(report)
+        }
+        if stop {
+            return tracker.finish();
+        }
     }
 }
 
@@ -177,7 +223,7 @@ impl Sender {
         let Some(username) = self.session.username().filter(|u| !u.is_empty()) else {
             return;
         };
-        let Ok(token) = self.session.token().await else {
+        let Some(token) = self.token().await else {
             return;
         };
         let (seq1, seq2) = {
@@ -235,14 +281,7 @@ impl Sender {
         let presence = presence_body(&report);
         let presence_url = format!("{PRESENCE}{username}");
         let resume = resume_body(&report);
-        let history = self
-            .http
-            .post(URL)
-            .bearer_auth(&token)
-            .header("Content-Type", "application/x-protobuf")
-            .header("Accept", "application/x-protobuf")
-            .body(body)
-            .send();
+        let history = self.history(token.clone(), body);
         let social = self
             .http
             .put(presence_url)
@@ -262,6 +301,48 @@ impl Sender {
         report_http("History HTTP", &history);
         report_http("Presence HTTP", &social);
         report_http("Resume HTTP", &revision);
+    }
+
+    /// Waits a while for a token when there is no connection.
+    async fn token(&self) -> Option<String> {
+        for wait in RETRY {
+            if let Ok(token) = self.session.token().await {
+                return Some(token);
+            }
+            tokio::time::sleep(wait).await;
+        }
+        self.session.token().await.ok()
+    }
+
+    /// Sends the play again when Spotify has not taken it. After a timeout it may have, and it must not
+    /// count twice.
+    async fn history(&self, mut token: String, body: Vec<u8>) -> reqwest::Result<reqwest::Response> {
+        let mut waits = RETRY.into_iter();
+        loop {
+            let result = self
+                .http
+                .post(URL)
+                .bearer_auth(&token)
+                .header("Content-Type", "application/x-protobuf")
+                .header("Accept", "application/x-protobuf")
+                .body(body.clone())
+                .send()
+                .await;
+            let again = match &result {
+                Ok(r) => matches!(r.status().as_u16(), 401 | 429 | 503),
+                Err(e) => e.is_connect(),
+            };
+            let Some(wait) = waits.next().filter(|_| again) else {
+                return result;
+            };
+            if result.is_ok_and(|r| r.status().as_u16() == 401) {
+                let _ = self.session.refresh_after_unauthorized(&token).await;
+            }
+            tokio::time::sleep(wait).await;
+            if let Ok(new) = self.session.token().await {
+                token = new
+            }
+        }
     }
 }
 
@@ -595,6 +676,74 @@ fn decode_hex16(s: &str) -> Option<[u8; 16]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustify_core::catalog::Track;
+
+    /// A song of three minutes.
+    fn song(id: &str, generation: u64) -> PlayerState {
+        PlayerState {
+            now_playing: Some(Track { uri: format!("spotify:track:{id}"), ..Default::default() }),
+            context_uri: "spotify:playlist:list".into(),
+            playback_generation: generation,
+            duration_ms: 180_000,
+            playing: true,
+            ..Default::default()
+        }
+    }
+    fn paused(s: &PlayerState) -> PlayerState {
+        PlayerState { playing: false, paused: true, ..s.clone() }
+    }
+    /// What is reported while each state lasts for so many seconds, as the song and the seconds
+    /// that were heard of it, with the second it ended at.
+    fn heard(states: &[(&PlayerState, u64)]) -> Vec<(String, u64, u64)> {
+        let (mut tracker, start, mut at, mut out) = (PlayTracker::new(), Instant::now(), 0, Vec::new());
+        for (s, seconds) in states {
+            for _ in 0..seconds * 4 {
+                let r = tracker.observe(s, start + Duration::from_millis(at), at);
+                out.extend(r.map(|r| (r.track_uri.replace("spotify:track:", ""), (r.duration_ms + 500) / 1000, (r.end_ms + 500) / 1000)));
+                at += 250;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_song_counts_once_when_another_one_follows() {
+        let (a, b) = (song("a", 1), song("b", 2));
+        assert_eq!(heard(&[(&a, 60), (&b, 1)]), [("a".into(), 60, 60)]);
+        assert_eq!(heard(&[(&a, 10), (&b, 1)]), [], "too short");
+        assert_eq!(heard(&[(&a, 20), (&paused(&a), 9), (&a, 20), (&b, 1)]), [("a".into(), 40, 49)]);
+        let again = PlayerState { finished_serial: 1, ..a.clone() };
+        assert_eq!(heard(&[(&a, 60), (&again, 40), (&b, 1)]), [("a".into(), 60, 60), ("a".into(), 40, 100)], "repeat");
+    }
+    #[test]
+    fn a_paused_song_counts_when_another_one_is_chosen() {
+        let (a, b) = (song("a", 1), song("b", 2));
+        assert_eq!(heard(&[(&a, 60), (&paused(&a), 600), (&b, 1)]), [("a".into(), 60, 60)], "and it ended when it was paused");
+    }
+    #[test]
+    fn a_song_that_moves_in_its_list_is_still_one_play() {
+        let (a, b) = (song("a", 1), song("b", 2));
+        let moved = PlayerState { context_index: 7, ..a.clone() };
+        assert_eq!(heard(&[(&a, 40), (&moved, 50), (&b, 1)]), [("a".into(), 90, 90)]);
+    }
+    #[test]
+    fn a_computer_that_slept_did_not_listen() {
+        let (mut tracker, start, a) = (PlayTracker::new(), Instant::now(), song("a", 1));
+        assert!(tracker.observe(&a, start, 0).is_none());
+        assert!(tracker.observe(&a, start + Duration::from_secs(8 * 3600), 8 * 3_600_000).is_none());
+        assert!(tracker.finish().is_none(), "two seconds are no play");
+    }
+    #[tokio::test]
+    async fn the_last_song_counts_when_the_app_is_closed() {
+        let a = Arc::new(PlayerState { duration_ms: 1000, ..song("a", 1) });
+        let (tx, mut on) = watch::channel(true);
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            tx.send_replace(false);
+        };
+        let (last, _) = tokio::join!(follow(|| a.clone(), &mut on, |_| panic!("it still plays")), stop);
+        assert!(last.expect("more than half of it was heard").duration_ms >= 500);
+    }
 
     #[test]
     fn resume_body_matches_spotify_layout() {

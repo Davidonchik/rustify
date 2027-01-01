@@ -180,7 +180,7 @@ impl Thread {
         let mut flying = vec![];
         ui.in_rect("thread", view, |ui| {
             ui.spacing = 0.;
-            ScrollArea::new().id("said").height(view.height()).fade(18., 14.).follow_bottom(content, jump).show(ui, |ui| {
+            ScrollArea::new().id("said").bar_inset(-SCROLL_GUTTER).height(view.height()).fade(18., 14.).follow_bottom(content, jump).show(ui, |ui| {
                 let a = ui.allocate(vec2(view.width(), content));
                 let ppp = ui.ctx.pixels_per_point;
                 let origin = vec2(a.left(), ((a.bottom() - tall) * ppp).round() / ppp);

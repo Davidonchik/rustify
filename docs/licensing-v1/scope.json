@@ -1,0 +1,989 @@
+{
+  "base": "f2034037bcfe8d8c7f9a217f61ccf9cd31c3b2f0",
+  "reviewed": true,
+  "version": "0.2.4",
+  "reviewer": "Davidonchik",
+  "component_review": "Source-delta review for 0.2.4 after the PlayPlay replacement. The new PlayPlay engine source in winvm.rs, block.rs and mod.rs is original work covered by the Rustify Public Source and Binary License v1.0 under Schedule A.1; earlier MIT material inside block.rs/mod.rs and other MIT files remain MIT, and the Spotify-derived snapshot/tables remain separate with no Spotify license or commercial permission asserted. Live Ogg/FLAC, range/seek and streaming paths were verified; SpotiRip-derived files and notices were removed.",
+  "changes": [
+    {
+      "path": ".gitattributes",
+      "blob": "fe16dcca265f803eeeae0fbd5e14815c9ad40670",
+      "status": "preserved",
+      "description": "Added explicit binary attributes for the PlayPlay data assets and LF handling for their notice. Metadata only; no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": ".github/workflows/packages.yml",
+      "blob": "8473ee8f58a57095ba26b53d49a967f6ec721245",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 7, 33, 55, 66, 84, 89.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "blob": "020e3445f0573491249ee4995ee0005310428de0",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 23, 51, 60, 77, 83, 105, 122, 145, 165, 177, 181, 191, 222, 235, 242, 272, 288, 291, 314, 327.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": ".github/workflows/test.yml",
+      "blob": "7d38b0ab35e0855de26aca535a48722557f86e4b",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 9, 15, 59.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "CODE_SIGNING.md",
+      "blob": "495282bbbc84a5e629b226f97911a648b8f13038",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 3, 5, 20, 38.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "blob": "5eaccf30bf82f2d2e6fab46603e7d91573a6f57d",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 3.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "Cargo.lock",
+      "blob": "a6c51e84810a913da8c6a292705c920896b6eea8",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 3177, 3211, 3225, 3237, 3257, 3268.",
+      "holder": ""
+    },
+    {
+      "path": "Cargo.toml",
+      "blob": "8b697a4399d055575d253b714b01d78ffd9aeb3a",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 13.",
+      "holder": ""
+    },
+    {
+      "path": "LICENSE",
+      "blob": "c237d3141941eb552c253ea0b92b41a3ed1eb062",
+      "status": "mit",
+      "description": "Root licensing guide updated to list the new PlayPlay engine files in Schedule A.1. MIT for original project documentation under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "LINUX.md",
+      "blob": "c62d15b57d087853331886244a204ff12e2502ee",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 8, 38, 40, 42, 44, 68.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "MACOS.md",
+      "blob": "be73fc84fcc725b62f9845b9b18dcf1fc5e29e99",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 6.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "README.md",
+      "blob": "5b5896d5310cec5ea3f91fb4ab824d67b93d8c4b",
+      "status": "mit",
+      "description": "Licensing section updated to list the PlayPlay engine source under Schedule A.1 and the snapshot/tables as separate resources. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "README_RU.md",
+      "blob": "7e708360f681a6b8082c96e74938853dc6bb8607",
+      "status": "mit",
+      "description": "Russian licensing section updated to list the PlayPlay engine source under Schedule A.1 and the snapshot/tables as separate resources. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "RELEASE_NOTES.md",
+      "blob": "33de61fa7b8315bec200b3497b4706f7e3b9fe97",
+      "status": "mit",
+      "description": "0.2.4 notes updated with the new PlayPlay engine, decryption speedups and its license scope. MIT for original project documentation under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-audio/Cargo.toml",
+      "blob": "16334ed7b40acfd0af9063fb446f427a1dabaab9",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 6.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-audio/src/local.rs",
+      "blob": "d4063df0f894f9c1b9ef9a2caf0d40277e36f7d8",
+      "status": "mit",
+      "description": "Local ID3 cover parsing and picture validation. The project work log records tests for APIC and PIC and a different approach from PR #313. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-cli/Cargo.toml",
+      "blob": "47181330d1517dddb32d04c7f0ac9cdb7411c78f",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 6.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-cli/src/main.rs",
+      "blob": "d8e99a32753c391b21624d8ed3a739f5facf2529",
+      "status": "mit",
+      "description": "Changes to main.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 8, 108.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-core/Cargo.toml",
+      "blob": "e7468199d97921c30861c5591f39987d187b2c2c",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 5.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/auth.rs",
+      "blob": "770758cfcc7b9b2810ecaafcca3fe5af96641a8e",
+      "status": "mit",
+      "description": "Session identity checks and refresh handling from the local issue-fix session and its follow-up review. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-core/src/catalog.rs",
+      "blob": "347570eeb80a280a5e472e691726b53b08339267",
+      "status": "mit",
+      "description": "Shared playlist membership, pagination and incomplete responses. Retain the MIT notice and Erorr40 credit for PR #341. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-core/src/downloads.rs",
+      "blob": "732f3f3b84a852e61c6610a258b01c998ecc0101",
+      "status": "preserved",
+      "description": "Existing MIT offline playlist constructor. Only initializes the new membership field. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/lib.rs",
+      "blob": "1c6d3589a18f603b4464f7299694ffc29dc1b9d2",
+      "status": "mit",
+      "description": "Changes to lib.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 4.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-core/src/licensing.rs",
+      "blob": "fdc86b3c8f78b579ecd3493c0ff92ca2bcd868eb",
+      "status": "mit",
+      "description": "Removed obsolete embedded SpotiRip documents and kept the PlayPlay notice export. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-core/src/login.rs",
+      "blob": "7ae214d7b2196d312c66cebf5eb1a2db57819256",
+      "status": "mit",
+      "description": "Stored-account binding and regression tests added during the follow-up review. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-core/src/mix.rs",
+      "blob": "aff496912828f227db81b6d8b9536d118d0e7883",
+      "status": "mit",
+      "description": "Playlist Mix transition parsing and tests. Maintainer-confirmed Mix work. Retain the MIT notice and Erorr40 credit for PR #340, including matching material. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/block.rs",
+      "blob": "6124e55f2acf8e063bc889b8b62cde26e0eba3f8",
+      "status": "covered",
+      "description": "New Windows PlayPlay block transform, cached round keys and state advance; original contribution identified in Schedule A.1, excluding earlier MIT material and Spotify-derived tables.",
+      "holder": "Davidonchik"
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/cipher.rs",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed old SpotiRip-derived PlayPlay stream cipher; deletion only, no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/data/NOTICE.md",
+      "blob": "44d42490ce3c906908c1ef573030aa02ec0a3f79",
+      "status": "separate",
+      "description": "PlayPlay notice updated: original winvm.rs/block.rs/mod.rs source is under the Rustify license; Spotify-derived snapshot/tables remain separate with no Spotify license asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/data/imports.inc",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed old SpotiRip-derived PlayPlay import metadata; deletion only, no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/data/initial-memory.bin.gz",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed old SpotiRip-derived PlayPlay initial memory image; deletion only, no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/data/program.bin.gz",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed old SpotiRip-derived PlayPlay program image; deletion only, no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/data/tables.bin",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed old SpotiRip-derived PlayPlay tables; deletion only, no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/data/win_playplay.bin",
+      "blob": "c0bc7dbebd68cdce3c5c03957d493c470071a40e",
+      "status": "separate",
+      "description": "Compressed lifted snapshot of PlayPlay routines and static data pages from locally installed Spotify 1.3.14.3042 (SHA-256 fec464bd90faa9b4e1a6cb1241ee309d37129e0ea24805526cbb77c6fd14f3ce). Rights remain with their owners; no Spotify license is asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/data/win_tables.bin",
+      "blob": "b3007586d000cfb68ff9a124d1e7c79e03970901",
+      "status": "separate",
+      "description": "Fixed PlayPlay transform tables extracted from Spotify 1.3.14.3042 (SHA-256 9e6b45ff9be7e1f2785c1c8828d5f39b8dfdb3a49ff2a74c4216bf212b001195). Rights remain with their owners; no Spotify license is asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/mod.rs",
+      "blob": "1e4417487c9d23777e6171e54635b68bae3f17ea",
+      "status": "covered",
+      "description": "New Windows PlayPlay engine integration, protocol handling, seek/reseed bookkeeping and stream decryption; original contribution identified in Schedule A.1, excluding earlier MIT material and Spotify-derived data.",
+      "holder": "Davidonchik"
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/nested.rs",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed old SpotiRip-derived PlayPlay nested VM runtime; deletion only, no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/pcode.rs",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed old SpotiRip-derived PlayPlay P-code runtime; deletion only, no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/tables.rs",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed old SpotiRip-derived PlayPlay table loader; deletion only, no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/playplay/winvm.rs",
+      "blob": "d4c72eb23dbc3eb988c9b2fd1420ca4addc8b029",
+      "status": "covered",
+      "description": "Windows PlayPlay lifted-routine interpreter, reusable VM pool, streaming snapshot loader and bounds checks; original contribution identified in Schedule A.1.",
+      "holder": "Davidonchik"
+    },
+    {
+      "path": "crates/rustify-core/src/spclient.rs",
+      "blob": "52e87bd2092e4ae584215f515873eca73be6ecf6",
+      "status": "mit",
+      "description": "PlayPlay license requests use the Windows 1.3.14.3042 protocol/token and decrypted audio magic is validated; streaming preloads PlayPlay resources. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify-player/Cargo.toml",
+      "blob": "0fe8da1bd16fc9d42bba36f2b2eb38ccdce794c7",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 6.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify-proto/Cargo.toml",
+      "blob": "202fdecb360e9e86aec3bc4673245a47bf5079eb",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 6.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/Cargo.toml",
+      "blob": "707d115b502b9ca82fcef137a5cd373425dfdb93",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 5, 36, 40.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/appearance.rs",
+      "blob": "7beb8b7ce714d806783c9804fdeb8287b7c3650f",
+      "status": "mit",
+      "description": "Changes to appearance.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 255.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/apple.rs",
+      "blob": "8a0d7ff915c9ebf2dec75fde65f5dfd2fbffdf24",
+      "status": "mit",
+      "description": "Changes to apple.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 663, 773, 948, 2004, 3736, 4065, 4069.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/changes.rs",
+      "blob": "728743bd7fb09f35e72881463da4e2ab0dc5f347",
+      "status": "mit",
+      "description": "Shared playlist edits and stale poll handling. Retain the MIT notice and Erorr40 credit for PR #341. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/equalizer.rs",
+      "blob": "d39f86560d465c1ae6cac2e85e75e8711218ba3a",
+      "status": "mit",
+      "description": "Changes to equalizer.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 876.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/feed.rs",
+      "blob": "a25cbb86431d7abe80c0b57bb112a687f4bb090a",
+      "status": "mit",
+      "description": "Changes to feed.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 279.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ar_b.json",
+      "blob": "7413fe8c9649734b77d672c3a38eff0a12668ea4",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/bg_b.json",
+      "blob": "e2f478822efcd7abe85abe2ff4a7c4f6832284ac",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/cs_b.json",
+      "blob": "d6897487976579d73066b5f3e8e42d5188fe22ef",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/da_b.json",
+      "blob": "ba9812c346171e164bacb40c5b4f23cbe4f0c23e",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/de_b.json",
+      "blob": "d715632a0794c7981cfb98376fe8e2e50ff8e150",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/el_b.json",
+      "blob": "3a57cd09863384964be5da4fff5f8b6002592a5e",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/es_b.json",
+      "blob": "9716a1e883e1566126d009743c0b3441d717c685",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/et_b.json",
+      "blob": "3910428f6ea2b13f152bba630a9bdd43b6fecc74",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/fi_b.json",
+      "blob": "0e3c4e20b10e70d540fc2518a4e95abd6cebfcf0",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/fil_b.json",
+      "blob": "ee0487bb2533755b359f9dd49f9dde0212ed2dcc",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/fr_b.json",
+      "blob": "5bf667778e78b2186d47c4593523fce2f1d4773d",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/he_b.json",
+      "blob": "4a5a9a0a581d66fc77a7e9165638e2ea1943d244",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/hi_b.json",
+      "blob": "c6134a0c318a3e9e29950d3625ad839e805492f4",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/hr_b.json",
+      "blob": "7db9a71e8a31d98b641f445866abfba8c101f9ca",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/hu_b.json",
+      "blob": "18ac035605acaaf3d49a356f4ea7cf8596e8ea6d",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/id_b.json",
+      "blob": "b2f563afa29952f407bbbd96d7c458d49dabfcbb",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/it_b.json",
+      "blob": "c601f0c4e13e9f4091f01dbc599e2e93f3060aa8",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ja_b.json",
+      "blob": "1aac3def33d0fb33db4b83d8f2ebdb3e16df50d4",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ko_b.json",
+      "blob": "8d0d7c76d18521265c9f681f98fe483dd5fede87",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/lt_b.json",
+      "blob": "9d61138e3c12a70a8d1759b80a5ec64fded5a66d",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/lv_b.json",
+      "blob": "24ce28f02f6b4b21386a6c94cdfef53c5fae4561",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ms_b.json",
+      "blob": "68046291bdef2b24b48b92c881ff27c2390e95f2",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/nb_b.json",
+      "blob": "55cb41aab8cc3e22d9d259e32bf8ec94bbc28cc1",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/nl_b.json",
+      "blob": "c8038d9a7224ca73dfe8f4eee3022615533c4d04",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/pl_b.json",
+      "blob": "1d0dd2036cfa1209f1b33ed5d2117fab88bb6463",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/pt_br_b.json",
+      "blob": "afbc128d1465321f3c99a03e32aec8953e0d5b11",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/pt_pt_b.json",
+      "blob": "d99e48a9daa70720e870f4d388e318bede2d529c",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ro_b.json",
+      "blob": "494f4de6ad73773a6adbb8ba9895addfbfeb323d",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/ru_b.json",
+      "blob": "e2190c1963d4d55e175d73bb4043cfc13d99c1fa",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/sk_b.json",
+      "blob": "74a2df4211e8239bc15db7d58782280ef4fe1dce",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/sr_b.json",
+      "blob": "9b301dc5524621c7d241a19efeaa815c9e124e77",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/sv_b.json",
+      "blob": "f0658df708422036fe697a8b5a5668fcda7026c9",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/th_b.json",
+      "blob": "6729b1e00fd62050dc556b147121c89083da1d88",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/tr_b.json",
+      "blob": "b2a31093c61b111aa742f4c0815e83cf2ff39b74",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/uk_b.json",
+      "blob": "c86d339fc2eaa879440bc0fff9d743519f2c6ca0",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/vi_b.json",
+      "blob": "99a09f0734253cddd4a5ac09c048bdeec34bfc3e",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/zh_cn_b.json",
+      "blob": "7df3f0e4def172cd3607c9c9aff22c0aa8f6c451",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/i18n/zh_tw_b.json",
+      "blob": "c5f940e1624651d96e4c9fc5ffc26d5c4dc2efa2",
+      "status": "mit",
+      "description": "Localized PlayPlay resource notice updated to remove the SpotiRip claim. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/lab/fixture.rs",
+      "blob": "cc33d055c00a6212e8893d980acd75b8cee44b7b",
+      "status": "preserved",
+      "description": "Existing MIT lab fixture. Only initializes the new membership field. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/lab/walk.rs",
+      "blob": "a239b627e01be19580bfec5afe0b8abb1e3e8c74",
+      "status": "mit",
+      "description": "Changes to walk.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 7, 8172, 9884.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/lab/walk/audit.rs",
+      "blob": "7abaaae5cfbbf57db2243ef9407f144cecae5662",
+      "status": "preserved",
+      "description": "Three existing MIT UI test constructors now initialize original name and description fields from their test inputs. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": ""
+    },
+    {
+      "path": "crates/rustify/src/lab/walk/memory.rs",
+      "blob": "c1f6ececf3cbce0af05eac5b9c3694016f4d560f",
+      "status": "mit",
+      "description": "Offline memory and background video regression tests. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/library.rs",
+      "blob": "c7db697abca22f4b009d297cb61ded013ba0ad12",
+      "status": "mit",
+      "description": "About screen PlayPlay notice updated to remove the SpotiRip claim and obsolete CC BY-NC-SA link. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/license_ui.rs",
+      "blob": "ef47ea19e11f691469b4dc0975e654793903c898",
+      "status": "mit",
+      "description": "Optional theme-aware license viewer. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/main.rs",
+      "blob": "ea67e29477d392d244857476e73bf6acd9cbd68c",
+      "status": "mit",
+      "description": "Changes to main.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 42, 44, 73, 617, 625, 757, 889, 906, 939, 1071.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/menus.rs",
+      "blob": "d11816d5ec1ae5c077666f423fc43c63c0ff50d5",
+      "status": "mit",
+      "description": "Preserve unedited playlist fields. Retain the MIT notice and Erorr40 credit for PR #341. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/mini.rs",
+      "blob": "e0e41dfa2f209ac1dcfe234e17e4c8ed061baab6",
+      "status": "mit",
+      "description": "Changes to mini.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 960, 983.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/mixer.rs",
+      "blob": "97f298fcf8e15fde9bb8d05274afbf68c3d35e79",
+      "status": "mit",
+      "description": "Playlist Mix state, manual queue handling and tests. Maintainer-confirmed Mix work. Retain the MIT notice and Erorr40 credit for PR #339. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/model.rs",
+      "blob": "d52b731593df742e547ecafb6c176ce4ad6776eb",
+      "status": "mit",
+      "description": "Shared refresh state related to PR #341. Later project edits add winter preferences and page-cache state outside Schedule A.1. Compared with the 2026-12-31 project patch and subsequent maintainer-directed work. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/page_cache.rs",
+      "blob": "1a764a657ddfa706166f027263cea0390e3a8b7f",
+      "status": "mit",
+      "description": "Page cache budgets, navigation and tests. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/pages.rs",
+      "blob": "b49e541a69cf4f3d0adc4a8657a75efd28b16f22",
+      "status": "mit",
+      "description": "Changes to pages.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2210, 2234.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/playback.rs",
+      "blob": "17097230cb3a48cdb9a9385e006c614f676e5de7",
+      "status": "mit",
+      "description": "Changes to playback.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 419, 562.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/session.rs",
+      "blob": "d5faab2511323acfb88bfa51c692a5e7903d0ece",
+      "status": "mit",
+      "description": "Shared playlist refresh related to PR #341. Later project edits persist settings, notify winter controls and limit cached pages and video frames. Compared with the 2026-12-31 project patch and subsequent maintainer-directed work. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/setup.rs",
+      "blob": "2f265bf1f96c64df25501499fc3a3ffbc787bc2f",
+      "status": "mit",
+      "description": "Changes to setup.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 41.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/setup/install.rs",
+      "blob": "58c12bd2e84790b29d6bcea977c631e432df771f",
+      "status": "mit",
+      "description": "Export of installation documents. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 370.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/shell.rs",
+      "blob": "ef00e5bce4ded4e92c15dc8f9c312def858fab66",
+      "status": "mit",
+      "description": "Changes to shell.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 200, 289, 292, 307, 380, 415, 436, 443, 926.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/spotify.rs",
+      "blob": "ca5f82d625baeeaacd3e90fdd0879c6ad7f99ea2",
+      "status": "mit",
+      "description": "Changes to spotify.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 140, 172, 188, 206, 300, 381.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/stage.rs",
+      "blob": "1766c64035c6b2957e94b114e5afa6b6e90acb30",
+      "status": "mit",
+      "description": "Changes to stage.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 46.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/ui_kit.rs",
+      "blob": "32d2650e89afcece4b893bca99712c4e0d7e3d2a",
+      "status": "mit",
+      "description": "Image cache management and UI changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 945, 958, 1122, 1702, 1712, 1814, 1817, 1835, 1841, 1861, 1863, 1920, 1938, 1982, 2037, 2712.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "crates/rustify/src/winter.rs",
+      "blob": "184c467c484d3da837e9662acc81f3e8e8d832df",
+      "status": "covered",
+      "description": "Winter settings, annual greeting and transitions. Owner confirmed original contribution in Schedule A.1 for this version. Excludes earlier, third-party and independently licensed material. New-side hunk starts 1.",
+      "holder": "Davidonchik"
+    },
+    {
+      "path": "crates/rustify/src/winter/snow.rs",
+      "blob": "ffcd7fe3df39f841673be028b9259669a8406fef",
+      "status": "covered",
+      "description": "Snow rendering, hit surfaces, accumulation and tests. Owner confirmed original contribution in Schedule A.1 for this version. Excludes earlier, third-party and independently licensed material. New-side hunk starts 1.",
+      "holder": "Davidonchik"
+    },
+    {
+      "path": "crates/rustify/src/worker.rs",
+      "blob": "9fe4e92f4a2f031464a3a5f2337740439eba135b",
+      "status": "mit",
+      "description": "Shared playlist refresh and regression tests related to PR #341. Later project edits bound concurrent video decoding. Compared with the 2026-12-31 project patch and subsequent maintainer-directed work. Earlier rights and third-party terms remain intact.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "docs/LICENSING.md",
+      "blob": "85e4cc6499ed16cc765db865ab8071fbb5b6d68c",
+      "status": "mit",
+      "description": "Licensing guide updated to list the new PlayPlay engine source in Schedule A.1 and the snapshot/tables as separate resources. MIT for original project documentation under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "docs/licensing-v1/BUILD.txt",
+      "blob": "23e318506b8d96d928cff167a0a8c97024e6a0a9",
+      "status": "preserved",
+      "description": "Version, build or license metadata. No new rights asserted. New-side hunk starts 1.",
+      "holder": ""
+    },
+    {
+      "path": "docs/licensing-v1/LICENSE.md",
+      "blob": "c3e789e0d15fdfba01a84e19ce9791e423fd9916",
+      "status": "mit",
+      "description": "Schedule A.1 extended with the new PlayPlay engine source paths, excluding earlier MIT material and Spotify-derived data and tables. MIT for original project documentation under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "docs/licensing-v1/LICENSES/Cargo-headers.md",
+      "blob": "ba565f3a93bddd4c7ea88e52c89d6a101fe3a228",
+      "status": "separate",
+      "description": "Source headers, upstream license texts and pinned references for 67 registry dependencies. Each notice retains its upstream terms. New-side hunk starts 1.",
+      "holder": ""
+    },
+    {
+      "path": "docs/licensing-v1/LICENSES/PlayPlay-NOTICE.md",
+      "blob": "44d42490ce3c906908c1ef573030aa02ec0a3f79",
+      "status": "separate",
+      "description": "PlayPlay notice updated: original winvm.rs/block.rs/mod.rs source is under the Rustify license; Spotify-derived snapshot/tables remain separate with no Spotify license asserted.",
+      "holder": ""
+    },
+    {
+      "path": "docs/licensing-v1/LICENSES/SpotiRip-LICENSE.txt",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed obsolete SpotiRip license text; deletion only, no SpotiRip rights are claimed.",
+      "holder": ""
+    },
+    {
+      "path": "docs/licensing-v1/LICENSES/SpotiRip-NOTICE.txt",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed obsolete SpotiRip notice; deletion only, no SpotiRip rights are claimed.",
+      "holder": ""
+    },
+    {
+      "path": "docs/licensing-v1/THIRD-PARTY-NOTICES.md",
+      "blob": "1c7a559f0e1fc265fe16aa6867e46251af6ee58a",
+      "status": "mit",
+      "description": "PlayPlay component row updated: original engine source is covered by the Rustify license; Spotify-derived snapshot and tables remain separate. MIT for original project documentation under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "flake.nix",
+      "blob": "9fef4b839e0b93f2100366ee5e45f6cadadf7311",
+      "status": "mit",
+      "description": "Removed the obsolete CC-BY-NC-SA-4.0 license identifier; PlayPlay resources remain separate with no license asserted. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "packaging/aur/.SRCINFO",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed legacy packaging file. No rights claimed.",
+      "holder": ""
+    },
+    {
+      "path": "packaging/aur/PKGBUILD",
+      "blob": "0000000000000000000000000000000000000000",
+      "status": "preserved",
+      "description": "Removed legacy packaging file. No rights claimed.",
+      "holder": ""
+    },
+    {
+      "path": "packaging/aur/PKGBUILD.in",
+      "blob": "5974d6c6faefe8773f28140566a01f41bbfb6bf7",
+      "status": "mit",
+      "description": "Removed obsolete CC-BY-NC-SA license metadata. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "packaging/aur/io.github.davidonchik.Rustify.metainfo.xml",
+      "blob": "325240df3e71263a4b5f30fc4b5056b2f5c7ea31",
+      "status": "preserved",
+      "description": "Removed obsolete CC-BY-NC-SA license metadata; no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "packaging/flatpak/README.md",
+      "blob": "ec5a5dd47aca5755ae7300cc61e86210b3ca6251",
+      "status": "mit",
+      "description": "Distribution metadata or package contents. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 4, 11, 16, 38, 40, 42.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "packaging/flatpak/io.github.davidonchik.Rustify.metainfo.xml",
+      "blob": "325240df3e71263a4b5f30fc4b5056b2f5c7ea31",
+      "status": "preserved",
+      "description": "Removed obsolete CC-BY-NC-SA license metadata; no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "packaging/flatpak/io.github.davidonchik.Rustify.yml",
+      "blob": "df343025e363623fd99c4eb9563b358d8458a30a",
+      "status": "mit",
+      "description": "Distribution metadata or package contents. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 40, 43.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "packaging/linux/io.github.davidonchik.Rustify.metainfo.xml",
+      "blob": "325240df3e71263a4b5f30fc4b5056b2f5c7ea31",
+      "status": "preserved",
+      "description": "Removed obsolete CC-BY-NC-SA license metadata; no new rights asserted.",
+      "holder": ""
+    },
+    {
+      "path": "scripts/check-linux-licenses.sh",
+      "blob": "b68e2e01fcddeba19a3f2e4211720de4b1306552",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 1.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/licensing.py",
+      "blob": "7afc3436e6f11308eed0ba9d9b9fc541a254c3cc",
+      "status": "mit",
+      "description": "Covered paths now include the PlayPlay engine source; PlayPlay notice hashes and notice copies remain checked. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/package-flatpak.sh",
+      "blob": "f632acde02a3acc85960a6758b2c98edf48d0d8d",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 11, 43, 49, 58, 62, 65.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/package-linux.sh",
+      "blob": "b23e72f305f2cf12557558f0ebbf9e8f16a1313a",
+      "status": "mit",
+      "description": "Package copyright/license metadata updated for the PlayPlay notice and removal of SpotiRip references. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/package-macos.sh",
+      "blob": "8163ae455f732b56022082814e3d51237fece20c",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 32.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/package-windows.ps1",
+      "blob": "ae70a00651672adc8cd2a1208974ce6f8b09dbf2",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 19.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/test_licensing.py",
+      "blob": "c8355c82f1798a9753383206ef0a11c958dcfd83",
+      "status": "mit",
+      "description": "Added tests for the PlayPlay notice replacing SpotiRip documents and matching asset hashes. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "scripts/update-linux-packaging.py",
+      "blob": "d7bcda87d2d93404db4fa812f755da439e32ed54",
+      "status": "mit",
+      "description": "Build, release or verification changes. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 5, 9, 12, 80, 129, 141, 146, 185, 194, 211, 225.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "snap/snapcraft.yaml",
+      "blob": "1be88ce0cda2cf8f0e44f5c76e4720392b9581f9",
+      "status": "mit",
+      "description": "Distribution metadata or package contents. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 4, 15, 98.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "themes/README.md",
+      "blob": "05313e8b2e68836cde310ea0e5baf984bff5a192",
+      "status": "mit",
+      "description": "Licensing and distribution documentation. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 3.",
+      "holder": "Rustify contributors"
+    },
+    {
+      "path": "vendor/rust-glass/src/app.rs",
+      "blob": "18e0aca62bef1981b12b20d855ea84206c3b4363",
+      "status": "separate",
+      "description": "Third-party material and notices. No new Rustify claim. New-side hunk starts 187, 284.",
+      "holder": ""
+    },
+    {
+      "path": "vendor/rust-glass/src/context.rs",
+      "blob": "ea9966f9a1879580c5cbfe6196f33f345eba76da",
+      "status": "separate",
+      "description": "Third-party material and notices. No new Rustify claim. New-side hunk starts 460, 1532, 1593.",
+      "holder": ""
+    }
+  ]
+}

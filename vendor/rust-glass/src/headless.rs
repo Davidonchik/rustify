@@ -239,6 +239,80 @@ mod tests {
         }
     }
 
+    /// Glass over an opaque page shows the page, not the clear color kept for a see-through window.
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn glass_over_an_opaque_page_ignores_the_clear_color() {
+        struct Page;
+        impl App for Page {
+            fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+                let screen = ctx.screen;
+                ctx.background().fill(screen, 0., Color::hex(0x101010));
+                let mut g = Glass::new(
+                    Rect::from_min_size(vec2(20., 20.), vec2(120., 80.)),
+                    16.,
+                    Material { blur: 8., ..ctx.theme.regular },
+                );
+                ctx.prepare_glass(Id::new("pane"), &mut g, false);
+                ctx.background().glass(&g)
+            }
+        }
+        let mut host = Headless::new(160, 120, 1.).unwrap();
+        host.ctx.theme.dark = true;
+        host.ctx.clear_color = Color::hex(0xff00ff).alpha(1.);
+        for _ in 0..30 {
+            host.step(&mut Page, 0.016, &[]);
+        }
+        let px = host.pixels();
+        let i = ((60 * 160 + 80) * 4) as usize;
+        let (r, g, b) = (px[i], px[i + 1], px[i + 2]);
+        assert!(r < 100 && b < 100, "glass took the clear color: {r} {g} {b}");
+        assert!(g + 12 >= r && g + 12 >= b, "glass should be neutral: {r} {g} {b}");
+    }
+
+    /// The soft image pipeline is made on first use and draws a blurred, tinted picture.
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn a_soft_image_draws_with_its_lazily_made_pipeline() {
+        struct Page(Option<ImageId>);
+        impl App for Page {
+            fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+                if self.0.is_none() {
+                    let mut pixels = Vec::new();
+                    for y in 0..8 {
+                        for x in 0..8 {
+                            let c = if (x + y) % 2 == 0 { [255, 80, 40, 255] } else { [40, 120, 255, 255] };
+                            pixels.extend_from_slice(&c);
+                        }
+                    }
+                    self.0 = Some(ctx.add_image(8, 8, pixels));
+                }
+                let screen = ctx.screen;
+                let mut p = ctx.background();
+                p.fill(screen, 0., Color::BLACK);
+                p.soft_image(
+                    Rect::from_min_size(vec2(20., 20.), vec2(80., 60.)),
+                    self.0.unwrap(),
+                    Rect { min: vec2(0., 0.), max: vec2(1., 1.) },
+                    Color::WHITE,
+                    4.,
+                    8.,
+                    0.2,
+                    0.2,
+                    0.,
+                    0.,
+                    0.,
+                );
+            }
+        }
+        let mut host = Headless::new(120, 100, 1.).unwrap();
+        host.ctx.theme.dark = true;
+        host.step(&mut Page(None), 0.016, &[]);
+        let px = host.pixels();
+        let lit = px.chunks_exact(4).filter(|p| p[0] > 20 || p[1] > 20 || p[2] > 20).count();
+        assert!(lit > 500, "the soft image was not drawn: {lit} lit pixels");
+    }
+
     /// A page that scrolls below glass, over layers as large as the window that seldom change.
     #[test]
     #[ignore = "requires a graphics adapter"]

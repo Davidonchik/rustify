@@ -1,4 +1,5 @@
 {
+ "Save documents": "Spremi dokumente",
  "Muffled low-pass with slow underwater drift": "Prigušeni niskopropusni filtar sa sporim podvodnim valovima",
  "Music": "Glazba",
  "Mute  ·  M": "Isključi zvuk  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Pusti moje stare favorite",
  "Play next": "Reproduciraj sljedeće",
  "Play or pause": "Reproduciraj ili pauziraj",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Resursi PlayPlay: SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Resursi PlayPlay izvedeni iz Spotify 1.3.14.3042.",
  "Playback": "Reprodukcija",
  "Remove these files from the list": "Ukloni ove datoteke s popisa",
  "Separate files: {count}": "Zasebne datoteke: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Ukloni iz zbirke",
  "Remove from library?": "Ukloniti iz zbirke?",
  "Remove from playlist": "Ukloni s popisa za reprodukciju",
+ "Remove from queue": "Ukloni iz reda čekanja",
  "Remove from search history": "Ukloni iz povijesti pretraživanja",
  "Removing Rustify…": "Uklanjanje Rustifyja…",
  "Rename": "Preimenuj",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Provjerite vezu i pokušajte ponovno.",
  "No listening activity": "Nema aktivnosti slušanja",
  "What the people you follow play on Spotify shows here.": "Ovdje se prikazuje što na Spotifyju slušaju osobe koje pratite.",
- "now": "sada"
+ "now": "sada",
+ "Snow": "Snijeg",
+ "Happy New Year!": "Sretna Nova godina!",
+ "Enjoying Rustify?": "Sviđa ti se Rustify?",
+ "Star Rustify on GitHub": "Dodijeli Rustifyju zvjezdicu na GitHubu",
+ "Open GitHub and click Star": "Otvori GitHub i klikni Star",
+ "Done": "Gotovo"
 }

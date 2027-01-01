@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Neizdevās instalēt atjauninājumu",
  "Install zenity or kdialog to choose files.": "Lai izvēlētos failus, instalē zenity vai kdialog.",
  "Couldn’t load this item. Check your connection and try again.": "Neizdevās ielādēt šo vienumu. Pārbaudi savienojumu un mēģini vēlreiz.",
+ "Couldn’t play this track. Skipping to the next one.": "Neizdevās atskaņot šo dziesmu. Pāreju pie nākamās.",
  "Couldn’t open Setup.": "Neizdevās atvērt instalētāju.",
  "Couldn’t open this page": "Neizdevās atvērt šo lapu",
  "Couldn’t reach Spotify DJ. Try again.": "Neizdevās sazināties ar Spotify DJ. Mēģini vēlreiz.",

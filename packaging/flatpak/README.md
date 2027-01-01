@@ -1,20 +1,19 @@
 # Rustify Linux packaging
 
 Rustify's Linux desktop metadata lives in `packaging/linux/`. The files here are
-the Flathub/Flatpak-ready copies and must stay byte-identical to that directory
+the local Flatpak copies and must stay byte-identical to that directory
 (`scripts/update-linux-packaging.py` keeps them in sync).
 
 - App id: `io.github.davidonchik.Rustify`
 - Runtime: `org.freedesktop.Platform` / `org.freedesktop.Sdk` 26.08
 - Rust toolchain: `org.freedesktop.Sdk.Extension.rust-stable`
 - Crates: `cargo-sources.json` (generated from `Cargo.lock`; the committed copy
-  matches the lockfile of the pinned release tag, and `scripts/package-flatpak.sh`
+  matches the repository lockfile, and `scripts/package-flatpak.sh`
   regenerates it for the current checkout)
 
 ## Build a local bundle
 
-The manifest's git source is pinned to the current release tag for Flathub.
-To build the current checkout instead, run:
+The manifest uses this checkout. Review the [Rustify Public Source and Binary License v1.0](../../docs/licensing-v1/LICENSE.md) before redistribution. Keep the [component notices](../../docs/licensing-v1/THIRD-PARTY-NOTICES.md) with the build.
 
 ```sh
 bash scripts/package-flatpak.sh
@@ -36,47 +35,8 @@ flatpak install --user ./dist/linux/Rustify-*-x86_64.flatpak
 flatpak run io.github.davidonchik.Rustify
 ```
 
-Install by bundle with `flatpak install --user ./Rustify-<version>-x86_64.flatpak`.
+Install a designated official bundle with `flatpak install --user ./Rustify-<version>-x86_64.flatpak`.
 
-## Flathub submission (one-time, manual)
+## External distribution
 
-Flathub builds from its own `flathub/io.github.davidonchik.Rustify` repository.
-Submit the files in this directory once:
-
-```sh
-git clone --branch new-pr git@github.com:<your-github-user>/flathub.git
-cd flathub
-git checkout -b rustify-submission new-pr
-cp /path/to/rustify/packaging/flatpak/* .
-git add .
-git commit -m "Add io.github.davidonchik.Rustify"
-git push origin rustify-submission
-```
-
-Open a pull request against `flathub/flathub` targeting the `new-pr` branch, with
-the title `Add io.github.davidonchik.Rustify`. Explain the network, audio
-(`pulseaudio`), MPRIS, and filesystem permissions in the PR. Before submitting:
-
-```sh
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest \
-  io.github.davidonchik.Rustify.yml
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
-```
-
-`flathub.json` limits builds to `x86_64`, matching the project's release
-artifacts. Update the runtime version in `io.github.davidonchik.Rustify.yml`
-when moving to a newer freedesktop SDK.
-
-## Updating the Flathub manifest
-
-On each release run:
-
-```sh
-python3 scripts/update-linux-packaging.py --version <version> --date <YYYY-MM-DD>
-python3 scripts/generate-flatpak-sources.py
-```
-
-Then copy the updated manifest, `cargo-sources.json`, desktop file, and
-metainfo file to `flathub/io.github.davidonchik.Rustify` in a PR. The release
-workflow does this automatically for the `.flatpak` bundle attached to GitHub
-Releases, but it does not open Flathub PRs.
+This local manifest references the checkout. Do not copy it to a remote builder as-is. Any separate store submission needs documented authority for building and distribution, a pinned source revision, matching notices and its own release review.

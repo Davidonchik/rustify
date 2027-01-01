@@ -77,6 +77,11 @@ struct GShape {
 @group(0) @binding(4) var<storage, read> gshapes: array<GShape>;
 @group(1) @binding(0) var backdrop: texture_2d<f32>;
 
+struct BackdropInfo {
+    data: vec4f,    // x: first level of the whole blur chain that the texture holds
+};
+@group(1) @binding(1) var<uniform> backdrop_info: BackdropInfo;
+
 struct VOut {
     @builtin(position) pos: vec4f,
     @location(0) p: vec2f,
@@ -177,18 +182,14 @@ fn gauss(x: f32) -> f32 {
     return exp(-x * x);
 }
 
-// Levels of the whole blur chain. The texture leaves out the full size one where
-// no glass reads it, see `Level::base`.
-const MIPS: u32 = 6u;
-
 // The backdrop at level `lod` of the blur chain, on what shows through it.
 fn seen(uv: vec2f, lod: f32) -> vec3f {
-    let t = textureSampleLevel(backdrop, samp, uv, lod - f32(MIPS - textureNumLevels(backdrop)));
+    let t = textureSampleLevel(backdrop, samp, uv, lod - backdrop_info.data.x);
     return t.rgb + (1.0 - t.a) * vec3f(G.behind_r, G.behind_g, G.behind_b);
 }
 
 fn bicubic(uv: vec2f, lod: f32) -> vec3f {
-    let dim = vec2f(textureDimensions(backdrop, max(i32(lod) - i32(MIPS - textureNumLevels(backdrop)), 0)));
+    let dim = vec2f(textureDimensions(backdrop, max(i32(lod) - i32(backdrop_info.data.x), 0)));
     let x = uv * dim - 0.5;
     let f = fract(x);
     let i = floor(x);

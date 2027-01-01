@@ -160,6 +160,7 @@
  "Couldn’t install the update": "अपडेट इंस्टॉल नहीं हो सका",
  "Install zenity or kdialog to choose files.": "फ़ाइलें चुनने के लिए zenity या kdialog इंस्टॉल करें।",
  "Couldn’t load this item. Check your connection and try again.": "यह आइटम लोड नहीं हो सका। अपना कनेक्शन चेक करें और फिर से कोशिश करें।",
+ "Couldn’t play this track. Skipping to the next one.": "यह ट्रैक चलाया नहीं जा सका। अगले ट्रैक पर जा रहे हैं।",
  "Couldn’t open Setup.": "Setup नहीं खुल सका।",
  "Couldn’t open this page": "यह पेज नहीं खुल सका",
  "Couldn’t reach Spotify DJ. Try again.": "Spotify DJ से संपर्क नहीं हो सका। फिर से कोशिश करें।",

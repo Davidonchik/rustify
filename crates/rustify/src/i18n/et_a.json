@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Värskendust ei saanud paigaldada",
  "Install zenity or kdialog to choose files.": "Failide valimiseks paigalda zenity või kdialog.",
  "Couldn’t load this item. Check your connection and try again.": "Seda üksust ei saanud laadida. Kontrolli ühendust ja proovi uuesti.",
+ "Couldn’t play this track. Skipping to the next one.": "Lugu ei õnnestunud esitada. Liigun järgmise juurde.",
  "Couldn’t open Setup.": "Paigaldusprogrammi ei saanud avada.",
  "Couldn’t open this page": "Seda lehte ei saanud avada",
  "Couldn’t reach Spotify DJ. Try again.": "Spotify DJ-ga ei saanud ühendust. Proovi uuesti.",

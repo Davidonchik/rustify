@@ -126,17 +126,28 @@ fn user_id(uri: &str) -> &str {
     uri.rsplit(':').next().unwrap_or(uri)
 }
 
-/// Seconds since the epoch of an ISO 8601 time such as `2026-10-14T17:30:00.123Z`
+/// Milliseconds since the epoch of an ISO 8601 time such as `2026-10-14T17:30:00.123Z`
 /// or `2026-10-14T19:30:00+02:00`.
 pub fn parse_iso_ms(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') || b[13] != b':' || b[16] != b':' {
         return None;
     }
-    let num = |from: usize, len: usize| std::str::from_utf8(&b[from..from + len]).ok()?.parse::<i64>().ok();
+    let num = |from: usize, len: usize| {
+        let digits = &b[from..from + len];
+        if !digits.iter().all(u8::is_ascii_digit) { return None }
+        std::str::from_utf8(digits).ok()?.parse::<i64>().ok()
+    };
     let (y, m, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
     let (hh, mm, ss) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+    let last = match m {
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return None,
+    };
+    if !(1..=last).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
         return None;
     }
     let mut rest = &s[19..];
@@ -164,6 +175,7 @@ pub fn parse_iso_ms(s: &str) -> Option<i64> {
                 2 => (t.parse::<i64>().ok()?, 0),
                 _ => return None,
             };
+            if !(0..24).contains(&h) || !(0..60).contains(&m) { return None }
             let secs = h * 3600 + m * 60;
             if *sign == b'+' { secs } else { -secs }
         }

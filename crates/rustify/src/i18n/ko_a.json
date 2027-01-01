@@ -160,6 +160,7 @@
  "Couldn’t install the update": "업데이트를 설치하지 못했습니다",
  "Install zenity or kdialog to choose files.": "파일을 선택하려면 zenity 또는 kdialog를 설치하세요.",
  "Couldn’t load this item. Check your connection and try again.": "이 항목을 불러오지 못했습니다. 연결 상태를 확인하고 다시 시도하세요.",
+ "Couldn’t play this track. Skipping to the next one.": "이 곡을 재생할 수 없습니다. 다음 곡으로 넘어갑니다.",
  "Couldn’t open Setup.": "설치 프로그램을 열지 못했습니다.",
  "Couldn’t open this page": "이 페이지를 열지 못했습니다",
  "Couldn’t reach Spotify DJ. Try again.": "Spotify DJ에 연결하지 못했습니다. 다시 시도하세요.",

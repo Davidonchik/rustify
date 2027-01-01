@@ -367,6 +367,8 @@ pub fn install(dir: &Path, desktop: bool) -> std::result::Result<(), String> {
     }
     let result = (|| -> Result<()> {
         let source = std::env::current_exe()?;
+        // Keep notices available for a reinstall even if the user deleted an earlier export.
+        rustify_core::licensing::export(&rustify_core::licensing::directory())?;
         let dir = std::path::absolute(dir)?;
         let old_link = !desktop && desktop_selected() && registered().is_some();
         Locations::user(desktop)?.install(&source, &dir)?;

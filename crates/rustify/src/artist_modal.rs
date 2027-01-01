@@ -839,7 +839,7 @@ impl Desk {
                     (full.bottom() - body_top - 18.).max(80.),
                 );
                 ui.in_rect(("artist-modal-body", &m.uri), body, |ui| {
-                    ScrollArea::new()
+                    panel_scroll(ui)
                         .id("artist-modal-scroll")
                         .fade(6., 20.)
                         .show(ui, |ui| {

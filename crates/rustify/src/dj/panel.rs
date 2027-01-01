@@ -448,7 +448,7 @@ impl Desk {
                 };
                 if scrolls {
                     ui.in_rect("all", area, |ui| {
-                        ScrollArea::new().id("list").height(area.height()).fade(18., 18.).show(ui, |ui| {
+                        ScrollArea::new().id("list").bar_inset(-SCROLL_GUTTER).height(area.height()).fade(18., 18.).show(ui, |ui| {
                             let whole = ui.allocate(vec2(area.width(), ideas.height));
                             all(ui, whole.min)
                         })

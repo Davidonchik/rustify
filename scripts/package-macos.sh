@@ -24,12 +24,19 @@ install -m 755 "$BIN" "$APP/Contents/MacOS/Rustify"
 install -m 755 "$CLI" "$APP/Contents/MacOS/rustify-cli"
 install -m 644 "$ROOT/assets/rustify.icns" "$APP/Contents/Resources/rustify.icns"
 install -m 644 "$ROOT/MACOS.md" "$APP/Contents/Resources/README.md" 2>/dev/null || true
+install -m 644 "$ROOT/docs/licensing-v1/LICENSES/Onest-OFL.txt" "$APP/Contents/Resources/Onest-OFL.txt"
+install -m 644 "$ROOT/docs/licensing-v1/LICENSE.md" "$APP/Contents/Resources/RUSTIFY-LICENSE.md"
+install -m 644 "$ROOT/docs/licensing-v1/THIRD-PARTY-NOTICES.md" "$APP/Contents/Resources/THIRD-PARTY-NOTICES.md"
+cp -R "$ROOT/docs/licensing-v1/LICENSES" "$APP/Contents/Resources/LICENSES"
 
-# The icon of macOS 26 is made of layers, and only Xcode 26 can build it. Older systems take the .icns, and
+cp "$ROOT/LICENSE" "$ROOT/docs/licensing-v1/"{BUILD.txt,LICENSE.md,scope.json} "$APP/Contents/Resources/"
+
+# The icon of macOS 26 is made of layers, and only Xcode 26 or newer can build it. Older systems take the .icns, and
 # so does a build without that Xcode, where macOS 26 puts it on a gray tile.
 layered_icon() {
     local dev major out="$OUT/icon"
     while read -r dev; do
+        [ -d "$dev" ] || continue
         major=$(DEVELOPER_DIR="$dev" xcodebuild -version 2>/dev/null | awk 'NR == 1 { print int($2) }')
         [ "${major:-0}" -ge 26 ] || continue
         rm -rf "$out" && mkdir -p "$out"
@@ -41,7 +48,8 @@ layered_icon() {
         install -m 644 "$out/Assets.car" "$APP/Contents/Resources/Assets.car"
         rm -rf "$out"
         return 0
-    done < <(xcode-select -p 2>/dev/null; ls -d /Applications/Xcode_26*.app/Contents/Developer 2>/dev/null | sort -rV)
+    done < <(xcode-select -p 2>/dev/null; ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -rV)
+    rm -rf "$out"
     return 1
 }
 ICON_NAME=""

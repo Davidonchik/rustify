@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Nepavyko įdiegti naujinimo",
  "Install zenity or kdialog to choose files.": "Kad galėtumėte rinktis failus, įdiekite zenity arba kdialog.",
  "Couldn’t load this item. Check your connection and try again.": "Nepavyko įkelti šio elemento. Patikrinkite ryšį ir bandykite dar kartą.",
+ "Couldn’t play this track. Skipping to the next one.": "Nepavyko atkurti šios dainos. Pereinu prie kitos.",
  "Couldn’t open Setup.": "Nepavyko atidaryti diegimo programos.",
  "Couldn’t open this page": "Nepavyko atidaryti šio puslapio",
  "Couldn’t reach Spotify DJ. Try again.": "Nepavyko pasiekti Spotify DJ. Bandykite dar kartą.",

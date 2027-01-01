@@ -8,6 +8,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${VERSION:-$(grep '^version = "' "$ROOT/Cargo.toml" | head -1 | cut -d'"' -f2)}"
 OUT="${OUT:-$ROOT/dist/linux}"
 APP_ID="io.github.davidonchik.Rustify"
+BRANCH=stable
+if [[ "$VERSION" == *-* ]]; then
+    BRANCH=beta
+fi
 MANIFEST="$ROOT/packaging/flatpak/$APP_ID.yml"
 
 mkdir -p "$OUT"
@@ -36,13 +40,13 @@ replacement = (
     f"        path: {relative_repo}\n"
 )
 new_text, count = re.subn(
-    r"      - type: git\n        url: [^\n]+\n        tag: [^\n]+\n",
+    r"      - type: dir\n        path: \.\./\.\.\n",
     lambda _match: replacement,
     text,
     count=1,
 )
 if count != 1:
-    raise SystemExit(f"could not replace the git source in {source}")
+    raise SystemExit(f"could not replace the local source in {source}")
 Path(target).write_text(new_text, encoding="utf-8", newline="\n")
 PY
 
@@ -51,11 +55,13 @@ BUILD_DIR="$WORK/build"
 mkdir -p "$REPO_DIR"
 
 cd "$WORK"
-flatpak-builder --user --force-clean --default-branch=stable \
+flatpak-builder --user --force-clean --default-branch="$BRANCH" \
   --repo="$REPO_DIR" \
   "$BUILD_DIR" "$MANIFEST_DIR/$APP_ID.yml"
 
+python3 "$ROOT/scripts/licensing.py" folder "$BUILD_DIR/files/share/licenses/$APP_ID"
+
 flatpak build-bundle --arch=x86_64 \
-  "$REPO_DIR" "$OUT/Rustify-${VERSION}-x86_64.flatpak" "$APP_ID" stable
+  "$REPO_DIR" "$OUT/Rustify-${VERSION}-x86_64.flatpak" "$APP_ID" "$BRANCH"
 
 ls -lh "$OUT/Rustify-${VERSION}-x86_64.flatpak"

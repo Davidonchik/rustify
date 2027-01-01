@@ -1,4 +1,5 @@
 {
+ "Save documents": "Salvează documente",
  "Muffled low-pass with slow underwater drift": "Filtru trece-jos înfundat, cu unduire lentă, ca sub apă",
  "Music": "Muzică",
  "Mute  ·  M": "Dezactivează sunetul  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Pune-mi vechile favorite",
  "Play next": "Redă în continuare",
  "Play or pause": "Redă sau pune pe pauză",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Resurse PlayPlay de la SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Resurse PlayPlay derivate din Spotify 1.3.14.3042.",
  "Playback": "Redare",
  "Remove these files from the list": "Elimină aceste fișiere din listă",
  "Separate files: {count}": "Fișiere separate: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Elimină din bibliotecă",
  "Remove from library?": "Elimini din bibliotecă?",
  "Remove from playlist": "Elimină din playlist",
+ "Remove from queue": "Elimină din coadă",
  "Remove from search history": "Elimină din istoricul căutărilor",
  "Removing Rustify…": "Se elimină Rustify…",
  "Rename": "Redenumește",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Verifică-ți conexiunea și încearcă din nou.",
  "No listening activity": "Nicio activitate de ascultare",
  "What the people you follow play on Spotify shows here.": "Aici apare ce ascultă pe Spotify persoanele pe care le urmărești.",
- "now": "acum"
+ "now": "acum",
+ "Snow": "Zăpadă",
+ "Happy New Year!": "La mulți ani!",
+ "Enjoying Rustify?": "Îți place Rustify?",
+ "Star Rustify on GitHub": "Oferă o stea proiectului Rustify pe GitHub",
+ "Open GitHub and click Star": "Deschide GitHub și apasă pe Star",
+ "Done": "Gata"
 }

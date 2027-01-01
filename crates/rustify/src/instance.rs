@@ -136,13 +136,13 @@ mod imp {
         if search.visible && !IsWindowVisible(hwnd).as_bool() {
             return BOOL(1);
         }
+        let marked = !GetPropW(hwnd, MARK).is_invalid();
         let mut text = [0u16; 64];
         let len = GetWindowTextW(hwnd, &mut text);
-        if len > 0
+        let legacy = len > 0
             && String::from_utf16_lossy(&text[..len as usize]) == "Rustify"
-            && (!GetPropW(hwnd, MARK).is_invalid() || is_player(window_pid(hwnd)))
-            && !search.found.contains(&hwnd)
-        {
+            && is_player(window_pid(hwnd));
+        if (marked || legacy) && !search.found.contains(&hwnd) {
             search.found.push(hwnd);
         }
         BOOL(1)

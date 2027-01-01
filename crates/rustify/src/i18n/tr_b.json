@@ -1,4 +1,5 @@
 {
+ "Save documents": "Belgeleri kaydet",
  "Muffled low-pass with slow underwater drift": "Su altındaymış gibi yavaşça salınan boğuk alçak geçiren filtre",
  "Music": "Müzik",
  "Mute  ·  M": "Sesi kapat  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Eski favorilerimi çal",
  "Play next": "Bir sonraki olarak çal",
  "Play or pause": "Çal veya duraklat",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "PlayPlay kaynakları: SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "PlayPlay kaynakları Spotify 1.3.14.3042'den türetilmiştir.",
  "Playback": "Çalma",
  "Remove these files from the list": "Bu dosyaları listeden kaldır",
  "Separate files: {count}": "Ayrı dosyalar: {count}",
@@ -129,6 +130,7 @@
  "Remove from library": "Kitaplıktan kaldır",
  "Remove from library?": "Kitaplıktan kaldırılsın mı?",
  "Remove from playlist": "Çalma listesinden kaldır",
+ "Remove from queue": "Sıradan kaldır",
  "Remove from search history": "Arama geçmişinden kaldır",
  "Removing Rustify…": "Rustify kaldırılıyor…",
  "Rename": "Yeniden adlandır",
@@ -986,5 +988,11 @@
  "Check your connection and try again.": "Bağlantını kontrol edip tekrar dene.",
  "No listening activity": "Dinleme etkinliği yok",
  "What the people you follow play on Spotify shows here.": "Takip ettiğin kişilerin Spotify'da çaldıkları burada görünür.",
- "now": "şimdi"
+ "now": "şimdi",
+ "Snow": "Kar",
+ "Happy New Year!": "Mutlu yıllar!",
+ "Enjoying Rustify?": "Rustify'ı beğendin mi?",
+ "Star Rustify on GitHub": "GitHub'da Rustify'a yıldız ver",
+ "Open GitHub and click Star": "GitHub'ı aç ve Star'a tıkla",
+ "Done": "Bitti"
 }

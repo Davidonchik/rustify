@@ -1,5 +1,7 @@
 # Themes
 
+You retain your rights in original themes and CSS you create. Identify authors and licenses when including assets or other work. See the [contribution terms](../CONTRIBUTING.md).
+
 | | What it is | Who gets it |
 | --- | --- | --- |
 | **A theme** | A whole look, like Spotify, Liquid Glass and Apple Music. Written in Rust, a part of the app | Everyone, with the next version of Rustify |

@@ -6,11 +6,21 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
+  licensing:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/licensing.py source
+      - run: python3 scripts/test_licensing.py
+
   test:
     name: ${{ matrix.name }}
     strategy:
@@ -46,3 +56,44 @@ jobs:
         run: |
           rustup target add aarch64-apple-darwin
           cargo check --locked --workspace --target aarch64-apple-darwin
+      - uses: actions/setup-python@v5
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/v0.2.4-preflight'
+        with:
+          python-version: '3.12'
+      - name: Preflight Linux packages including AppImage
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/v0.2.4-preflight'
+        run: |
+          sudo apt-get install -y -qq rpm libarchive-tools file curl
+          GLIBC_MIN=2.39 bash scripts/package-linux.sh
+          bash scripts/check-linux-licenses.sh
+          (cd dist/linux && sha256sum --check SHA256SUMS.txt)
+      - name: Preflight Windows portable and Setup
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/v0.2.4-preflight'
+        shell: pwsh
+        run: |
+          ./scripts/package-windows.ps1
+          python scripts/licensing.py folder dist/windows/licenses
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $assets = (Get-ChildItem dist/windows -File | Where-Object Extension -in '.zip','.exe').FullName
+          python scripts/licensing.py archive @assets
+      - name: Preflight universal macOS app and disk image
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/v0.2.4-preflight'
+        env:
+          LAYERED_ICON: required
+        run: |
+          cargo build --locked --release --target aarch64-apple-darwin --workspace
+          mkdir -p dist/mac
+          for bin in Rustify rustify-cli; do
+            lipo -create -output "dist/mac/$bin" "target/release/$bin" "target/aarch64-apple-darwin/release/$bin"
+            lipo "dist/mac/$bin" -verify_arch x86_64 arm64
+          done
+          python3 -m venv "$RUNNER_TEMP/dmg"
+          "$RUNNER_TEMP/dmg/bin/pip" install -q --require-hashes -r scripts/dmg-requirements.txt
+          export PATH="$RUNNER_TEMP/dmg/bin:$PATH"
+          ARCH=universal bash scripts/package-macos.sh dist/mac/Rustify dist/mac/rustify-cli
+          python3 scripts/licensing.py archive dist/macos/*.zip
+          mount="$RUNNER_TEMP/rustify-image"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" dist/macos/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          python3 scripts/licensing.py folder "$mount/Rustify.app/Contents/Resources"

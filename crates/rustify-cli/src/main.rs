@@ -5,9 +5,21 @@ use rustify_proto::graphql;
 
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  rustify-cli login-device [scope]\n  rustify-cli login-status\n  rustify-cli logout\n  rustify-cli whoami\n  rustify-cli profile\n  rustify-cli mix <spotify:track:id>\n  rustify-cli lyrics <track-uri>\n  rustify-cli canvas <track-uri> [out.mp4]\n  rustify-cli recents [limit]\n  rustify-cli playlist <id|spotify:playlist:...>\n  rustify-cli playlist-full <playlist-uri>\n  rustify-cli liked\n  rustify-cli track <spotify:track:...>\n  rustify-cli episode <spotify:episode:...>\n  rustify-cli show <spotify:show:...> [limit]\n  rustify-cli search <query>\n  rustify-cli home [facet]\n  rustify-cli browse\n  rustify-cli album <spotify:album:...>\n  rustify-cli artist <spotify:artist:...>\n  rustify-cli library\n  rustify-cli like <uri>...\n  rustify-cli unlike <uri>...\n  rustify-cli in-library <uri>...\n  rustify-cli follow <username>...\n  rustify-cli unfollow <username>...\n  rustify-cli following <user-uri>...\n  rustify-cli library-full\n  rustify-cli playlist-create <name>\n  rustify-cli playlist-delete <playlist-uri>\n  rustify-cli playlist-rename <playlist-uri> <name>\n  rustify-cli playlist-add <playlist-uri> <item-uri>... [--top]\n  rustify-cli playlist-remove <playlist-uri> <track-uri>\n  rustify-cli playlist-move <playlist-uri> <uid> <top|bottom>\n  rustify-cli playlist-public <playlist-uri> <true|false>\n  rustify-cli folder-create <name>\n  rustify-cli folder-rename <folder-uri> <name>\n  rustify-cli folder-delete <folder-uri>\n  rustify-cli discord-test <details> <state> [seconds]\n  rustify-cli stream-test <track-or-episode-uri> [seconds] [seek_ms]\n  rustify-cli local-scan <folder>...\n  rustify-cli local-list\n  rustify-cli decode-any <audio-file>\n  rustify-cli player-test <track-or-playlist-uri> [seconds] [seek_ms]\n  rustify-cli query <operationName> [variables-json]\n  rustify-cli queries [filter]\n  rustify-cli audio <track-uri> [out.ogg]\n  rustify-cli play <track-uri> [seconds]\n  rustify-cli play-file <in.ogg> [seconds]\n  rustify-cli decrypt-file <encrypted> <license-response> <out>\n  rustify-cli decode-ogg <in.ogg> [out.wav]"
+        "usage:\n  rustify-cli --license\n  rustify-cli login-device [scope]\n  rustify-cli login-status\n  rustify-cli logout\n  rustify-cli whoami\n  rustify-cli profile\n  rustify-cli mix <spotify:track:id>\n  rustify-cli lyrics <track-uri>\n  rustify-cli canvas <track-uri> [out.mp4]\n  rustify-cli recents [limit]\n  rustify-cli playlist <id|spotify:playlist:...>\n  rustify-cli playlist-full <playlist-uri>\n  rustify-cli liked\n  rustify-cli track <spotify:track:...>\n  rustify-cli episode <spotify:episode:...>\n  rustify-cli show <spotify:show:...> [limit]\n  rustify-cli search <query>\n  rustify-cli home [facet]\n  rustify-cli browse\n  rustify-cli album <spotify:album:...>\n  rustify-cli artist <spotify:artist:...>\n  rustify-cli library\n  rustify-cli like <uri>...\n  rustify-cli unlike <uri>...\n  rustify-cli in-library <uri>...\n  rustify-cli follow <username>...\n  rustify-cli unfollow <username>...\n  rustify-cli following <user-uri>...\n  rustify-cli library-full\n  rustify-cli playlist-create <name>\n  rustify-cli playlist-delete <playlist-uri>\n  rustify-cli playlist-rename <playlist-uri> <name>\n  rustify-cli playlist-add <playlist-uri> <item-uri>... [--top]\n  rustify-cli playlist-remove <playlist-uri> <track-uri>\n  rustify-cli playlist-move <playlist-uri> <uid> <top|bottom>\n  rustify-cli playlist-public <playlist-uri> <true|false>\n  rustify-cli folder-create <name>\n  rustify-cli folder-rename <folder-uri> <name>\n  rustify-cli folder-delete <folder-uri>\n  rustify-cli discord-test <details> <state> [seconds]\n  rustify-cli stream-test <track-or-episode-uri> [seconds] [seek_ms]\n  rustify-cli local-scan <folder>...\n  rustify-cli local-list\n  rustify-cli decode-any <audio-file>\n  rustify-cli player-test <track-or-playlist-uri> [seconds] [seek_ms]\n  rustify-cli query <operationName> [variables-json]\n  rustify-cli queries [filter]\n  rustify-cli audio <track-uri> [out.ogg]\n  rustify-cli play <track-uri> [seconds]\n  rustify-cli play-file <in.ogg> [seconds]\n  rustify-cli decrypt-file <encrypted> <license-response> <out>\n  rustify-cli decode-ogg <in.ogg> [out.wav]"
     );
     std::process::exit(2);
+}
+
+fn playlist_visibility(value: Option<&str>) -> Option<bool> {
+    value?.parse().ok()
+}
+
+#[test]
+fn playlist_visibility_must_be_explicit() {
+    assert_eq!(playlist_visibility(Some("true")), Some(true));
+    assert_eq!(playlist_visibility(Some("false")), Some(false));
+    assert_eq!(playlist_visibility(None), None);
+    assert_eq!(playlist_visibility(Some("flase")), None);
 }
 
 fn write_wav(path: &str, audio: &DecodedAudio) -> std::io::Result<()> {
@@ -72,9 +84,34 @@ fn play_ogg_bytes(data: &[u8], seconds: f64) -> Result<(), std::io::Error> {
     Ok(())
 }
 
+fn move_position(value: Option<&str>) -> Option<rustify_core::actions::PlaylistPosition> {
+    use rustify_core::actions::PlaylistPosition;
+    match value? {
+        "top" => Some(PlaylistPosition::Top),
+        "bottom" => Some(PlaylistPosition::Bottom),
+        _ => None,
+    }
+}
+
+#[test]
+fn playlist_moves_need_a_destination() {
+    use rustify_core::actions::PlaylistPosition;
+    assert!(matches!(move_position(Some("top")), Some(PlaylistPosition::Top)));
+    assert!(matches!(move_position(Some("bottom")), Some(PlaylistPosition::Bottom)));
+    assert!(move_position(None).is_none());
+    assert!(move_position(Some("tpo")).is_none());
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    use rustify_core::licensing as terms;
+    if args.first().is_some_and(|s| s == "--license") {
+        for (name, body) in terms::DOCUMENTS {
+            println!("\n--- {name} ---\n{body}");
+        }
+        return;
+    }
     if args.is_empty() {
         usage();
     }
@@ -552,6 +589,20 @@ async fn main() {
             .await;
             result
         }
+        "playlist-mix" => {
+            let uri = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
+            let sp = SpClient::new(api.clone());
+            let result: Result<(), rustify_core::SpotifyError> = async {
+                let mix = sp.playlist_mix(uri).await?;
+                println!("playlist-mix: mixed={} transitions={}", mix.mixed, mix.transitions.len());
+                for t in mix.transitions.iter().take(10) {
+                    println!("  {} -> {} start={:?} bars={}", t.from, t.to, t.transition.start_ms, t.transition.bars);
+                }
+                Ok(())
+            }
+            .await;
+            result
+        }
         "playlist-full" => {
             let uri = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
             let sp = SpClient::new(api.clone());
@@ -722,10 +773,7 @@ async fn main() {
         "playlist-move" => {
             let playlist = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
             let uid = args.get(2).map(String::as_str).unwrap_or_else(|| usage());
-            let pos = match args.get(3).map(String::as_str).unwrap_or("bottom") {
-                "top" => rustify_core::actions::PlaylistPosition::Top,
-                _ => rustify_core::actions::PlaylistPosition::Bottom,
-            };
+            let pos = move_position(args.get(3).map(String::as_str)).unwrap_or_else(|| usage());
             let result: Result<(), rustify_core::SpotifyError> = async {
                 rustify_core::actions::move_playlist_items(
                     &api,
@@ -742,7 +790,7 @@ async fn main() {
         }
         "playlist-public" => {
             let playlist = args.get(1).map(String::as_str).unwrap_or_else(|| usage());
-            let public = args.get(2).map(|s| s == "true").unwrap_or(true);
+            let public = playlist_visibility(args.get(2).map(String::as_str)).unwrap_or_else(|| usage());
             let username = session.username().unwrap_or_default();
             let result: Result<(), rustify_core::SpotifyError> = async {
                 rustify_core::actions::set_playlist_public(&api, &username, playlist, public)

@@ -160,6 +160,7 @@
  "Couldn’t install the update": "Не вдалося встановити оновлення",
  "Install zenity or kdialog to choose files.": "Установіть zenity або kdialog, щоб вибирати файли.",
  "Couldn’t load this item. Check your connection and try again.": "Не вдалося завантажити цей елемент. Перевірте з’єднання й спробуйте ще раз.",
+ "Couldn’t play this track. Skipping to the next one.": "Не вдалося відтворити трек. Увімкну наступний.",
  "Couldn’t open Setup.": "Не вдалося відкрити інсталятор.",
  "Couldn’t open this page": "Не вдалося відкрити цю сторінку",
  "Couldn’t reach Spotify DJ. Try again.": "Не вдалося зв’язатися зі Spotify DJ. Спробуйте ще раз.",

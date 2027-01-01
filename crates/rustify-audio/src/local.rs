@@ -702,18 +702,157 @@ pub fn read_lyric_sidecar<T>(
     None
 }
 
-/// Read a bounded embedded JPEG/PNG cover from a user-selected local file.
+/// Read a bounded embedded JPEG/PNG/WebP cover from a user-selected local file.
 /// This probes metadata only: no audio decode, provider or network request.
 pub fn probe_embedded_cover(path: &Path) -> Option<Vec<u8>> {
     guarded(|| Ok(read_embedded_cover(path))).ok()?
 }
 
+const COVER_MAX: usize = 8 * 1024 * 1024;
+
+fn cover_magic(data: &[u8]) -> bool {
+    data.starts_with(&[0xFF, 0xD8, 0xFF])
+        || data.starts_with(b"\x89PNG\r\n\x1a\n")
+        || (data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP")
+}
+
+fn cover_mime_ok(mime: &str) -> bool {
+    let mime = mime.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_ascii_lowercase();
+    let mime = mime.split(';').next().unwrap_or("").trim();
+    matches!(mime, "image/jpeg" | "image/jpg" | "image/pjpeg" | "image/png" | "image/webp" | "jpg" | "jpeg" | "png" | "webp")
+}
+
+fn syncsafe(b: &[u8]) -> Option<usize> {
+    if b.len() < 4 || b.iter().any(|x| x & 0x80 != 0) {
+        return None;
+    }
+    Some(((b[0] as usize) << 21) | ((b[1] as usize) << 14) | ((b[2] as usize) << 7) | b[3] as usize)
+}
+
+/// Fallback for ID3v2.2 `PIC` frames and tags Symphonia cannot parse.
+fn id3_picture_tag(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() < 10 || &bytes[..3] != b"ID3" {
+        return None;
+    }
+    let version = bytes[3];
+    if !(2..=4).contains(&version) {
+        return None;
+    }
+    let flags = bytes[5];
+    // Symphonia's unsynchronisation wrapper already handles these tags.
+    if flags & 0x80 != 0 {
+        return None;
+    }
+    let size = syncsafe(&bytes[6..10])?;
+    let end = 10usize.checked_add(size)?.min(bytes.len());
+    let body = &bytes[10..end];
+    let mut pos = 0usize;
+    if flags & 0x40 != 0 && version > 2 {
+        let first = body.get(0..4)?;
+        pos = if version == 3 {
+            4 + u32::from_be_bytes(first.try_into().ok()?) as usize
+        } else {
+            syncsafe(first)?
+        };
+        if pos > body.len() {
+            return None;
+        }
+    }
+    let (id_len, header_len) = if version == 2 { (3, 6) } else { (4, 10) };
+    let mut first = None;
+    while pos + header_len <= body.len() {
+        if body[pos] == 0 {
+            break;
+        }
+        let id = &body[pos..pos + id_len];
+        let size = if version == 2 {
+            ((body[pos + 3] as usize) << 16) | ((body[pos + 4] as usize) << 8) | body[pos + 5] as usize
+        } else if version == 3 {
+            u32::from_be_bytes(body[pos + 4..pos + 8].try_into().ok()?) as usize
+        } else {
+            syncsafe(&body[pos + 4..pos + 8])?
+        };
+        let start = pos + header_len;
+        let end = start.checked_add(size)?;
+        if size == 0 || end > body.len() {
+            break;
+        }
+        if id == b"APIC" || id == b"PIC" {
+            if let Some((front, data)) = picture_frame(version, &body[start..end]) {
+                if front {
+                    return Some(data);
+                }
+                first.get_or_insert(data);
+            }
+        }
+        pos = end;
+    }
+    first
+}
+
+fn picture_frame(version: u8, frame: &[u8]) -> Option<(bool, Vec<u8>)> {
+    let encoding = *frame.first()?;
+    let type_idx = if version == 2 {
+        if frame.len() < 5 {
+            return None;
+        }
+        let format = &frame[1..4];
+        if format != b"JPG" && format != b"PNG" {
+            return None;
+        }
+        4
+    } else {
+        let mime_len = frame.get(1..)?.iter().position(|b| *b == 0)?;
+        if mime_len == 0 {
+            return None;
+        }
+        1 + mime_len + 1
+    };
+    let picture_type = *frame.get(type_idx)?;
+    let desc_start = type_idx + 1;
+    let desc_end = if encoding == 1 || encoding == 2 {
+        let mut i = desc_start;
+        loop {
+            if i + 1 >= frame.len() {
+                return None;
+            }
+            if frame[i] == 0 && frame[i + 1] == 0 {
+                break i + 2;
+            }
+            i += 2;
+        }
+    } else {
+        desc_start + frame.get(desc_start..)?.iter().position(|b| *b == 0)? + 1
+    };
+    let data = frame.get(desc_end..)?;
+    if data.len() > COVER_MAX || !cover_magic(data) {
+        return None;
+    }
+    Some((picture_type == 3, data.to_vec()))
+}
+
+fn read_id3_cover(path: &Path) -> Option<Vec<u8>> {
+    let mut file = open_embedded_cover_file(path)?;
+    let mut header = [0u8; 10];
+    file.read_exact(&mut header).ok()?;
+    if &header[..3] != b"ID3" {
+        return None;
+    }
+    let size = syncsafe(&header[6..10])?;
+    let file_len = file.metadata().map(|m| m.len() as usize).unwrap_or(0);
+    let total = 10usize.checked_add(size)?.min(16 * 1024 * 1024).min(file_len.max(10));
+    let mut bytes = Vec::with_capacity(total);
+    bytes.extend_from_slice(&header);
+    file.take(total.saturating_sub(header.len()) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    id3_picture_tag(&bytes)
+}
+
 fn read_embedded_cover(path: &Path) -> Option<Vec<u8>> {
-    const MAX: usize = 8 * 1024 * 1024;
     fn select(rev: &MetadataRevision) -> Option<Vec<u8>> {
         rev.visuals().iter()
-            .filter(|v| v.data.len() <= MAX &&
-                matches!(v.media_type.as_str(), "image/jpeg" | "image/png"))
+            .filter(|v| !v.data.is_empty() && v.data.len() <= COVER_MAX && (cover_mime_ok(&v.media_type) || cover_magic(&v.data)))
             .min_by_key(|v| v.usage != Some(StandardVisualKey::FrontCover))
             .map(|v| v.data.to_vec())
     }
@@ -723,14 +862,17 @@ fn read_embedded_cover(path: &Path) -> Option<Vec<u8>> {
     let ext = extension_of(path);
     if !ext.is_empty() { hint.with_extension(&ext); }
     let limits = MetadataOptions {
-        limit_metadata_bytes: Limit::Maximum(MAX),
-        limit_visual_bytes: Limit::Maximum(MAX),
+        limit_metadata_bytes: Limit::Maximum(COVER_MAX),
+        limit_visual_bytes: Limit::Maximum(COVER_MAX),
     };
-    let mut probed = formats()
-        .format(&hint, mss, &FormatOptions::default(), &limits).ok()?;
-    if let Some(cover) = probed.metadata.get().as_mut()
-        .and_then(|m| m.skip_to_latest()).and_then(select) { return Some(cover); }
-    probed.format.metadata().skip_to_latest().and_then(select)
+    if let Ok(mut probed) = formats().format(&hint, mss, &FormatOptions::default(), &limits) {
+        if let Some(cover) = probed.metadata.get().as_mut()
+            .and_then(|m| m.skip_to_latest()).and_then(select) { return Some(cover); }
+        if let Some(cover) = probed.format.metadata().skip_to_latest().and_then(select) {
+            return Some(cover);
+        }
+    }
+    read_id3_cover(path)
 }
 
 #[cfg(test)]
@@ -761,6 +903,67 @@ mod tests {
         let _=std::fs::remove_file(&path);
         assert_eq!(found.as_deref(),Some(b"synthetic-cover".as_slice()));
         assert!(missing.is_none());
+    }
+
+    #[test]
+    fn embedded_cover_accepts_jpg_mime_and_id3v2_2_pic() {
+        let dir = std::env::temp_dir().join(format!("rustify-cover-mime-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        let dir = dir.canonicalize().unwrap();
+        let jpeg = b"\xff\xd8\xff\xe0synthetic-jpeg";
+        let mut apic = Vec::new();
+        let payload = [b"\0image/jpg\0\x03\0".as_slice(), jpeg].concat();
+        apic.extend_from_slice(b"APIC");
+        apic.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        apic.extend_from_slice(&[0, 0]);
+        apic.extend_from_slice(&payload);
+        let size = |n: usize| [(n >> 21) as u8 & 127, (n >> 14) as u8 & 127, (n >> 7) as u8 & 127, n as u8 & 127];
+        let mut tagged_file = Vec::new();
+        tagged_file.extend_from_slice(b"ID3\x03\0\0");
+        tagged_file.extend_from_slice(&size(apic.len()));
+        tagged_file.extend_from_slice(&apic);
+        assert_eq!(
+            id3_picture_tag(&tagged_file).as_deref(),
+            Some(jpeg.as_slice()),
+            "the fallback parser itself reads APIC"
+        );
+        // A frame that claims an image MIME but has no image signature is refused.
+        let mut fake_payload = [b"\0image/jpeg\0\x03\0".as_slice(), b"not an image"].concat();
+        let mut fake_frame = Vec::new();
+        fake_frame.extend_from_slice(b"APIC");
+        fake_frame.extend_from_slice(&(fake_payload.len() as u32).to_be_bytes());
+        fake_frame.extend_from_slice(&[0, 0]);
+        fake_frame.append(&mut fake_payload);
+        let mut fake_file = Vec::new();
+        fake_file.extend_from_slice(b"ID3\x03\0\0");
+        fake_file.extend_from_slice(&size(fake_frame.len()));
+        fake_file.extend_from_slice(&fake_frame);
+        assert!(id3_picture_tag(&fake_file).is_none());
+
+        let tagged = [b"ID3\x03\0\0".as_slice(), &size(apic.len()), &apic, &wav()].concat();
+        let path = dir.join("jpg-mime.wav");
+        std::fs::write(&path, tagged).unwrap();
+        assert_eq!(probe_embedded_cover(&path).as_deref(), Some(jpeg.as_slice()));
+
+        // ID3v2.2 stores PIC with a 3-byte image format instead of a MIME string.
+        let pic_payload = [b"\0JPG\x03\0".as_slice(), jpeg].concat();
+        let mut pic = Vec::new();
+        pic.extend_from_slice(b"PIC");
+        pic.extend_from_slice(&(pic_payload.len() as u32).to_be_bytes()[1..]);
+        pic.extend_from_slice(&pic_payload);
+        let old_file = [b"ID3\x02\0\0".as_slice(), &size(pic.len()), &pic].concat();
+        assert_eq!(
+            id3_picture_tag(&old_file).as_deref(),
+            Some(jpeg.as_slice()),
+            "the fallback parser itself reads ID3v2.2 PIC"
+        );
+        let old = [b"ID3\x02\0\0".as_slice(), &size(pic.len()), &pic, &wav()].concat();
+        let path = dir.join("pic.wav");
+        std::fs::write(&path, old).unwrap();
+        assert_eq!(probe_embedded_cover(&path).as_deref(), Some(jpeg.as_slice()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The WAV of the other tests behind an ID3v2.3 tag of Latin-1 text frames.
