@@ -2,10 +2,9 @@
 //!
 //! The panel of the current Spotify clients reads `POST /listening-activity/v1/feed`,
 //! which also says who is listening right now. The older desktop client read
-//! `GET /presence-view/v1/buddylist`, which already carries their names and pictures
-//! but can lag behind a new song. `GET /presence-view/v1/user/{id}` gives one friend's
-//! current presence, so each friend is asked for it after the buddy list. There is no
-//! official Web API for these. All are read with the signed-in session's own token.
+//! `GET /presence-view/v1/buddylist`, which only lists the last finished song of each
+//! friend but already carries their names and pictures. There is no official Web API
+//! for either. Both are read with the signed-in session's own token.
 
 use crate::catalog::{image_url, load_track, parse_profile_view, ImageSet, ImageSource};
 use crate::client::ApiClient;
@@ -19,13 +18,10 @@ use std::time::{Duration, Instant};
 
 const FEED: &str = "https://spclient.wg.spotify.com/listening-activity/v1/feed";
 const BUDDYLIST: &str = "https://spclient.wg.spotify.com/presence-view/v1/buddylist";
-const PRESENCE_USER: &str = "https://spclient.wg.spotify.com/presence-view/v1/user/";
 /// How many entries the live feed is asked for.
 const FEED_LIMIT: u32 = 100;
 /// How many name and song reads run at once on a first load.
 const READS: usize = 6;
-/// How many single-friend presence reads run at once.
-const PRESENCE_READS: usize = 6;
 /// Most names and songs kept between polls.
 const KEPT: usize = 512;
 /// A name or song that could not be read is not asked for again right away.
@@ -261,79 +257,33 @@ fn parse_feed(json: &Value) -> Result<Vec<LiveEntry>, FriendsError> {
     Ok(latest_per_friend(entries, |e| &e.user_uri, |e| e.timestamp_ms, |e| e.playing))
 }
 
-/// One friend entry, as the buddy list and the single-user presence share it.
-fn parse_friend(friend: &Value) -> Option<FriendActivity> {
-    let user = friend.get("user")?;
-    let track = friend.get("track")?;
-    let user_uri = text(user, "uri")?;
-    Some(FriendActivity {
-        user_name: text(user, "name").unwrap_or_else(|| user_id(&user_uri).to_string()),
-        avatar: image(text(user, "imageUrl")),
-        timestamp_ms: friend.get("timestamp")?.as_i64()?,
-        playing: false,
-        track_uri: text(track, "uri")?,
-        track_name: text(track, "name").unwrap_or_default(),
-        artist_name: track.get("artist").and_then(|a| text(a, "name")).unwrap_or_default(),
-        artist_uri: track.get("artist").and_then(|a| text(a, "uri")).unwrap_or_default(),
-        cover: image(text(track, "imageUrl")),
-        user_uri,
-    })
-}
-
 /// Reads the older buddy list, which already names friends, songs, artists and covers.
 fn parse_buddylist(json: &Value) -> Result<Vec<FriendActivity>, FriendsError> {
     let friends = json
         .get("friends")
         .and_then(Value::as_array)
         .ok_or(FriendsError::BadResponse)?;
-    let out = friends.iter().filter_map(parse_friend).collect();
+    let out = friends
+        .iter()
+        .filter_map(|friend| {
+            let user = friend.get("user")?;
+            let track = friend.get("track")?;
+            let user_uri = text(user, "uri")?;
+            Some(FriendActivity {
+                user_name: text(user, "name").unwrap_or_else(|| user_id(&user_uri).to_string()),
+                avatar: image(text(user, "imageUrl")),
+                timestamp_ms: friend.get("timestamp")?.as_i64()?,
+                playing: false,
+                track_uri: text(track, "uri")?,
+                track_name: text(track, "name").unwrap_or_default(),
+                artist_name: track.get("artist").and_then(|a| text(a, "name")).unwrap_or_default(),
+                artist_uri: track.get("artist").and_then(|a| text(a, "uri")).unwrap_or_default(),
+                cover: image(text(track, "imageUrl")),
+                user_uri,
+            })
+        })
+        .collect();
     Ok(latest_per_friend(out, |f| &f.user_uri, |f| f.timestamp_ms, |f| f.playing))
-}
-
-async fn read_user(api: &ApiClient, user_uri: &str) -> Option<FriendActivity> {
-    let url = format!("{PRESENCE_USER}{}", user_id(user_uri));
-    let bytes = api.get_bytes(&url, "application/json").await.ok()?;
-    let json = serde_json::from_slice::<Value>(&bytes).ok()?;
-    parse_friend(&json)
-}
-
-/// Keeps the fresh single-friend presence when it is newer than the buddy list.
-fn prefer_fresh(buddy: FriendActivity, fresh: Option<FriendActivity>) -> FriendActivity {
-    match fresh {
-        Some(fresh) if fresh.timestamp_ms >= buddy.timestamp_ms => fresh,
-        _ => buddy,
-    }
-}
-
-/// The buddy list can lag behind a new song, so each friend's current presence is
-/// read on its own. A failed read keeps the buddy list entry.
-async fn refresh_buddies(api: &ApiClient, buddies: Vec<FriendActivity>) -> Vec<FriendActivity> {
-    let limit = Arc::new(tokio::sync::Semaphore::new(PRESENCE_READS));
-    let mut reads = tokio::task::JoinSet::new();
-    for (index, buddy) in buddies.iter().enumerate() {
-        if buddy.user_uri.is_empty() {
-            continue;
-        }
-        let (api, limit) = (api.clone(), limit.clone());
-        let uri = buddy.user_uri.clone();
-        reads.spawn(async move {
-            let _turn = limit.acquire_owned().await;
-            let fresh = tokio::time::timeout(Duration::from_secs(8), read_user(&api, &uri))
-                .await
-                .ok()
-                .flatten();
-            (index, fresh)
-        });
-    }
-    let mut friends = buddies;
-    while let Some(done) = reads.join_next().await {
-        if let Ok((index, fresh)) = done {
-            let buddy = std::mem::take(&mut friends[index]);
-            friends[index] = prefer_fresh(buddy, fresh);
-        }
-    }
-    order_activities(&mut friends);
-    friends
 }
 
 fn order_activities(list: &mut [FriendActivity]) {
@@ -420,15 +370,9 @@ pub async fn load(api: &ApiClient, cache: &FriendsCache) -> Result<Vec<FriendAct
     let sp = SpClient::new(api.clone());
     let (live, buddies) = tokio::join!(read_feed(&sp), read_buddies(api));
     match (live, buddies) {
-        (Ok(entries), Ok(buddies)) => {
-            let (live, buddies) = tokio::join!(
-                enrich(api, &sp, cache, entries),
-                refresh_buddies(api, buddies)
-            );
-            Ok(merge_activities(live, buddies))
-        }
+        (Ok(entries), Ok(buddies)) => Ok(merge_activities(enrich(api, &sp, cache, entries).await, buddies)),
         (Ok(entries), Err(_)) => Ok(enrich(api, &sp, cache, entries).await),
-        (Err(_), Ok(buddies)) => Ok(refresh_buddies(api, buddies).await),
+        (Err(_), Ok(buddies)) => Ok(buddies),
         (Err(feed_error), Err(buddy_error)) => Err(FriendsError::worse(feed_error, buddy_error)),
     }
 }
@@ -747,33 +691,6 @@ mod tests {
         assert!(merged[0].playing);
         assert_eq!(merged[1].user_name, "Bob");
         assert!(!merged[1].playing);
-    }
-
-    #[test]
-    fn a_single_friend_presence_has_the_buddy_list_shape() {
-        let json = json!({
-            "timestamp": 3000,
-            "user": {"uri": "spotify:user:a", "name": "Ann", "imageUrl": "spotify:image:abc"},
-            "track": {"uri": "spotify:track:9", "name": "Newer",
-                      "artist": {"uri": "spotify:artist:1", "name": "Band"}}
-        });
-        let friend = parse_friend(&json).unwrap();
-        assert_eq!(friend.user_name, "Ann");
-        assert_eq!(friend.track_name, "Newer");
-        assert_eq!(friend.artist_uri, "spotify:artist:1");
-        assert_eq!(friend.timestamp_ms, 3000);
-        assert!(!friend.playing);
-        assert!(parse_friend(&json!({"user": {"uri": "spotify:user:a"}})).is_none());
-    }
-
-    #[test]
-    fn newer_single_presence_replaces_a_stale_buddy_entry() {
-        let buddy = activity("a", "spotify:track:1", 1_000, false, "Ann", "Old", "Band");
-        let fresh = activity("a", "spotify:track:2", 2_000, false, "Ann", "New", "Band");
-        let older = activity("a", "spotify:track:3", 500, false, "Ann", "Older", "Band");
-        assert_eq!(prefer_fresh(buddy.clone(), Some(fresh)).track_uri, "spotify:track:2");
-        assert_eq!(prefer_fresh(buddy.clone(), Some(older)).track_uri, "spotify:track:1");
-        assert_eq!(prefer_fresh(buddy, None).track_uri, "spotify:track:1");
     }
 
     #[test]
