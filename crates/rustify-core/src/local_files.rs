@@ -312,36 +312,35 @@ pub fn is_audio_file(path: &Path) -> bool {
         .is_some_and(|ext| AUDIO_EXTS.iter().any(|x| ext.eq_ignore_ascii_case(x)))
 }
 
-/// Finds the audio files below `dir`. What could not be looked at goes to `unread`.
-fn collect_files(dir: &Path, out: &mut Vec<PathBuf>, unread: &mut Vec<PathBuf>) {
-    let read = match fs::read_dir(dir) {
-        Ok(read) => read,
-        Err(e) => {
-            if e.kind() != ErrorKind::NotFound {
-                unread.push(dir.to_path_buf())
-            }
-            return;
-        }
-    };
+/// Collects readable songs and reports the paths a rescan must preserve.
+fn collect_files(read: fs::ReadDir, dir: &Path, out: &mut Vec<PathBuf>, missed: &mut impl FnMut(&Path, std::io::Error)) {
     for entry in read {
-        let Ok(entry) = entry else {
-            unread.push(dir.to_path_buf());
-            continue;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => { missed(dir, e); continue }
         };
         let path = entry.path();
-        let Ok(kind) = entry.file_type() else {
-            unread.push(path);
-            continue;
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(e) => { missed(&path, e); continue }
         };
         if kind.is_symlink() { continue; }
         #[cfg(windows)]
         if kind.is_dir() {
             use std::os::windows::fs::MetadataExt;
             // Do not descend into directory junctions (including loops).
-            if entry.metadata().is_ok_and(|m| m.file_attributes() & 0x400 != 0) { continue; }
+            match entry.metadata() {
+                Ok(m) if m.file_attributes() & 0x400 != 0 => continue,
+                Err(e) => { missed(&path, e); continue }
+                _ => (),
+            }
         }
         if kind.is_dir() {
-            collect_files(&path, out, unread);
+            match fs::read_dir(&path) {
+                Ok(children) => collect_files(children, &path, out, missed),
+                Err(e) if e.kind() == ErrorKind::NotFound => (),
+                Err(e) => missed(&path, e),
+            }
         } else if is_audio_file(&path) {
             out.push(path);
         }
@@ -443,13 +442,17 @@ fn scan(mut existing: Vec<LocalFile>, folders: &[PathBuf]) -> Result<Scanned, Sp
             read = true;
             continue;
         }
-        if let Err(e) = fs::read_dir(folder) {
-            unread.push(folder.clone());
+        let mut note = |path: &Path, e: std::io::Error| {
+            unread.push(path.to_owned());
             missed.get_or_insert(e.into());
-            continue;
+        };
+        match fs::read_dir(folder) {
+            Ok(entries) => {
+                read = true;
+                collect_files(entries, folder, &mut paths, &mut note);
+            }
+            Err(e) => note(folder, e),
         }
-        read = true;
-        collect_files(folder, &mut paths, &mut unread);
     }
     if !read {
         if let Some(e) = missed {
@@ -950,7 +953,10 @@ mod tests {
         fs::set_permissions(&inner, fs::Permissions::from_mode(0)).unwrap();
         // Nothing is locked for root.
         if fs::read_dir(&inner).is_err() {
-            assert_eq!(scan(found, &[dir.clone()]).unwrap().0.len(), 1);
+            fs::write(dir.join("Two.mp3"), b"").unwrap();
+            let (updated, missed) = scan(found, &[dir.clone()]).unwrap();
+            assert!(missed.is_some());
+            assert_eq!(updated.len(), 2, "the old song and the newly readable one");
         }
         fs::set_permissions(&inner, fs::Permissions::from_mode(0o755)).unwrap();
         let _ = fs::remove_dir_all(&dir);
