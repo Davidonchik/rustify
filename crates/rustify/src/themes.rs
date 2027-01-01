@@ -40,10 +40,11 @@ fn columns(w: f32, least: f32, gap: f32) -> usize {
 }
 
 /// The themes. Their files only say who made them, and in numbers what [`Look::usual`] is.
-const OFFICIAL: [(&str, Skin, &str); 3] = [
+const OFFICIAL: [(&str, Skin, &str); 4] = [
     ("spotify", Skin::Spotify, include_str!("../../../themes/spotify.css")),
     ("liquid-glass", Skin::Glass, include_str!("../../../themes/liquid-glass.css")),
     ("apple-music", Skin::Apple, include_str!("../../../themes/apple-music.css")),
+    ("deezer", Skin::Deezer, include_str!("../../../themes/deezer.css")),
 ];
 /// Pictures of Apple Music for as long as the gallery has none of it. The test `pictures_of_the_themes` takes them.
 const MUSIC: [&[u8]; 7] = [
@@ -599,7 +600,7 @@ struct State {
 
 /// The window in a few strokes, in the colors and shapes of a theme.
 fn picture(ui: &mut Ui, a: Rect, own: CustomTheme, skin: Skin) {
-    let (t, flat) = (css::resolve_in(own, skin), skin == Skin::Spotify);
+    let (t, flat) = (css::resolve_in(own, skin), css::flat_in(skin));
     let k = a.width() / 100.;
     let at = |x: f32, y: f32, w: f32, h: f32| sub(a, x * k, y * k, w * k, h * k);
     // Without a background of its own the glass lies on the cover of the song.
@@ -1136,7 +1137,7 @@ impl Desk {
             ui.opacity *= 0.45
         }
         let top = t.bg_top.unwrap_or(css::USUAL_BG[0]);
-        let bottom = if css::spotify() { top } else { t.bg_bottom.unwrap_or(css::USUAL_BG[1]) };
+        let bottom = if css::flat() { top } else { t.bg_bottom.unwrap_or(css::USUAL_BG[1]) };
         let (words, accent) = (t.text.unwrap_or(WHITE), t.accent.unwrap_or(ACCENT));
         let play = t.play_bg.unwrap_or(words);
         let ground = top.lerp(bottom, 0.5);
@@ -1293,7 +1294,7 @@ impl Desk {
             ui.space(12.)
         }
         // A background of the theme is only seen when it is wanted.
-        if state.on && self.themes.colors(&theme).has_custom_bg() && !css::spotify() && !css::apple() {
+        if state.on && self.themes.colors(&theme).has_custom_bg() && !css::flat() && !css::apple() {
             let query = std::mem::take(&mut self.v.settings_query);
             let w = ui.available_width().min(TEXT);
             ui.vertical(w, |ui| self.theme_setting(ui, "background"));

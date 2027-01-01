@@ -461,9 +461,10 @@ pub enum Skin {
     Glass,
     Spotify,
     Apple,
+    Deezer,
 }
 impl Skin {
-    pub const ALL: [(Self, &'static str); 3] = [(Self::Apple, "Apple Music"), (Self::Spotify, "Spotify"), (Self::Glass, "Liquid Glass")];
+    pub const ALL: [(Self, &'static str); 4] = [(Self::Apple, "Apple Music"), (Self::Spotify, "Spotify"), (Self::Deezer, "Deezer"), (Self::Glass, "Liquid Glass")];
 }
 /// How the line that is being sung lights up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -509,7 +510,7 @@ impl LibraryView {
     ];
     pub fn icon(self) -> Icon {
         match self {
-            Self::List if css::spotify() => Icon::Listing,
+            Self::List if css::flat() => Icon::Listing,
             _ => Self::ALL[self as usize].2,
         }
     }

@@ -75,7 +75,7 @@ pub fn set_line(tall: f32) {
 }
 /// Whether the window buttons are in one line with those of the page.
 fn in_line() -> bool {
-    css::apple() || css::spotify()
+    css::apple() || css::flat()
 }
 /// Whether Rustify draws the window buttons.
 pub fn own_frame() -> bool {
@@ -90,7 +90,7 @@ pub fn own_frame() -> bool {
 pub fn buttons(ctx: &Context, whole: bool) -> Rect {
     let a = ctx.screen;
     let zoom = ZOOM.load(std::sync::atomic::Ordering::Relaxed).max(1) as f32 / 100.;
-    let size = if own_frame() && !whole { vec2(3. * BUTTON.x / zoom, if css::spotify() { TALL.get() } else { BUTTON.y }) } else { Vec2::ZERO };
+    let size = if own_frame() && !whole { vec2(3. * BUTTON.x / zoom, if css::flat() { TALL.get() } else { BUTTON.y }) } else { Vec2::ZERO };
     rect(a.right() - size.x, a.top(), size.x, size.y)
 }
 
@@ -125,7 +125,7 @@ struct Line {
 }
 impl Line {
     fn of(ctx: &Context) -> Self {
-        let over_page = !css::spotify();
+        let over_page = !css::flat();
         let all = rect(ctx.screen.left(), ctx.screen.top(), ctx.screen.width(), if over_page { apple::TOP } else { TALL.get() });
         Self { widgets: ctx.widgets_in(all), buttons: buttons(ctx, false), all, over_page, pixels_per_point: ctx.pixels_per_point }
     }
@@ -986,8 +986,8 @@ pub fn strip_in_line(ctx: &mut Context, maximized: bool, native: bool, active: b
     }
     let square = ui.ctx.animate_bool(id.with("max"), maximized, Tuning::SNAP).clamp(0., 1.);
     let unit = place.width() / (3. * BUTTON.x);
-    let ink = if css::spotify() { text_color() } else { Color::WHITE }.fade(if active { 1. } else { 0.4 });
-    let lit = if css::spotify() { text_color() } else { Color::WHITE };
+    let ink = if css::flat() { text_color() } else { Color::WHITE }.fade(if active { 1. } else { 0.4 });
+    let lit = if css::flat() { text_color() } else { Color::WHITE };
     let largest = if maximized { tr("Restore window") } else { tr("Maximize window") };
     for (n, (label, kind)) in [(tr("Minimize window"), Action::Minimize), (largest, Action::Maximize), (tr("Close window"), Action::Close)].into_iter().enumerate() {
         let wide = place.width() / 3.;

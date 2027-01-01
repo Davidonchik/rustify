@@ -214,7 +214,7 @@ impl Walk {
     }
     /// The edge of the page, where no slider takes the wheel.
     fn margin(&self) -> Vec2 {
-        vec2(if css::spotify() { self.app.0.v.library_edge.right() + 14. } else if css::apple() { apple::SIDE + apple::PAD + 10. } else { self.page().left() + 2. }, 200.)
+        vec2(if css::flat() { self.app.0.v.library_edge.right() + 14. } else if css::apple() { apple::SIDE + apple::PAD + 10. } else { self.page().left() + 2. }, 200.)
     }
     /// Scrolls the page until the control is `y` below the top of the window.
     async fn scroll_to(&mut self, label: &str, y: f32) {
@@ -298,6 +298,109 @@ impl Walk {
                 })
             })
             .count()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE, silent fixture audio and a GPU"]
+async fn deezer_gallery() {
+    let mut w = Walk::new((1440, 900)).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Deezer);
+    w.play("water", 1, 74_000, true).await;
+    for (name, route) in [
+        ("01-accueil", Route::home()),
+        ("02-playlist", list("m_rain")),
+        ("03-album", Route::item("spotify:album:water")),
+        ("04-artiste", Route::item("spotify:artist:juno")),
+        ("05-bibliotheque", Route::library()),
+        ("06-themes", Route::Themes),
+        ("07-reglages", Route::Settings),
+    ] {
+        w.go(route).await;
+        w.save(name);
+    }
+    w.go(Route::Themes).await;
+    w.click("Appearance");
+    w.wait().await;
+    w.save("10-apparence");
+    w.go(Route::item("spotify:artist:juno")).await;
+    w.desk().v.pane = Pane::Queue;
+    w.wait().await;
+    w.save("08-file-attente");
+    w.desk().v.pane = Pane::Lyrics;
+    w.wait().await;
+    w.save("09-paroles");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn deezer_mix_confirmation_hover_uses_accent() {
+    let mut w = Walk::new(NORMAL).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Deezer);
+    w.desk().mixer.confirm = Some(crate::mixer::MixAction::Shuffle);
+    w.wait().await;
+    let button = w.node("Shuffle anyway").expect("mix confirmation").rect;
+    w.at(button.center());
+    w.wait().await;
+    let pixels = w.host.pixels();
+    let x = (button.left() + 16.) as usize;
+    let y = button.center().y as usize;
+    let at = (y * NORMAL.0 as usize + x) * 4;
+    let rgb = &pixels[at..at + 3];
+    assert!(rgb[0] > rgb[1] && rgb[2] > rgb[1], "the hovered Deezer button must be violet, not green: {rgb:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn deezer_navigation_and_layout() {
+    let mut w = Walk::new(NORMAL).await;
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Deezer);
+    w.wait().await;
+    w.save("deezer-home");
+    for (label, kind) in [("Playlists", 0), ("Albums", 1), ("Artists", 2)] {
+        let p = w.host.ctx.access_nodes().iter()
+            .find(|n| n.label == label && n.rect.left() < 300. && n.role.clickable())
+            .unwrap_or_else(|| panic!("no sidebar button {label}")).rect.center();
+        w.press(p);
+        w.wait().await;
+        assert_eq!(w.desk().route, Route::library(), "{label}");
+        assert_eq!(w.desk().v.kind, Some(kind), "{label}");
+        w.save(&format!("deezer-{}", label.to_lowercase()));
+    }
+    let all = w.host.ctx.access_nodes().iter()
+        .find(|n| n.label == "Your Library" && n.rect.left() < 300. && n.role.clickable())
+        .expect("the library heading must restore the complete library").rect.center();
+    w.press(all);
+    w.wait().await;
+    assert_eq!(w.desk().v.kind, None, "the complete library must not remain filtered");
+    w.go(Route::home()).await;
+    w.go(Route::Search("water".into())).await;
+    w.click("Back");
+    w.wait().await;
+    assert!(matches!(w.desk().route, Route::Home(_)), "back must return to the previous page");
+    w.click("Forward");
+    w.wait().await;
+    assert_eq!(w.desk().route, Route::Search("water".into()), "forward must restore the next page");
+    let mut ids = HashSet::new();
+    let twice = w.host.ctx.access_nodes().iter().find(|n| !ids.insert(n.id)).map(|n| n.label.clone());
+    assert!(twice.is_none(), "two widgets share the state of {twice:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn theme_smoke_at_small_and_normal_sizes() {
+    for (size, tag) in [(SMALL, "small"), (NORMAL, "normal")] {
+        let mut w = Walk::new(size).await;
+        for (skin, name) in Skin::ALL {
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            w.go(Route::home()).await;
+            w.save(&format!("audit-{tag}-{name}-home"));
+            w.go(Route::Settings).await;
+            w.save(&format!("audit-{tag}-{name}-settings"));
+            let mut ids = HashSet::new();
+            let twice = w.host.ctx.access_nodes().iter().find(|n| !ids.insert(n.id)).map(|n| n.label.clone());
+            assert!(twice.is_none(), "{name} {tag}: duplicate widget {twice:?}");
+        }
     }
 }
 
@@ -3945,6 +4048,26 @@ async fn apple_tools_open() {
     w.wait().await;
     assert_ne!(w.desk().audio.shuffle, was)
 }
+/// Capture the shuffle arrows in both themes as playback changes mode.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn shuffle_arrow_motion() {
+    let mut w = Walk::playing(NORMAL).await;
+    for (skin, name) in [(Skin::Apple, "apple"), (Skin::Deezer, "deezer")] {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(Route::home()).await;
+        w.desk().set_shuffle_active(false);
+        w.wait().await;
+        let button = w.node("Shuffle").expect("player shuffle").rect;
+        w.press(button.center());
+        w.at(button.center() - vec2(0., 60.));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let changed = w.strip(&format!("{name}-shuffle"), button, 48, 4);
+        assert!(w.desk().audio.shuffle, "{name}: shuffle should be on");
+        assert!(changed >= 5, "{name}: the arrows should move across several frames");
+    }
+}
+
 /// The button goes from shuffle to Smart Shuffle and off again, and what that brings has a mark.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
@@ -7988,7 +8111,8 @@ async fn update_views_in_every_theme() {
         let tag = match skin {
             Skin::Glass => "glass",
             Skin::Spotify => "spotify",
-            Skin::Apple => "apple",
+                Skin::Apple => "apple",
+                Skin::Deezer => "deezer",
         };
         for (appearance, mode) in [(Appearance::Dark, "dark"), (Appearance::Light, "light")] {
             if skin != Skin::Apple && appearance == Appearance::Light {

@@ -240,7 +240,7 @@ fn beatmatching(ui: &mut Ui, a: Rect, on: bool, possible: bool, enabled: bool) -
     ui.painter().fill(
         sw,
         Corner::Capsule,
-        if css::spotify() { Color::hex(0x535353) } else { Color::white(0.2) }
+        if css::flat() { Color::hex(0x535353) } else { Color::white(0.2) }
             .lerp(accent_color(), t)
             .fade(opacity),
     );

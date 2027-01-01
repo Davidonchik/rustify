@@ -817,7 +817,7 @@ impl Desk {
             RepeatMode::Context => (Icon::Repeat, tr("Repeating all")),
             RepeatMode::Track => (Icon::RepeatOne, tr("Repeating this song")),
         };
-        let flat = css::spotify();
+        let flat = css::flat();
         let (shuffle, shuffles) = self.shuffle_look(true);
         for (dx, i, label, on, shown) in [
             (-104f32, shuffle, shuffles, a.shuffle, !dj),
@@ -1077,7 +1077,7 @@ impl Desk {
             }
             for (i, label, pane) in [(Icon::TrackDetails, "Song details", Pane::Details), (Icon::Connect, "Devices", Pane::Connect), (Icon::Speaker, "Audio output", Pane::AudioOutput)] {
                 // In the Spotify version the edge of the window opens the song.
-                if pane == Pane::Details && css::spotify() {
+                if pane == Pane::Details && css::flat() {
                     continue;
                 }
                 if ui.add(MenuItem::new(tr(label)).icon(i).checked(self.v.pane == pane)).clicked() {
@@ -1219,6 +1219,7 @@ impl Desk {
         entries: &mut Vec<QueueEntry>,
         clear: bool,
     ) {
+        let flat = css::flat();
         let flat = css::spotify();
         let user_queue = id == "queue-user";
         if flat {
@@ -1418,7 +1419,7 @@ impl Desk {
                 UpcomingSource::Autoplay(_) => autoplay.push(entry),
             }
         }
-        let flat = css::spotify();
+        let flat = css::flat();
         if !user.is_empty() {
             let label = if flat { tr("Next in queue") } else { tr("Added by you") };
             self.queue_group(ui, "queue-user", label, &mut user, true);

@@ -193,6 +193,33 @@ impl CustomTheme {
             ..Default::default()
         }
     }
+    /// Colors of the Deezer desktop app: black behind flat panels, violet where something is on.
+    fn deezer() -> Self {
+        let gray = |hex| Some(Color::hex(hex));
+        let (violet, clear) = (Some(Color::hex(0xad47ff)), Some(Color::TRANSPARENT));
+        Self {
+            bg_top: gray(0),
+            bg_bottom: gray(0),
+            bg_glow: clear,
+            accent: violet,
+            text: gray(0xffffff),
+            muted: gray(0xa19fa4),
+            faint: gray(0x6e6c72),
+            ink: gray(0),
+            button_bg: gray(0x242426),
+            button_hover_bg: gray(0x2e2e31),
+            button_border: clear,
+            button_active_bg: violet,
+            button_active_color: gray(0xffffff),
+            play_bg: violet,
+            play_color: gray(0xffffff),
+            icon_hover_bg: clear,
+            panel: Some(Color::hex(0x131217)),
+            surface_bg: Some(Color::hex(0x242426)),
+            surface_border: clear,
+            ..Default::default()
+        }
+    }
     /// Colors of the Music app of macOS. Pages tint themselves, so greys are white with little
     /// opacity here and work on any of them.
     fn apple() -> Self {
@@ -225,6 +252,7 @@ impl CustomTheme {
             Skin::Glass => Self::default(),
             Skin::Spotify => Self::spotify(),
             Skin::Apple => Self::apple(),
+            Skin::Deezer => Self::deezer(),
         }
     }
     /// On the way to another theme. What neither of them names stays as the usual glass has it.
@@ -299,9 +327,9 @@ fn resolve_shown(own: CustomTheme) -> CustomTheme {
 }
 
 pub fn resolve_in(own: CustomTheme, skin: Skin) -> CustomTheme {
-    let flat = skin == Skin::Spotify;
+    let flat = flat_in(skin);
     let mut theme = own.over(CustomTheme::of(skin));
-    if flat && own.bg_image.is_some() {
+    if skin == Skin::Spotify && own.bg_image.is_some() {
         // The picture is seen through all of it, so nothing is mixed with what is below.
         theme.panel = own.surface_bg.or(Some(Color::white(0.02)));
         theme.surface_bg = Some(Color::white(0.1));
@@ -333,7 +361,7 @@ pub const USUAL_BG: [Color; 2] = [Color::hex(0x4a3a82), Color::hex(0x161430)];
 fn over_theme(own: CustomTheme, palette: CustomTheme) -> CustomTheme {
     let theme = THEME.get();
     let all = own.over(theme).over(palette);
-    if spotify() || apple() || own.has_custom_bg() || BACKDROP.get() && theme.has_custom_bg() {
+    if spotify() || deezer() || apple() || own.has_custom_bg() || BACKDROP.get() && theme.has_custom_bg() {
         return all;
     }
     if BACKDROP.get() {
@@ -410,6 +438,18 @@ pub fn set_colors(colors: ThemeColors) {
 /// Whether the Spotify version of the interface is drawn.
 pub fn spotify() -> bool {
     SKIN.get() == Skin::Spotify
+}
+/// Whether the Deezer version of the interface is drawn.
+pub fn deezer() -> bool {
+    SKIN.get() == Skin::Deezer
+}
+/// Whether a version with flat surfaces is drawn: the panels of Spotify or Deezer.
+pub fn flat() -> bool {
+    flat_in(SKIN.get())
+}
+/// [`flat`] for a version that is not the one on.
+pub fn flat_in(skin: Skin) -> bool {
+    matches!(skin, Skin::Spotify | Skin::Deezer)
 }
 
 /// Whether the Spotify version is glass over the picture of the theme.

@@ -506,7 +506,7 @@ impl Desk {
     pub fn mix_beside(&mut self, ui: &mut Ui, uri: &str) -> bool {
         let a = self.v.head_actions;
         let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
-        if !css::spotify() || a.width() < w {
+        if !css::flat() || a.width() < w {
             return false;
         }
         if mix_button(ui, sub(a, 0., (a.height() - 32.) * 0.5, w, 32.), self.mixes(uri)) {
@@ -522,7 +522,7 @@ impl Desk {
         }
         let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
         let free = self.v.head_actions;
-        let a = if !css::spotify() && free.width() >= w {
+        let a = if !css::flat() && free.width() >= w {
             free
         } else {
             let a = row(ui, 36.);
@@ -530,7 +530,7 @@ impl Desk {
             a
         };
         let on = self.mixes(uri);
-        let clicked = if css::spotify() {
+        let clicked = if css::flat() {
             mix_button(ui, sub(a, 0., 0., w, 32.), on)
         } else {
             pill(ui, "mix", sub(a, a.width() - w, (a.height() - 36.) * 0.5, w, 36.), tr("Mix"), Some(Icon::Crossfade), on)
@@ -543,7 +543,7 @@ impl Desk {
     /// `above` already, see [`Self::mix_beside`].
     pub fn mix_tools(&mut self, ui: &mut Ui, l: &PlaylistPage, own: bool, above: bool) {
         let on = self.mixes(&l.uri);
-        if !css::spotify() {
+        if !css::flat() {
             let a = self.v.head_actions;
             let w = ui.ctx.measure(tr("Mix"), 14., Weight::Semibold).x + 51.;
             if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Crossfade), on) {

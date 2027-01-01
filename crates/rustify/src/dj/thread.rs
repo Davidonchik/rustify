@@ -66,7 +66,7 @@ pub(super) struct Paint {
 }
 impl Paint {
     pub fn now() -> Self {
-        if css::spotify() {
+        if css::flat() {
             Self { yours: [Color::hex(0x333333); 2], answer: None, send: accent_color(), arrow: Color::BLACK }
         } else {
             Self { yours: [Color::hex(0x3d9dff), Color::hex(0x0a78ff)], answer: Some(Color::white(0.13)), send: Color::BLUE, arrow: Color::WHITE }

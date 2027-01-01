@@ -60,6 +60,10 @@ fn profile_edge(w: f32) -> f32 {
 /// Draws the seal in front of the kind of a page.
 pub type Badge = fn(&mut Ui, Vec2, f32);
 fn slab(id: &str, a: Rect) -> Panel {
+    if css::deezer() {
+        let plain = Material { tint: Some(panel_color()), shadow: 0., ..Material::REGULAR };
+        return Panel::new(id, a).padding(0.).corner(0.).material(plain);
+    }
     if css::see_through() {
         // Lists lie on the picture itself. What is full of small things lies on frosted glass.
         let clear = Material { blur: 0., refraction: 0., outer_refraction: 0., dispersion: 0., dark_range: (0., 1.), light_spill: 0., inner_glow: 0., ..picture::lens() };
@@ -111,7 +115,11 @@ impl Desk {
         chrome::set_line(lerp(TOP, 34., expand));
         let (top, bottom) = (line + TOP, s.bottom() - BAR);
         let h = bottom - top;
-        let shelf = rect(gap, top, lerp(self.library_width(room), RAIL, fold), h);
+        let shelf = if css::deezer() {
+            rect(0., line, lerp(self.library_width(room), RAIL, fold), bottom - line)
+        } else {
+            rect(gap, top, lerp(self.library_width(room), RAIL, fold), h)
+        };
         // Without room for a page next to it the side panel lies on top of the page.
         let side_w = self.side_width();
         let covers = s.width() - RAIL - side_w - 4. * gap < PAGE_MIN;
@@ -134,12 +142,16 @@ impl Desk {
 
         self.dj.anchor = dj::NOWHERE;
         if expand < 0.999 {
-            self.top_bar(ctx, rect(0., line, s.width(), TOP), 1. - expand);
+            if css::deezer() {
+                self.deezer_top_bar(ctx, rect(shelf.right(), line, s.width() - shelf.right(), TOP), 1. - expand);
+            } else {
+                self.top_bar(ctx, rect(0., line, s.width(), TOP), 1. - expand);
+            }
             if !full_page {
                 slab("library", shelf).presence(1. - expand).show(ctx, |ui| {
                     winter::ledge(ui, shelf, corner());
                     ui.clip = ui.clip.intersect(shelf);
-                    if fold > 0.5 { self.spotify_rail(ui) } else { self.spotify_shelf(ui) }
+                    if fold > 0.5 { self.spotify_rail(ui) } else if css::deezer() { self.deezer_shelf(ui) } else { self.spotify_shelf(ui) }
                 });
                 self.library_drop_target(ctx, shelf, corner());
             }
@@ -147,7 +159,7 @@ impl Desk {
         self.library_edge(ctx, shelf, edge, room);
         if !full_page {
             let search_body = matches!(&self.route, Route::Search(q) if !q.is_empty());
-            let body = if css::spotify() && !search_body {
+            let body = if css::flat() && !search_body {
                 main
             } else {
                 main.shrink2(vec2(if css::spotify() { SIDE + 24. } else { SIDE }, 0.))
@@ -158,7 +170,7 @@ impl Desk {
                 None => self.content(ctx, body, (1. - expand * 2.).max(0.), (inset, 32.), (inset, 32.), (0., 0.), 1., 0.),
             }
             // After the page, whose scroll position it follows. It lies in the background all the same.
-            self.page_panel(ctx, main, 1. - expand);
+            if !css::deezer() { self.page_panel(ctx, main, 1. - expand); }
             self.profile_sticky(ctx, main, 1. - expand);
             self.v.page_targets = self.v.right_targets.len();
         } else {
@@ -184,6 +196,9 @@ impl Desk {
             }
             region(ctx, "player", bar, |ui| {
                 ui.opacity = 1. - expand;
+                if css::deezer() {
+                    ui.painter().fill(bar, 0., panel_color());
+                }
                 picture::plate(ui, "player-glass", bar.shrink2(vec2(0., 6.)), corner() + 4.);
                 if css::see_through() {
                     winter::ledge(ui, bar.shrink2(vec2(0., 6.)), corner() + 4.);

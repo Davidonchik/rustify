@@ -430,7 +430,7 @@ impl Desk {
         b: &Blend,
         enabled: bool,
     ) {
-        let (bg, edge) = if css::spotify() { (Color::hex(CARD_BG), Color::hex(0x333333)) } else { (Color::black(0.24), Color::white(0.1)) };
+        let (bg, edge) = if css::flat() { (Color::hex(CARD_BG), Color::hex(0x333333)) } else { (Color::black(0.24), Color::white(0.1)) };
         ui.painter().fill(a, corner(4.), bg);
         ui.painter().stroke(a, corner(4.), 2., edge);
         let a = a.shrink(2.);
@@ -540,7 +540,7 @@ impl Desk {
         let margin = (a.height() * 0.085).clamp(10., 32.);
         let clip = ui.clip;
         ui.clip = clip.expand2(vec2(16., 0.)).intersect(frame);
-        ui.painter().fill(card, 16., if css::spotify() { Color::hex(0x252525) } else { Color::black(0.3) });
+        ui.painter().fill(card, 16., if css::flat() { Color::hex(0x252525) } else { Color::black(0.3) });
 
         let mut lanes = [Rect::default(); 2];
         let mut inners = [Rect::default(); 2];
@@ -585,7 +585,7 @@ impl Desk {
         }
 
         let show_bars = b.bars > 0 && !bars.is_empty();
-        let flat = css::spotify();
+        let flat = css::flat();
         let (size, mut bar_size) = if flat { (vec2(48., 32.), vec2(80., 32.)) } else { (Vec2::splat(46.), vec2(88., 36.)) };
         let words = tf("{n} bars", &[("n", &b.bars.to_string())]);
         bar_size.x = bar_size.x.max((ui.ctx.measure(&words, 12., Weight::Medium).x + if flat { 36. } else { 46. }).ceil());

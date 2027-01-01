@@ -179,7 +179,7 @@ impl Desk {
             self.dj.open as u8 as f32
         } else {
             // A card only has to fade in, and glass has a way to go.
-            let tuning = match (css::spotify(), self.dj.open) {
+            let tuning = match (css::flat(), self.dj.open) {
                 (true, true) => Tuning::new(0.3, 1.),
                 (true, false) => Tuning::new(0.22, 1.),
                 (false, true) => Tuning::new(0.52, 0.86),
@@ -187,7 +187,7 @@ impl Desk {
             };
             ctx.animate_bool(split, self.dj.open, tuning).clamp(0., 1.)
         };
-        let (screen, flat) = (ctx.screen, css::spotify());
+        let (screen, flat) = (ctx.screen, css::flat());
         let layer = ctx.layer(id, Order::Popover);
         let margin = 14.;
         let bar = self.v.floating[0];
@@ -330,7 +330,7 @@ impl Desk {
         }
         let label = tr("Auto-skip voice");
         let scale = 0.82;
-        let (wide, tall) = if css::spotify() { (42. * scale, 24. * scale + 4.) } else { (60. * scale, 27. * scale + 4.) };
+        let (wide, tall) = if css::flat() { (42. * scale, 24. * scale + 4.) } else { (60. * scale, 27. * scale + 4.) };
         let switch = sub(a, a.width() - 46. - wide, (a.height() - tall) * 0.5, wide, tall);
         let room = switch.left() - 10. - (a.left() + 40. + name + 14.);
         let words = ui.ctx.measure(label, 13.5, Weight::Medium).x.ceil().min(room) + 1.;
@@ -341,7 +341,7 @@ impl Desk {
         if r.clicked() {
             self.extra.skip_dj_speech = !self.extra.skip_dj_speech
         }
-        let tint = if css::spotify() { accent_color() } else { Color::GREEN };
+        let tint = if css::flat() { accent_color() } else { Color::GREEN };
         let toggle = ui.in_rect("auto", switch, |ui| ui.add(Toggle::new(&mut self.extra.skip_dj_speech).tint(tint).scale(scale)));
         ui.ctx.access_label(toggle.id, label);
         if r.clicked() || toggle.changed() {

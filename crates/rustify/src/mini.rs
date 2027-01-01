@@ -833,7 +833,7 @@ fn remote_lyrics_route(uri: &str) -> Option<Route> {
 /// only from an enabled widget; the adapter rechecks the current restrictions.
 fn mini_background(ctx: &mut Context, glow: ImageId, wall: Option<ImageId>, tint: u32) {
     background_bleed(ctx, glow, glow_color(tint), 64.);
-    if css::spotify() {
+    if css::flat() {
         return;
     }
     let Some(wall) = wall else { return };

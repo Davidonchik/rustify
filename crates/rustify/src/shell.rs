@@ -289,12 +289,13 @@ impl Desk {
         self.winter_prompt(ctx);
         let show_news = self.begin(ctx);
         self.apply_look(ctx);
+        if css::flat() {
         self.v.winter.start(ctx, self.extra.snow);
         if css::spotify() {
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
             self.theme_picture(ctx);
-            self.spotify_layout(ctx)
+            if css::deezer() { self.deezer_layout(ctx) } else { self.spotify_layout(ctx) }
         } else if css::apple() {
             self.apple_layout(ctx)
         } else {
@@ -546,7 +547,7 @@ impl Desk {
         let (folded, open) = (self.v.rail, self.library_width(room));
         let now = if folded { RAIL } else { open };
         // Opening it is not a wish for the width it happens to have in this window.
-        let (mut fold, mut unfold, edge_folds) = (false, false, !css::spotify());
+        let (mut fold, mut unfold, edge_folds) = (false, false, !css::flat());
         let mut to = ctx.take_access_number(id).map(|w| w as f32);
         if r.pressed {
             self.v.library_pull = now;
@@ -597,12 +598,12 @@ impl Desk {
         let mut ui = Ui::new(ctx, layer, r.id, a);
         let t = ui.ctx.animate_bool(r.id.with("hover"), r.hovered || r.held, Tuning::SNAP);
         // In glass a short grip is always there: nothing else folds and opens the library.
-        let (rest, faint) = if css::spotify() { (1., 0.) } else { (t, 0.16) };
+        let (rest, faint) = if css::flat() { (1., 0.) } else { (t, 0.16) };
         let tall = a.height() - 2. * self.look.radius;
         let line = Rect::from_center_size(vec2(shelf.right() + gap * 0.5, a.center().y), vec2(3., lerp(44f32.min(tall), tall, rest)));
         ui.painter().fill(line, Corner::Capsule, Color::white(lerp(faint, 0.32, t)));
         ui.focus_ring(r.id, line, 5.);
-        if let Some(p) = r.pointer.filter(|_| r.hovered && !r.held && (self.v.rail || !css::spotify())) {
+        if let Some(p) = r.pointer.filter(|_| r.hovered && !r.held && (self.v.rail || !css::flat())) {
             let label = if self.v.rail { tr("Open library") } else { tr("Show covers only") };
             beside(&mut ui, r.id, Rect::from_center_size(vec2(line.right(), p.y), Vec2::ZERO), label)
         }
@@ -795,7 +796,7 @@ impl Desk {
                 // Below the sheet shelves go on.
                 let b = body.expand2(vec2(apple::PAD, 0.));
                 Rect { max: vec2(b.right().max(ui.ctx.screen.right()), b.bottom()), ..b }
-            } else if !css::spotify() {
+            } else if !css::flat() {
                 body.expand(42.)
             } else if matches!(&self.route, Route::Search(q) if !q.is_empty()) {
                 // Only the results of a search leave a margin on the page.
