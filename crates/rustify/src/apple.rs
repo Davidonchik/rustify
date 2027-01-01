@@ -106,13 +106,20 @@ pub struct State {
     grids: Grids,
     /// Whether the window is light in this frame.
     pub bright: bool,
-    /// What the songs of the page are filtered by, and which page that is.
+    /// What the songs of the page are filtered by, and which page that is. All versions share this, see
+    /// `find.rs`.
     pub find: String,
-    find_on: Option<Route>,
+    pub find_on: Option<Route>,
+    /// What those of the page that is left were filtered by.
+    pub find_was: String,
     /// The field for that was asked for where only its symbol has room.
-    find_asked: bool,
+    pub find_asked: bool,
     /// The field gets the keyboard in this frame.
-    find_focus: bool,
+    pub find_focus: bool,
+    /// The field has the keyboard.
+    pub find_typing: bool,
+    /// Where the field was drawn that the page has to be scrolled to.
+    pub find_top: Option<f32>,
     /// How much of what the page says about itself is in its head, and not below that.
     about_up: f32,
     /// The button for sharing has no room at the top of the page, so the menu next to it has it.
@@ -832,11 +839,7 @@ impl Desk {
         if Place::of(&self.route).is_some() {
             self.ensure(&self.route.clone())
         }
-        if self.v.apple.find_on.as_ref() != Some(&self.route) {
-            self.v.apple.find.clear();
-            (self.v.apple.find_asked, self.v.apple.find_focus) = (false, false);
-            self.v.apple.loved = false;
-            self.v.apple.find_on = Some(self.route.clone());
+        if self.find_follows() {
             // Parts of a page that could not be loaded are asked for again on the next visit.
             let here = self.route.clone();
             self.errors.retain(|r, _| *r == here || !matches!(r, Route::Item(..)))
@@ -1602,16 +1605,7 @@ impl Desk {
         let right = (free.right() - 10.).min(chrome::buttons(ctx, self.v.whole_screen).left() - 8.);
         let held = self.pages.get(&self.route).cloned();
         let (place, page) = (Place::of(&self.route), held.as_deref());
-        let hint = match (place, page) {
-            (Some(Place::Artists), _) => tr("Find in artists"),
-            (Some(Place::Albums), _) => tr("Find in albums"),
-            (Some(Place::Playlists), _) => tr("Find in playlists"),
-            (Some(Place::Songs), _) => tr("Find in songs"),
-            (_, Some(Page::Album(_))) => tr("Find in album"),
-            (_, Some(Page::List(_))) => tr("Find in playlist"),
-            (_, Some(Page::Show(s, _))) if s.show.is_podcast => tr("Find in podcast"),
-            _ => "",
-        };
+        let hint = find::find_hint(place, page);
         let what = self.sorted_here(place, page);
         let subject = match page {
             Some(Page::Album(a)) => Some((&a.uri, &a.title, &a.art)),
@@ -1694,11 +1688,8 @@ impl Desk {
                     // The button that clears it gives the keyboard back to it within this frame.
                     let typing = r.focused || ui.ctx.has_focus(r.id);
                     self.v.editing |= typing;
-                    let sent = std::mem::take(&mut self.v.apple.find_focus);
-                    if sent {
-                        ui.ctx.set_focus(Some(r.id));
-                        ui.ctx.request_repaint()
-                    }
+                    self.v.apple.find_typing = typing;
+                    let sent = self.find_focused(ui.ctx, r.id, None);
                     // It stays open for as long as it does something.
                     self.v.apple.find_asked = sent || typing || !self.v.apple.find.is_empty();
                     ui.ctx.theme.control_height = usual
@@ -1806,20 +1797,27 @@ impl Desk {
     /// The songs of a page that match its field, and are liked if only those are asked for, as an order
     /// for [`Rows`].
     pub fn found_in_page(&self, ctx: &mut Context, tracks: &[Track], order: Option<&[usize]>) -> Option<Vec<usize>> {
-        let q = self.v.apple.find.trim().to_lowercase();
-        let loved = self.v.apple.loved;
-        if q.is_empty() && !loved || !css::apple() {
+        let q = if self.v.rendering_old { &self.v.apple.find_was } else { &self.v.apple.find }.trim().to_lowercase();
+        // Only the menu of Apple Music asks for those.
+        let loved = self.v.apple.loved && css::apple();
+        let words = find::Words::new(&q);
+        if words.is_empty() && !loved {
             return None;
         }
-        let fits = |t: &Track| [&t.title, &t.artist_names].iter().any(|s| s.to_lowercase().contains(&q)) || t.album.as_ref().is_some_and(|a| a.name.to_lowercase().contains(&q));
+        let mine = |p: &&Arc<Page>| p.playback().is_some_and(|(_, _, ts)| std::ptr::eq(ts, tracks));
+        let page = [&self.route, &Route::item(LIKED)].into_iter().filter_map(|r| self.pages.get(r)).chain(&self.v.prev_page).find(mine).cloned();
+        // Where only one adds songs, that name would find them all.
+        let members: &[_] = match page.as_deref() {
+            Some(Page::List(l)) if l.members.len() > 1 => &l.added_by,
+            _ => &[],
+        };
+        let by = |i: usize| members.get(i).map(library::member_name).filter(|n| *n != "You").unwrap_or_default();
         let find = || {
             let mut all = order.map_or_else(|| (0..tracks.len()).collect(), <[usize]>::to_vec);
-            all.retain(|i| tracks.get(*i).is_some_and(|t| q.is_empty() || fits(t)));
+            all.retain(|i| tracks.get(*i).is_some_and(|t| words.fit(t, by(*i))));
             all
         };
-        let mine = |p: &&Arc<Page>| p.playback().is_some_and(|(_, _, ts)| std::ptr::eq(ts, tracks));
-        let page = [&self.route, &Route::item(LIKED)].into_iter().filter_map(|r| self.pages.get(r)).find(mine).cloned();
-        let mut found = match page.filter(|_| !q.is_empty()) {
+        let mut found = match page.clone().filter(|_| !q.is_empty()) {
             Some(page) => remember(ctx, Id::new("found-in-page"), (Same(page), q.clone(), order.map(<[usize]>::to_vec)), find).to_vec(),
             None => find(),
         };

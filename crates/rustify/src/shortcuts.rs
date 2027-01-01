@@ -21,6 +21,7 @@ pub enum Action {
     Lyrics,
     Queue,
     Search,
+    Find,
     Back,
     Forward,
     FullScreen,
@@ -39,7 +40,7 @@ pub enum Action {
     GlobalSeekAhead,
 }
 /// Every action with its name and its usual keys.
-const ACTIONS: [(Action, &str, &str); 28] = [
+const ACTIONS: [(Action, &str, &str); 29] = [
     (Action::Play, "Play or pause", "Space"),
     (Action::Previous, "Previous track", "Ctrl+Left"),
     (Action::Next, "Next track", "Ctrl+Right"),
@@ -53,6 +54,7 @@ const ACTIONS: [(Action, &str, &str); 28] = [
     (Action::Lyrics, "Lyrics", "L"),
     (Action::Queue, "Queue", "Q"),
     (Action::Search, "Search", "Ctrl+K"),
+    (Action::Find, "Find in playlist", "Ctrl+F"),
     (Action::Back, "Back", "Alt+Left"),
     (Action::Forward, "Forward", "Alt+Right"),
     (Action::FullScreen, "Full screen", "F11"),
@@ -100,7 +102,7 @@ impl Action {
     }
     /// Works in a text field too.
     fn while_typing(self) -> bool {
-        matches!(self, Self::Search | Self::FullScreen | Self::Larger | Self::Smaller | Self::UsualSize)
+        matches!(self, Self::Search | Self::Find | Self::FullScreen | Self::Larger | Self::Smaller | Self::UsualSize)
     }
 }
 
@@ -330,6 +332,12 @@ impl Desk {
                 // Not every page has room for the field there.
                 if css::apple() && !matches!(self.route, Route::Search(_)) && !self.v.apple.asks {
                     self.go(Route::Search(String::new()))
+                }
+            }
+            // Where a page has nothing to find in, this searches Spotify.
+            Action::Find => {
+                if !self.find_here(ctx) {
+                    self.act(ctx, Action::Search)
                 }
             }
             Action::Back => {
@@ -599,7 +607,8 @@ mod tests {
         for (key, m) in [('+', CTRL), ('+', shift), ('=', CTRL)] {
             assert_eq!(pressed(Key::Char(key), m), Some(Action::Larger));
         }
-        assert_eq!(pressed(Key::Char('f'), CTRL), Some(Action::Search));
+        assert_eq!(pressed(Key::Char('f'), CTRL), Some(Action::Find));
+        assert_eq!(pressed(Key::Char('k'), CTRL), Some(Action::Search));
         assert_eq!(pressed(Key::Char('m'), NONE), Some(Action::Mute));
         assert_eq!(pressed(Key::Char('m'), shift), Some(Action::MiniPlayer));
         assert_eq!(pressed(Key::Char('m'), CTRL), None);

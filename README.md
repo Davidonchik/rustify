@@ -182,6 +182,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 
 - OAuth device-flow login;
 - Home with filters, search, library, playlists, albums, artists, and podcasts;
+- **Ctrl+F** finds songs in the open playlist or album by title, artist, and album, in any order (`artist - song`, `song artist`), and searches Spotify on other pages;
 - Podcasts at half to three times their speed, which go on where you stopped;
 - queue, shuffle, Smart Shuffle with similar songs, repeat, autoplay, and smooth track transitions;
 - Incremental playback of Ogg Vorbis, FLAC, and local files with a small audio buffer and a disk cache;

@@ -535,6 +535,12 @@ impl Desk {
         } else {
             pill(ui, "mix", sub(a, a.width() - w, (a.height() - 36.) * 0.5, w, 36.), tr("Mix"), Some(Icon::Crossfade), on)
         };
+        self.v.head_actions = a;
+        if css::spotify() {
+            self.v.head_actions.min.x += w + 8.
+        } else {
+            self.v.head_actions.max.x -= w + 8.
+        }
         if clicked {
             self.request_mix_action(MixAction::Toggle(uri.into()), ui.ctx)
         }
@@ -549,6 +555,7 @@ impl Desk {
             if pill(ui, "mix", sub(a, a.width() - w, 1., w, 36.), tr("Mix"), Some(Icon::Crossfade), on) {
                 self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx)
             }
+            self.v.head_actions.max.x -= w + 8.;
             return;
         }
         if above && !own {

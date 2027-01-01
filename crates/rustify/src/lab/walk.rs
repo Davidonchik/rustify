@@ -3881,6 +3881,100 @@ async fn apple_search_is_on_pages() {
     assert!(w.desk().v.searching && w.desk().route == Route::Search(String::new()));
     css::set_skin(Skin::Glass);
 }
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn find_songs_in_glass() {
+    find_songs(Skin::Glass, "glass").await
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn find_songs_in_spotify() {
+    find_songs(Skin::Spotify, "spotify").await
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn find_songs_in_apple() {
+    find_songs(Skin::Apple, "apple").await
+}
+/// Ctrl+F finds songs in a playlist or an album in every version, and searches Spotify on other pages.
+async fn find_songs(skin: Skin, name: &str) {
+    let songs = |w: &Walk, name: &str| w.host.ctx.access_nodes().iter().filter(|n| n.label == name && n.rect.height() > 30.).count();
+    for (size, at) in [(NORMAL, "normal"), (SMALL, "small")] {
+        let mut w = Walk::playing(size).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let tag = format!("{name}-{at}");
+        w.go(list("m_road")).await;
+        w.save(&format!("find-{tag}-0"));
+        let Page::List(l) = &*w.desk().pages[&list("m_road")].clone() else { panic!("no playlist") };
+        let song = l.tracks.iter().find(|t| t.title == "Cabin 412").expect("a song to find").clone();
+        let other = l.tracks.iter().find(|t| t.artist_names != song.artist_names).unwrap().title.clone();
+        let album = song.album.as_ref().unwrap().name.clone();
+        for typed in [format!("{} - {}", song.artist_names, song.title), format!("{} - {}", song.title, song.artist_names), format!("{album} cabin")] {
+            w.key(Key::Char('f'), true, false);
+            w.wait().await;
+            assert!(w.desk().v.apple.find_typing && !w.desk().v.searching, "{tag}: the field has the keyboard");
+            // What was typed before is selected, so this takes its place.
+            w.text(&typed);
+            w.wait().await;
+            assert_eq!(w.desk().v.apple.find, typed, "{tag}");
+            assert!(songs(&w, "Cabin 412") == 1 && songs(&w, &other) == 0, "{tag}: {typed}");
+        }
+        w.save(&format!("find-{tag}-1-found"));
+        w.key(Key::Char('f'), true, false);
+        w.text("zzz");
+        w.wait().await;
+        w.save(&format!("find-{tag}-2-nothing"));
+        assert!(w.host.ctx.access_nodes().iter().all(|n| n.label != "Cabin 412" || n.rect.height() < 30.), "{tag}");
+        w.tap(Key::Escape);
+        w.wait().await;
+        assert!(w.desk().v.apple.find.is_empty() && w.desk().route == list("m_road"), "{tag}: Esc shows all songs again");
+        // From far below the field comes into view.
+        w.go(Route::item(LIKED)).await;
+        w.at(w.margin());
+        w.events(&[E::Scroll(vec2(0., -1500.))]);
+        w.wait().await;
+        w.key(Key::Char('f'), true, false);
+        w.wait().await;
+        let field = w.node("Find in playlist").unwrap_or_else(|| panic!("{tag}: no field")).rect;
+        assert!(field.width() > 100. && field.top() > 0. && field.bottom() < size.1 as f32 * 0.6, "{tag}: {field:?}");
+        w.save(&format!("find-{tag}-3-scrolled"));
+        w.go(Route::item("spotify:album:water")).await;
+        assert!(w.desk().v.apple.find.is_empty(), "{tag}: the next page starts without it");
+        w.click("Find in album");
+        w.wait().await;
+        w.text("glass");
+        w.wait().await;
+        w.save(&format!("find-{tag}-4-album"));
+        assert!(songs(&w, "Harbour Glass") == 1 && songs(&w, "Undertow") == 0, "{tag}");
+        // The big player makes way for the page it lies over.
+        w.desk().v.expanded = true;
+        w.wait().await;
+        w.key(Key::Char('f'), true, false);
+        w.wait().await;
+        assert!(!w.desk().v.expanded && w.desk().v.apple.find_typing, "{tag}: the player is still there");
+        // The files have a field of their own once there are some.
+        w.go(Route::Files).await;
+        w.key(Key::Char('f'), true, false);
+        w.wait().await;
+        assert!(w.desk().v.searching, "{tag}: nothing to find in");
+        w.tap(Key::Escape);
+        w.go(Route::Files).await;
+        w.desk().v.files_tab = 0;
+        w.desk().pages.insert(Route::Files, Arc::new(Page::Files(l.tracks.clone())));
+        w.wait().await;
+        w.key(Key::Char('f'), true, false);
+        w.wait().await;
+        w.text("cabin - last crossing");
+        w.wait().await;
+        w.save(&format!("find-{tag}-5-files"));
+        assert!(!w.desk().v.searching && songs(&w, "Cabin 412") == 1 && songs(&w, &other) == 0, "{tag}: files");
+        w.go(Route::home()).await;
+        w.key(Key::Char('f'), true, false);
+        w.wait().await;
+        assert!(w.desk().v.searching, "{tag}: other pages search Spotify");
+    }
+    css::set_skin(Skin::Glass);
+}
 /// The field to find something opens from its symbol and closes again, and what a narrow player has no room for
 /// is in its menu.
 #[tokio::test(flavor = "multi_thread")]

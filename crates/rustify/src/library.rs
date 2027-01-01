@@ -1364,17 +1364,19 @@ impl Desk {
             self.scan()
         }
         let w = (a.width() - add - rescan - 24.).clamp(120., 320.);
-        self.v.editing |= ui.in_rect("local-filter", sub(a, a.width() - w, 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)).focused);
+        let r = ui.in_rect("local-filter", sub(a, a.width() - w, 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)));
+        self.v.editing |= r.focused;
+        self.find_focused(ui.ctx, r.id, Some(a.top()));
         ui.space(12.);
-        let q = self.v.local_filter.trim().to_lowercase();
-        let filter: Vec<Track> = if q.is_empty() {
-            vec![]
-        } else {
-            ts.iter().filter(|t| t.title.to_lowercase().contains(&q) || t.artist_names.to_lowercase().contains(&q)).cloned().collect()
+        let words = find::Words::new(&self.v.local_filter);
+        let find = || ts.iter().filter(|t| words.fit(t, "")).cloned().collect::<Vec<_>>();
+        let filter = match self.pages.get(&Route::Files).filter(|_| !words.is_empty()) {
+            Some(page) => remember(ui.ctx, Id::new("found-in-files"), (Same(page.clone()), self.v.local_filter.clone()), find),
+            None => Rc::default(),
         };
-        let songs = if q.is_empty() { ts } else { &filter };
+        let songs = if words.is_empty() { ts } else { &filter };
         if songs.is_empty() {
-            let (title, hint) = if q.is_empty() {
+            let (title, hint) = if words.is_empty() {
                 (tr("No songs in these folders"), tr("Add another one, or rescan after copying music here"))
             } else {
                 (tr("No songs match the filter"), tr("Try part of a title or an artist"))

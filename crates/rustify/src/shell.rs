@@ -101,6 +101,8 @@ impl Desk {
         } else if self.stop_renaming(ctx) {
         } else if self.v.library_typing {
             self.search_library(ctx, false)
+        } else if self.v.apple.find_typing {
+            self.close_find(ctx)
         } else if self.v.searching || !self.v.query.is_empty() && !self.v.expanded {
             self.leave_search(ctx)
         } else if self.v.editing {
@@ -119,6 +121,8 @@ impl Desk {
             self.v.expanded = false
         } else if self.v.library_search {
             self.search_library(ctx, false)
+        } else if !self.v.apple.find.is_empty() {
+            self.close_find(ctx)
         }
         self.v.editing = false
     }
@@ -218,7 +222,7 @@ impl Desk {
         } else if self.v.menu.is_none() || self.menu_leaves() {
             self.keys(ctx);
         }
-        self.v.editing = false;
+        (self.v.editing, self.v.apple.find_typing) = (false, false);
         show_news
     }
     /// Blurred artwork behind everything.
@@ -289,6 +293,9 @@ impl Desk {
         self.winter_prompt(ctx);
         let show_news = self.begin(ctx);
         self.apply_look(ctx);
+        if !css::apple() {
+            self.find_follows();
+        }
         self.v.winter.start(ctx, self.extra.snow);
         if css::spotify() {
             let all = ctx.screen;

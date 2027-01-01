@@ -193,6 +193,10 @@ pub fn day(stamp: &str, year: bool) -> String {
 fn columns(ui: &Ui) -> usize {
     (ui.available_width() / 310.).floor().clamp(2., 4.) as usize
 }
+/// Instead of the songs of a page when none is what was typed.
+fn none_found(ui: &mut Ui) {
+    state(ui, Icon::Search, tr("No songs match the filter"), tr("Try part of a title or an artist"), None);
+}
 pub fn is_liked(uri: &str) -> bool {
     uri == LIKED || uri == LIKED_SONGS_URI
 }
@@ -512,6 +516,9 @@ impl Desk {
                 self.page(ui, route, p)
             });
             position = scroll_position(ui, "page").y;
+            if let Some(y) = self.find_scroll(position, area.top() + insets.0, area.height() - insets.0 - insets.1) {
+                scroll_to(ui, "page", vec2(0., y))
+            }
             if search && p.is_some() && !self.v.rendering_old {
                 let y = scroll_offset(ui, "page").y;
                 if y > 0.5 {
@@ -650,6 +657,7 @@ impl Desk {
                 // Next to Play in the Apple Music version, see `actions_apple`.
                 if !css::apple() {
                     self.mix_tools(ui, l, own, above);
+                    self.find_tool(ui, p, self.v.head_actions);
                     if !css::spotify() {
                         ui.space(8.)
                     }
@@ -662,16 +670,28 @@ impl Desk {
                         order = Some(if liked_list { self.of_mood(&l.tracks, old, mood.as_ref()) } else { old })
                     }
                 }
-                let order = self.found_in_page(ui.ctx, &l.tracks, order.as_deref()).or(order);
+                let found = self.found_in_page(ui.ctx, &l.tracks, order.as_deref());
+                if found.as_ref().is_some_and(Vec::is_empty) {
+                    return none_found(ui);
+                }
+                let order = found.or(order);
                 self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows });
             }
             _ => {
                 if matches!(p, Page::Album(a) if a.tracks.len() > 1) && !css::apple() {
                     self.mix_album(ui, h.rows.uri);
                 }
+                if !css::apple() {
+                    self.find_tool(ui, p, self.v.head_actions)
+                }
                 let art = h.rows.art && ui.available_width() >= TIGHT;
-                let found = self.found_in_page(ui.ctx, h.rows.tracks, order.as_deref()).or(order);
-                self.rows(ui, Rows { art, order: found.as_deref(), ..h.rows });
+                let found = self.found_in_page(ui.ctx, h.rows.tracks, order.as_deref());
+                if found.as_ref().is_some_and(Vec::is_empty) {
+                    none_found(ui)
+                } else {
+                    let order = found.or(order);
+                    self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows })
+                }
                 if let Page::Album(a) = p {
                     ui.space(16.);
                     para(ui, &a.copyright);
@@ -1061,11 +1081,13 @@ impl Desk {
         let (flat, free) = (css::spotify(), self.v.head_actions);
         let w = need.max(176.);
         if flat && free.width() >= w + spare {
+            self.v.head_actions.max.x -= w + spare + 10.;
             return sub(free, free.width() - w - spare, 11., w, 34.);
         }
         let a = row(ui, if flat { 46. } else { 38. });
-        self.v.head_actions = a;
-        sub(a, 0., 2., if flat { w } else { (a.width() * 0.4).clamp(150., 240.).max(need) }, 34.)
+        let w = if flat { w } else { (a.width() * 0.4).clamp(150., 240.).max(need) };
+        self.v.head_actions = Rect { min: a.min + vec2(w + spare + 8., 0.), max: vec2(a.right(), a.top() + 38.) };
+        sub(a, 0., 2., w, 34.)
     }
     /// Running text cut to a few lines, with a way to read the rest.
     pub fn blurb(&mut self, ui: &mut Ui, key: &str, s: &str, lines: usize) {

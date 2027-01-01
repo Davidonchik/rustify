@@ -17,6 +17,7 @@ mod devices;
 mod dj;
 mod equalizer;
 mod feed;
+mod find;
 mod friends;
 mod glass;
 mod hotkeys;
