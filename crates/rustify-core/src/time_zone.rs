@@ -43,7 +43,15 @@ fn zone(text: &str) -> Option<String> {
         .or_else(|| name.strip_prefix("right/"))
         .unwrap_or(name);
     let plain = |c: char| c.is_ascii_alphanumeric() || "_+-/".contains(c);
-    let named = name == "UTC" || (name.contains('/') && !name.starts_with('/'));
+    // These tzdb names have no region prefix. An arbitrary word could be a POSIX rule.
+    let single = matches!(name,
+        "CET" | "CST6CDT" | "Cuba" | "EET" | "EST" | "EST5EDT" | "Egypt" | "Eire" |
+        "Factory" | "GB" | "GB-Eire" | "GMT" | "GMT+0" | "GMT-0" | "GMT0" | "Greenwich" |
+        "HST" | "Hongkong" | "Iceland" | "Iran" | "Israel" | "Jamaica" | "Japan" |
+        "Kwajalein" | "Libya" | "MET" | "MST" | "MST7MDT" | "NZ" | "NZ-CHAT" | "Navajo" |
+        "PRC" | "PST8PDT" | "Poland" | "Portugal" | "ROC" | "ROK" | "Singapore" |
+        "Turkey" | "UCT" | "UTC" | "Universal" | "W-SU" | "WET" | "Zulu");
+    let named = single || (name.contains('/') && !name.starts_with('/'));
     (named && name.len() < 64 && name.chars().all(plain)).then(|| name.to_string())
 }
 
@@ -54,6 +62,9 @@ mod tests {
     #[test]
     fn recognises_zone_names_and_files() {
         for (text, name) in [
+            (":Japan", Some("Japan")),
+            ("/usr/share/zoneinfo/posix/NZ-CHAT", Some("NZ-CHAT")),
+            ("XYZ3", None),
             ("Africa/Cairo", Some("Africa/Cairo")),
             (
                 ":America/Argentina/Buenos_Aires\n",
