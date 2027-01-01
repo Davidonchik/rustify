@@ -213,7 +213,10 @@ fn enc_component(s: &str) -> String {
 
 fn path_hash(path: &Path) -> String {
     let mut h = DefaultHasher::new();
-    path.to_string_lossy().hash(&mut h);
+    match path.to_str() {
+        Some(text) => text.hash(&mut h),
+        None => path.as_os_str().hash(&mut h),
+    }
     format!("{:08x}", h.finish() as u32)
 }
 
@@ -371,7 +374,17 @@ fn local_file_from_path(path: &Path, known: Option<&String>, existing: &HashSet<
     let duration_ms = info.duration_ms;
     let uri = known.cloned().unwrap_or_else(|| {
         let uri = make_uri(&artist, &album, &title, duration_ms);
-        if existing.contains(&uri) { format!("{uri}:{}", path_hash(path)) } else { uri }
+        if !existing.contains(&uri) {
+            return uri;
+        }
+        let base = format!("{uri}:{}", path_hash(path));
+        let mut candidate = base.clone();
+        let mut n = 2;
+        while existing.contains(&candidate) {
+            candidate = format!("{base}:{n}");
+            n += 1;
+        }
+        candidate
     });
     LocalFile {
         uri,
@@ -597,6 +610,23 @@ mod tests {
             "spotify:local:A%20B:Alb:T%3A1:1234"
         );
         assert!(is_local_uri("spotify:local:A:Alb:T:1234"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_unicode_paths_keep_separate_track_ids() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let paths = [b"track-\xfe.wav", b"track-\xff.wav"].map(|name| Path::new(OsStr::from_bytes(name)));
+        assert_ne!(path_hash(paths[0]), path_hash(paths[1]));
+        let base = local_file_from_path(paths[0], None, &HashSet::new()).uri;
+        let mut taken = HashSet::from([base]);
+        for path in paths {
+            let uri = local_file_from_path(path, None, &taken).uri;
+            assert!(taken.insert(uri));
+        }
+        // A hash suffix can itself already belong to a registered file.
+        let another = local_file_from_path(paths[1], None, &taken).uri;
+        assert!(taken.insert(another));
     }
 
     #[test]
