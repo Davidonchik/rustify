@@ -318,6 +318,8 @@ Updates and discussion: [Telegram — @rustify_official](https://t.me/rustify_of
 
 ## Data and privacy
 
+On Windows, Rustify can use the login of the official Spotify app, so you may be signed in without typing a code. It does this when you have not signed in to Rustify yet, when both apps have the same account, and when Spotify has ended Rustify's own login. For this it reads `%LOCALAPPDATA%\Spotify\dbrts`. It never changes that file, and the login is sent to Spotify only. After you sign out of Rustify, it stays signed out until you sign in again.
+
 Spotify Connect is enabled by default. It registers this installation with Spotify and shares playback state, including the current Spotify track, position, volume, and upcoming tracks. Local files are excluded. You can turn it off in **Settings → Playback** or under the devices.
 
 When Connect is enabled, Rustify also reports completed plays to Spotify (recently played / play history, stream summaries, and listening-activity presence) so Recents, Last.fm and stats match the official client. It sends two playback events plus resume-point and presence updates per play, not the full desktop telemetry stream.
