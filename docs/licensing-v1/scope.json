@@ -3,7 +3,7 @@
   "reviewed": true,
   "version": "0.2.4",
   "reviewer": "Davidonchik",
-  "component_review": "Source-delta review for 0.2.4 after the PlayPlay replacement. The new PlayPlay engine source in winvm.rs, block.rs and mod.rs is original work covered by the Rustify Public Source and Binary License v1.0 under Schedule A.1; earlier MIT material inside block.rs/mod.rs and other MIT files remain MIT, and the Spotify-derived snapshot/tables remain separate with no Spotify license or commercial permission asserted. Live Ogg/FLAC, range/seek and streaming paths were verified; SpotiRip-derived files and notices were removed.",
+  "component_review": "Source-delta review for 0.2.4 after the PlayPlay replacement. The new PlayPlay engine source in winvm.rs, block.rs and mod.rs is original work covered by the Rustify Public Source and Binary License v1.0 under Schedule A.1; earlier MIT material inside block.rs/mod.rs and other MIT files remain MIT, and the Spotify-derived snapshot/tables remain separate with no Spotify license or commercial permission asserted. Live Ogg/FLAC, range/seek and streaming paths were verified; SpotiRip-derived files and notices were removed. Subsequent 0.2.4 fixes adjust profile action spacing and merge the listening-activity feed with the legacy buddy list; these changes remain MIT under the maintainer’s instructions.",
   "changes": [
     {
       "path": ".gitattributes",
@@ -158,6 +158,13 @@
       "status": "preserved",
       "description": "Existing MIT offline playlist constructor. Only initializes the new membership field. Exact match to the 2026-12-31 project patch. Earlier rights and third-party terms remain intact.",
       "holder": ""
+    },
+    {
+      "path": "crates/rustify-core/src/friends.rs",
+      "blob": "bbc332d7e70ef938411b43f1ab7c6dbf08e1ab5d",
+      "status": "mit",
+      "description": "Spotify listening activity: reads the live feed and legacy buddy list together and merges friends and metadata missing from either source, with unit tests. MIT for original project changes under the maintainer’s instructions.",
+      "holder": "Rustify contributors"
     },
     {
       "path": "crates/rustify-core/src/lib.rs",
@@ -700,9 +707,9 @@
     },
     {
       "path": "crates/rustify/src/pages.rs",
-      "blob": "b49e541a69cf4f3d0adc4a8657a75efd28b16f22",
+      "blob": "bde5826ecf32f342eb180cb6dadfdac6b2726325",
       "status": "mit",
-      "description": "Changes to pages.rs. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded. New-side hunk starts 2210, 2234.",
+      "description": "Profile follow button width now places the more button beside translated labels. MIT for original project changes under the maintainer’s instructions. Existing licenses, third-party and quoted material excluded.",
       "holder": "Rustify contributors"
     },
     {
