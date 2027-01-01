@@ -317,6 +317,8 @@ pub enum PlayerCommand {
     SetShuffle(bool),
     /// Shuffles, and mixes similar songs into the context. Without it the context stays shuffled.
     SetSmartShuffle(bool),
+    /// A suggestion was added to the context it was mixed into, and is one of its own songs now.
+    KeepSuggestion { context_uri: String, uri: String },
     CycleRepeat,
     SetRepeat(RepeatMode),
     SetAutoAdvance(bool),
@@ -530,6 +532,10 @@ impl Player {
 
     pub fn set_smart_shuffle(&self, on: bool) {
         self.send(PlayerCommand::SetSmartShuffle(on));
+    }
+
+    pub fn keep_suggestion(&self, context_uri: String, uri: String) {
+        self.send(PlayerCommand::KeepSuggestion { context_uri, uri });
     }
 
     pub fn cycle_repeat(&self) {
@@ -875,6 +881,30 @@ impl QueueModel {
         self.picks - before
     }
 
+    /// Puts new suggestions in the places of those still to come. Where there are not enough new ones the
+    /// old stay, and so do all other songs.
+    fn replace_picks(&mut self, tracks: Vec<Track>) -> usize {
+        let own = self.own_len();
+        let ahead = self.shuffle_order.iter().skip(self.shuffle_pos + 1);
+        let places: Vec<usize> = ahead.copied().filter(|i| *i >= own).collect();
+        if places.is_empty() {
+            return self.insert_picks(tracks);
+        }
+        let mut old = Vec::new();
+        for t in tracks {
+            let Some(at) = places.get(old.len()) else { break };
+            if t.uri.is_empty() || !t.is_playable() || self.is_blocked(&t) || !self.seen_uris.insert(t.uri.clone()) {
+                continue;
+            }
+            old.push(std::mem::replace(&mut self.context_tracks[*at], t).uri);
+        }
+        // They did not play and may come back later.
+        for uri in &old {
+            self.seen_uris.remove(uri);
+        }
+        old.len()
+    }
+
     /// Takes the suggestions out again. If one of them plays, the context goes on from its own last song.
     fn drop_picks(&mut self) {
         if self.picks == 0 {
@@ -891,6 +921,24 @@ impl QueueModel {
             self.seen_uris.remove(&t.uri);
         }
         self.picks = 0;
+    }
+
+    /// Makes a suggestion the last of the context's own songs. Its place in the shuffled order stays.
+    fn keep_pick(&mut self, uri: &str) -> bool {
+        let own = self.own_len();
+        let Some(at) = (own..self.context_tracks.len()).find(|i| self.context_tracks[*i].uri == uri) else {
+            return false;
+        };
+        self.context_tracks.swap(own, at);
+        for i in self.shuffle_order.iter_mut().chain([&mut self.context_index]) {
+            if *i == own {
+                *i = at
+            } else if *i == at {
+                *i = own
+            }
+        }
+        self.picks -= 1;
+        true
     }
 
     pub fn toggle_shuffle(&mut self) {
@@ -1357,6 +1405,8 @@ struct AutoplayJob {
 struct PicksJob {
     /// The context it is for.
     revision: u64,
+    /// The answer takes the places of the suggestions that are still to come.
+    replace: bool,
     job: AutoplayJob,
 }
 
@@ -1566,32 +1616,48 @@ impl Engine {
         let Some(key) = self.autoplay_seed().filter(|key| self.picks_suppress.as_ref() != Some(key)) else {
             return;
         };
-        self.picks = Some(PicksJob { revision: self.queue.revision, job: self.request_similar(key) });
+        self.picks = Some(PicksJob { revision: self.queue.revision, replace: false, job: self.request_similar(key) });
+    }
+
+    /// Asks for suggestions that go with a song which has just become a part of the context. A request that
+    /// is still under way is forgotten.
+    fn renew_picks(&mut self, uri: String) {
+        if !self.queue.smart || !uri.starts_with("spotify:track:") {
+            return;
+        }
+        if let Some((context, _)) = self.autoplay_seed() {
+            self.picks = Some(PicksJob { revision: self.queue.revision, replace: true, job: self.request_similar((context, uri)) });
+        }
     }
 
     /// Mixes the suggestions in when they are there. Without them the context just goes on, and the next
     /// song asks again.
     fn absorb_picks(&mut self) {
+        // The next song may be one of those to be replaced, and be about to come in already.
+        if self.coming.is_some() && self.picks.as_ref().is_some_and(|p| p.replace) {
+            return;
+        }
         let Some(res) = self.picks.as_ref().map(|p| p.job.rx.try_recv()) else {
             return;
         };
         if matches!(res, Err(TryRecvError::Empty)) {
             return;
         }
-        let Some(PicksJob { revision, job }) = self.picks.take() else {
+        let Some(PicksJob { revision, replace, job }) = self.picks.take() else {
             return;
         };
         if revision != self.queue.revision {
             return;
         }
         let added = match res {
+            Ok(Ok(tracks)) if replace => self.queue.replace_picks(tracks),
             Ok(Ok(tracks)) => self.queue.insert_picks(tracks),
             _ => 0,
         };
         if added > 0 {
             self.sync_queue_state();
             self.publish();
-        } else {
+        } else if !replace {
             self.picks_suppress = Some(job.key);
         }
     }
@@ -2614,6 +2680,14 @@ impl Engine {
                 self.picks_suppress = None;
                 self.sync_queue_state();
                 self.publish();
+            }
+            PlayerCommand::KeepSuggestion { context_uri, uri } => {
+                // Another list may have begun while the song was being added.
+                if self.queue.context_uri == context_uri && self.queue.keep_pick(&uri) {
+                    self.sync_queue_state();
+                    self.publish();
+                    self.renew_picks(uri);
+                }
             }
             PlayerCommand::CycleRepeat => {
                 self.queue.cycle_repeat();
@@ -3732,6 +3806,69 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_suggestion_belongs_to_the_list() {
+        // The one that plays, and one that is still to come.
+        for playing in [true, false] {
+            let mut q = smart(13);
+            assert_eq!(q.insert_picks(picks(9)), 4);
+            while !q.is_pick(&q.current_track().unwrap().uri) {
+                q.next_track(true).unwrap();
+            }
+            let kept = if playing { q.current_track().unwrap().uri } else { "spotify:track:x3".to_string() };
+            let (now, ahead) = (q.current_track().unwrap().uri, titles(&q));
+            assert!(q.keep_pick(&kept));
+            assert_eq!((q.current_track().unwrap().uri, titles(&q)), (now, ahead), "nothing moves");
+            assert_eq!((q.own_len(), q.picks, q.is_pick(&kept)), (14, 3, false));
+            assert_eq!(q.before_pick().is_none(), playing);
+            assert!(!q.keep_pick(&kept) && !q.keep_pick("spotify:track:1"), "only suggestions");
+            // It stays when the others go.
+            q.set_smart(false);
+            assert_eq!(q.context_tracks.len(), 14);
+            assert_eq!(q.context_tracks[13].uri, kept);
+            let mut order = q.shuffle_order.clone();
+            order.sort();
+            assert_eq!(order, (0..14).collect::<Vec<_>>());
+            assert_eq!(q.current_track().unwrap().uri == kept, playing);
+        }
+    }
+
+    #[test]
+    fn new_suggestions_take_the_places_of_those_to_come() {
+        let new = |n: usize| (0..n).map(|i| track(&format!("y{i}"))).collect::<Vec<_>>();
+        let mut q = smart(13);
+        assert_eq!(q.insert_picks(picks(9)), 4);
+        while !q.is_pick(&q.current_track().unwrap().uri) {
+            q.next_track(true).unwrap();
+        }
+        assert!(q.keep_pick("spotify:track:x0"));
+        let before = titles(&q);
+        // What was there already, or plays, does not come again.
+        let offered = [track("x0"), track("x2"), track("1")].into_iter().chain(new(9)).collect();
+        assert_eq!(q.replace_picks(offered), 3);
+        let after = titles(&q);
+        assert_eq!(q.current_track().unwrap().title, "x0");
+        assert_eq!(before.len(), after.len());
+        for (a, b) in before.iter().zip(&after) {
+            assert_eq!(a.starts_with('x'), b.starts_with('y'), "{before:?} {after:?}");
+            assert!(a.starts_with('x') || a == b, "own songs stay where they are");
+        }
+        // One that played stays, and nothing or too little new leaves the rest as it is.
+        while q.current_track().unwrap().title != "y0" {
+            q.next_track(true).unwrap();
+        }
+        assert_eq!(q.replace_picks(Vec::new()), 0);
+        assert_eq!(q.replace_picks(new(3)), 0);
+        assert_eq!(q.replace_picks(picks(2)[1..].to_vec()), 1);
+        assert_eq!(q.current_track().unwrap().title, "y0");
+        let left: Vec<_> = titles(&q).into_iter().filter(|t| t.starts_with(['x', 'y'])).collect();
+        assert_eq!(left, ["x1", "y2"]);
+        assert!(q.seen_uris.contains("spotify:track:y2") && !q.seen_uris.contains("spotify:track:y1"));
+        q.set_smart(false);
+        assert_eq!(q.context_tracks.len(), 14);
+        assert_eq!(q.replace_picks(new(9)), 0, "it is off");
+    }
+
+    #[test]
     fn another_list_begins_without_the_old_suggestions() {
         let mut q = smart(13);
         q.insert_picks(picks(9));
@@ -4636,7 +4773,7 @@ mod blends {
             let (tx, rx) = mpsc::channel();
             tx.send(res).unwrap();
             let key = ("spotify:playlist:a".to_string(), "spotify:track:0".to_string());
-            engine.picks = Some(PicksJob { revision: engine.queue.revision, job: AutoplayJob { key, rx } });
+            engine.picks = Some(PicksJob { revision: engine.queue.revision, replace: false, job: AutoplayJob { key, rx } });
         };
         answer(&mut engine, Ok(vec![track("x")]));
         engine.absorb_picks();
@@ -4649,6 +4786,33 @@ mod blends {
         assert_eq!(engine.queue.context_index, 13);
         assert!(engine.state.context_index < 13);
         assert_eq!(engine.state.before_suggested, Some(format!("spotify:track:{}", engine.state.context_index)));
+
+        let keep = |list: &str| PlayerCommand::KeepSuggestion { context_uri: format!("spotify:playlist:{list}"), uri: "spotify:track:x".into() };
+        engine.apply_meta_command(keep("b"));
+        assert!(engine.state.is_suggested("spotify:track:x"), "it was added to another list");
+        engine.state.now_playing = Some(track("x"));
+        engine.apply_meta_command(keep("a"));
+        assert!(!engine.state.is_suggested("spotify:track:x") && engine.state.before_suggested.is_none());
+        assert_eq!((engine.state.context_len, engine.state.context_index), (14, 13));
+        let asked = engine.picks.take().expect("others are asked for right away");
+        assert!(asked.replace);
+        assert_eq!(asked.job.key.1, "spotify:track:x", "they go with the song that was added");
+        // The answer waits for a blend that is about to begin.
+        engine.queue.insert_picks(vec![track("old")]);
+        answer(&mut engine, Ok(vec![track("new")]));
+        engine.picks.as_mut().unwrap().replace = true;
+        let blend = Blend { leave_ms: 0, ..Default::default() };
+        engine.coming = Some(ComingSong { track: track("old"), blend, stage: ComingStage::Fetching });
+        engine.absorb_picks();
+        assert!(engine.picks.is_some() && engine.queue.is_pick("spotify:track:old"));
+        engine.coming = None;
+        engine.absorb_picks();
+        assert!(engine.picks.is_none() && engine.queue.is_pick("spotify:track:new") && !engine.queue.is_pick("spotify:track:old"));
+        // Without an answer the old ones stay, and the song can be asked for again.
+        answer(&mut engine, Err("offline".into()));
+        engine.picks.as_mut().unwrap().replace = true;
+        engine.absorb_picks();
+        assert!(engine.queue.is_pick("spotify:track:new") && engine.picks_suppress.is_none());
 
         answer(&mut engine, Ok(vec![track("y")]));
         engine.queue.set_context("b".into(), "spotify:playlist:b".into(), list(), 0);
@@ -4672,7 +4836,7 @@ mod blends {
         engine.apply_meta_command(PlayerCommand::SetSmartShuffle(true));
         let (answer, rx) = mpsc::channel();
         let key = ("spotify:playlist:a".to_string(), "spotify:track:0".to_string());
-        engine.picks = Some(PicksJob { revision: engine.queue.revision, job: AutoplayJob { key, rx } });
+        engine.picks = Some(PicksJob { revision: engine.queue.revision, replace: false, job: AutoplayJob { key, rx } });
         let shared = engine.shared.clone();
         let idle = std::thread::spawn(move || engine.run());
         answer.send(Ok(["w", "x", "y", "z"].map(track).to_vec())).unwrap();

@@ -3988,6 +3988,65 @@ async fn smart_shuffle() {
         w.save(&format!("smart-shuffle-{}", name.replace(' ', "-").to_lowercase()));
     }
 }
+/// A suggestion that plays can be added to the playlist it came to. One of somebody else has no button.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn suggestion_joins_the_playlist() {
+    for (skin, name) in Skin::ALL {
+        for size in [(1340, 844), (900, 640)] {
+            let mut w = Walk::playing(size).await;
+            w.app.0.set_skin(&mut w.host.ctx, skin);
+            let shot = |what: &str| format!("join-{}-{}-{what}", name.replace(' ', "-").to_lowercase(), size.0);
+            let song = w.desk().audio.now_playing.clone().unwrap();
+            for (id, own) in [("m_late", false), ("m_kitchen", true)] {
+                w.desk().v.pane = if own { Pane::Details } else { Pane::None };
+                w.go(list(id)).await;
+                let Page::List(l) = Arc::make_mut(w.desk().pages.get_mut(&list(id)).unwrap()) else { panic!("no list") };
+                assert_eq!(l.owner == "You", own);
+                l.tracks.retain(|t| t.uri != song.uri);
+                let (had, label) = (l.tracks.len(), format!("Add to playlist  ·  {}", l.title));
+                // There is no network that would bring a suggestion.
+                let mut audio = (*w.desk().audio).clone();
+                audio.context_uri = list(id).uri().into();
+                (audio.shuffle, audio.smart_shuffle) = (true, true);
+                audio.suggested = Arc::new([song.uri.clone()].into());
+                w.desk().audio = Arc::new(audio);
+                let step = |w: &mut Walk, events: &[E]| w.host.step(&mut Still(&mut w.app), 1. / 60., events);
+                step(&mut w, &[]);
+                assert_eq!(w.find(&label).is_some(), own, "{name} {size:?}");
+                if !own {
+                    continue;
+                }
+                w.save(&shot("offered"));
+                // Over the Canvas as well.
+                let now = w.host.ctx.time;
+                let d = w.desk();
+                d.extra.canvas = true;
+                (d.movie.uri, d.movie.available, d.movie.start, d.movie.last_visible) = (song.uri.clone(), Some(true), 0., now);
+                d.movie.frames = vec![Arc::new(vec![150; (crate::worker::VW * crate::worker::VH) as usize * 3 / 2])];
+                for _ in 0..4 {
+                    step(&mut w, &[]);
+                }
+                assert!(w.desk().canvas_ready() && w.find(&label).is_some(), "{name} {size:?}");
+                w.save(&shot("canvas"));
+                w.desk().movie.frames.clear();
+                w.desk().expand_player();
+                for _ in 0..90 {
+                    step(&mut w, &[]);
+                }
+                w.save(&shot("large"));
+                let at = w.find(&label).unwrap_or_else(|| panic!("not in the large player of {name} {size:?}"));
+                for e in [E::PointerMoved(at), E::PointerDown, E::PointerUp] {
+                    step(&mut w, &[e]);
+                }
+                let Some(Page::List(l)) = w.desk().pages.get(&list(id)).map(AsRef::as_ref) else { panic!("no list") };
+                assert_eq!((l.tracks.len(), &l.tracks.last().unwrap().uri), (had + 1, &song.uri), "{name}");
+                step(&mut w, &[]);
+                w.save(&shot("saving"));
+            }
+        }
+    }
+}
 /// All songs play equally loud unless the listener wants them as they were made.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]

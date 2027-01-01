@@ -2137,7 +2137,8 @@ impl Desk {
     fn song_lines(&mut self, ui: &mut Ui, a: Rect, t: &Track, size: f32, small: f32, line: f32, heart: bool) {
         let name = if t.title.is_empty() { tr("Untitled") } else { item_title(&t.uri, &t.title) };
         let mark = if t.explicit { 18. } else { 0. };
-        let w = ui.ctx.measure(name, size, Weight::Semibold).x.min(a.width() - mark - if heart { 22. } else { 0. });
+        let joins = heart && self.can_join(t);
+        let w = ui.ctx.measure(name, size, Weight::Semibold).x.min(a.width() - mark - if joins { 46. } else if heart { 22. } else { 0. });
         let top = sub(a, 0., 0., w + 1., line + 2.);
         text(ui, top, name, size, Weight::Semibold, WHITE);
         if hit(ui, "source", top, name).0.clicked() {
@@ -2147,7 +2148,8 @@ impl Desk {
             explicit(ui, top.right(), top.center().y);
         }
         if heart {
-            self.heart_apple(ui, "like", Rect::from_center_size(vec2(top.right() + mark + 11., top.center().y), vec2(20., 20.)), t, 1., 13., None, false)
+            self.heart_apple(ui, "like", Rect::from_center_size(vec2(top.right() + mark + 11., top.center().y), vec2(20., 20.)), t, 1., 13., None, false);
+            self.join_button(ui, "join", Rect::from_center_size(vec2(top.right() + mark + 35., top.center().y), vec2(20., 20.)), t)
         }
         let low = sub(a, 0., line + 1., a.width(), line);
         self.artist_line_in(ui, ui.make_id("by"), low, t, small, Weight::Regular, MUTED);

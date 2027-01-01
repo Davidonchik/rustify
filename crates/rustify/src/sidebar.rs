@@ -616,7 +616,8 @@ impl Desk {
         let w = ui.available_width();
         let a = row(ui, SONG);
         let title = if song.title.is_empty() { tr("Untitled") } else { item_title(&song.uri, &song.title) };
-        let line = sub(a, 0., 12., w - lerp(30., 70., if catalog { hover } else { 0. }), 32.);
+        let join = if self.can_join(song) { 32.6 } else { 0. };
+        let line = sub(a, 0., 12., w - join - lerp(30., 70., if catalog { hover } else { 0. }), 32.);
         sliding_text(ui, "title", line, title, 21.6, on_picture);
         if css::apple() {
             // It leads to the album of the song, as the cover does. The line above the cover leads to
@@ -645,12 +646,13 @@ impl Desk {
         if catalog && hover > 0.01 {
             let before = ui.opacity;
             ui.opacity *= hover;
-            if icon(ui, "share", place(43.6), Icon::Share, tr("Share"), false) {
+            if icon(ui, "share", place(43.6 + join), Icon::Share, tr("Share"), false) {
                 menus::copy(ui.ctx, &song.uri)
             }
             ui.opacity = before
         }
         self.heart_spotify(ui, "like", place(11.), song, 1., on_picture && !css::apple());
+        self.join_button(ui, "join", place(43.6), song);
     }
     /// The preview follows playback; the wheel still scrolls the panel. On the Apple sheet
     /// it can also expand in place.
