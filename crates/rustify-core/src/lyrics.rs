@@ -332,7 +332,9 @@ pub fn parse_lrc(timed: bool, bytes: &[u8]) -> Option<Lyrics> {
             rest = next.trim_start();
         }
         if let Some((_, ms)) = rest.strip_prefix('[').and_then(|r| r.strip_suffix(']')?.split_once(':')).filter(|(key, _)| timed && key.trim().eq_ignore_ascii_case("offset")) {
-            offset = ms.trim().parse::<i32>().unwrap_or(0);
+            if let Ok(value) = ms.trim().parse::<i32>() {
+                offset = value;
+            }
         }
         let tagged = stamps.first().and_then(|&ms| split_word_tags(rest, ms));
         let words: String = tagged.as_ref().map_or(rest, |(text, _)| text).chars().take(MOST_LETTERS).collect();
@@ -744,16 +746,19 @@ mod tests {
 
     #[test]
     fn lrc_offset_moves_lines_and_words() {
-        let at = |offset: &str| {
-            let l = parse_lrc(true, format!("[{offset}]\n[00:01.00]<00:01.00>One <00:01.50>two <00:02.00>\n[00:04.00]Three").as_bytes()).unwrap();
+        let at = |tags: &[&str]| {
+            let tags = tags.iter().map(|t| format!("[{t}]")).collect::<Vec<_>>().join("\n");
+            let l = parse_lrc(true, format!("{tags}\n[00:01.00]<00:01.00>One <00:01.50>two <00:02.00>\n[00:04.00]Three").as_bytes()).unwrap();
             (l.lines[0].start_ms, starts(&l.lines[0])[1], l.lines[1].start_ms)
         };
-        assert_eq!(at("offset:+500"), (500, (4, 1000, Some(1500)), 3500));
-        assert_eq!(at("Offset: -250"), (1250, (4, 1750, Some(2250)), 4250));
-        assert_eq!(at("offset:3000"), (0, (4, 0, None), 1000));
+        assert_eq!(at(&["offset:+500"]), (500, (4, 1000, Some(1500)), 3500));
+        assert_eq!(at(&["Offset: -250"]), (1250, (4, 1750, Some(2250)), 4250));
+        assert_eq!(at(&["offset:3000"]), (0, (4, 0, None), 1000));
         for ignored in ["offset:soon", "offset:", "offset:99999999999", "ar:500"] {
-            assert_eq!(at(ignored), (1000, (4, 1500, Some(2000)), 4000), "{ignored}");
+            assert_eq!(at(&[ignored]), (1000, (4, 1500, Some(2000)), 4000), "{ignored}");
+            assert_eq!(at(&["offset:+500", ignored]), at(&["offset:+500"]));
         }
+        assert_eq!(at(&["offset:+500", "offset:0"]), at(&[]));
     }
 
     #[test]
