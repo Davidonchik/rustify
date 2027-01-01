@@ -720,9 +720,9 @@ impl App for Rustify {
         }
         self.track_window();
         let mut drew_mini = false;
-        let window_active = !self.mini.active() && self.window.as_ref().is_some_and(|w| w.has_focus());
+        let window_visible = !self.mini.active() && self.on_screen();
         if let Some(d) = self.desk.as_mut() {
-            d.friends.focused = window_active;
+            d.friends.visible = window_visible;
         }
         if self.skin().is_none() {
             if let Some(d) = self.desk.as_mut() {

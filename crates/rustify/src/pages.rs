@@ -1571,7 +1571,6 @@ impl Desk {
         };
         let mut x = 0.;
         if !p.is_current_user {
-            x = 138.;
             self.know_person(&uname);
             let on = p.is_following;
             let label = if on { tr("Following|done") } else { tr("Follow") };
@@ -1583,6 +1582,7 @@ impl Desk {
                 };
                 self.change(ui.ctx, Change::Follow(uri, !on))
             }
+            x = size + 12.;
         }
         let more = sub(b, x, z - 40., 36., 36.);
         let open = if css::apple() {
