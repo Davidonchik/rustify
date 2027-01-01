@@ -3,7 +3,7 @@ use super::*;
 use rustify_core::friends::{short_ago, Ago, FriendActivity, FriendsCache, FriendsError};
 
 /// How often the list is read again while the panel is open.
-const POLL: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_secs(5);
 /// A row: avatar, name and time, and the song under them.
 const ROW: f32 = 64.;
 const AVATAR: f32 = 48.;

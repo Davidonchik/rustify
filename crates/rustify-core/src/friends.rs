@@ -510,17 +510,21 @@ pub enum Ago {
 }
 
 pub fn ago(timestamp_ms: i64, now_ms: i64) -> Ago {
-    let secs = (now_ms.saturating_sub(timestamp_ms) / 1000).max(0);
-    if secs < 60 {
-        Ago::Now
-    } else if secs < 3_600 {
-        Ago::Minutes(secs / 60)
-    } else if secs < 86_400 {
-        Ago::Hours(secs / 3_600)
-    } else if secs < 7 * 86_400 {
-        Ago::Days(secs / 86_400)
+    let ms = now_ms.saturating_sub(timestamp_ms).max(0);
+    let rounded = |unit: i64| ((ms as f64) / unit as f64).round() as i64;
+    let minutes = rounded(60_000);
+    let hours = rounded(3_600_000);
+    let days = rounded(86_400_000);
+    if days >= 7 {
+        Ago::Weeks(((days as f64) / 7.).round().max(1.) as i64)
+    } else if hours >= 24 {
+        Ago::Days(days.max(1))
+    } else if minutes >= 60 {
+        Ago::Hours(hours.max(1))
+    } else if minutes > 0 {
+        Ago::Minutes(minutes)
     } else {
-        Ago::Weeks(secs / (7 * 86_400))
+        Ago::Now
     }
 }
 
@@ -629,10 +633,15 @@ mod tests {
     fn relative_times_are_short() {
         let now = 10_000_000_000;
         let s = |secs: i64| short_ago(ago(now - secs * 1000, now));
-        assert_eq!(s(5), "now");
-        assert_eq!(s(59), "now");
+        // Spotify rounds the elapsed time to whole minutes: under half a minute is still now.
+        assert_eq!(s(10), "now");
+        assert_eq!(s(29), "now");
+        assert_eq!(s(30), "1m");
+        assert_eq!(s(59), "1m");
         assert_eq!(s(60), "1m");
-        assert_eq!(s(3_599), "59m");
+        assert_eq!(s(89), "1m");
+        assert_eq!(s(90), "2m");
+        assert_eq!(s(3_599), "1h");
         assert_eq!(s(3_600), "1h");
         assert_eq!(s(2 * 3_600 + 5), "2h");
         assert_eq!(s(86_400), "1d");
