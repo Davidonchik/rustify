@@ -530,7 +530,7 @@ pub fn grid(uri: &str) -> rustify_core::mix::Grid {
         let (kick, slow) = (1. - (n as f32 * 25. / beat).fract(), 0.6 + 0.4 * (n as f32 * 0.004).sin());
         [(230. * kick * slow) as u8, (120. * slow) as u8, 60]
     });
-    rustify_core::mix::Grid { beats, wave: wave.collect() }
+    rustify_core::mix::Grid { beats, wave: wave.collect(), sung: None }
 }
 /// Answers a route from the fixtures. `None` means fixtures are off and the network applies.
 pub async fn page(r: &Route) -> Option<Result<Page, SpotifyError>> {

@@ -588,15 +588,15 @@ impl Desk {
             Sorted::Songs { uri, liked, plays } => {
                 use PlaylistSort::*;
                 let now = self.playlist_sort_for(uri, *liked).key;
-                for key in [Custom, Added, Album, PlaylistSort::Artist, Plays, Duration, Title] {
-                    if key == Custom && *liked || key == Plays && !*plays {
+                for key in [BestMix, Custom, Added, Album, PlaylistSort::Artist, Plays, Duration, Title] {
+                    if key == BestMix && !(self.mixes(uri) && uri.starts_with("spotify:playlist:")) || key == Custom && *liked || key == Plays && !*plays {
                         continue;
                     }
                     let label = if key == Duration { tr("Time") } else { playlist_sort_label(key, *liked) };
                     add(label, now == key, OrderPick::Songs(key), false)
                 }
                 // The order the list has by itself knows no direction.
-                (now != Custom).then(|| self.playlist_sort_for(uri, *liked).desc)
+                (!matches!(now, Custom | BestMix)).then(|| self.playlist_sort_for(uri, *liked).desc)
             }
             Sorted::Episodes(uri) => {
                 let now = self.episode_sort_for(uri);
@@ -662,7 +662,7 @@ impl Desk {
                     OrderPick::Desc(desc) => now.desc = desc,
                     _ => (),
                 }
-                self.extra.playlist_sort.insert(uri.clone(), now);
+                self.set_playlist_sort(uri, now);
             }
             Sorted::Records => {
                 let mut now = self.record_order();

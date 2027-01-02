@@ -560,6 +560,28 @@ pub async fn load_lyrics(api: &ApiClient, track_uri: &str) -> Result<Lyrics, Spo
     Ok(best)
 }
 
+/// From when to when somebody sings, for a mix. `None` when nobody knows. LRCLIB is only asked about
+/// songs that Spotify has no timed lyrics of, as this happens for many that nobody opened them for.
+pub async fn load_sung(api: &ApiClient, track_uri: &str) -> Option<Vec<(u32, u32)>> {
+    if let Some(sung) = load_spotify(api, track_uri).await.ok().and_then(|l| sung(&l)) {
+        return Some(sung);
+    }
+    sung(&load_lrclib(api, track_uri).await?.0)
+}
+
+fn sung(l: &Lyrics) -> Option<Vec<(u32, u32)>> {
+    if l.sync_type == "UNSYNCED" || l.lines.iter().all(|x| x.start_ms == 0) {
+        return None;
+    }
+    Some(l.lines.iter().enumerate().filter(|(_, x)| x.words.chars().any(char::is_alphanumeric)).map(|(n, x)| {
+        let next = l.lines[n + 1..].iter().map(|p| p.start_ms).find(|ms| *ms > x.start_ms).unwrap_or(LONGEST_MS);
+        // Most lines have no end, and a pause may follow.
+        let guess = x.start_ms + (600 + 80 * x.words.chars().count() as u64).clamp(1500, 8000);
+        let end = x.end_ms.filter(|ms| *ms > x.start_ms).unwrap_or(guess).min(next);
+        (x.start_ms.min(LONGEST_MS) as u32, end.min(LONGEST_MS) as u32)
+    }).collect())
+}
+
 async fn load_spotify(api: &ApiClient, track_uri: &str) -> Result<Lyrics, SpotifyError> {
     let id = track_uri
         .strip_prefix("spotify:track:")
@@ -578,6 +600,15 @@ async fn load_spotify(api: &ApiClient, track_uri: &str) -> Result<Lyrics, Spotif
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn singing_ends_with_its_line_or_a_pause() {
+        let line = |start_ms, words: &str| LyricLine { start_ms, words: words.into(), ..Default::default() };
+        let mut l = Lyrics { sync_type: "LINE_SYNCED".into(), lines: vec![line(1000, "one two three"), line(2000, "four"), line(9000, "♪"), line(20_000, "five")], ..Default::default() };
+        assert_eq!(sung(&l), Some(vec![(1000, 2000), (2000, 3500), (20_000, 21_500)]));
+        l.sync_type = "UNSYNCED".into();
+        assert_eq!(sung(&l), None);
+    }
 
     #[test]
     fn parses_synced_lyrics() {

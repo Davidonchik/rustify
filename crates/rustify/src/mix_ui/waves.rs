@@ -908,6 +908,13 @@ impl Desk {
             let x = card.left() + progress.unwrap_or_default().clamp(0., 1.) * card.width();
             ui.painter().line(vec2(x, card.top()), vec2(x, card.bottom()), 2., accent_color());
 
+            // The card is as wide for two seconds as for thirty.
+            let length = format!("{:.1} s", b.length_ms as f32 / 1000.);
+            let w = ui.ctx.measure(&length, 11., Weight::Medium).x + 10.;
+            let at = rect(card.left() + 8., card.center().y - 9., w, 18.);
+            ui.painter().fill(at, 4., Color::black(0.55));
+            center(ui, at, &length, 11., Weight::Medium, WHITE);
+
             let hide_preview = e.curve_drag.is_some()
                 || e.dragging.is_some()
                 || (e.hover_curve.is_some() && e.editing_curve.is_none());

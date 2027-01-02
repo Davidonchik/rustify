@@ -296,6 +296,7 @@ impl Desk {
             "Center cut",
             "Crossfade",
             "Fade in fast out",
+            "Echo out",
         ]
         .map(tr);
         let eq = [
@@ -434,7 +435,8 @@ impl Desk {
         for p in Preset::ALL {
             let t = Transition {
                 bars: base.bars,
-                beatmatch: base.beatmatch,
+                // Auto leaves songs alone that a preset may still match.
+                beatmatch: e.draft.map_or(Beatmatch::Auto, |t| t.beatmatch),
                 start_ms: base.start_ms,
                 shift: base.shift,
                 ..p.transition()

@@ -1,7 +1,7 @@
 //! Mix: songs of a playlist go over into each other in time. What the listener chooses is kept on
 //! this computer, by playlist and pair of songs; tempo, key and beats come from Spotify.
 use super::*;
-use rustify_core::mix::{plan, Beatmatch, FxStyle, Grid, LoopStyle, MixTransition, PlaylistMix, Preset, Song, Tempo, Transition};
+use rustify_core::mix::{planned, Beatmatch, FxStyle, Grid, LoopStyle, MixTransition, PlaylistMix, Song, Tempo, Transition};
 use rustify_player::{Blend, Curve, EqBlend, FilterBlend, UpcomingSource, VolumeBlend};
 
 /// Height a transition takes under its song.
@@ -14,6 +14,10 @@ const RETRY: Duration = Duration::from_secs(30);
 #[serde(default)]
 pub struct Mix {
     pub on: bool,
+    /// Whether the list is shown and played in the order that mixes best, see [`PlaylistSort::BestMix`].
+    pub best: bool,
+    /// Somebody chose another order while it was mixed, and gets that the next time as well.
+    pub own_order: bool,
     /// The listener turned Mix on or off here, so Spotify's state no longer changes it.
     pub chosen: bool,
     /// Transitions somebody chose, by [`pair`]. All others are automatic.
@@ -30,7 +34,23 @@ pub(crate) fn pair(a: &str, b: &str) -> String {
 }
 pub enum Loaded {
     Tempos(Option<HashMap<String, Tempo>>),
+    /// Nothing more comes for one of the requests for tempos.
+    TemposEnd,
+    /// The best order for the songs of a list that [`songs_key`] stands for.
+    Order(String, u64, Vec<usize>),
     Grid(String, Option<Grid>),
+}
+/// Tells whether a list still has the same songs in the same places.
+fn songs_key(tracks: &[Track]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    tracks.iter().for_each(|t| t.uri.hash(&mut h));
+    h.finish()
+}
+/// An order that was found or is being looked for.
+struct Arranged {
+    key: u64,
+    order: Option<Vec<usize>>,
 }
 pub(crate) enum MixAction {
     Close,
@@ -212,6 +232,19 @@ pub struct Mixer {
     asked: HashSet<(String, usize)>,
     pub(crate) grids: HashMap<String, Option<Arc<Grid>>>,
     pub(crate) retry: Option<Instant>,
+    /// The settings behind the last automatic transitions.
+    settings: Vec<(Blend, Transition)>,
+    /// How the songs that were played last came in, and those before each of them, by their uri.
+    came_in: Vec<(String, Vec<Transition>)>,
+    /// What an automatic transition must not repeat, by [`pair`]. It stays as it was when the pair was
+    /// first looked at, so that what is heard is what was shown.
+    recent: HashMap<String, Vec<Transition>>,
+    /// Requests for tempos that still run.
+    asking: usize,
+    /// The best order of lists, by their uri.
+    orders: HashMap<String, Arranged>,
+    /// Counts up with each change of those.
+    pub(crate) arranged: u32,
     /// Context, both songs and the transition the player knows about.
     pub sent: Option<(String, [String; 2], Blend)>,
     pub(crate) editor: Option<Editor>,
@@ -226,7 +259,25 @@ pub struct Mixer {
 impl Default for Mixer {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
-        Self { tempos: HashMap::new(), asked: HashSet::new(), grids: HashMap::new(), retry: None, sent: None, editor: None, confirm: None, panel_width: None, ticking: None, tx, rx }
+        Self { tempos: HashMap::new(), asked: HashSet::new(), grids: HashMap::new(), retry: None, settings: Vec::new(), came_in: Vec::new(), recent: HashMap::new(), asking: 0, orders: HashMap::new(), arranged: 0, sent: None, editor: None, confirm: None, panel_width: None, ticking: None, tx, rx }
+    }
+}
+impl Mixer {
+    /// How `song` was gone over into, and the songs before it.
+    fn came_in(&self, song: &str) -> &[Transition] {
+        self.came_in.iter().find(|c| c.0 == song).map_or(&[], |c| &c.1)
+    }
+    /// Remembers that `a` goes over into `b` like this.
+    fn goes_over(&mut self, a: &str, b: &str, t: Transition) {
+        let before = self.came_in(a).to_vec();
+        self.came_in.retain(|c| c.0 != b);
+        self.came_in.insert(0, (b.into(), [t].into_iter().chain(before).take(rustify_core::mix::MEMORY).collect()));
+        self.came_in.truncate(8)
+    }
+    /// Has the best order looked for again, from the song that plays then.
+    pub(crate) fn forget_order(&mut self, list: &str) {
+        self.orders.remove(list);
+        self.arranged += 1
     }
 }
 impl Drop for Mixer {
@@ -315,11 +366,11 @@ impl Desk {
         m.on ^= true;
         let on = m.on;
         if on {
-            // Mixed playlists play in their own order, as Spotify does when Mix is turned on.
             self.player.set_shuffle(false);
-            if !list.starts_with("spotify:album:") {
-                self.extra.playlist_sort.insert(list.into(), PlaylistSortSetting::new(PlaylistSort::Custom));
-            }
+            // The songs of a record are in the order somebody meant them to have. A list gets its own back
+            // when Mix is turned off.
+            m.best = list.starts_with("spotify:playlist:") && !m.own_order;
+            self.mixer.forget_order(list)
         } else if self.local.context_uri == list {
             if let (Some((from, _)), Some(to)) = (&self.local.mixing_from, &self.local.now_playing) {
                 self.player.send(PlayerCommand::EditMix {
@@ -344,14 +395,14 @@ impl Desk {
         self.mixer.tempos.get(uri)
     }
     pub(crate) fn chosen(&self, list: &str, a: &str, b: &str) -> Option<Transition> {
-        self.extra.mixes.get(list)?.pairs.get(&pair(a, b)).copied()
+        self.extra.mixes.get(list)?.pairs.get(&pair(a, b)).copied().map(Transition::from_saved)
     }
     /// Stores the editor draft for its pair, or removes the stored transition for Auto.
     pub(crate) fn commit_mix_draft(&mut self, e: &mut Editor) {
         let key = pair(&e.songs[0].uri, &e.songs[1].uri);
         let m = self.extra.mixes.entry(e.list.clone()).or_default();
         match e.draft {
-            Some(t) => { m.pairs.insert(key.clone(), t); }
+            Some(t) => { m.pairs.insert(key.clone(), t.to_saved()); }
             None => { m.pairs.remove(&key); }
         }
         m.local.insert(key.clone());
@@ -372,6 +423,7 @@ impl Desk {
         m.asked.insert((list.into(), len));
         let missing: HashSet<&str> = uris.filter(|u| u.starts_with("spotify:track:") && !m.tempos.contains_key(*u)).collect();
         if !missing.is_empty() {
+            m.asking += 1;
             self.jobs.tempos(missing.into_iter().map(String::from).collect(), m.tx.clone())
         }
     }
@@ -417,9 +469,76 @@ impl Desk {
         let song = |t: &Track, n: usize| Song {
             duration_ms: t.duration_ms,
             bpm: self.tempo(&t.uri).map_or(0., |t| t.bpm),
+            key: self.tempo(&t.uri).map_or("", |t| &t.key),
             grid: grids[n].as_deref().filter(|g| !g.beats.is_empty()),
         };
-        plan(&song(a, 0), &song(b, 1), chosen)
+        let key = pair(&a.uri, &b.uri);
+        let recent = self.mixer.recent.get(&key).cloned().unwrap_or_else(|| self.mixer.came_in(&a.uri).to_vec());
+        let (first, second) = (song(a, 0), song(b, 1));
+        let (blend, settings) = planned(&first, &second, chosen, &recent)?;
+        if chosen.is_none() && !self.mixer.settings.iter().any(|s| s.0 == blend) {
+            if first.grid.is_some() && second.grid.is_some() {
+                if self.mixer.recent.len() > 2000 {
+                    self.mixer.recent.clear()
+                }
+                self.mixer.recent.insert(key, recent);
+            }
+            // The song that comes next and the pair in the editor, before and after its lyrics arrive.
+            self.mixer.settings.truncate(3);
+            self.mixer.settings.insert(0, (blend, settings))
+        }
+        Some(blend)
+    }
+    /// The songs of a list in this order. The best one takes a moment to find, and until then they are
+    /// in their own.
+    pub fn songs_in_order(&self, uri: &str, tracks: &[Track], sort: PlaylistSortSetting) -> Vec<usize> {
+        if sort.key == PlaylistSort::BestMix {
+            if let Some(order) = self.mixer.orders.get(uri).filter(|a| a.key == songs_key(tracks)).and_then(|a| a.order.clone()) {
+                return order;
+            }
+        }
+        playlist_sort_order(tracks, sort)
+    }
+    /// Looks for the best order of the mixed lists that are open or play, once their tempos are there.
+    fn want_order(&mut self) {
+        let mut lists = vec![self.route.uri().to_owned(), self.local.context_uri.clone()];
+        lists.dedup();
+        for uri in lists {
+            if !self.extra.mixes.get(&uri).is_some_and(|m| m.on && m.best) {
+                continue;
+            }
+            let Some(page) = self.pages.get(&Route::item(&uri)).cloned() else { continue };
+            let Page::List(l) = &*page else { continue };
+            let key = songs_key(&l.tracks);
+            if self.mixer.orders.get(&uri).is_some_and(|a| a.key == key) {
+                continue;
+            }
+            self.want_tempos(&uri, l.tracks.len(), l.tracks.iter().map(|t| t.uri.as_str()));
+            if self.mixer.asking > 0 || !self.mixer.asked.contains(&(uri.clone(), l.tracks.len())) {
+                continue;
+            }
+            // From the song that is heard, so that all others are still to come.
+            let now = self.local.now_playing.as_ref().filter(|_| self.local.context_uri == uri);
+            // What is passed over would tear those apart that it stands between.
+            let (heard, rest): (Vec<usize>, Vec<usize>) = (0..l.tracks.len()).partition(|&i| l.tracks[i].is_playable() && !self.track_blocked(&l.tracks[i]));
+            let first = now.and_then(|t| heard.iter().position(|&i| l.tracks[i].uri == t.uri)).unwrap_or(0);
+            let items = heard.iter().map(|&i| &l.tracks[i]).map(|t| rustify_core::mix::order::Item {
+                tempo: self.tempo(&t.uri).cloned(),
+                artist: t.artists.first().map_or(String::new(), |a| a.uri.clone()),
+            }).collect();
+            self.mixer.orders.insert(uri.clone(), Arranged { key, order: None });
+            self.jobs.arrange(uri, key, items, first, [heard, rest], self.mixer.tx.clone())
+        }
+    }
+    /// Has the songs of a list that plays go on in the order it is shown in.
+    pub(crate) fn arrange_queue(&mut self, uri: &str) {
+        if self.local.context_uri != uri {
+            return;
+        }
+        let Some(page) = self.pages.get(&Route::item(uri)).cloned() else { return };
+        if let Page::List(l) = &*page {
+            self.player.send(PlayerCommand::Arrange { context_uri: uri.into(), tracks: self.playlist_tracks_ordered(l) })
+        }
     }
     /// Tells the player how the current song goes over into the next. Also runs while the window
     /// is minimized.
@@ -427,6 +546,14 @@ impl Desk {
         let mut learned_bpm = false;
         while let Ok(loaded) = self.mixer.rx.try_recv() {
             match loaded {
+                Loaded::TemposEnd => self.mixer.asking = self.mixer.asking.saturating_sub(1),
+                Loaded::Order(list, key, order) => {
+                    if let Some(a) = self.mixer.orders.get_mut(&list).filter(|a| a.key == key) {
+                        a.order = Some(order);
+                        self.mixer.arranged += 1;
+                        self.arrange_queue(&list)
+                    }
+                }
                 Loaded::Tempos(Some(all)) => {
                     for (uri, tempo) in &all {
                         learned_bpm |= self.extra.paces.record_bpm(uri, tempo.bpm);
@@ -446,6 +573,7 @@ impl Desk {
                 }
             }
         }
+        self.want_order();
         if learned_bpm && self.extra.paces.unit == rustify_player::TempoUnit::Bpm {
             self.player.set_paces(self.extra.paces.clone());
         }
@@ -473,7 +601,8 @@ impl Desk {
         let blend = next.and_then(|(a, b)| {
             if self.tempo(&a.uri).is_none() || self.tempo(&b.uri).is_none() {
                 let ahead = audio.upcoming.iter().map(|i| i.track.uri.as_str());
-                self.want_tempos(&a.uri, audio.upcoming.len(), ahead.chain([a.uri.as_str()]))
+                // Named by both songs, as one that is queued later need not change how many there are.
+                self.want_tempos(&pair(&a.uri, &b.uri), audio.upcoming.len(), ahead.chain([a.uri.as_str()]))
             }
             Some(([a.uri.clone(), b.uri.clone()], self.blend(context, [a, b])?))
         });
@@ -483,6 +612,10 @@ impl Desk {
         }
         let blends = blend.iter().map(|([a, b], blend)| ((a.clone(), b.clone()), *blend)).collect();
         self.player.send(PlayerCommand::SetMix { context_uri: context.clone(), blends });
+        if let Some(([a, b], blend)) = &blend {
+            let t = self.chosen(context, a, b).unwrap_or_else(|| self.automatic(blend));
+            self.mixer.goes_over(a, b, t)
+        }
         self.mixer.sent = blend.map(|(songs, blend)| (context.clone(), songs, blend));
         let m = &mut self.mixer;
         if m.sent.is_none() {
@@ -624,28 +757,9 @@ impl Desk {
     }
     /// What an automatic transition does, as a start for changes.
     pub(crate) fn automatic(&self, blend: &Blend) -> Transition {
-        Transition {
-            bars: match blend.bars {
-                0 if blend.eq == EqBlend::BassSwap => 8,
-                0 => 4,
-                n => n,
-            },
-            volume: blend.volume,
-            eq: blend.eq,
-            filter: blend.filter,
-            shift: [0; 2],
-            start_ms: [None; 2],
-            volume_out_curve: None,
-            volume_in_curve: None,
-            eq_out_curve: None,
-            eq_in_curve: None,
-            filter_out_curve: None,
-            filter_in_curve: None,
-            preset: None,
-            effect: FxStyle::None,
-            looping: LoopStyle::None,
-            beatmatch: Beatmatch::Auto,
-        }
+        let found = self.mixer.settings.iter().find(|s| s.0 == *blend).map(|s| s.1).unwrap_or_default();
+        // Where it was found to fit, so that a change elsewhere does not move it.
+        Transition { start_ms: [Some(blend.leave_ms), Some(blend.enter_ms)], ..found }
     }
     /// Plays the last seconds before the transition, and then it.
     pub(crate) fn listen_pair(&self, songs: &[Track; 2], blend: Blend) {
@@ -711,24 +825,38 @@ fn merge_playlist_mix(m: &mut Mix, mix: PlaylistMix) -> bool {
     }
     changed
 }
-/// The song that plays, and the one a mixed playlist takes it into. Repeat wrapping to the first
-/// song is not mixed; neither is what autoplay brings after the last song unless shuffle has taken
-/// that out of its order. A song queued by hand is mixed like the next song of the list.
+/// The song that plays, and the one a mixed playlist takes it into: whatever is heard next, be it from
+/// the list, shuffled, queued or found by autoplay. Only a list that begins again does so without a
+/// transition. The player leaves that out for a shuffled one, whose order is new each time.
 fn next_in_mix(audio: &PlayerState) -> Option<(&Track, &Track)> {
     let next = audio.upcoming.iter().find(|i| i.track.is_playable())?;
     let follows = match next.source {
-        UpcomingSource::Context(n) => n == audio.context_index + 1,
-        UpcomingSource::Autoplay(_) => !audio.shuffle,
-        UpcomingSource::UserQueue(_) => true,
+        UpcomingSource::Context(n) => audio.shuffle || n > audio.context_index,
+        UpcomingSource::Autoplay(_) | UpcomingSource::UserQueue(_) => true,
     };
-    audio.now_playing.as_ref().zip(follows.then_some(&next.track))
+    audio.now_playing.as_ref().filter(|a| follows && a.uri != next.track.uri).map(|a| (a, &next.track))
 }
 pub(crate) fn mixable(track: &Track) -> bool {
     track.is_playable() && track.narration.is_none() && track.duration_ms >= 1250
         && (track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:local:"))
 }
 #[test]
-fn a_mix_goes_on_into_autoplay() {
+fn it_is_known_how_the_last_songs_came_in() {
+    let t = |bars| Transition { bars, ..Default::default() };
+    let mut m = Mixer::default();
+    assert!(m.came_in("a").is_empty());
+    m.goes_over("a", "b", t(1));
+    m.goes_over("b", "c", t(2));
+    m.goes_over("c", "d", t(9));
+    // It was planned anew, which replaces the first plan.
+    m.goes_over("c", "d", t(3));
+    let bars = |m: &Mixer, s: &str| m.came_in(s).iter().map(|t| t.bars).collect::<Vec<_>>();
+    assert_eq!((bars(&m, "b"), bars(&m, "c"), bars(&m, "d")), (vec![1], vec![2, 1], vec![3, 2, 1]));
+    (0..20).for_each(|n| m.goes_over(&format!("{n}"), &format!("{}", n + 1), t(4)));
+    assert!(m.came_in.len() <= 8 && bars(&m, "20") == [4; 5]);
+}
+#[test]
+fn a_mix_goes_on_into_whatever_comes_next() {
     use rustify_player::UpcomingItem;
     use UpcomingSource::*;
     let track = |id: &str| Track { uri: format!("spotify:track:{id}"), playable: true, ..Default::default() };
@@ -744,8 +872,12 @@ fn a_mix_goes_on_into_autoplay() {
     };
     assert!(next(Context(4), false) && next(Autoplay(0), false) && next(Autoplay(7), false));
     assert!(!next(Context(0), false), "repeat begins the list again");
-    assert!(!next(Autoplay(0), true));
-    assert!(next(UserQueue(0), false) && next(UserQueue(4), true), "a queued song is mixed too");
+    assert!(next(Context(5), false), "a song in between cannot be played");
+    assert!(next(Context(9), true) && next(Context(0), true) && next(Autoplay(0), true), "shuffled");
+    assert!(next(UserQueue(0), false) && next(UserQueue(0), true), "queued");
+    let track = track("a");
+    let again = PlayerState { now_playing: Some(track.clone()), upcoming: Arc::new(vec![UpcomingItem { source: UserQueue(0), track }]), ..Default::default() };
+    assert!(next_in_mix(&again).is_none(), "a song does not go over into itself");
 }
 #[test]
 fn spotify_mix_brings_transitions_and_respects_local_choices() {
@@ -826,7 +958,7 @@ fn auto_choice_and_sync_sets_survive_sync_and_restart() {
 #[test]
 fn a_transition_is_named_by_what_it_does() {
     assert_eq!(transition_name(None), "Auto");
-    let t = Preset::Fade.transition();
+    let t = rustify_core::mix::Preset::Fade.transition();
     assert_eq!(transition_name(Some(&t)), "Fade");
     let mut t = t;
     t.preset = None;

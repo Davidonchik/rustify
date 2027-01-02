@@ -1,6 +1,9 @@
 //! Mix: tempo, key and beats of songs as Spotify knows them, and how one song goes over into the
 //! next in time with both.
 
+mod dj;
+pub mod order;
+
 use crate::proto::{first_bytes, first_varint, parse_fields, Field};
 use crate::{SpClient, SpotifyError};
 use rustify_audio::{Blend, Curve, EqBlend, FilterBlend, VolumeBlend};
@@ -76,6 +79,8 @@ pub struct Grid {
     pub beats: Vec<(u32, bool)>,
     /// Display amplitudes of lows, mids and highs, evenly spread over the song.
     pub wave: Vec<[u8; 3]>,
+    /// From when to when somebody sings, in ms and in order. `None` when it is not known.
+    pub sung: Option<Vec<(u32, u32)>>,
 }
 
 fn parse_beats(value: &[u8]) -> Option<Vec<(u32, bool)>> {
@@ -552,6 +557,24 @@ pub struct Transition {
     /// Whether the incoming song is sped up to match the outgoing one's beat.
     #[serde(default)]
     pub beatmatch: Beatmatch,
+    /// Stands for [`VolumeBlend::EchoOut`] in saved settings. Versions that do not know that one would
+    /// find all their settings unreadable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub echo_out: bool,
+}
+impl Transition {
+    pub fn to_saved(mut self) -> Self {
+        if self.volume == VolumeBlend::EchoOut {
+            (self.volume, self.echo_out) = (VolumeBlend::CutInFadeOut, true)
+        }
+        self
+    }
+    pub fn from_saved(mut self) -> Self {
+        if std::mem::take(&mut self.echo_out) {
+            self.volume = VolumeBlend::EchoOut
+        }
+        self
+    }
 }
 impl Default for Transition {
     fn default() -> Self {
@@ -572,6 +595,7 @@ impl Default for Transition {
             effect: FxStyle::None,
             looping: LoopStyle::None,
             beatmatch: Beatmatch::Auto,
+            echo_out: false,
         }
     }
 }
@@ -583,6 +607,8 @@ pub const PRESETS: [Preset; 10] = Preset::ALL;
 pub struct Song<'a> {
     pub duration_ms: u64,
     pub bpm: f32,
+    /// Place on the Camelot wheel, empty when it is not known.
+    pub key: &'a str,
     pub grid: Option<&'a Grid>,
 }
 impl Song<'_> {
@@ -596,6 +622,24 @@ impl Song<'_> {
         let mut bars = self.beats().iter().enumerate().filter(|(_, b)| b.1).map(|(i, _)| i);
         let per_bar = bars.next().zip(bars.next()).map_or(4, |(from, to)| to - from);
         (f32::from(count) * per_bar as f32 * self.beat_ms()) as u64
+    }
+    /// How much music may lie outside the beats before they say nothing about where the song
+    /// begins and ends. Following them all the same would leave most of it out.
+    fn unheard_ms(&self) -> u64 {
+        (self.duration_ms * 15 / 100).min(30_000)
+    }
+    fn begins_with_beats(&self) -> bool {
+        self.beats().iter().find(|b| b.1).is_none_or(|b| b.0 as u64 <= self.unheard_ms())
+    }
+    fn ends_with_beats(&self) -> bool {
+        self.beats().last().is_none_or(|b| b.0 as u64 + self.unheard_ms() >= self.duration_ms)
+    }
+    /// The tempo of the beats from `from` on. That of the whole song is only an average.
+    fn local_bpm(&self, from: u64, length: u64) -> Option<f32> {
+        let beats = self.beats();
+        let first = beats.partition_point(|b| (b.0 as u64) < from);
+        let last = beats.partition_point(|b| b.0 as u64 <= from + length).checked_sub(1)?;
+        (last >= first + 4).then(|| (last - first) as f32 * 60_000. / (beats[last].0 - beats[first].0).max(1) as f32)
     }
     /// The last bar from which `length` still fits before the music ends, moved by `shift` beats.
     fn leaves(&self, length: u64, shift: i16) -> u64 {
@@ -638,33 +682,55 @@ pub fn bar_options(a: &Song, b: &Song) -> impl Iterator<Item = u8> {
     let durations = [2, 4, 8, 16].map(|n| (n, a.bars_ms(n)));
     durations.into_iter().filter_map(move |(n, length)| (250..=limit).contains(&length).then_some(n))
 }
-/// Two analyzed songs can swap bass even when their tempos are too far apart to sync.
-fn auto(grids: bool) -> Transition {
-    Transition {
-        bars: if grids { 8 } else { 4 },
-        eq: if grids { EqBlend::BassSwap } else { EqBlend::None },
-        ..Default::default()
-    }
+/// Whether two keys clash: neither the same place on the Camelot wheel nor one next to it.
+fn clash(a: &str, b: &str) -> bool {
+    let (Some((a, minor_a)), Some((b, minor_b))) = (dj::place(a), dj::place(b)) else { return false };
+    let steps = (a - b).rem_euclid(12);
+    !(steps == 0 || minor_a == minor_b && (steps == 1 || steps == 11))
 }
+/// Two analyzed songs can swap bass even when their tempos are too far apart to sync. The less they
+/// go together, the shorter both are heard.
+fn auto(a: &Song, b: &Song) -> Transition {
+    let grids = !a.beats().is_empty() && !b.beats().is_empty();
+    let bars = match beatmatchable(a, b) {
+        // Another speed is another pitch too, 4% of it two thirds of a semitone.
+        Some(speed) if (speed - 1.).abs() > 0.04 || clash(a.key, b.key) => 4,
+        Some(_) => 8,
+        None if grids => 2,
+        None => 4,
+    };
+    Transition { bars, eq: if grids { EqBlend::BassSwap } else { EqBlend::None }, ..Default::default() }
+}
+pub use dj::MEMORY;
 /// Where and how `a` goes over into `b`. `None` when one of them is too short for it.
 pub fn plan(a: &Song, b: &Song, chosen: Option<&Transition>) -> Option<Blend> {
+    planned(a, b, chosen, &[]).map(|p| p.0)
+}
+/// The same with the settings it came from, which are the start for changes.
+pub fn planned(a: &Song, b: &Song, chosen: Option<&Transition>, recent: &[Transition]) -> Option<(Blend, Transition)> {
     if chosen.is_some_and(|t| t.preset == Some(Preset::NoTransition)) {
         return None;
     }
+    let sounds = [a, b].map(|s| dj::audible(s).filter(|_| chosen.is_none()));
+    // Beats that miss much of a song are no use, unless somebody chose the place.
+    let untouched = |i: usize| chosen.is_none_or(|t| t.start_ms[i].is_none() && t.shift[i] == 0);
+    let a = &Song { grid: a.grid.filter(|_| !untouched(0) || a.ends_with_beats()), ..*a };
+    let b = &Song { grid: b.grid.filter(|_| !untouched(1) || b.begins_with_beats()), ..*b };
     // The same tempo is no use without knowing where the beats are.
     let possible = beatmatchable(a, b);
-    let beaten = chosen.map_or(true, |t| !matches!(t.beatmatch, Beatmatch::Off));
+    let t = chosen.copied().or_else(|| dj::choose(a, b, recent)).unwrap_or_else(|| auto(a, b));
+    let beaten = !matches!(t.beatmatch, Beatmatch::Off);
     let speed = possible.filter(|_| beaten);
-    let t = chosen.copied().unwrap_or_else(|| auto(!a.beats().is_empty() && !b.beats().is_empty()));
     let bars = if speed.is_some() {
         bar_options(a, b).filter(|&n| n <= t.bars).last().unwrap_or(0)
     } else {
         0
     };
     // Keep the chosen bars for re-enabling beatmatching, independently of the free fade.
-    let count = if bars > 0 { bars } else if !beaten { 4 } else { t.bars };
+    let count = if bars > 0 { bars } else if !beaten { t.bars.min(4) } else { t.bars };
     let length_ms = a.bars_ms(count).min(limit_ms(a, b));
-    let beat_ms = a.beat_ms();
+    // An echo that is left alone with the second song keeps its time.
+    let beat_ms = if t.volume == VolumeBlend::EchoOut && bars == 0 && b.bpm > 0. { b.beat_ms() } else { a.beat_ms() };
     let (echo_ms, echo_cut) = match t.effect {
         FxStyle::EchoHalfCutEnd | FxStyle::DelayHalfCutEnd => ((beat_ms * 0.5) as u32, true),
         FxStyle::EchoHalfOutEnd => ((beat_ms * 0.5) as u32, false),
@@ -683,10 +749,27 @@ pub fn plan(a: &Song, b: &Song, chosen: Option<&Transition>) -> Option<Blend> {
     let echo_amount = if echo_ms > 0 { 0.42 } else { 0. };
     let echo_feedback = if matches!(t.effect, FxStyle::DelayHalfCutEnd | FxStyle::Delay3QCutEnd) || echo_ms == 0 { 0. } else { 0.38 };
     let speed = speed.filter(|_| bars > 0).unwrap_or(1.);
+    // Without beats, a song at least begins and ends with its sound.
+    let silent = |s: &Song| s.beats().is_empty();
+    let leave_ms = t.start_ms[0].unwrap_or_else(|| match sounds[0] {
+        Some((_, until)) if silent(a) => until.saturating_sub(length_ms),
+        _ => a.leaves(length_ms, t.shift[0]),
+    }).min(a.duration_ms.saturating_sub(length_ms));
+    let enter_ms = t.start_ms[1].unwrap_or_else(|| match sounds[1] {
+        Some((from, _)) if silent(b) => from,
+        _ => b.enters(t.shift[1]),
+    });
+    // Far from the average, a beat is missing or the grid is wrong.
+    let speed = if bars > 0 {
+        a.local_bpm(leave_ms, length_ms).zip(b.local_bpm(enter_ms, length_ms))
+            .and_then(|(a, b)| matched(a, b)).filter(|s| (s / speed - 1.).abs() <= 0.02).unwrap_or(speed)
+    } else {
+        speed
+    };
     let heard = (length_ms as f64 * speed as f64).ceil() as u64;
-    (length_ms >= 250).then(|| Blend {
-        leave_ms: t.start_ms[0].unwrap_or_else(|| a.leaves(length_ms, t.shift[0])).min(a.duration_ms - length_ms),
-        enter_ms: t.start_ms[1].unwrap_or_else(|| b.enters(t.shift[1])).min(b.duration_ms.saturating_sub(heard)),
+    (length_ms >= 250).then(|| (Blend {
+        leave_ms,
+        enter_ms: enter_ms.min(b.duration_ms.saturating_sub(heard)),
         length_ms,
         bars,
         speed,
@@ -708,7 +791,7 @@ pub fn plan(a: &Song, b: &Song, chosen: Option<&Transition>) -> Option<Blend> {
         reverb_amount,
         reverb_cut,
         reverb_centre,
-    })
+    }, t))
 }
 
 impl SpClient {
@@ -763,14 +846,23 @@ mod tests {
 
     /// A song with a bar of four beats, beginning at `from`.
     fn grid(bpm: f32, from: u32, beats: usize) -> Grid {
-        Grid { beats: (0..beats).map(|n| (from + (n as f32 * 60_000. / bpm) as u32, n % 4 == 0)).collect(), wave: Vec::new() }
+        Grid { beats: (0..beats).map(|n| (from + (n as f32 * 60_000. / bpm) as u32, n % 4 == 0)).collect(), wave: Vec::new(), sung: None }
     }
     fn song(bpm: f32, grid: Option<&Grid>) -> Song<'_> {
-        Song { duration_ms: 180_000, bpm, grid }
+        Song { duration_ms: 180_000, bpm, key: "", grid }
     }
 
     fn blend_kind(b: &Blend) -> (f32, EqBlend) {
         (b.speed, b.eq)
+    }
+
+    #[test]
+    fn older_versions_can_read_what_is_saved() {
+        let t = Transition { volume: VolumeBlend::EchoOut, ..Default::default() };
+        let saved = serde_json::to_string(&t.to_saved()).unwrap();
+        assert!(!saved.contains("EchoOut"), "{saved}");
+        assert_eq!(serde_json::from_str::<Transition>(&saved).unwrap().from_saved(), t);
+        assert!(!serde_json::to_string(&Transition::default().to_saved()).unwrap().contains("echo_out"));
     }
 
     #[test]
@@ -957,7 +1049,47 @@ mod tests {
         assert_eq!(legacy.start_ms, [None; 2]);
         assert_eq!(plan(&a, &b, Some(&legacy)).unwrap().enter_ms, 983);
         let far = plan(&a, &Song { bpm: 150., ..b }, None).unwrap();
-        assert_eq!((far.speed, far.eq, far.bars, far.length_ms), (1., EqBlend::BassSwap, 0, 16_000));
+        assert_eq!((far.speed, far.eq, far.bars, far.length_ms), (1., EqBlend::BassSwap, 0, 4_000), "beats that do not meet are heard together only shortly");
+    }
+
+    #[test]
+    fn beats_that_miss_much_of_a_song_do_not_cut_it() {
+        let (whole, early, late) = (grid(120., 0, 360), grid(120., 0, 120), grid(120., 140_000, 80));
+        let of = |g| song(120., Some(g));
+        let blend = plan(&of(&early), &of(&whole), None).unwrap();
+        assert_eq!((blend.leave_ms + blend.length_ms, blend.bars), (180_000, 0));
+        let blend = plan(&of(&whole), &of(&late), None).unwrap();
+        assert_eq!((blend.enter_ms, blend.bars), (0, 0));
+        let chosen = Transition { start_ms: [None, Some(140_000)], ..Default::default() };
+        assert_eq!(plan(&of(&whole), &of(&late), Some(&chosen)).unwrap().enter_ms, 140_000, "a chosen place stays");
+        // A usual intro and outro without beats.
+        let usual = grid(120., 12_000, 300);
+        assert_eq!(plan(&of(&usual), &of(&usual), None).unwrap().bars, 8);
+    }
+
+    #[test]
+    fn songs_that_go_together_less_are_mixed_shorter() {
+        let (a, b) = (grid(120., 0, 360), grid(113., 0, 339));
+        let keyed = |key: &'static str| Song { key, ..song(120., Some(&a)) };
+        let bars = |x: &'static str, y: &'static str| plan(&keyed(x), &keyed(y), None).unwrap().bars;
+        for (x, y) in [("8A", "8A"), ("8A", "8B"), ("12A", "1A"), ("8A", ""), ("", "3B")] {
+            assert_eq!((bars(x, y), bars(y, x)), (8, 8), "{x} {y}");
+        }
+        assert_eq!((bars("8A", "3A"), bars("8A", "9B")), (4, 4));
+        assert_eq!(plan(&keyed("8A"), &song(113., Some(&b)), None).unwrap().bars, 4);
+        let chosen = Transition::default();
+        assert_eq!(plan(&keyed("8A"), &keyed("3A"), Some(&chosen)).unwrap().bars, 8, "chosen bars stay");
+    }
+
+    #[test]
+    fn the_speed_follows_the_beats_that_are_heard() {
+        let a = grid(120., 0, 360);
+        // 121 on average, and slower where it begins.
+        let b = grid(119., 0, 357);
+        let blend = plan(&song(120., Some(&a)), &song(121., Some(&b)), None).unwrap();
+        assert!((blend.speed - 120. / 119.).abs() < 1e-3, "{}", blend.speed);
+        let off = plan(&song(120., Some(&a)), &song(125., Some(&b)), None).unwrap();
+        assert!((off.speed - 120. / 125.).abs() < 1e-3, "a grid that far off is not followed");
     }
 
     #[test]
@@ -989,7 +1121,7 @@ mod tests {
 
     #[test]
     fn short_songs_and_wild_shifts_stay_inside_the_song() {
-        let short = Song { duration_ms: 600, bpm: 120., grid: None };
+        let short = Song { duration_ms: 600, bpm: 120., key: "", grid: None };
         assert_eq!(plan(&short, &song(120., None), None), None);
         let g = grid(120., 0, 340);
         for shift in [[-30_000, -30_000], [30_000, 30_000]] {

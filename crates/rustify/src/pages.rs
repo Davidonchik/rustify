@@ -554,7 +554,7 @@ impl Desk {
             liked_list = l.uri == LIKED || l.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
             let sort = self.playlist_sort_for(&l.uri, liked_list);
             sort_setting = Some(sort);
-            order = Some(playlist_sort_order(&l.tracks, sort));
+            order = Some(self.songs_in_order(&l.uri, &l.tracks, sort));
             if liked_list {
                 self.want_moods(&l.tracks);
                 // Play and Shuffle take those that are shown.
@@ -639,7 +639,7 @@ impl Desk {
                     self.playlist_sort_control(ui, &l.uri, liked_list)
                 };
                 if Some(picked) != sort_setting {
-                    order = Some(playlist_sort_order(&l.tracks, picked));
+                    order = Some(self.songs_in_order(&l.uri, &l.tracks, picked));
                     if liked_list {
                         order = order.map(|o| self.in_mood(&l.tracks, o))
                     }
@@ -658,7 +658,7 @@ impl Desk {
                 if let Some(((sort, mood), out, inn)) = self.list_turns(ui.ctx, picked) {
                     self.v.rows_in = Some(if out < 1. { (1. - out, 0.) } else { (inn, 10. * (1. - inn)) });
                     if out < 1. {
-                        let old = playlist_sort_order(&l.tracks, sort);
+                        let old = self.songs_in_order(&l.uri, &l.tracks, sort);
                         order = Some(if liked_list { self.of_mood(&l.tracks, old, mood.as_ref()) } else { old })
                     }
                 }
@@ -702,6 +702,13 @@ impl Desk {
     fn playlist_sort_control(&mut self, ui: &mut Ui, uri: &str, liked: bool) -> PlaylistSortSetting {
         let current = self.playlist_sort_for(uri, liked);
         let mut choices = if liked { LIKED_SORTS.to_vec() } else { PLAYLIST_SORTS.to_vec() };
+        if self.mixes(uri) {
+            if css::spotify() {
+                // Others are not for mixing there.
+                choices = vec![PlaylistSort::Custom]
+            }
+            choices.insert(0, PlaylistSort::BestMix)
+        }
         if !choices.contains(&current.key) {
             // Chosen in the Apple Music version, which has more of them.
             choices.push(current.key)
@@ -709,16 +716,6 @@ impl Desk {
         let labels: Vec<&str> = choices.iter().map(|k| playlist_sort_label(*k, liked)).collect();
         let mut idx = choices.iter().position(|k| *k == current.key).unwrap_or(0);
         let combo = self.order_place(ui, 38., labels[idx]);
-        if css::spotify() && self.mixes(uri) {
-            let r = ui.interact(ui.make_id(("mixed-sort", uri)), combo, Sense::Hover);
-            text(ui, sub(combo, 12., 0., combo.width() - 36., combo.height()), tr("Custom order"), 14., Weight::Medium, MUTED);
-            ui.painter().icon(vec2(combo.right() - 12., combo.center().y), 16., Icon::Sliders, MUTED);
-            if r.hovered {
-                ui.ctx.cursor = rust_glass::context::Cursor::NotAllowed;
-                tooltip(ui.ctx, r.id, combo, tr("Turn off mix to change your sort order"));
-            }
-            return current;
-        }
         let picked = ui.in_rect(("playlist-sort", uri), combo, |ui| {
             ComboBox::new(&mut idx, &labels)
                 .width(combo.width())
@@ -730,7 +727,7 @@ impl Desk {
                 next = PlaylistSortSetting::new(key);
             }
         }
-        if next.key != PlaylistSort::Custom {
+        if !matches!(next.key, PlaylistSort::Custom | PlaylistSort::BestMix) {
             let dir = sub(combo, combo.width() + 6., 1., 32., 32.);
             let label = if next.desc { tr("Descending") } else { tr("Ascending") };
             if icon(
@@ -745,8 +742,7 @@ impl Desk {
             }
         }
         if next != current {
-            self.extra.playlist_sort.insert(uri.to_string(), next);
-            self.save();
+            self.set_playlist_sort(uri, next);
         }
         next
     }

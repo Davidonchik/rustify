@@ -8,10 +8,6 @@ impl Desk {
             .as_ref()
             .is_some_and(|e| e.closing.is_none() && e.saved != e.draft);
         let ask = match &action {
-            MixAction::Toggle(list) if !self.mixes(list) => {
-                !list.starts_with("spotify:album:")
-                    && self.playlist_sort_for(list, list == LIKED).key != PlaylistSort::Custom
-            }
             MixAction::Toggle(list) => {
                 dirty && self.mixer.editor.as_ref().is_some_and(|e| e.list == *list)
             }
@@ -94,11 +90,6 @@ impl Desk {
                 "Mixed playlists sound better in order",
                 "Some transitions may not play while in Shuffle.",
                 "Turn off shuffle", "Shuffle anyway",
-            ),
-            MixAction::Toggle(list) if !self.mixes(list) => (
-                "Mixing will change your current sort order",
-                "If you continue and mix this playlist, your sort order will be changed to custom order.",
-                "Cancel", "Continue",
             ),
             _ => (
                 "Discard changes?",
