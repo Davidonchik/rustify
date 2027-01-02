@@ -1229,7 +1229,7 @@ impl Desk {
         let w = field.width().clamp(380., 560.);
         let top = field.bottom() + 12.;
         let tall = 32. + items.len().max(1) as f32 * LINE + 44. + 24.;
-        let x = (field.left() - 12.).clamp(self.look.gap, (ctx.screen.right() - w - self.look.gap).max(self.look.gap));
+        let x = (field.center().x - w * 0.5).clamp(self.look.gap, (ctx.screen.right() - w - self.look.gap).max(self.look.gap));
         // It ends above the player and leaves some of the page in sight. The rest scrolls.
         let (all, bar) = (ctx.screen, self.v.floating[0]);
         let below = if bar.width() > 1. { bar.top().min(all.bottom()) } else { all.bottom() };
