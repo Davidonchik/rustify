@@ -773,6 +773,10 @@ impl App for Rustify {
                     } else if action == mini::MiniAction::Lyrics {
                         if let Some(w) = self.window.as_deref() { self.mini.toggle_lyrics(w); }
                         ctx.request_repaint();
+                    } else if action == mini::MiniAction::Like {
+                        if let Some(t) = d.audio.now_playing.clone() {
+                            d.like(ctx, &t);
+                        }
                     } else {
                         d.mini_action(action, ctx.time);
                     }

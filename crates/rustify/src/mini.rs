@@ -362,6 +362,8 @@ pub struct Snapshot {
     pub playing: bool,
     pub loading: bool,
     pub has_track: bool,
+    pub can_like: bool,
+    pub liked: bool,
     pub can_toggle: bool,
     pub can_previous: bool,
     pub can_next: bool,
@@ -381,7 +383,7 @@ pub struct Snapshot {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MiniAction {
-    Restore, Move, Pull(Pull), Lyrics, LoadLyrics, Toggle, Previous, Next, Mute, Volume(f32), Seek(u64),
+    Restore, Move, Pull(Pull), Lyrics, LoadLyrics, Toggle, Like, Previous, Next, Mute, Volume(f32), Seek(u64),
     Ab(rustify_player::AbRepeatAction),
 }
 
@@ -390,7 +392,7 @@ enum MiniShape { Cover, Rectangle, Bar }
 #[derive(Clone, Copy)]
 struct Layout {
     shape: MiniShape,
-    restore: Rect, lyrics: Rect, artwork: Rect, title: Rect, artist: Rect,
+    restore: Rect, lyrics: Rect, like: Rect, artwork: Rect, title: Rect, artist: Rect,
     prev: Rect, play: Rect, next: Rect, ab_a: Rect, ab_b: Rect, mute: Rect, slider: Rect,
     elapsed: Rect, seek: Rect, duration: Rect,
 }
@@ -403,6 +405,7 @@ fn layout(a: Rect) -> Layout {
     let pad=if shape==MiniShape::Cover {16.} else {10.};
     let restore=sub(a,w-pad-26.,pad,26.,26.);
     let lyrics=sub(a,w-pad-60.,pad,26.,26.);
+    let like=sub(a,w-pad-94.,pad,26.,26.);
     let (artwork,title,artist,prev,play,next,ab_a,ab_b,mute,slider)=
         match shape {
             MiniShape::Cover => {
@@ -428,8 +431,8 @@ fn layout(a: Rect) -> Layout {
                 let x=art+9.;
                 let title_y=if bar{0.}else{((h-29.-88.)*0.5).max(0.)};
                 let y=if bar{h-62.}else{title_y+50.};
-                let title_w=(lyrics.left()-a.left()-x-8.).max(4.);
-                let artist_w=if a.top()+title_y+23.<=lyrics.bottom(){title_w}else{w-x-9.};
+                let title_w=(like.left()-a.left()-x-8.).max(4.);
+                let artist_w=if a.top()+title_y+23.<like.bottom(){title_w}else{w-x-9.};
                 (
                     sub(a,0.,((h-29.-art)*0.5).max(0.),art,art),
                     sub(a,x,title_y,title_w,23.),
@@ -446,7 +449,7 @@ fn layout(a: Rect) -> Layout {
         };
     Layout {
         shape,
-        restore,lyrics,artwork,title,artist,prev,play,next,ab_a,ab_b,mute,slider,
+        restore,lyrics,like,artwork,title,artist,prev,play,next,ab_a,ab_b,mute,slider,
         elapsed:sub(a,7.,seek_y,label_w,26.),
         seek:sub(a,7.+label_w+4.,seek_y,(w-22.-label_w*2.).max(1.),28.),
         duration:sub(a,w-7.-label_w,seek_y,label_w,26.),
@@ -908,6 +911,11 @@ pub fn draw(
             if cover{Color::white(0.86)}else{muted_color()});
         label_node(ui,"mini-title-label",l.title,&snapshot.title);
         label_node(ui,"mini-artist-label",l.artist,meta_artist);
+        if ui.add_enabled(snapshot.can_like,|ui|
+            icon(ui,"mini-like",l.like,if snapshot.liked{Icon::Heart}else{Icon::HeartOutline},
+                if snapshot.liked{tr("Remove from Liked Songs")}else{tr("Add to Liked Songs")},snapshot.liked)){
+            action=Some(MiniAction::Like);
+        }
         if icon(ui,"mini-restore",l.restore,Icon::ArrowsOut,tr("Restore window"),false) {
             action=Some(MiniAction::Restore);
         }
@@ -1089,6 +1097,8 @@ impl Desk {
             title:song.as_ref().map(|t|t.title.clone()).unwrap_or_else(||tr("Nothing playing").into()),
             artist:song.as_ref().map(|t|t.artist_names.clone()).unwrap_or_default(),
             playing:self.audio.is_playing(),loading:self.audio.audio_loading&&!self.audio.paused,has_track,
+            can_like:song.as_ref().is_some_and(|t|t.uri.starts_with("spotify:track:")||t.uri.starts_with("spotify:episode:")),
+            liked:song.as_ref().is_some_and(|t|self.saved(&t.uri)),
             can_toggle:caps.toggle,can_previous:caps.previous,can_next:caps.next,
             can_seek:caps.seek,can_volume:caps.volume,position_ms:self.audio.position_ms,
             duration_ms:self.audio.duration_ms,volume,ab_available:self.ab_available(),ab:self.audio.ab_repeat,
@@ -1141,7 +1151,7 @@ mod tests {
         for (w,h) in [(320.,104.),(320.,140.),(320.,320.),(472.,148.),(510.,240.),(760.,540.)] {
             let screen=rect(0.,0.,w,h);
             let l=layout(screen);
-            let controls=[l.restore,l.lyrics,l.prev,l.play,l.next,l.ab_a,l.ab_b,l.mute,l.slider,l.seek];
+            let controls=[l.restore,l.lyrics,l.like,l.prev,l.play,l.next,l.ab_a,l.ab_b,l.mute,l.slider,l.seek];
             for r in controls {
                 assert!(r.is_positive() && r.left()>=0. && r.top()>=0.
                     && r.right()<=w && r.bottom()<=h);
@@ -1159,6 +1169,8 @@ mod tests {
             assert!(l.restore.left()-l.lyrics.right()>=8.);
             assert!(!l.lyrics.intersects(&l.title));
             assert!(!l.lyrics.intersects(&l.artist));
+            assert!(!l.like.intersects(&l.title));
+            assert!(!l.like.intersects(&l.artist));
             assert!(!l.elapsed.intersects(&l.seek));
             assert!(!l.duration.intersects(&l.seek));
             assert!(!l.restore.intersects(&l.title));
@@ -1370,7 +1382,7 @@ mod tests {
             let mut app=Demo{glow,cover,actions:Vec::new(),snapshot:Snapshot {
                 track_key:"synthetic:local:1".into(),
                 title:"Night Drive — Extended Mix".into(),artist:"Synthetic local fixture".into(),
-                playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
+                playing:true,loading:false,has_track:true,can_like:true,liked:false,can_toggle:true,can_previous:true,can_next:true,
                 can_seek:true,can_volume:true,position_ms:42000,duration_ms:225000,volume:0.65,
                 ab_available:true,ab:AbRepeat::Off,lyrics:LyricsPanel::default(),
                 lyric_mode:LyricMode::Fill,lyric_offset:0,light_gap:Duration::ZERO,shortcuts:Default::default(),
@@ -1529,7 +1541,7 @@ mod tests {
             let page=Arc::new(Page::Lyrics(lyrics::parse_lrc(true,lines).unwrap()));
             let mut app=Demo{glow,actions:Vec::new(),snapshot:Snapshot{
                 track_key:"synthetic:lyrics:1".into(),title:"Night Drive".into(),artist:"Original synthetic fixture".into(),
-                playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
+                playing:true,loading:false,has_track:true,can_like:true,liked:false,can_toggle:true,can_previous:true,can_next:true,
                 can_seek:true,can_volume:true,position_ms:1000,duration_ms:24000,volume:0.68,
                 ab_available:false,ab:rustify_player::AbRepeat::Off,
                 lyrics:LyricsPanel{page:Some(page),local:true,..Default::default()},
