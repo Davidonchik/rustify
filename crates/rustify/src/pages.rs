@@ -2620,16 +2620,29 @@ impl Desk {
         };
         inside(ui, a) && !ui.ctx.input.pointer.is_some_and(above)
     }
-    /// Spotify has a plus there instead.
+    /// Spotify uses a plus or check in a circle. Liquid Glass keeps the heart.
     pub fn heart_spotify(&mut self, ui: &mut Ui, key: impl Hash, a: Rect, t: &Track, shown: f32, on_canvas: bool) {
         if local_files::is_local_uri(&t.uri) || t.narration.is_some() {
             return;
         }
         let on = self.saved(&t.uri);
         let (r, h) = hit(ui, key, a, if on { tr("Remove from Liked Songs") } else { tr("Add to Liked Songs") });
-        let c = if on { accent_color() } else if on_canvas { Color::WHITE } else { muted_color().lerp(text_color(), h).fade(shown.max(h)) };
-        let i = if on { Icon::CheckCircle } else { Icon::PlusCircle };
-        let size = if on_canvas { 21.6 } else { 18. };
+        let glass = !css::spotify() && !css::apple();
+        let c = if on {
+            if glass { PINK.fade(0.86 + 0.14 * h) } else { accent_color() }
+        } else if on_canvas {
+            Color::WHITE
+        } else {
+            muted_color().lerp(text_color(), h).fade(shown.max(h))
+        };
+        let i = if glass {
+            if on { Icon::Heart } else { Icon::HeartOutline }
+        } else if on {
+            Icon::CheckCircle
+        } else {
+            Icon::PlusCircle
+        };
+        let size = if glass { 18. } else if on_canvas { 21.6 } else { 18. };
         if !sparks::draw(ui, r.id, a.center(), size, i, c, accent_color()) {
             ui.painter().icon(a.center(), size, i, c)
         }
@@ -2641,7 +2654,7 @@ impl Desk {
             self.like(ui.ctx, t)
         }
     }
-    /// Every theme marks a liked song with a plus or a check inside a circle, as Spotify does.
+    /// Spotify and Apple Music mark a liked song with a plus or a check inside a circle; Liquid Glass keeps a heart.
     pub fn heart(&mut self, ui: &mut Ui, key: impl Hash, a: Rect, t: &Track, shown: f32) {
         if local_files::is_local_uri(&t.uri) || t.narration.is_some() {
             return;
