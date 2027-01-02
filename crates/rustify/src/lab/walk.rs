@@ -1083,6 +1083,64 @@ async fn liked_songs_sync_on_open_and_focus() {
     assert!(w.desk_ref().saved(added));
     assert_eq!(w.desk_ref().v.liked_sync.failures, 1);
 }
+/// Spotify fills its own playlists with new songs while the app stays open. The page shows them when it
+/// is opened again and when the window comes back, and the song that plays goes on.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn a_playlist_by_spotify_does_not_stay_old() {
+    let mut w = Walk::new(NORMAL).await;
+    let route = list("m_rain");
+    w.go(route.clone()).await;
+    w.wait().await;
+    let page = w.desk_ref().pages[&route].clone();
+    let Page::List(new) = page.as_ref() else { panic!("no playlist") };
+    assert!(!new.is_shared(&w.desk_ref().jobs.user));
+    let mut old = new.clone();
+    old.tracks.reverse();
+    old.tracks.pop();
+    old.total_tracks = old.tracks.len() as u64;
+    w.desk().start(&old.title, &old.uri, &old.tracks, 0);
+    w.wait().await;
+    let uris = |l: &PlaylistPage| l.tracks.iter().map(|t| t.uri.clone()).collect::<Vec<_>>();
+    let shown = |w: &Walk| match w.desk_ref().pages[&route].as_ref() {
+        Page::List(l) => uris(l),
+        _ => panic!("lost the playlist"),
+    };
+    for opening in [true, false] {
+        if opening {
+            w.go(Route::home()).await;
+        } else {
+            w.events(&[E::Focus(false)]);
+        }
+        for (secs, fresh) in [(5, false), (70, true)] {
+            let d = w.desk();
+            d.pages.insert(route.clone(), Arc::new(Page::List(old.clone())));
+            let at = Instant::now() - Duration::from_secs(secs);
+            d.v.shared_sync.seen.insert(new.uri.clone(), at);
+            d.v.shared_sync.checked = Some(at);
+            if opening {
+                w.go(route.clone()).await;
+            } else {
+                w.events(&[E::Focus(true)]);
+            }
+            let start = Instant::now();
+            while shown(&w) != uris(new) && start.elapsed() < Duration::from_secs(if fresh { 5 } else { 1 }) {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                w.frames(3);
+            }
+            assert_eq!(shown(&w) == uris(new), fresh, "opening: {opening}, after {secs} s");
+            if opening {
+                w.go(Route::home()).await;
+            } else {
+                w.events(&[E::Focus(false)]);
+            }
+        }
+        if opening {
+            w.go(route.clone()).await;
+        }
+    }
+    assert_eq!(w.desk_ref().local.now_playing.as_ref().map(|t| &t.uri), Some(&old.tracks[0].uri));
+}
 /// The chips above the liked songs show only the songs of a mood, and Play takes those.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
