@@ -1,8 +1,8 @@
 //! Mix: songs of a playlist go over into each other in time. What the listener chooses is kept on
 //! this computer, by playlist and pair of songs; tempo, key and beats come from Spotify.
 use super::*;
-use rustify_core::mix::{planned, Grid, MixTransition, PlaylistMix, Song, Tempo, Transition};
-use rustify_player::{Blend, Curve, UpcomingSource};
+use rustify_core::mix::{planned, Beatmatch, FxStyle, Grid, LoopStyle, MixTransition, PlaylistMix, Song, Tempo, Transition};
+use rustify_player::{Blend, Curve, EqBlend, FilterBlend, UpcomingSource, VolumeBlend};
 
 /// Height a transition takes under its song.
 pub const GAP: f32 = 36.;
@@ -22,6 +22,12 @@ pub struct Mix {
     pub chosen: bool,
     /// Transitions somebody chose, by [`pair`]. All others are automatic.
     pub pairs: HashMap<String, Transition>,
+    /// Pairs saved here, including an explicit Auto (`None`). Sync leaves them alone.
+    #[serde(default)]
+    pub local: HashSet<String>,
+    /// Pairs last taken from Spotify, which sync may update or remove.
+    #[serde(default)]
+    pub synced: HashSet<String>,
 }
 pub(crate) fn pair(a: &str, b: &str) -> String {
     format!("{a} {b}")
@@ -393,12 +399,14 @@ impl Desk {
     }
     /// Stores the editor draft for its pair, or removes the stored transition for Auto.
     pub(crate) fn commit_mix_draft(&mut self, e: &mut Editor) {
-        let pairs = &mut self.extra.mixes.entry(e.list.clone()).or_default().pairs;
         let key = pair(&e.songs[0].uri, &e.songs[1].uri);
+        let m = self.extra.mixes.entry(e.list.clone()).or_default();
         match e.draft {
-            Some(t) => { pairs.insert(key, t.to_saved()); }
-            None => { pairs.remove(&key); }
+            Some(t) => { m.pairs.insert(key.clone(), t.to_saved()); }
+            None => { m.pairs.remove(&key); }
         }
+        m.local.insert(key.clone());
+        m.synced.remove(&key);
         e.saved = e.draft;
         self.save();
     }
@@ -695,7 +703,7 @@ impl Desk {
                         self.go(Route::Search(String::new()))
                     }
                     1 => self.request_mix_action(MixAction::Toggle(l.uri.clone()), ui.ctx),
-                    _ => self.popup(ui.ctx, menus::Menu::Edit { uri: l.uri.clone(), name: l.title.clone(), desc: l.description.clone(), folder: false }),
+                    _ => self.popup(ui.ctx, menus::Menu::Edit { uri: l.uri.clone(), name: l.title.clone(), desc: l.description.clone(), original_name: l.title.clone(), original_desc: l.description.clone(), folder: false }),
                 }
             }
             x += w + 8.
@@ -759,17 +767,59 @@ impl Desk {
         self.player.send(PlayerCommand::PreviewMix { songs, blend });
     }
 }
+/// What the 0.2.3 sync parser wrote before it read presets and styles: only timing survived.
+fn legacy_synced(t: &Transition) -> bool {
+    t.preset.is_none()
+        && t.volume == VolumeBlend::Smooth
+        && t.eq == EqBlend::BassSwap
+        && t.filter == FilterBlend::None
+        && t.shift == [0, 0]
+        && t.start_ms.iter().all(Option::is_some)
+        && t.volume_out_curve.is_none()
+        && t.volume_in_curve.is_none()
+        && t.eq_out_curve.is_none()
+        && t.eq_in_curve.is_none()
+        && t.filter_out_curve.is_none()
+        && t.filter_in_curve.is_none()
+        && t.effect == FxStyle::None
+        && t.looping == LoopStyle::None
+        && t.beatmatch == Beatmatch::Auto
+}
+
 /// Brings in Spotify's Mix state and transitions, leaving what was chosen here in place.
+/// Pairs taken from Spotify follow later changes and disappear when Spotify drops them.
 fn merge_playlist_mix(m: &mut Mix, mix: PlaylistMix) -> bool {
     let mut changed = false;
     if mix.mixed && !m.chosen && !m.on {
         m.on = true;
         changed = true;
     }
+    let mut seen = HashSet::new();
     for t in mix.transitions {
         let key = pair(&t.from, &t.to);
-        if !m.pairs.contains_key(&key) {
-            m.pairs.insert(key, t.transition);
+        seen.insert(key.clone());
+        if m.local.contains(&key) {
+            continue;
+        }
+        if m.pairs.get(&key) == Some(&t.transition) {
+            if m.synced.insert(key) {
+                changed = true;
+            }
+            continue;
+        }
+        let replace = !m.pairs.contains_key(&key)
+            || m.synced.contains(&key)
+            || m.pairs.get(&key).is_some_and(legacy_synced);
+        if replace {
+            m.pairs.insert(key.clone(), t.transition);
+            m.synced.insert(key);
+            changed = true;
+        }
+    }
+    let stale: Vec<String> = m.synced.iter().filter(|k| !seen.contains(*k)).cloned().collect();
+    for key in stale {
+        m.synced.remove(&key);
+        if m.pairs.remove(&key).is_some() {
             changed = true;
         }
     }
@@ -841,6 +891,8 @@ fn spotify_mix_brings_transitions_and_respects_local_choices() {
     assert!(m.on && m.pairs.contains_key("spotify:track:a spotify:track:b"));
     let local = Transition { bars: 2, ..Default::default() };
     m.pairs.insert("spotify:track:a spotify:track:b".into(), local);
+    m.synced.remove("spotify:track:a spotify:track:b");
+    m.local.insert("spotify:track:a spotify:track:b".into());
     assert!(!merge_playlist_mix(&mut m, mix));
     assert_eq!(m.pairs["spotify:track:a spotify:track:b"], local);
     m.on = false;
@@ -848,6 +900,61 @@ fn spotify_mix_brings_transitions_and_respects_local_choices() {
     assert!(!merge_playlist_mix(&mut m, PlaylistMix { mixed: true, transitions: vec![] }));
     assert!(!m.on);
 }
+
+#[test]
+fn playlist_mix_follows_spotify_edits_but_not_local_ones() {
+    let remote = |bars| MixTransition {
+        from: "spotify:track:a".into(),
+        to: "spotify:track:b".into(),
+        transition: Transition { bars, ..Default::default() },
+    };
+    let mut m = Mix::default();
+    assert!(merge_playlist_mix(&mut m, PlaylistMix { mixed: true, transitions: vec![remote(4)] }));
+    assert_eq!(m.pairs["spotify:track:a spotify:track:b"].bars, 4);
+    // A later edit in Spotify replaces a transition that came from Spotify.
+    assert!(merge_playlist_mix(&mut m, PlaylistMix { mixed: true, transitions: vec![remote(8)] }));
+    assert_eq!(m.pairs["spotify:track:a spotify:track:b"].bars, 8);
+    // Setting Auto in Spotify removes it here too.
+    assert!(merge_playlist_mix(&mut m, PlaylistMix { mixed: true, transitions: vec![] }));
+    assert!(!m.pairs.contains_key("spotify:track:a spotify:track:b"));
+    // A transition edited here wins over sync, also after Spotify changes it.
+    m.pairs.insert("spotify:track:a spotify:track:b".into(), Transition { bars: 2, ..Default::default() });
+    m.local.insert("spotify:track:a spotify:track:b".into());
+    assert!(!merge_playlist_mix(&mut m, PlaylistMix { mixed: true, transitions: vec![remote(16)] }));
+    assert_eq!(m.pairs["spotify:track:a spotify:track:b"].bars, 2);
+    // Timing from the first sync implementation is corrected by the richer parser.
+    let mut old = Mix::default();
+    old.pairs.insert("spotify:track:a spotify:track:b".into(), Transition {
+        start_ms: [Some(1_000), Some(250)],
+        ..Default::default()
+    });
+    assert!(merge_playlist_mix(&mut old, PlaylistMix { mixed: true, transitions: vec![remote(8)] }));
+    assert_eq!(old.pairs["spotify:track:a spotify:track:b"], remote(8).transition);
+}
+#[test]
+fn auto_choice_and_sync_sets_survive_sync_and_restart() {
+    let key = "spotify:track:a spotify:track:b".to_string();
+    let remote = |bars| MixTransition {
+        from: "spotify:track:a".into(),
+        to: "spotify:track:b".into(),
+        transition: Transition { bars, ..Default::default() },
+    };
+    let mut m = Mix::default();
+    assert!(merge_playlist_mix(&mut m, PlaylistMix { mixed: true, transitions: vec![remote(4)] }));
+    assert!(m.synced.contains(&key) && !m.local.contains(&key));
+    // Setting Auto here records a local choice even though the pair is absent.
+    m.pairs.remove(&key);
+    m.synced.remove(&key);
+    m.local.insert(key.clone());
+    assert!(!merge_playlist_mix(&mut m, PlaylistMix { mixed: true, transitions: vec![remote(8)] }));
+    assert!(!m.pairs.contains_key(&key), "a local Auto is not turned back into a blend");
+    let saved = serde_json::to_vec(&m).unwrap();
+    let mut restored: Mix = serde_json::from_slice(&saved).unwrap();
+    assert!(restored.local.contains(&key) && !restored.synced.contains(&key) && !restored.pairs.contains_key(&key));
+    assert!(!merge_playlist_mix(&mut restored, PlaylistMix { mixed: true, transitions: vec![remote(16)] }));
+    assert!(!restored.pairs.contains_key(&key));
+}
+
 #[test]
 fn a_transition_is_named_by_what_it_does() {
     assert_eq!(transition_name(None), "Auto");

@@ -1,4 +1,5 @@
 {
+ "Save documents": "Gem dokumenter",
  "Muffled low-pass with slow underwater drift": "Dæmpet lavpasfilter med langsom undervandsfornemmelse",
  "Music": "Musik",
  "Mute  ·  M": "Slå lyden fra  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Spil mine gamle favoritter",
  "Play next": "Afspil som det næste",
  "Play or pause": "Afspil eller sæt på pause",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "PlayPlay-ressourcer fra SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "PlayPlay-ressourcer afledt af Spotify 1.3.14.3042.",
  "Playback": "Afspilning",
  "Remove these files from the list": "Fjern disse filer fra listen",
  "Separate files: {count}": "Separate filer: {count}",
@@ -986,5 +987,11 @@
  "Check your connection and try again.": "Tjek din forbindelse, og prøv igen.",
  "No listening activity": "Ingen lytteaktivitet",
  "What the people you follow play on Spotify shows here.": "Det, som folk, du følger, afspiller på Spotify, vises her.",
- "now": "nu"
+ "now": "nu",
+ "Snow": "Sne",
+ "Happy New Year!": "Godt nytår!",
+ "Enjoying Rustify?": "Kan du lide Rustify?",
+ "Star Rustify on GitHub": "Giv Rustify en stjerne på GitHub",
+ "Open GitHub and click Star": "Åbn GitHub, og klik på Star",
+ "Done": "Færdig"
 }

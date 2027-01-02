@@ -107,6 +107,31 @@ pub fn save_stored_session(session: &StoredSession) -> Result<(), SpotifyError> 
     write_private(&session_path(), session)
 }
 
+pub(crate) fn bind_stored_username(refresh_token: &str, username: &str) -> Option<String> {
+    update_stored_username_if_current(&session_path(), refresh_token, username)
+}
+
+fn update_stored_username_if_current(
+    path: &Path,
+    refresh_token: &str,
+    username: &str,
+) -> Option<String> {
+    if username.trim().is_empty() {
+        return None;
+    }
+    let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    let mut current = read_session(path)?;
+    if current.refresh_token != refresh_token {
+        return None;
+    }
+    if current.username.as_deref().is_some_and(|u| !u.trim().is_empty()) {
+        return current.username;
+    }
+    current.username = Some(username.to_string());
+    write_private(path, &current).ok()?;
+    current.username
+}
+
 /// Writes a file only this user can read, encrypted where the system keeps a key for it.
 pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> Result<(), SpotifyError> {
     if let Some(parent) = path.parent() {
@@ -435,6 +460,55 @@ mod tests {
             assert!(!poll_retryable(&status(code)), "{code}");
         }
         assert!(!poll_retryable(&SpotifyError::MissingToken));
+    }
+
+    #[test]
+    fn stored_username_is_bound_only_to_the_same_session() {
+        let dir = std::env::temp_dir().join(format!("rustify-login-name-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.json");
+        let session = StoredSession {
+            access_token: "fresh-access".into(),
+            refresh_token: "refresh-a".into(),
+            expires_at_ms: 42,
+            scope: Some("scope".into()),
+            username: None,
+        };
+        write_private(&path, &session).unwrap();
+        assert_eq!(
+            update_stored_username_if_current(&path, "refresh-a", "alice").as_deref(),
+            Some("alice")
+        );
+        let saved = read_session(&path).unwrap();
+        assert_eq!(saved.username.as_deref(), Some("alice"));
+        assert_eq!(saved.access_token, "fresh-access");
+        assert_eq!(saved.refresh_token, "refresh-a");
+        assert_eq!(saved.expires_at_ms, 42);
+
+        assert_eq!(
+            update_stored_username_if_current(&path, "refresh-a", "bob").as_deref(),
+            Some("alice"),
+            "a fresh name is kept"
+        );
+        let switched = StoredSession {
+            access_token: "new-access".into(),
+            refresh_token: "refresh-b".into(),
+            expires_at_ms: 99,
+            scope: None,
+            username: Some("bob".into()),
+        };
+        write_private(&path, &switched).unwrap();
+        assert!(update_stored_username_if_current(&path, "refresh-a", "alice").is_none());
+        let saved = read_session(&path).unwrap();
+        assert_eq!(
+            (saved.username.as_deref(), saved.refresh_token.as_str(), saved.access_token.as_str()),
+            (Some("bob"), "refresh-b", "new-access")
+        );
+        fs::remove_file(&path).unwrap();
+        assert!(update_stored_username_if_current(&path, "refresh-b", "bob").is_none());
+        assert!(!path.exists(), "logout is not undone");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

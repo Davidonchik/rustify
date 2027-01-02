@@ -8,7 +8,11 @@ pub enum Change {
     Follow(String, bool),
     Pin(String, bool),
     Create(String, bool),
-    Edit(String, String, String),
+    Edit {
+        uri: String,
+        name: Option<String>,
+        description: Option<String>,
+    },
     Public(String, bool),
     Delete(String),
     Add(String, Arc<[Track]>),
@@ -42,7 +46,7 @@ impl Change {
             Pin(_, false) => tr("Unpinned"),
             Create(_, true) => tr("Folder created"),
             Create(_, false) => tr("Playlist created"),
-            Edit(..) => tr("Changes saved"),
+            Edit { .. } => tr("Changes saved"),
             Public(_, true) => tr("Made public"),
             Public(_, false) => tr("Made private"),
             Delete(_) => tr("Removed from library"),
@@ -80,17 +84,20 @@ impl Change {
                     actions::create_playlist(a, user, &name, Root::Top).await?,
                 ))
             }
-            Edit(u, n, _) if u.contains(":folder:") => {
-                actions::rename_folder(a, user, &u, &n).await?
+            Edit { uri, name, description: _ } if uri.contains(":folder:") => {
+                if let Some(name) = name.as_deref() {
+                    actions::rename_folder(a, user, &uri, name).await?
+                }
             }
-            Edit(u, n, d) => {
+            Edit { uri, name, description } => {
+                let clear_description = description.as_deref() == Some("");
                 actions::update_playlist_metadata(
                     a,
-                    &u,
+                    &uri,
                     actions::PlaylistMetadataUpdate {
-                        name: Some(&n),
-                        description: (!d.is_empty()).then_some(d.as_str()),
-                        clear_description: d.is_empty(),
+                        name: name.as_deref(),
+                        description: description.as_deref().filter(|d| !d.is_empty()),
+                        clear_description,
                     },
                 )
                 .await?
@@ -114,10 +121,13 @@ impl Change {
         match self {
             Follow(u, _) => vec![Route::User(u.clone())],
             Like(..) => vec![Route::item(LIKED), Route::library()],
-            Add(u, _) | Remove(u, _) | Move(u, ..) | Edit(u, ..) | Public(u, _)
+            Add(u, _) | Remove(u, _) | Move(u, ..) | Public(u, _)
                 if !u.contains(":folder:") =>
             {
                 vec![Route::item(u), Route::library()]
+            }
+            Edit { uri, .. } if !uri.contains(":folder:") => {
+                vec![Route::item(uri), Route::library()]
             }
             _ => vec![Route::library()],
         }
@@ -149,8 +159,8 @@ impl Change {
                             ..Default::default()
                         },
                     ),
-                    Edit(u, n, _) => {
-                        if let Some(i) = items.iter_mut().find(|x| x.uri == *u) {
+                    Edit { uri, name: Some(n), .. } => {
+                        if let Some(i) = items.iter_mut().find(|x| x.uri == *uri) {
                             i.name = n.clone()
                         }
                     }
@@ -195,9 +205,13 @@ impl Change {
                             }
                         }
                     }
-                    Edit(_, n, d) => {
-                        l.title = n.clone();
-                        l.description = d.clone()
+                    Edit { name, description, .. } => {
+                        if let Some(name) = name {
+                            l.title = name.clone();
+                        }
+                        if let Some(description) = description {
+                            l.description = description.clone();
+                        }
                     }
                     Add(_, ts) => {
                         for t in ts.iter() {
@@ -243,6 +257,15 @@ impl Change {
         }
     }
 }
+fn supersede_shared_poll(sync: &mut SharedSync, keys: &[Route]) {
+    if sync.in_flight.is_none() || sync.uri.is_empty() {
+        return;
+    }
+    if keys.iter().any(|r| r.uri() == sync.uri) {
+        sync.in_flight = None;
+        sync.checked = Some(Instant::now());
+    }
+}
 impl Desk {
     pub fn change(&mut self, ctx: &mut Context, c: Change) {
         if self.pending.is_some() {
@@ -258,6 +281,7 @@ impl Desk {
                     .cloned(),
             );
         }
+        supersede_shared_poll(&mut self.v.shared_sync, &keys);
         let mut old = Pages::new();
         for r in &keys {
             self.loading.remove(r);
@@ -399,10 +423,23 @@ mod tests {
             total_tracks: 2,
             ..Default::default()
         });
-        Edit("p".into(), "New".into(), String::new()).preview(&mut p, false);
+        Edit { uri: "p".into(), name: Some("New".into()), description: None }.preview(&mut p, false);
         assert!(matches!(&p, Page::List(l) if l.total_tracks == 2));
         Remove("p".into(), "a".into()).preview(&mut p, false);
         assert!(matches!(&p, Page::List(l) if l.total_tracks == 1));
+    }
+
+    #[test]
+    fn local_edit_supersedes_a_stale_shared_poll() {
+        let mut sync = SharedSync::default();
+        sync.uri = "spotify:playlist:p".into();
+        sync.in_flight = Some(7);
+        supersede_shared_poll(&mut sync, &[Route::item("spotify:playlist:p"), Route::library()]);
+        assert!(sync.in_flight.is_none());
+        assert!(sync.checked.is_some());
+        sync.in_flight = Some(8);
+        supersede_shared_poll(&mut sync, &[Route::library()]);
+        assert_eq!(sync.in_flight, Some(8));
     }
 
     #[test]

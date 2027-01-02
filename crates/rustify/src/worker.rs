@@ -39,6 +39,8 @@ pub enum Event {
     Page(Route, u64, Result<Arc<Page>, &'static str>),
     /// An unchanged collection needs no new page. A failed check keeps the last good one.
     Likes(u64, Result<Option<Arc<Page>>, ()>),
+    /// A shared playlist checked for changes on another device.
+    SharedPlaylist(u64, Result<Option<Arc<Page>>, ()>),
     /// `Err(true)` if the server does not have the picture. The bool is true
     /// when the bytes came from a local/disk cache and should show without a fade.
     Art(String, Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>, bool),
@@ -103,6 +105,17 @@ pub struct Jobs {
     pub limit: Arc<tokio::sync::Semaphore>,
     pub tracks: Arc<std::sync::Mutex<HashMap<String, Track>>>,
     pub show_sort: Arc<std::sync::Mutex<HashMap<String, EpisodeSort>>>,
+}
+fn accept_shared_refresh(previous: &PlaylistPage, mut page: PlaylistPage) -> Option<PlaylistPage> {
+    if page.members_unknown {
+        if !previous.members_unknown {
+            page.members = previous.members.clone();
+            page.members_unknown = false;
+        } else if !previous.members.is_empty() {
+            page.members = previous.members.clone();
+        }
+    }
+    if same_playlist(previous, &page) { None } else { Some(page) }
 }
 impl Jobs {
     pub fn send(&self, event: Event) {
@@ -246,6 +259,23 @@ impl Jobs {
             let result = in_time(refresh_liked_songs(&pf, list)).await
                 .ok_or(()).map(|p| p.map(|l| Arc::new(Page::List(l))));
             j.send(Event::Likes(id, result));
+        });
+    }
+    pub fn refresh_shared_playlist(&self, id: u64, previous: Arc<Page>) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let Page::List(prev) = previous.as_ref() else { return j.send(Event::SharedPlaylist(id, Err(()))) };
+            #[cfg(feature = "lab")]
+            if let Some(page) = lab::fixture::page(&Route::item(&prev.uri)).await {
+                return j.send(Event::SharedPlaylist(id, page.map(|p| Some(Arc::new(p))).map_err(|_| ())));
+            }
+            let result = in_time(async {
+                let user = (!j.user.is_empty()).then_some(j.user.as_str());
+                let page = refresh_shared_playlist_page(&j.api, &prev.uri, user).await?;
+                Ok::<_, SpotifyError>(accept_shared_refresh(prev, page).map(|p| Arc::new(Page::List(p))))
+            })
+            .await;
+            j.send(Event::SharedPlaylist(id, result.ok_or(())));
         });
     }
     pub fn search_more(&self, r: Route, query: String, group: SearchGroup, offset: u64) {
@@ -832,13 +862,20 @@ impl Jobs {
         let j = self.clone();
         tokio::spawn(async move {
             let frames = async {
+                // Aborting this task cannot stop an already running blocking
+                // decoder. Keep its slot until it drops its frame buffers.
+                static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+                let slot = DECODERS.acquire().await.ok()?;
                 let bytes = canvas::download_canvas(&j.api, &info).await.ok()?;
                 if bytes.len() > 24 * 1024 * 1024 {
                     return None;
                 }
-                tokio::task::spawn_blocking(move || decode_canvas(bytes))
-                    .await
-                    .ok()?
+                tokio::task::spawn_blocking(move || {
+                    let _slot = slot;
+                    decode_canvas(bytes)
+                })
+                .await
+                .ok()?
             }
             .await
             .unwrap_or_default();
@@ -1120,6 +1157,46 @@ pub const FPS: f64 = 20.;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shared_refresh_keeps_known_members_and_accepts_confirmed_empty() {
+        use super::{accept_shared_refresh, PlaylistMember, PlaylistPage};
+        let member = |name: &str| PlaylistMember { name: name.into(), username: name.to_lowercase() };
+        let previous = PlaylistPage {
+            uri: "spotify:playlist:p".into(),
+            members: vec![member("Owner"), member("Anna")],
+            members_unknown: false,
+            ..Default::default()
+        };
+        let mut missing = previous.clone();
+        missing.title = "Updated".into();
+        missing.members_unknown = true;
+        missing.members.clear();
+        let kept = accept_shared_refresh(&previous, missing).expect("updated title");
+        assert_eq!(kept.members, previous.members);
+        assert!(!kept.members_unknown);
+
+        let mut partial = previous.clone();
+        partial.title = "Updated".into();
+        partial.members_unknown = true;
+        partial.members.truncate(1);
+        let kept = accept_shared_refresh(&previous, partial).expect("updated title");
+        assert_eq!(kept.members, previous.members);
+
+        let mut empty = previous.clone();
+        empty.members.clear();
+        empty.members_unknown = false;
+        let next = accept_shared_refresh(&previous, empty).expect("confirmed empty list");
+        assert!(next.members.is_empty() && !next.members_unknown);
+        assert!(accept_shared_refresh(&previous, previous.clone()).is_none());
+
+        let mut fallback = previous.clone();
+        fallback.members_unknown = true;
+        fallback.members.clear();
+        let mut known_empty = fallback.clone();
+        known_empty.members_unknown = false;
+        assert!(accept_shared_refresh(&fallback, known_empty).is_some());
+    }
+
     /// Spotify sends covers of some playlists as WebP.
     #[test]
     fn covers_come_in_three_formats() {

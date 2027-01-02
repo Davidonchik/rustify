@@ -137,6 +137,7 @@ impl Desk {
             self.top_bar(ctx, rect(0., line, s.width(), TOP), 1. - expand);
             if !full_page {
                 slab("library", shelf).presence(1. - expand).show(ctx, |ui| {
+                    winter::ledge(ui, shelf, corner());
                     ui.clip = ui.clip.intersect(shelf);
                     if fold > 0.5 { self.spotify_rail(ui) } else { self.spotify_shelf(ui) }
                 });
@@ -168,6 +169,7 @@ impl Desk {
                 self.mix_edge(ctx, &place)
             }
             slab("mix-panel", place.now).presence(mix_t).show(ctx, |ui| {
+                winter::ledge(ui, place.now, corner());
                 ui.clip = ui.clip.intersect(place.now);
                 self.mix_panel(ui)
             });
@@ -183,6 +185,9 @@ impl Desk {
             region(ctx, "player", bar, |ui| {
                 ui.opacity = 1. - expand;
                 picture::plate(ui, "player-glass", bar.shrink2(vec2(0., 6.)), corner() + 4.);
+                if css::see_through() {
+                    winter::ledge(ui, bar.shrink2(vec2(0., 6.)), corner() + 4.);
+                }
                 self.spotify_bar(ui, bar)
             });
         }
@@ -198,7 +203,10 @@ impl Desk {
             self.stage(ctx, area, area, expand)
         }
         if pane_mode {
-            slab("inspector", side).show(ctx, |ui| self.side_panel(ui));
+            slab("inspector", side).show(ctx, |ui| {
+                winter::ledge(ui, side, corner());
+                self.side_panel(ui)
+            });
             if !covers && expand < 0.001 {
                 self.side_edge(ctx, side)
             }
@@ -289,6 +297,10 @@ impl Desk {
     }
     /// The panel under the page, tinted by the page down to where its songs begin.
     fn page_panel(&mut self, ctx: &mut Context, a: Rect, shown: f32) {
+        region(ctx, "page-snow", a, |ui| {
+            ui.opacity = shown;
+            winter::ledge(ui, a, corner());
+        });
         if css::see_through() {
             let mut p = ctx.background();
             p.fill(a, corner(), panel_color().fade(shown));
@@ -366,6 +378,7 @@ impl Desk {
             let round = if css::see_through() { Corner::Radius(14.) } else { button_corner(b.height()) };
             ui.painter().fill(b.expand(h), round, card_color().lerp(WHITE, 0.05 * h));
             picture::rim(&mut ui.painter(), b.expand(h), round);
+            winter::field(ui, &r, b.expand(h), if css::see_through() { 14. } else { css::active().button_radius.unwrap_or(24.) });
             ui.painter().icon(b.center(), 24., Icon::Home, if on { text_color() } else { muted_color().lerp(text_color(), h) });
             if r.clicked() {
                 self.visit(Route::home())

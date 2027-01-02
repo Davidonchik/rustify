@@ -38,7 +38,10 @@ pub fn handoff(ctx: &mut Context, child: &mut Option<Child>) {
 }
 
 pub fn startup() -> Option<Result<(), String>> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => return Some(Err(e.to_string())),
+    };
     let arg = std::env::args_os().nth(1);
     let remove = arg.as_deref() == Some("--uninstall".as_ref());
     let from_player = arg.as_deref() == Some("--install".as_ref());

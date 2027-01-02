@@ -4,6 +4,8 @@
 //! a control that loses its name fails them.
 use super::*;
 pub(crate) mod audit;
+#[cfg(windows)]
+mod memory;
 use crate::menus::Menu;
 use rustify_player::{EqBlend, EqEffect, FilterBlend, VolumeBlend};
 use fixture::{BAD_EMPTY, BAD_ENDLESS, BAD_FIELDS, BAD_HUGE, BAD_OFFLINE};
@@ -8241,7 +8243,7 @@ async fn dialogs_have_buttons_of_their_kind() {
     for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Spotify, "spotify")] {
         let mut w = Walk::playing(NORMAL).await;
         w.app.0.set_skin(&mut w.host.ctx, skin);
-        let edit = Menu::Edit { uri: String::new(), name: "Road trip".into(), desc: String::new(), folder: false };
+        let edit = Menu::Edit { uri: String::new(), name: "Road trip".into(), desc: String::new(), original_name: String::new(), original_desc: String::new(), folder: false };
         for (menu, name, sure) in [
             (Menu::Logout, "sign-out", "Sign out"),
             (Menu::Delete("spotify:playlist:m_road".into(), "Дорога домой".into()), "delete", "Delete"),
@@ -9952,4 +9954,100 @@ async fn canvas_views() {
     w.wait().await;
     assert!(w.desk().canvas_ready());
     w.save("canvas-apple-song");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn winter_preview() {
+    let mut w = Walk::playing((1000, 660)).await;
+    i18n::set(i18n::Language::Russian);
+    for (skin, tag) in [(Skin::Glass, "glass"), (Skin::Apple, "apple"), (Skin::Spotify, "spotify")] {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        let d = w.desk();
+        d.extra.appearance = Appearance::Light;
+        d.extra.snow = None;
+        d.extra.greeted_year = 0;
+        d.v.winter = winter::State::default();
+        d.v.winter.calendar = Some((2026, false));
+        w.wait().await;
+        w.save(&format!("{tag}-intro"));
+        assert_eq!(w.desk().extra.snow, Some(true));
+        w.click(tr("Snow"));
+        w.frames(40);
+        assert_eq!(w.desk().extra.snow, Some(false));
+        w.click(tr("Snow"));
+        w.click(tr("Done"));
+        w.frames(65);
+        assert!(!w.desk().v.winter.open());
+        w.save(&format!("{tag}-player"));
+        if skin == Skin::Glass {
+            if std::env::var_os("WINTER_FRAMES").is_some() {
+                let seek = w.node(tr("Seek")).unwrap().rect;
+                // Press and release away from transport buttons. This exercises the
+                // snow without asking the offline fixture to play a remote track.
+                for i in 0..110 {
+                    match i {
+                        12 | 35 | 58 => {
+                            let name = match i { 12 => tr("Play"), 35 => tr("Next"), _ => tr("Previous") };
+                            let at = w.find(name).expect("transport button");
+                            w.at(at);
+                            w.events(&[E::PointerDown]);
+                        }
+                        16 | 39 | 62 => {
+                            w.at(Vec2::ZERO);
+                            w.events(&[E::PointerUp]);
+                        }
+                        78 => {
+                            w.at(seek.center());
+                            w.events(&[E::PointerDown]);
+                        }
+                        79..=104 => w.at(seek.center() + vec2((i-78) as f32 * seek.width() * 0.012, 0.)),
+                        _ => (),
+                    }
+                    w.frames(2);
+                    w.save(&format!("snow-{i:03}"));
+                }
+                w.events(&[E::PointerUp]);
+                w.frames(50);
+            }
+            w.click(tr("Seek"));
+            assert!(w.desk().v.winter.shedding(), "the scrubber should dislodge snow");
+            w.frames(8);
+            w.save("glass-seek");
+            w.frames(48);
+            w.click(tr("Volume"));
+            assert!(w.desk().v.winter.shedding(), "volume should dislodge snow");
+        }
+        w.desk().v.winter.calendar = Some((2027, true));
+        w.frames(90);
+        w.save(&format!("{tag}-greeting"));
+        w.click(tr("Star Rustify on GitHub"));
+        w.at(Vec2::ZERO);
+        for n in 0..80 {
+            w.frames(2);
+            if tag == "glass" && std::env::var_os("WINTER_FRAMES").is_some() {
+                w.save(&format!("frame-{n:03}"));
+            }
+            if n == 44 { w.save(&format!("{tag}-tree")); }
+        }
+        assert!(w.find(tr("Open GitHub and click Star")).is_some());
+        w.save(&format!("{tag}-guide"));
+        w.tap(Key::Escape);
+        w.frames(70);
+        assert!(!w.desk().v.winter.open());
+        assert_eq!(w.desk().extra.greeted_year, 2027);
+        if skin == Skin::Spotify {
+            w.go(Route::Settings).await;
+            w.desk().v.settings_query = tr("Snow").into();
+            w.wait().await;
+            w.save("spotify-settings");
+            w.click(tr("Snow"));
+            assert_eq!(w.desk().extra.snow, Some(false));
+            assert!(w.desk().v.winter.shedding());
+            w.frames(54);
+            assert!(!w.desk().v.winter.shedding());
+        }
+    }
+    i18n::set(i18n::Language::English);
+    css::set_skin(Skin::Glass);
 }

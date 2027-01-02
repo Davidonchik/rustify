@@ -1,4 +1,5 @@
 {
+ "Save documents": "I-save ang mga file",
  "Muffled low-pass with slow underwater drift": "Kulob na low-pass na may mabagal na galaw na parang nasa ilalim ng tubig",
  "Music": "Musika",
  "Mute  ·  M": "I-mute  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "I-play ang mga dati kong paborito",
  "Play next": "I-play kasunod",
  "Play or pause": "I-play o i-pause",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Mga PlayPlay resource mula sa SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Mga PlayPlay resource na hango sa Spotify 1.3.14.3042.",
  "Playback": "Playback",
  "Remove these files from the list": "Alisin ang mga file na ito sa listahan",
  "Separate files: {count}": "Mga hiwalay na file: {count}",
@@ -986,5 +987,11 @@
  "Check your connection and try again.": "Tingnan ang koneksyon mo at subukan ulit.",
  "No listening activity": "Walang aktibidad sa pakikinig",
  "What the people you follow play on Spotify shows here.": "Dito lalabas kung ano ang pinapatugtog sa Spotify ng mga taong fina-follow mo.",
- "now": "ngayon"
+ "now": "ngayon",
+ "Snow": "Niyebe",
+ "Happy New Year!": "Manigong Bagong Taon!",
+ "Enjoying Rustify?": "Nagustuhan mo ba ang Rustify?",
+ "Star Rustify on GitHub": "Bigyan ng bituin ang Rustify sa GitHub",
+ "Open GitHub and click Star": "Buksan ang GitHub at i-click ang Star",
+ "Done": "Tapos na"
 }

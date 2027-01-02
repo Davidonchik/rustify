@@ -127,6 +127,7 @@ impl OfflinePlaylist {
             tracks: self.tracks.clone(),
             uids: self.uids.clone(),
             members: self.members.clone(),
+            members_unknown: false,
             added_by: self.added_by.clone(),
             total_tracks: self.total_tracks.max(self.tracks.len() as u64),
             total_ms: if self.total_ms > 0 {

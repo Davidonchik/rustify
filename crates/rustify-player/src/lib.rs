@@ -27,6 +27,9 @@ const MAX_AUTO_SKIPS: u8 = 8;
 /// How long a track may take to deliver enough audio to start before it is
 /// reported as unplayable and skipped when the player chose it.
 const TRACK_LOAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long playback may stand still, with no progress from the decoder, before the
+/// track is treated as stalled and the player moves on.
+const PLAYBACK_STALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long before a blend the next song is fetched, and how long before its decoder starts.
 const BLEND_FETCH_MS: u64 = 20_000;
@@ -1947,6 +1950,24 @@ impl Engine {
         }
     }
 
+    /// Moves on from a track whose audio stopped arriving. Returns false when there
+    /// is nowhere to go, so the caller reports the error.
+    fn skip_stalled(&mut self, pos: u64) -> bool {
+        let Some(track) = self.state.now_playing.clone() else { return false };
+        let Some(next) = self.skip_broken(true, &track) else { return false };
+        self.release_load(None);
+        self.announce_skip();
+        self.end_blend();
+        self.state.playing = false;
+        self.state.paused = false;
+        self.state.position_ms = pos;
+        self.pending = Some(next);
+        self.pending_auto = true;
+        self.player = None;
+        self.publish();
+        true
+    }
+
     /// Tells the UI that the current song was skipped while the next one loads.
     fn announce_skip(&mut self) {
         self.state.notice = Some("Skipped track: took too long to load".into());
@@ -2844,6 +2865,8 @@ impl Engine {
 
     fn run_active(&mut self, mut duration_ms: u64) {
         let mut warmed = false;
+        let mut last_pos = 0u64;
+        let mut moved_at = Instant::now();
         loop {
             // Drain pending commands.
             loop {
@@ -3083,6 +3106,9 @@ impl Engine {
                     let interrupted = self.active.as_ref().and_then(|l| l.interrupted());
                     // A broken stream or cache file must not keep downloading.
                     self.release_load(None);
+                    if self.skip_stalled(pos) {
+                        return;
+                    }
                     let error = match interrupted {
                         Some(reason) => format!("Playback error: {reason}"),
                         None => {
@@ -3163,6 +3189,23 @@ impl Engine {
                 }
                 self.player = None;
                 return;
+            }
+            if self.state.playing && !self.state.paused {
+                if pos != last_pos {
+                    last_pos = pos;
+                    moved_at = Instant::now();
+                } else if moved_at.elapsed() >= PLAYBACK_STALL_TIMEOUT {
+                    if self.skip_stalled(pos) {
+                        return;
+                    }
+                    self.release_load(None);
+                    self.fail("Playback error: audio stopped loading".into());
+                    self.defer_seek(Some(pos), false);
+                    return;
+                }
+            } else {
+                last_pos = pos;
+                moved_at = Instant::now();
             }
             let mut changed = self.state.position_ms != pos;
             self.state.position_ms = pos;
@@ -4473,6 +4516,21 @@ mod blends {
         assert!(engine.state.notice.as_deref().is_some_and(|n| n.starts_with("Skipped track")));
         assert_eq!(engine.auto_skips, 2, "both the stalled and the broken local track were skipped");
         assert!(engine.state.error.is_some());
+    }
+
+    #[test]
+    fn a_stalled_track_moves_to_the_next_song() {
+        let (mut engine, _tx) = engine();
+        engine.queue.auto_advance = true;
+        let (a, b) = (track("a"), track("b"));
+        engine.queue.set_context("list".into(), "spotify:album:x".into(), vec![a.clone(), b], 0);
+        engine.state.now_playing = Some(a);
+        engine.state.playing = true;
+        assert!(engine.skip_stalled(12_000));
+        assert_eq!(engine.state.notice_serial, 1);
+        assert!(engine.state.notice.as_deref().is_some_and(|n| n.starts_with("Skipped track")));
+        assert_eq!(engine.pending.as_ref().unwrap().title, "b");
+        assert!(engine.pending_auto && !engine.state.playing);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 {
+ "Save documents": "Saglabāt dokumentus",
  "Muffled low-pass with slow underwater drift": "Slāpēta skaņa ar lēnu zemūdens viļņošanos",
  "Music": "Mūzika",
  "Mute  ·  M": "Izslēgt skaņu  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Atskaņo manas senās iecienītās dziesmas",
  "Play next": "Atskaņot kā nākamo",
  "Play or pause": "Atskaņot vai pauzēt",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "PlayPlay resursi no SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "PlayPlay resursi iegūti no Spotify 1.3.14.3042.",
  "Playback": "Atskaņošana",
  "Remove these files from the list": "Noņemt šos failus no saraksta",
  "Separate files: {count}": "Atsevišķi faili: {count}",
@@ -986,5 +987,11 @@
  "Check your connection and try again.": "Pārbaudi savienojumu un mēģini vēlreiz.",
  "No listening activity": "Nav klausīšanās aktivitātes",
  "What the people you follow play on Spotify shows here.": "Šeit būs redzams, ko Spotify klausās cilvēki, kuriem tu seko.",
- "now": "tagad"
+ "now": "tagad",
+ "Snow": "Sniegs",
+ "Happy New Year!": "Laimīgu Jauno gadu!",
+ "Enjoying Rustify?": "Vai tev patīk Rustify?",
+ "Star Rustify on GitHub": "Piešķir Rustify zvaigzni vietnē GitHub",
+ "Open GitHub and click Star": "Atver GitHub un noklikšķini uz Star",
+ "Done": "Gatavs"
 }

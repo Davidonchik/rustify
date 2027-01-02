@@ -1,95 +1,173 @@
-//! Whitebox block transform (port of SpotiRip-Lossless block.go, derived from Spotify 1.3.8.620).
-#![allow(non_snake_case, unused_assignments)]
+// SPDX-FileCopyrightText: 2026-2027 Davidonchik
+// SPDX-License-Identifier: LicenseRef-Rustify-1.0
+// See Schedule A.1 in docs/licensing-v1/LICENSE.md.
+//! Windows PlayPlay fast block transform (clean-room Rust implementation).
+//!
+//! Implements the 13-round T-table cipher and countdown/state mutation of the
+//! routine at `Spotify.dll` RVA `0x0e6ac3c`, using our extracted table blob in
+//! `data/win_tables.bin`.
 
-use super::tables::table;
+use std::sync::OnceLock;
 
-pub fn block_transform(state: &[u8; 744], out: &mut [u8; 16]) {
-    let mut uStack_38: u32 = 0; let mut uStack_40: u32 = 0; let mut uStack_48: u32 = 0; let mut uStack_50: u32 = 0; let mut uStack_58: u32 = 0; let mut uVar11: u32 = 0; let mut uVar12: u32 = 0; let mut uVar13: u32 = 0; let mut uVar15: u32 = 0; let mut uVar16: u32 = 0; let mut uVar17: u32 = 0; let mut uVar18: u32 = 0; let mut uVar19: u32 = 0; let mut uVar20: u32 = 0; let mut uVar21: u32 = 0; let mut uVar22: u32 = 0; let mut uVar23: u32 = 0; let mut uVar24: u32 = 0; let mut uVar3: u32 = 0; let mut uVar4: u32 = 0; let mut uVar5: u32 = 0;
-    uVar20 = state_word(state, 2);
-    uVar15 = state_word(state, 1);
-    uVar16 = state_word(state, 3);
-    uVar19 = state_word(state, 0);
-    uVar18 = table(0x5d15a8, uVar15>>8&0xff) ^ table(0x5d11a8, uVar15&0xff) ^ table(0x5d19a8, (uVar15>>0xe&0x3fc)/4) ^ table(0x5d1da8, uVar15>>0x18) ^ state_word(state, 5);
-    uVar16 = table(0x5d35a8, uVar16>>8&0xff) ^ table(0x5d31a8, uVar16&0xff) ^ table(0x5d39a8, (uVar16>>0xe&0x3fc)/4) ^ table(0x5d3da8, uVar16>>0x18) ^ state_word(state, 4);
-    uVar15 = table(0x5d05a8, uVar19>>8&0xff) ^ table(0x5d01a8, uVar19&0xff) ^ table(0x5d09a8, (uVar19>>0xe&0x3fc)/4) ^ table(0x5d0da8, uVar19>>0x18) ^ state_word(state, 6);
-    uVar19 = table(0x5d45a8, (uVar15>>0xe&0x3fc)/4) ^ table(0x5d41a8, uVar15>>8&0xff) ^ table(0x5d49a8, uVar15>>0x18) ^ table(0x5d4da8, uVar15&0xff) ^ state_word(state, 8);
-    uVar15 = table(0x5d75a8, (uVar16>>0xe&0x3fc)/4) ^ table(0x5d71a8, uVar16>>8&0xff) ^ table(0x5d79a8, uVar16>>0x18) ^ table(0x5d7da8, uVar16&0xff) ^ state_word(state, 10);
-    uVar20 = table(0x5d25a8, uVar20>>8&0xff) ^ table(0x5d21a8, uVar20&0xff) ^ table(0x5d29a8, (uVar20>>0xe&0x3fc)/4) ^ table(0x5d2da8, uVar20>>0x18) ^ state_word(state, 7);
-    uVar21 = table(0x5d55a8, uVar18>>8&0xff) ^ table(0x5d51a8, uVar18&0xff) ^ table(0x5d59a8, (uVar18>>0xe&0x3fc)/4) ^ table(0x5d5da8, uVar18>>0x18) ^ state_word(state, 9);
-    uVar20 = table(0x5d65a8, (uVar20>>0xe&0x3fc)/4) ^ table(0x5d61a8, uVar20>>8&0xff) ^ table(0x5d69a8, uVar20>>0x18) ^ table(0x5d6da8, uVar20&0xff) ^ state_word(state, 0xb);
-    uVar16 = table(0x5d95a8, uVar20>>8&0xff) ^ table(0x5d91a8, uVar21>>0x18) ^ table(0x5d99a8, uVar15&0xff) ^ table(0x5d9da8, uVar19>>8&0xff) ^ state_word(state, 0xc);
-    uVar22 = table(0x5da5a8, uVar15>>0x18) ^ table(0x5da1a8, uVar20&0xff) ^ table(0x5da9a8, uVar19&0xff) ^ table(0x5dada8, (uVar21>>0xe&0x3fc)/4) ^ state_word(state, 0xe);
-    uVar18 = table(0x5db5a8, uVar19>>0x18) ^ table(0x5db1a8, (uVar15>>0xe&0x3fc)/4) ^ table(0x5db9a8, uVar21>>8&0xff) ^ table(0x5dbda8, uVar20>>0x18) ^ state_word(state, 0xf);
-    uStack_48 = (uVar21 as u8) as u32;
-    uVar20 = table(0x5d85a8, (uStack_48 as u8) as u32) ^ table(0x5d81a8, (uVar19>>0xe&0x3fc)/4) ^ table(0x5d89a8, (uVar20>>0xe&0x3fc)/4) ^ table(0x5d8da8, uVar15>>8&0xff) ^ state_word(state, 0xd);
-    uVar15 = table(0x5df5a8, uVar20>>8&0xff) ^ table(0x5df1a8, uVar18&0xff) ^ table(0x5df9a8, uVar16>>8&0xff) ^ table(0x5dfda8, uVar22>>8&0xff) ^ state_word(state, 0x11);
-    uVar21 = table(0x5de5a8, uVar18>>8&0xff) ^ table(0x5de1a8, (uVar22>>0xe&0x3fc)/4) ^ table(0x5de9a8, (uVar20>>0xe&0x3fc)/4) ^ table(0x5deda8, (uVar16>>0xe&0x3fc)/4) ^ state_word(state, 0x10);
-    uVar19 = table(0x5dc5a8, uVar16&0xff) ^ table(0x5dc1a8, uVar20&0xff) ^ table(0x5dc9a8, uVar22&0xff) ^ table(0x5dcda8, uVar18>>0x18) ^ state_word(state, 0x13);
-    uVar20 = table(0x5dd5a8, uVar22>>0x18) ^ table(0x5dd1a8, uVar16>>0x18) ^ table(0x5dd9a8, (uVar18>>0xe&0x3fc)/4) ^ table(0x5ddda8, uVar20>>0x18) ^ state_word(state, 0x12);
-    uVar22 = table(0x5e35a8, uVar19&0xff) ^ table(0x5e31a8, uVar15>>8&0xff) ^ table(0x5e39a8, uVar20&0xff) ^ table(0x5e3da8, uVar21>>8&0xff) ^ state_word(state, 0x16);
-    uVar16 = table(0x5e25a8, (uVar15>>0xe&0x3fc)/4) ^ table(0x5e21a8, (uVar21>>0xe&0x3fc)/4) ^ table(0x5e29a8, uVar19>>8&0xff) ^ table(0x5e2da8, uVar20>>8&0xff) ^ state_word(state, 0x14);
-    uVar18 = table(0x5e15a8, uVar21>>0x18) ^ table(0x5e11a8, (uVar20>>0xe&0x3fc)/4) ^ table(0x5e19a8, uVar15>>0x18) ^ table(0x5e1da8, (uVar19>>0xe&0x3fc)/4) ^ state_word(state, 0x15);
-    uVar20 = table(0x5e05a8, uVar20>>0x18) ^ table(0x5e01a8, uVar19>>0x18) ^ table(0x5e09a8, uVar21&0xff) ^ table(0x5e0da8, uVar15&0xff) ^ state_word(state, 0x17);
-    uVar19 = table(0x5db5a8, uVar20&0xff) ^ table(0x5db1a8, uVar22>>0x18) ^ table(0x5db9a8, uVar18>>8&0xff) ^ table(0x5dbda8, (uVar16>>0xe&0x3fc)/4) ^ state_word(state, 0x1a);
-    uVar21 = table(0x5d85a8, uVar18&0xff) ^ table(0x5d81a8, uVar20>>0x18) ^ table(0x5d89a8, uVar16>>8&0xff) ^ table(0x5d8da8, (uVar22>>0xe&0x3fc)/4) ^ state_word(state, 0x1b);
-    uVar15 = table(0x5d95a8, uVar16&0xff) ^ table(0x5d91a8, uVar18>>0x18) ^ table(0x5d99a8, uVar22>>8&0xff) ^ table(0x5d9da8, (uVar20>>0xe&0x3fc)/4) ^ state_word(state, 0x18);
-    uVar22 = table(0x5da5a8, uVar22&0xff) ^ table(0x5da1a8, uVar16>>0x18) ^ table(0x5da9a8, uVar20>>8&0xff) ^ table(0x5dada8, (uVar18>>0xe&0x3fc)/4) ^ state_word(state, 0x19);
-    uVar16 = table(0x5df5a8, uVar21>>8&0xff) ^ table(0x5df1a8, uVar19&0xff) ^ table(0x5df9a8, uVar15>>8&0xff) ^ table(0x5dfda8, uVar22>>8&0xff) ^ state_word(state, 0x1c);
-    uVar20 = table(0x5de5a8, uVar19>>8&0xff) ^ table(0x5de1a8, (uVar22>>0xe&0x3fc)/4) ^ table(0x5de9a8, (uVar21>>0xe&0x3fc)/4) ^ table(0x5deda8, (uVar15>>0xe&0x3fc)/4) ^ state_word(state, 0x1d);
-    uVar18 = table(0x5dd5a8, uVar22>>0x18) ^ table(0x5dd1a8, uVar15>>0x18) ^ table(0x5dd9a8, (uVar19>>0xe&0x3fc)/4) ^ table(0x5ddda8, uVar21>>0x18) ^ state_word(state, 0x1e);
-    uVar19 = table(0x5dc5a8, uVar15&0xff) ^ table(0x5dc1a8, uVar21&0xff) ^ table(0x5dc9a8, uVar22&0xff) ^ table(0x5dcda8, uVar19>>0x18) ^ state_word(state, 0x1f);
-    uVar15 = table(0x5e25a8, (uVar16>>0xe&0x3fc)/4) ^ table(0x5e21a8, (uVar20>>0xe&0x3fc)/4) ^ table(0x5e29a8, uVar19>>8&0xff) ^ table(0x5e2da8, uVar18>>8&0xff) ^ state_word(state, 0x21);
-    uVar21 = table(0x5e15a8, uVar20>>0x18) ^ table(0x5e11a8, (uVar18>>0xe&0x3fc)/4) ^ table(0x5e19a8, uVar16>>0x18) ^ table(0x5e1da8, (uVar19>>0xe&0x3fc)/4) ^ state_word(state, 0x22);
-    uVar22 = table(0x5e05a8, uVar18>>0x18) ^ table(0x5e01a8, uVar19>>0x18) ^ table(0x5e09a8, uVar20&0xff) ^ table(0x5e0da8, uVar16&0xff) ^ state_word(state, 0x20);
-    uVar20 = table(0x5e35a8, uVar19&0xff) ^ table(0x5e31a8, uVar16>>8&0xff) ^ table(0x5e39a8, uVar18&0xff) ^ table(0x5e3da8, uVar20>>8&0xff) ^ state_word(state, 0x23);
-    uVar18 = table(0x5db5a8, uVar22&0xff) ^ table(0x5db1a8, uVar20>>0x18) ^ table(0x5db9a8, uVar21>>8&0xff) ^ table(0x5dbda8, (uVar15>>0xe&0x3fc)/4) ^ state_word(state, 0x25);
-    uVar16 = table(0x5d85a8, uVar21&0xff) ^ table(0x5d81a8, uVar22>>0x18) ^ table(0x5d89a8, uVar15>>8&0xff) ^ table(0x5d8da8, (uVar20>>0xe&0x3fc)/4) ^ state_word(state, 0x27);
-    uVar19 = table(0x5da5a8, uVar20&0xff) ^ table(0x5da1a8, uVar15>>0x18) ^ table(0x5da9a8, uVar22>>8&0xff) ^ table(0x5dada8, (uVar21>>0xe&0x3fc)/4) ^ state_word(state, 0x26);
-    uStack_48 = (uVar19) as u32;
-    uVar22 = table(0x5d95a8, uVar15&0xff) ^ table(0x5d91a8, uVar21>>0x18) ^ table(0x5d99a8, uVar20>>8&0xff) ^ table(0x5d9da8, (uVar22>>0xe&0x3fc)/4) ^ state_word(state, 0x24);
-    uVar20 = table(0x5dd5a8, uVar19>>0x18) ^ table(0x5dd1a8, uVar22>>0x18) ^ table(0x5dd9a8, (uVar18>>0xe&0x3fc)/4) ^ table(0x5ddda8, uVar16>>0x18) ^ state_word(state, 0x29);
-    uVar21 = table(0x5de5a8, uVar18>>8&0xff) ^ table(0x5de1a8, (uVar19>>0xe&0x3fc)/4) ^ table(0x5de9a8, (uVar16>>0xe&0x3fc)/4) ^ table(0x5deda8, (uVar22>>0xe&0x3fc)/4) ^ state_word(state, 0x2a);
-    uStack_38 = (uVar20 & 0xff) as u32;
-    uStack_40 = (uVar20 >> 8 & 0xff) as u32;
-    uVar15 = table(0x5df5a8, uVar16>>8&0xff) ^ table(0x5df1a8, uVar18&0xff) ^ table(0x5df9a8, uVar22>>8&0xff) ^ table(0x5dfda8, uVar19>>8&0xff) ^ state_word(state, 0x28);
-    uVar16 = table(0x5dc5a8, uVar22&0xff) ^ table(0x5dc1a8, uVar16&0xff) ^ table(0x5dc9a8, uVar19&0xff) ^ table(0x5dcda8, uVar18>>0x18) ^ state_word(state, 0x2b);
-    uStack_50 = (uVar16 >> 8 & 0xff) as u32;
-    uVar11 = table(0x5e35a8, uVar16&0xff) ^ table(0x5e31a8, uVar15>>8&0xff) ^ table(0x5e39a8, uStack_38) ^ table(0x5e3da8, uVar21>>8&0xff) ^ state_word(state, 0x2d);
-    uVar23 = table(0x5e05a8, uVar20>>0x18) ^ table(0x5e01a8, uVar16>>0x18) ^ table(0x5e09a8, uVar21&0xff) ^ table(0x5e0da8, uVar15&0xff) ^ state_word(state, 0x2f);
-    uStack_58 = (uVar11 & 0xff) as u32;
-    uVar12 = table(0x5e25a8, (uVar15>>0xe&0x3fc)/4) ^ table(0x5e21a8, (uVar21>>0xe&0x3fc)/4) ^ table(0x5e29a8, uStack_50) ^ table(0x5e2da8, uStack_40) ^ state_word(state, 0x2c);
-    uVar17 = table(0x5e15a8, uVar21>>0x18) ^ table(0x5e11a8, (uVar20>>0xe&0x3fc)/4) ^ table(0x5e19a8, uVar15>>0x18) ^ table(0x5e1da8, (uVar16>>0xe&0x3fc)/4) ^ state_word(state, 0x2e);
-    uVar13 = table(0x5e45a8, uVar17&0xff) ^ table(0x5e41a8, uVar23>>0x18) ^ table(0x5e49a8, uVar12>>8&0xff) ^ table(0x5e4da8, (uVar11>>0xe&0x3fc)/4) ^ state_word(state, 0x31);
-    uVar19 = table(0x5e55a8, uVar12&0xff) ^ table(0x5e51a8, uVar17>>0x18) ^ table(0x5e59a8, uVar11>>8&0xff) ^ table(0x5e5da8, (uVar23>>0xe&0x3fc)/4) ^ state_word(state, 0x32);
-    uVar20 = table(0x5e95a8, uVar19>>8&0xff);
-    uVar15 = table(0x5e91a8, uVar19&0xff);
-    uVar16 = table(0x5e99a8, (uVar19>>0xe&0x3fc)/4);
-    uVar19 = table(0x5e9da8, uVar19>>0x18);
-    uVar24 = table(0x5e65a8, uStack_58) ^ table(0x5e61a8, uVar12>>0x18) ^ table(0x5e69a8, uVar23>>8&0xff) ^ table(0x5e6da8, (uVar17>>0xe&0x3fc)/4) ^ state_word(state, 0x30);
-    uVar18 = table(0x5ea5a8, uVar24>>8&0xff);
-    uVar21 = table(0x5ea1a8, uVar24&0xff);
-    uVar22 = table(0x5ea9a8, (uVar24>>0xe&0x3fc)/4);
-    uVar24 = table(0x5eada8, uVar24>>0x18);
-    uVar23 = table(0x5e75a8, uVar23&0xff) ^ table(0x5e71a8, uVar11>>0x18) ^ table(0x5e79a8, uVar17>>8&0xff) ^ table(0x5e7da8, (uVar12>>0xe&0x3fc)/4) ^ state_word(state, 0x33);
-    uVar11 = table(0x5eb5a8, uVar23>>0x18);
-    uVar12 = table(0x5eb1a8, (uVar23>>0xe&0x3fc)/4);
-    uVar17 = table(0x5eb9a8, uVar23&0xff);
-    uVar23 = table(0x5ebda8, uVar23>>8&0xff);
-    uVar3 = state_word(state, 0x35);
-    uVar4 = state_word(state, 0x36);
-    uVar5 = state_word(state, 0x37);
-    set_word(out, 0, table(0x5e85a8, uVar13>>8&0xff)^ table(0x5e81a8, uVar13&0xff)^ table(0x5e89a8, (uVar13>>0xe&0x3fc)/4)^ table(0x5e8da8, uVar13>>0x18)^state_word(state, 0x34));
-    set_word(out, 1, uVar20^uVar15^uVar16^uVar19^uVar3);
-    set_word(out, 2, uVar18^uVar21^uVar22^uVar24^uVar4);
-    set_word(out, 3, uVar11^uVar12^uVar17^uVar23^uVar5);
+const TABLE_COUNT: usize = 112;
+const TABLE_SIZE: usize = 256;
+const ROUNDS: usize = 13;
+
+type Table = [u32; TABLE_SIZE];
+pub(crate) type Tables = [Table; TABLE_COUNT];
+
+/// Table-group indices (0..27) for the four output words of each round.
+const ROUND_GROUPS: [[usize; 4]; ROUNDS] = [
+    [11, 10, 8, 9],
+    [14, 13, 12, 15],
+    [24, 27, 26, 25],
+    [7, 5, 6, 4],
+    [20, 23, 21, 22],
+    [25, 26, 24, 27],
+    [4, 6, 7, 5],
+    [20, 22, 23, 21],
+    [26, 24, 27, 25],
+    [4, 5, 7, 6],
+    [23, 20, 22, 21],
+    [16, 18, 19, 17],
+    [0, 1, 2, 3],
+];
+
+/// For each round, the input-byte index used by table slot `4*j + t`.
+const ROUND_PERMS: [[usize; 16]; ROUNDS] = [
+    [12, 13, 14, 15, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7],
+    [7, 4, 5, 6, 12, 13, 14, 15, 11, 8, 9, 10, 2, 3, 0, 1],
+    [11, 7, 0, 15, 12, 8, 4, 1, 2, 13, 9, 5, 6, 3, 14, 10],
+    [5, 3, 13, 10, 15, 8, 7, 1, 11, 6, 0, 14, 2, 12, 9, 4],
+    [13, 7, 10, 1, 2, 14, 4, 11, 6, 9, 0, 12, 8, 3, 15, 5],
+    [10, 12, 6, 0, 15, 5, 3, 9, 1, 11, 13, 7, 4, 2, 8, 14],
+    [10, 0, 5, 12, 7, 14, 8, 2, 13, 11, 1, 6, 3, 4, 15, 9],
+    [1, 15, 6, 9, 4, 11, 3, 13, 10, 2, 12, 7, 14, 5, 8, 0],
+    [7, 9, 3, 13, 1, 15, 5, 11, 8, 2, 12, 6, 14, 4, 10, 0],
+    [6, 12, 1, 8, 15, 0, 11, 5, 9, 7, 13, 2, 3, 10, 4, 14],
+    [10, 2, 4, 15, 1, 7, 14, 9, 12, 11, 3, 5, 6, 13, 8, 0],
+    [5, 15, 9, 3, 11, 1, 7, 13, 0, 6, 12, 10, 14, 8, 2, 4],
+    [3, 0, 1, 2, 14, 15, 12, 13, 6, 7, 4, 5, 11, 8, 9, 10],
+];
+
+pub(crate) fn tables() -> &'static Tables {
+    static TABLES: OnceLock<Box<Tables>> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let raw = include_bytes!("data/win_tables.bin");
+        assert_eq!(
+            raw.len(),
+            TABLE_COUNT * TABLE_SIZE * 4,
+            "win_tables.bin has the wrong size"
+        );
+        let mut out = Box::new([[0u32; TABLE_SIZE]; TABLE_COUNT]);
+        for (table_index, table) in out.iter_mut().enumerate() {
+            for (byte, entry) in table.iter_mut().enumerate() {
+                let p = (table_index * TABLE_SIZE + byte) * 4;
+                *entry = u32::from_le_bytes([raw[p], raw[p + 1], raw[p + 2], raw[p + 3]]);
+            }
+        }
+        out
+    })
 }
 
-fn state_word(state: &[u8; 744], index: usize) -> u32 {
-    let o = index * 4;
-    u32::from_le_bytes([state[o], state[o + 1], state[o + 2], state[o + 3]])
+pub(crate) fn round_keys(state: &[u8; 0x2e8]) -> [u32; 52] {
+    let mut keys = [0u32; 52];
+    for (i, key) in keys.iter_mut().enumerate() {
+        let p = 0x10 + i * 4;
+        *key = u32::from_le_bytes([state[p], state[p + 1], state[p + 2], state[p + 3]]);
+    }
+    keys
 }
 
-fn set_word(out: &mut [u8; 16], index: usize, value: u32) {
-    out[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+#[inline(always)]
+fn input_byte(words: [u32; 4], index: usize) -> usize {
+    ((words[index >> 2] >> ((index & 3) * 8)) as u8) as usize
 }
 
+#[inline(always)]
+fn round_word<const R: usize, const J: usize>(
+    words: [u32; 4],
+    keys: &[u32; 52],
+    tables: &'static Tables,
+) -> u32 {
+    let base = ROUND_GROUPS[R][J] * 4;
+    let perm = ROUND_PERMS[R];
+    let mut value = keys[R * 4 + J];
+    value ^= tables[base][input_byte(words, perm[J * 4])];
+    value ^= tables[base + 1][input_byte(words, perm[J * 4 + 1])];
+    value ^= tables[base + 2][input_byte(words, perm[J * 4 + 2])];
+    value ^= tables[base + 3][input_byte(words, perm[J * 4 + 3])];
+    value
+}
+
+#[inline(always)]
+fn round<const R: usize>(
+    words: [u32; 4],
+    keys: &[u32; 52],
+    tables: &'static Tables,
+) -> [u32; 4] {
+    [
+        round_word::<R, 0>(words, keys, tables),
+        round_word::<R, 1>(words, keys, tables),
+        round_word::<R, 2>(words, keys, tables),
+        round_word::<R, 3>(words, keys, tables),
+    ]
+}
+
+/// Transform `state[0..16]` with cached round keys and tables.
+#[inline(always)]
+pub(crate) fn transform_cached(
+    state: &[u8; 0x2e8],
+    keys: &[u32; 52],
+    tables: &'static Tables,
+    out: &mut [u8; 16],
+) {
+    let mut words = [
+        u32::from_le_bytes([state[0], state[1], state[2], state[3]]),
+        u32::from_le_bytes([state[4], state[5], state[6], state[7]]),
+        u32::from_le_bytes([state[8], state[9], state[10], state[11]]),
+        u32::from_le_bytes([state[12], state[13], state[14], state[15]]),
+    ];
+    words = round::<0>(words, keys, tables);
+    words = round::<1>(words, keys, tables);
+    words = round::<2>(words, keys, tables);
+    words = round::<3>(words, keys, tables);
+    words = round::<4>(words, keys, tables);
+    words = round::<5>(words, keys, tables);
+    words = round::<6>(words, keys, tables);
+    words = round::<7>(words, keys, tables);
+    words = round::<8>(words, keys, tables);
+    words = round::<9>(words, keys, tables);
+    words = round::<10>(words, keys, tables);
+    words = round::<11>(words, keys, tables);
+    words = round::<12>(words, keys, tables);
+    out[0..4].copy_from_slice(&words[0].to_le_bytes());
+    out[4..8].copy_from_slice(&words[1].to_le_bytes());
+    out[8..12].copy_from_slice(&words[2].to_le_bytes());
+    out[12..16].copy_from_slice(&words[3].to_le_bytes());
+}
+
+/// Transform `state[0..16]` with the round keys in `state[0x10..0xe0]`.
+#[cfg(test)]
+pub(crate) fn block_transform(state: &[u8; 0x2e8], out: &mut [u8; 16]) {
+    let keys = round_keys(state);
+    transform_cached(state, &keys, tables(), out);
+}
+
+/// Apply the post-transform countdown and permutation-byte updates.
+///
+/// Returns `true` when the old countdown was zero, meaning the caller should
+/// run the separate VM/reseed routine.
+pub(crate) fn advance(state: &mut [u8; 0x2e8]) -> bool {
+    let old = u16::from_le_bytes([state[0x2e0], state[0x2e1]]);
+    state[0x2e0..0x2e2].copy_from_slice(&old.wrapping_sub(1).to_le_bytes());
+
+    let last = state[0xf] as usize;
+    state[0xf] = state[0xe0 + last];
+    if old & 0xff == 0 {
+        let prev = state[0xe] as usize;
+        state[0xe] = state[0x1e0 + prev];
+    }
+
+    old == 0
+}

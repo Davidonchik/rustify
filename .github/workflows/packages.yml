@@ -4,6 +4,10 @@ name: Packages
 # when something they are made of changes.
 on:
   workflow_call:
+    inputs:
+      official:
+        type: boolean
+        default: false
   workflow_dispatch:
   pull_request:
     paths:
@@ -26,6 +30,10 @@ jobs:
       FLATPAK_RUNTIME: "26.08"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - if: inputs.official
+        run: python3 scripts/licensing.py stamp
       - name: Install flatpak-builder
         run: |
           sudo apt-get update -qq
@@ -44,6 +52,7 @@ jobs:
           python3 scripts/update-linux-packaging.py --version "$VERSION" --date "$(date -u +%F)"
           VERSION="$VERSION" bash scripts/package-flatpak.sh
       - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/ci/v0.2.4-preflight' && github.head_ref != 'ci/v0.2.4-preflight'
         with:
           name: flatpak
           path: dist/linux/*.flatpak
@@ -54,6 +63,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - if: inputs.official
+        run: python3 scripts/licensing.py stamp
       - name: Sync packaging version
         id: meta
         run: |
@@ -68,9 +81,12 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           unsquashfs -l "$SNAP" | grep -E '/bin/(Rustify|rustify-cli)$'
+          unsquashfs -d "$RUNNER_TEMP/snap-docs" "$SNAP" usr/share/doc/rustify
+          python3 scripts/licensing.py folder "$RUNNER_TEMP/snap-docs/usr/share/doc/rustify"
           mkdir -p dist/linux
           cp "$SNAP" "dist/linux/rustify_${VERSION}_amd64.snap"
       - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/ci/v0.2.4-preflight' && github.head_ref != 'ci/v0.2.4-preflight'
         with:
           name: snap
           path: dist/linux/*.snap

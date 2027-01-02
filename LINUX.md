@@ -5,6 +5,8 @@ See the [installation commands](https://github.com/Davidonchik/rustify#download)
 
 The AppImage and the plain program have no installer, so at the first start they write their own desktop entry and icon to `~/.local/share`. Without it a Wayland desktop such as KDE shows its default picture instead of the Rustify icon. If you delete the program, the entry disappears from the menu.
 
+> The base uses [MIT](LICENSE). The [Rustify Public Source and Binary License v1.0](docs/licensing-v1/LICENSE.md) permit personal noncommercial builds and restrict redistribution. Review the [separate component terms](docs/licensing-v1/THIRD-PARTY-NOTICES.md) before redistribution.
+
 ## Building from source
 
 You need Rust (edition 2021), `pkg-config`, and the development packages:
@@ -33,108 +35,13 @@ channels. The existing `.deb`, `.rpm`, Arch `.pkg.tar.zst`, AppImage, and
 `.tar.gz` assets stay on GitHub Releases; Flatpak and Snap bundles are attached
 to the same release and covered by `SHA256SUMS.txt`.
 
-| Channel | Package / app id | Release artifact | Automatic publishing | One-time setup |
-| --- | --- | --- | --- | --- |
-| GitHub Releases | Debian/Ubuntu `.deb`, Fedora `.rpm`, Arch `.pkg.tar.zst`, AppImage, `.tar.gz`, raw binary | existing assets | yes | none |
-| Arch Linux (AUR) | `rustify` (source build) | `packaging/aur/PKGBUILD` + `.SRCINFO` | pushes to `ssh://aur@aur.archlinux.org/rustify.git` when `AUR_SSH_PRIVATE_KEY` is set | AUR account with an SSH public key added |
-| Flatpak / Flathub | `io.github.davidonchik.Rustify` | `Rustify-<version>-x86_64.flatpak` | bundle only; Flathub submission/updates are manual | initial Flathub PR, then a Flathub app repo |
-| Snap Store | `rustify` | `rustify_<version>_amd64.snap` | uploads to `stable` when `SNAPCRAFT_STORE_CREDENTIALS` is set | register the `rustify` snap name and export store credentials |
-| Nix / NixOS | flake `github:Davidonchik/rustify` | `nix run` / `nix build .#default` | n/a | optional nixpkgs package PR |
+### Arch Linux
 
-All package formats use the same reverse-DNS desktop/app id
-`io.github.davidonchik.Rustify` for the desktop entry, icon, and AppStream
-metainfo, while the window/X11 class stays `rustify`. The canonical files live
-in `packaging/linux/`.
+Use the official Arch package. The optional [binary recipe](packaging/aur/PKGBUILD.in) is a template for an authorized packaging operator. It requires the exact published Linux tarball digest and a reviewed channel. It does not rebuild source. Publication is disabled.
 
-### Arch Linux (AUR)
+### Flatpak
 
-`packaging/aur/PKGBUILD` builds Rustify from the GitHub release tag
-(`v$pkgver`), installs `Rustify`, `rustify-cli`, the desktop entry, AppStream
-metainfo, icon, licenses, and docs, and declares the needed ALSA, OpenSSL,
-Wayland/X11, Vulkan, zstd, and zlib dependencies. `.SRCINFO` is committed and
-regenerated whenever the package is updated.
-
-Install after the package is published:
-
-```sh
-yay -S rustify          # or: paru -S rustify
-# or build from a clone of the AUR repo:
-git clone https://aur.archlinux.org/rustify.git
-cd rustify && makepkg -si
-```
-
-The release workflow updates `pkgver`, the GitHub tag archive checksum, the
-bundled metadata hashes, and `.SRCINFO`, then commits and pushes to
-`ssh://aur@aur.archlinux.org/rustify.git`. It runs only when the
-`AUR_SSH_PRIVATE_KEY` repository secret is configured; without it the job logs
-that it is skipping the AUR publish and succeeds. Optional secrets
-`AUR_GIT_NAME` and `AUR_GIT_EMAIL` override the commit identity.
-
-To enable publishing:
-
-1. Create an AUR account and add the public half of a dedicated SSH key under
-   **My Account → SSH Public Keys**.
-2. Add the private key as the `AUR_SSH_PRIVATE_KEY` GitHub Actions secret.
-3. Optionally add `AUR_GIT_NAME` and `AUR_GIT_EMAIL` secrets.
-
-If the `rustify` package does not exist yet, the first push creates it. Local
-syntax check: `bash -n packaging/aur/PKGBUILD`.
-
-### Flatpak / Flathub
-
-`packaging/flatpak/io.github.davidonchik.Rustify.yml` builds both binaries
-offline against the freedesktop 26.08 runtime/SDK with
-`org.freedesktop.Sdk.Extension.rust-stable`. Every crates.io archive is pinned
-by SHA-256 in the generated `packaging/flatpak/cargo-sources.json` (produced by
-`scripts/generate-flatpak-sources.py` from `Cargo.lock`); flatpak-builder
-fetches those checksummed archives and Cargo compiles with `--offline` inside
-the sandbox. `packaging/flatpak/flathub.json` limits Flathub builds to `x86_64`
-like the other release assets. The app id is
-`io.github.davidonchik.Rustify`.
-
-Build and install the release bundle:
-
-```sh
-flatpak install --user ./Rustify-<version>-x86_64.flatpak
-flatpak run io.github.davidonchik.Rustify
-```
-
-After Flathub accepts the app, install/update from Flathub with
-`flatpak install flathub io.github.davidonchik.Rustify`.
-
-To build a bundle locally from the current checkout:
-
-```sh
-flatpak remote-add --user --if-not-exists flathub \
-  https://flathub.org/repo/flathub.flatpakrepo
-flatpak install --user -y flathub \
-  org.freedesktop.Platform//26.08 \
-  org.freedesktop.Sdk//26.08 \
-  org.freedesktop.Sdk.Extension.rust-stable//26.08
-bash scripts/package-flatpak.sh
-# -> dist/linux/Rustify-<version>-x86_64.flatpak
-```
-
-The release workflow builds the `.flatpak` bundle and attaches it to the GitHub
-Release; it does not require any secret. Flathub publishing is intentionally
-manual:
-
-1. Follow the Flathub submission guide once: fork `flathub/flathub`, branch from
-   `new-pr`, copy the contents of `packaging/flatpak/` to the repository root,
-   push, and open a PR against `flathub/flathub:new-pr` titled
-   `Add io.github.davidonchik.Rustify`. See `packaging/flatpak/README.md` for the
-   exact commands and lint steps.
-2. After the app repository `flathub/io.github.davidonchik.Rustify` exists,
-   update it on future releases by running:
-
-   ```sh
-   python3 scripts/update-linux-packaging.py --version <version> --date <YYYY-MM-DD>
-   python3 scripts/generate-flatpak-sources.py
-   ```
-
-   and opening a PR with the updated manifest, `cargo-sources.json`, desktop
-   entry, and metainfo XML. Without `--source-sha256` the AUR `PKGBUILD` keeps
-   its version, because its checksum belongs to that archive.
+The local manifest builds the checked-out tree, including its matching legal documents. Use the official GitHub bundle for installation. External builds and store distribution require their own rights review and source pinning. See the [packaging notes](packaging/flatpak/README.md).
 
 Flatpak permissions in the manifest cover network, Wayland/X11, PulseAudio,
 GPU (`dri`), MPRIS, read-only `xdg-music`, and the Discord IPC socket. The
@@ -158,76 +65,7 @@ sudo snap install --dangerous rustify_<version>_amd64.snap
 sudo snap install rustify
 ```
 
-The release workflow builds a `.snap`, attaches it to the GitHub Release, and
-uploads it to the Snap Store `stable` channel only when the
-`SNAPCRAFT_STORE_CREDENTIALS` secret is set. Without the secret it logs that it
-is skipping the upload and still produces the release artifact. To enable
-uploading:
-
-```sh
-snapcraft export-login --snaps=rustify \
-  --acls package_access,package_push,package_update,package_release \
-  store-login.txt
-```
-
-Commit the `rustify` snap name in the Snap Store once (or use `snapcraft
-register rustify`), then save the contents of `store-login.txt` as the
-`SNAPCRAFT_STORE_CREDENTIALS` GitHub Actions secret. Strict confinement does not
-permit reaching the host Discord IPC socket, so Discord Rich Presence needs the
-Flatpak/.deb/AppImage builds unless a `personal-files` interface is granted.
-
-### Nix / NixOS
-
-The repository already provides `flake.nix`; its package now installs the same
-desktop entry, icon, and AppStream metainfo as the other packages.
-
-```sh
-nix run github:Davidonchik/rustify
-nix profile install github:Davidonchik/rustify
-nix build .#default
-nix flake check
-```
-
-For an upstream nixpkgs package, open a PR adding a `rustPlatform.buildRustPackage`
-expression (the flake is a working reference; use `Cargo.lock` via
-`cargoLock.lockFile` and the runtime libraries listed in `flake.nix`). Nix is not
-built by the GitHub release workflow, so no extra CI secret is required.
-
-### Release automation and secrets
-
-`.github/workflows/release.yml` keeps the existing Windows, macOS, Linux,
-release, and README-refresh jobs unchanged in behavior. On a version tag push
-or manual `workflow_dispatch` it additionally:
-
-- builds `Rustify-<version>-x86_64.flatpak` (best effort; failure does not block
-  the main release) and attaches it to the release;
-- builds `rustify_<version>_amd64.snap` (best effort; failure does not block the
-  main release) and attaches it to the release;
-- regenerates `SHA256SUMS.txt` over all release assets, including `.flatpak` and
-  `.snap`;
-- updates and pushes the AUR package after the release is published when the
-  AUR secret is present.
-
-Required and optional secrets:
-
-| Secret | Used by | Required for |
-| --- | --- | --- |
-| `AUR_SSH_PRIVATE_KEY` | `aur` job | pushing `PKGBUILD`/`.SRCINFO` to AUR |
-| `AUR_GIT_NAME`, `AUR_GIT_EMAIL` | `aur` job | optional AUR commit author override |
-| `SNAPCRAFT_STORE_CREDENTIALS` | `snap` job | uploading the `.snap` to the Snap Store `stable` channel |
-
-No secret is needed to build or attach Flatpak and Snap artifacts. Forks and
-pull requests never publish because the jobs run only for tag/dispatch releases
-and skip cleanly when secrets are missing.
-
-Release metadata versions and the AUR source checksum can also be updated
-locally:
-
-```sh
-python3 scripts/update-linux-packaging.py --version 0.1.8 \
-  --date 2026-12-23 --source-sha256 <sha256-of-tag-tarball>
-python3 scripts/generate-flatpak-sources.py
-```
+The Snap Store job requires separate distribution approval and store credentials. The Nix package includes resources with noncommercial restrictions. See the [release checklist](docs/LICENSING.md).
 
 ## Runtime dependencies (Ubuntu/Debian)
 

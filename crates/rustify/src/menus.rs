@@ -17,6 +17,8 @@ pub enum Menu {
         uri: String,
         name: String,
         desc: String,
+        original_name: String,
+        original_desc: String,
         folder: bool,
     },
     Delete(String, String),
@@ -742,6 +744,8 @@ impl Desk {
                             uri: String::new(),
                             name: String::new(),
                             desc: String::new(),
+                            original_name: String::new(),
+                            original_desc: String::new(),
                             folder,
                         }),
                     ))
@@ -1076,6 +1080,8 @@ impl Desk {
                         uri: i.uri.clone(),
                         name: i.name.clone(),
                         desc: String::new(),
+                        original_name: i.name.clone(),
+                        original_desc: String::new(),
                         folder: true,
                     }),
                 ));
@@ -1743,6 +1749,8 @@ impl Desk {
                         uri,
                         name,
                         desc,
+                        original_name,
+                        original_desc,
                         folder,
                     } => {
                         let create = uri.is_empty();
@@ -1772,15 +1780,28 @@ impl Desk {
                         if buttons(ui, a, if create { tr("Create") } else { tr("Save") }, Tone::Main, &mut close)
                             && valid
                         {
-                            selected = Some(Do::Change(if create {
-                                Change::Create(name.trim().into(), *folder)
+                            let changed_name = name.trim() != original_name.trim();
+                            let changed_desc = !*folder && !create && desc.trim() != original_desc.trim();
+                            let action = if create {
+                                Some(Change::Create(name.trim().into(), *folder))
+                            } else if *folder {
+                                changed_name.then(|| Change::Edit {
+                                    uri: uri.clone(),
+                                    name: Some(name.trim().into()),
+                                    description: None,
+                                })
+                            } else if changed_name || changed_desc {
+                                Some(Change::Edit {
+                                    uri: uri.clone(),
+                                    name: changed_name.then(|| name.trim().into()),
+                                    description: changed_desc.then(|| desc.trim().into()),
+                                })
                             } else {
-                                Change::Edit(
-                                    uri.clone(),
-                                    name.trim().into(),
-                                    desc.trim().into(),
-                                )
-                            }))
+                                None
+                            };
+                            if let Some(action) = action {
+                                selected = Some(Do::Change(action));
+                            }
                         }
                     }
                     Delete(..) | Block(..) | Clear => {
@@ -2134,6 +2155,8 @@ impl Desk {
                             uri: String::new(),
                             name: String::new(),
                             desc: String::new(),
+                            original_name: String::new(),
+                            original_desc: String::new(),
                             folder: false,
                         },
                     );
@@ -2224,6 +2247,8 @@ impl Desk {
                                 uri: u,
                                 name: p.title.clone(),
                                 desc: p.description.clone(),
+                                original_name: p.title.clone(),
+                                original_desc: p.description.clone(),
                                 folder: false,
                             },
                         )

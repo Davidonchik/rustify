@@ -20,6 +20,12 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/licensing.py check
       - id: meta
         run: |
           VERSION=$(grep '^version = "' Cargo.toml | head -1 | cut -d'"' -f2)
@@ -42,11 +48,21 @@ jobs:
           fi
           echo "Building Rustify $VERSION"
 
+  verify:
+    needs: version
+    uses: ./.github/workflows/test.yml
+
   windows:
     needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/licensing.py stamp
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
@@ -58,12 +74,13 @@ jobs:
         id: signpath
         shell: pwsh
         env:
+          SIGNPATH_MIXED_LICENSE_APPROVED: ${{ vars.SIGNPATH_MIXED_LICENSE_APPROVED }}
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
           SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
         run: |
-          $ready = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN) -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORGANIZATION_ID) -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_PROJECT_SLUG) -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_SIGNING_POLICY_SLUG)
+          $ready = ($env:SIGNPATH_MIXED_LICENSE_APPROVED -eq "true") -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN) -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORGANIZATION_ID) -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_PROJECT_SLUG) -and -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_SIGNING_POLICY_SLUG)
           "available=$($ready.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           if (-not $ready) { Write-Host "::notice::SignPath is not configured; publishing unsigned Windows build." }
       - name: Upload unsigned Windows build
@@ -85,17 +102,38 @@ jobs:
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600
           output-artifact-directory: dist/signed-windows
+      - name: Assemble signed Windows files in one artifact root
+        if: steps.signpath.outputs.available == 'true'
+        shell: pwsh
+        run: |
+          $signed = @(Get-ChildItem dist/signed-windows -Recurse -Filter *.exe)
+          if ($signed.Count -ne 2) { throw 'Expected two signed executables' }
+          foreach ($exe in Get-ChildItem dist/windows -Filter *.exe) {
+            $match = @($signed | Where-Object Name -eq $exe.Name)
+            if ($match.Count -ne 1) { throw "Missing signed file $($exe.Name)" }
+            Copy-Item -LiteralPath $match[0].FullName -Destination $exe.FullName -Force
+          }
       - name: Upload signed Windows build
         if: steps.signpath.outputs.available == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/signed-windows/*.exe
+          path: |
+            dist/windows/*.exe
+            dist/windows/Onest-OFL.txt
+            dist/windows/RUSTIFY-LICENSE.md
+            dist/windows/THIRD-PARTY-NOTICES.md
+            dist/windows/Rustify-*-licenses.zip
       - uses: actions/upload-artifact@v4
         if: steps.signpath.outputs.available != 'true'
         with:
           name: windows
-          path: dist/windows/*.exe
+          path: |
+            dist/windows/*.exe
+            dist/windows/Onest-OFL.txt
+            dist/windows/RUSTIFY-LICENSE.md
+            dist/windows/THIRD-PARTY-NOTICES.md
+            dist/windows/Rustify-*-licenses.zip
 
   linux:
     needs: version
@@ -104,6 +142,12 @@ jobs:
       GLIBC_MIN: "2.39"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/licensing.py stamp
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install build dependencies
@@ -118,6 +162,7 @@ jobs:
         run: |
           chmod +x scripts/package-linux.sh
           VERSION="${{ needs.version.outputs.version }}" GLIBC_MIN=2.39 ./scripts/package-linux.sh
+          bash scripts/check-linux-licenses.sh
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -129,10 +174,12 @@ jobs:
             dist/linux/*.tar.gz
             dist/linux/Rustify-*-linux-x86_64
 
-  # A release goes out without these when they fail.
+  # All listed channels must pass their packaging checks.
   packages:
     needs: version
     uses: ./.github/workflows/packages.yml
+    with:
+      official: true
 
   macos:
     needs: version
@@ -141,6 +188,12 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/licensing.py stamp
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-apple-darwin, aarch64-apple-darwin
@@ -166,6 +219,11 @@ jobs:
           export PATH="$RUNNER_TEMP/dmg/bin:$PATH"
           chmod +x scripts/package-macos.sh
           ARCH=universal ./scripts/package-macos.sh dist/mac/Rustify dist/mac/rustify-cli
+          mount="$RUNNER_TEMP/rustify-image"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" dist/macos/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          python scripts/licensing.py folder "$mount/Rustify.app/Contents/Resources"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -174,13 +232,18 @@ jobs:
             dist/macos/Rustify-*.zip
 
   release:
-    needs: [version, windows, linux, macos, packages]
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success' }}
+    needs: [version, verify, windows, linux, macos, packages]
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.verify.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.packages.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
@@ -190,6 +253,10 @@ jobs:
           TAG="${{ needs.version.outputs.tag }}"
           mkdir -p release-final
           cp release-assets/windows/*.exe release-final/
+          cp release-assets/windows/Onest-OFL.txt release-final/Onest-OFL.txt
+          cp release-assets/windows/RUSTIFY-LICENSE.md release-final/RUSTIFY-LICENSE.md
+          cp release-assets/windows/THIRD-PARTY-NOTICES.md release-final/THIRD-PARTY-NOTICES.md
+          cp release-assets/windows/Rustify-*-licenses.zip release-final/
           cp release-assets/linux/*.deb release-final/
           cp release-assets/linux/*.rpm release-final/
           cp release-assets/linux/*.pkg.tar.zst release-final/
@@ -202,6 +269,8 @@ jobs:
           for f in release-assets/flatpak/*.flatpak release-assets/snap/*.snap; do
             cp "$f" release-final/
           done
+          cp docs/licensing-v1/scope.json release-final/
+          python scripts/licensing.py record release-final
           (cd release-final && sha256sum * > SHA256SUMS.txt)
           ls -lh release-final
       - name: Publish GitHub Release
@@ -216,17 +285,12 @@ jobs:
             FLAGS=(--prerelease --latest=false)
           fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "Rustify ${VERSION}" --notes-file RELEASE_NOTES.md "${FLAGS[@]}"
-            gh release upload "$TAG" release-final/* --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" release-final/* \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "Rustify ${VERSION}" \
-              --notes-file RELEASE_NOTES.md \
-              "${FLAGS[@]}"
+            echo "::error::Release already exists. Never replace published licensing records."
+            exit 1
           fi
+          gh release create "$TAG" release-final/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Rustify ${VERSION}" --notes-file RELEASE_NOTES.md "${FLAGS[@]}"
       - uses: actions/checkout@v4
         if: ${{ needs.version.outputs.prerelease != 'true' }}
         with:
@@ -247,7 +311,7 @@ jobs:
 
   snap-store:
     needs: [version, release]
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.version.outputs.prerelease != 'true' }}
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.RUSTIFY_SNAP_DISTRIBUTION_APPROVED == 'true' && needs.version.outputs.prerelease != 'true' }}
     runs-on: ubuntu-latest
     env:
       SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
@@ -261,68 +325,3 @@ jobs:
         with:
           snap: rustify_${{ needs.version.outputs.version }}_amd64.snap
           release: stable
-
-  aur:
-    needs: [version, release]
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.version.outputs.prerelease != 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check AUR credentials
-        id: creds
-        env:
-          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-        run: |
-          if [ -n "$AUR_SSH_PRIVATE_KEY" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "AUR_SSH_PRIVATE_KEY secret is not configured; skipping AUR publish."
-            echo "available=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/checkout@v4
-        if: steps.creds.outputs.available == 'true'
-      - name: Update AUR package metadata
-        if: steps.creds.outputs.available == 'true'
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          curl -fsSL --retry 3 --retry-delay 5 \
-            -o "$RUNNER_TEMP/rustify-${VERSION}.tar.gz" \
-            "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/v${VERSION}.tar.gz"
-          SOURCE_SHA="$(sha256sum "$RUNNER_TEMP/rustify-${VERSION}.tar.gz" | cut -d' ' -f1)"
-          python3 scripts/update-linux-packaging.py \
-            --version "$VERSION" \
-            --date "$(date -u +%F)" \
-            --source-sha256 "$SOURCE_SHA"
-      - name: Push to AUR
-        if: steps.creds.outputs.available == 'true'
-        env:
-          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-          AUR_GIT_NAME: ${{ secrets.AUR_GIT_NAME }}
-          AUR_GIT_EMAIL: ${{ secrets.AUR_GIT_EMAIL }}
-        run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
-          chmod 600 ~/.ssh/aur
-          ssh-keyscan -H aur.archlinux.org >> ~/.ssh/known_hosts
-          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes"
-          AUR_REPO="$RUNNER_TEMP/aur-rustify"
-          if ! git clone ssh://aur@aur.archlinux.org/rustify.git "$AUR_REPO"; then
-            rm -rf "$AUR_REPO"
-            mkdir -p "$AUR_REPO"
-            git -C "$AUR_REPO" init -b master
-            git -C "$AUR_REPO" remote add origin ssh://aur@aur.archlinux.org/rustify.git
-          fi
-          cp packaging/aur/PKGBUILD packaging/aur/.SRCINFO \
-            packaging/aur/io.github.davidonchik.Rustify.desktop \
-            packaging/aur/io.github.davidonchik.Rustify.metainfo.xml "$AUR_REPO/"
-          git -C "$AUR_REPO" config user.name "${AUR_GIT_NAME:-Rustify Release Bot}"
-          git -C "$AUR_REPO" config user.email "${AUR_GIT_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
-          git -C "$AUR_REPO" add PKGBUILD .SRCINFO \
-            io.github.davidonchik.Rustify.desktop \
-            io.github.davidonchik.Rustify.metainfo.xml
-          if git -C "$AUR_REPO" diff --cached --quiet; then
-            echo "AUR package is already up to date."
-          else
-            git -C "$AUR_REPO" commit -m "Update to ${VERSION}"
-            git -C "$AUR_REPO" push origin HEAD:master
-          fi

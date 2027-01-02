@@ -18,8 +18,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
-const PLAYPLAY_APP_VERSION: &str = "130800620";
-const PLAYPLAY_USER_AGENT: &str = "Spotify/130800620 Linux/0 (PC desktop)";
+const PLAYPLAY_APP_VERSION: &str = "131403042";
+const PLAYPLAY_USER_AGENT: &str =
+    "Spotify/131403042 Win32_x86_64/Windows 10 (10.0.26300; x64)";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
@@ -429,13 +430,6 @@ fn shared_memory_cache() -> &'static Mutex<VecDeque<MemoryAudio>> {
     CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
-// One PlayPlay VM copy at a time keeps background fetches from stacking
-// several large decryption memory images.
-fn shared_playplay() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
 impl SpClient {
     pub fn new(api: ApiClient) -> Self {
         Self { api, quality: None }
@@ -840,19 +834,28 @@ impl SpClient {
                 }
             };
             loop {
-                match resp.chunk().await {
-                    Ok(Some(data)) => {
+                // A stalled CDN connection must not keep the decoder waiting forever.
+                let next = tokio::time::timeout(Duration::from_secs(8), resp.chunk()).await;
+                match next {
+                    Err(_) => {
+                        last = Some(SpotifyError::Io(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "audio download stalled",
+                        )));
+                        break;
+                    }
+                    Ok(Ok(Some(data))) => {
                         offset += data.len() as u64;
                         if out.send(Chunk::Data(data.to_vec())).is_err() {
                             // The reason is reported by the decryption side.
                             return Ok(());
                         }
                     }
-                    Ok(None) => {
+                    Ok(Ok(None)) => {
                         let _ = out.send(Chunk::End);
                         return Ok(());
                     }
-                    Err(e) => {
+                    Ok(Err(e)) => {
                         last = Some(e.into());
                         break;
                     }
@@ -1055,10 +1058,11 @@ impl SpClient {
                 body,
                 &[
                     ("Client-Token", client_token),
-                    ("App-Platform", "Linux"),
+                    ("App-Platform", "Win32_x86_64"),
                     ("Spotify-App-Version", PLAYPLAY_APP_VERSION),
                     ("User-Agent", PLAYPLAY_USER_AGENT),
-                    ("Content-Type", "application/x-www-form-urlencoded"),
+                    ("Content-Type", "application/x-protobuf"),
+                    ("Accept", "application/protobuf"),
                     ("Origin", SPCLIENT_BASE),
                 ],
             )
@@ -1196,21 +1200,12 @@ impl SpClient {
         let mut enc = self
             .download_audio_interactive(chosen.format, &chosen.file_id)
             .await?;
-        {
-            let _playplay = shared_playplay()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let mut engine = PlayPlayEngine::new()
-                .map_err(|e| SpotifyError::Io(std::io::Error::other(e.to_string())))?;
-            let key = engine
-                .derive(&license)
-                .map_err(|e| SpotifyError::Io(std::io::Error::other(e.to_string())))?;
-            engine
-                .init_cipher(&key)
-                .map_err(|e| SpotifyError::Io(std::io::Error::other(e.to_string())))?;
-            engine
-                .decrypt(0, &mut enc)
-                .map_err(|e| SpotifyError::Io(std::io::Error::other(e.to_string())))?;
+        let mut engine = PlayPlayEngine::new().map_err(engine_error)?;
+        let key = engine.derive(&license).map_err(engine_error)?;
+        engine.init_cipher(&key).map_err(engine_error)?;
+        engine.decrypt(0, &mut enc).map_err(engine_error)?;
+        if !(enc.starts_with(b"OggS") || enc.starts_with(b"fLaC")) {
+            return Err(engine_error("decrypted data is not audio"));
         }
         // Some Spotify Ogg objects carry trailing container padding; decode
         // handles trimming, but keep decryption output byte-exact here.
@@ -1219,6 +1214,7 @@ impl SpClient {
 
     /// Fetches what the first track of a session would otherwise wait for.
     pub async fn warm_up(&self) {
+        crate::playplay::preload();
         let _ = self.client_token_cached().await;
     }
 
@@ -1313,10 +1309,8 @@ impl SpClient {
                 ),
             });
         }
+        crate::playplay::preload();
         let memory_key = format!("{}|{cache_uri}", quality.cache_tag());
-        // Unpacking the decryption engine takes about as long as a request, so
-        // it runs next to them.
-        let engine = tokio::task::spawn_blocking(PlayPlayEngine::new);
         let (files, loudness, token) = match files {
             Some(Ok((files, loudness))) => (files, loudness, self.client_token_cached().await?),
             Some(Err(e)) => return Err(e),
@@ -1373,7 +1367,7 @@ impl SpClient {
                     Ok(license) => {
                         let format = file.format;
                         learn_format_access(format, &refused);
-                        let engine = engine.await.map_err(engine_error)?.map_err(engine_error)?;
+                        let engine = PlayPlayEngine::new().map_err(engine_error)?;
                         let entry = cache.and_then(|c| c.begin_tagged(cache_uri, format, quality.cache_tag()).ok());
                         let audio = match entry.as_ref().and_then(|e| e.file().ok()) {
                             Some(file) => GrowingAudio::in_file(file),

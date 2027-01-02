@@ -1,4 +1,5 @@
 {
+ "Save documents": "Įrašyti dokumentus",
  "Muffled low-pass with slow underwater drift": "Duslus garsas su lėtu povandeniniu bangavimu",
  "Music": "Muzika",
  "Mute  ·  M": "Nutildyti  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Paleisk mano senas mėgstamas dainas",
  "Play next": "Leisti kaip kitą",
  "Play or pause": "Leisti arba pristabdyti",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "PlayPlay ištekliai iš SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "PlayPlay ištekliai gauti iš Spotify 1.3.14.3042.",
  "Playback": "Leidimas",
  "Remove these files from the list": "Pašalinti šiuos failus iš sąrašo",
  "Separate files: {count}": "Atskiri failai: {count}",
@@ -986,5 +987,11 @@
  "Check your connection and try again.": "Patikrinkite ryšį ir bandykite dar kartą.",
  "No listening activity": "Klausymosi veiklos nėra",
  "What the people you follow play on Spotify shows here.": "Čia rodoma, ką Spotify klausosi žmonės, kuriuos sekate.",
- "now": "dabar"
+ "now": "dabar",
+ "Snow": "Sniegas",
+ "Happy New Year!": "Laimingų Naujųjų metų!",
+ "Enjoying Rustify?": "Patinka „Rustify“?",
+ "Star Rustify on GitHub": "Skirkite „Rustify“ žvaigždutę „GitHub“",
+ "Open GitHub and click Star": "Atverkite „GitHub“ ir spustelėkite „Star“",
+ "Done": "Atlikta"
 }

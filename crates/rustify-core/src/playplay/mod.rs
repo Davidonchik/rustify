@@ -1,26 +1,24 @@
+// SPDX-FileCopyrightText: 2026-2027 Davidonchik
+// SPDX-License-Identifier: LicenseRef-Rustify-1.0
+// See Schedule A.1 in docs/licensing-v1/LICENSE.md.
 //! PlayPlay audio decryption engine (license response -> key -> stream cipher).
 //!
-//! The key schedule and cipher context routines use the clean-room P-code
-//! runtime and semantic resources from SpotiRip-Lossless (CC BY-NC-SA 4.0),
-//! targeting Spotify's 1.3.8.620 Linux client protocol (PlayPlay v5, token
-//! `029e6d79cfb7820ca6c35972d33c442a`), which the live 2026 backend still
-//! serves. Fast block transform tables and nested VM handler semantics were
-//! ported to Rust; see `data/NOTICE.md`.
+//! PlayPlay v5 token `0213a00644c2185c48cead464fbf6625` identifies the Windows
+//! Spotify 1.3.14.3042 client protocol. The client's key-derivation, context
+//! initialization, seek and reseed routines are executed by our own lifted
+//! interpreter in `winvm`; the block transform is a clean implementation using
+//! the fixed tables in `data/win_tables.bin`. See `data/NOTICE.md`.
 
 mod block;
-mod cipher;
-mod nested;
-mod pcode;
-mod tables;
+mod winvm;
 
-use cipher::Cipher;
 use std::fmt;
 
 /// PlayPlay protocol constants accepted by the live backend.
 pub const PLAYPLAY_VERSION: i32 = 5;
 pub const PLAYPLAY_TOKEN: [u8; 16] = [
-    0x02, 0x9e, 0x6d, 0x79, 0xcf, 0xb7, 0x82, 0x0c,
-    0xa6, 0xc3, 0x59, 0x72, 0xd3, 0x3c, 0x44, 0x2a,
+    0x02, 0x13, 0xa0, 0x06, 0x44, 0xc2, 0x18, 0x5c,
+    0x48, 0xce, 0xad, 0x46, 0x4f, 0xbf, 0x66, 0x25,
 ];
 
 #[derive(Debug, Clone)]
@@ -40,43 +38,165 @@ impl From<String> for PlayPlayError {
     }
 }
 
+struct Cipher {
+    state: [u8; 0x2e8],
+    keystream: [u8; 16],
+    block: u64,
+    keys: [u32; 52],
+    tables: &'static block::Tables,
+}
+
 pub struct PlayPlayEngine {
-    runtime: pcode::PcodeRuntime,
     cipher: Option<Cipher>,
 }
 
-/// Parse the operation tables in the background before a fetch needs them.
+/// Start loading the lifted PlayPlay resources before a fetch needs them.
 pub(crate) fn preload() {
-    pcode::preload();
+    winvm::preload();
+}
+
+fn parse_license(response: &[u8]) -> Result<([u8; 16], [u8; 4]), PlayPlayError> {
+    if response.len() != 24 {
+        return Err(PlayPlayError(format!(
+            "expected a 24-byte PlayPlay response, got {}",
+            response.len()
+        )));
+    }
+    let mut field1 = None;
+    let mut field2 = None;
+    let mut pos = 0usize;
+    while pos < response.len() {
+        let tag = response[pos];
+        pos += 1;
+        let field = tag >> 3;
+        let wire = tag & 7;
+        if wire != 2 {
+            return Err(PlayPlayError("invalid PlayPlay response field".into()));
+        }
+        let len = *response
+            .get(pos)
+            .ok_or_else(|| PlayPlayError("truncated PlayPlay response".into()))?
+            as usize;
+        pos += 1;
+        let end = pos
+            .checked_add(len)
+            .filter(|&end| end <= response.len())
+            .ok_or_else(|| PlayPlayError("truncated PlayPlay response".into()))?;
+        match field {
+            1 if len == 16 && field1.is_none() => {
+                field1 = Some(response[pos..end].try_into().unwrap());
+            }
+            2 if len == 4 && field2.is_none() => {
+                field2 = Some(response[pos..end].try_into().unwrap());
+            }
+            _ => return Err(PlayPlayError("invalid PlayPlay response field".into())),
+        }
+        pos = end;
+    }
+    let field1 = field1.ok_or_else(|| PlayPlayError("missing PlayPlay key field".into()))?;
+    let field2 = field2.ok_or_else(|| PlayPlayError("missing PlayPlay token field".into()))?;
+    Ok((field1, field2))
+}
+
+impl Cipher {
+    fn refresh_keys(&mut self) {
+        self.keys = block::round_keys(&self.state);
+    }
+
+    fn seek(&mut self, block: u64) -> Result<(), PlayPlayError> {
+        if block > u32::MAX as u64 {
+            return Err(PlayPlayError("PlayPlay block index is out of range".into()));
+        }
+        winvm::seek_state(&mut self.state, block).map_err(PlayPlayError)?;
+        self.refresh_keys();
+        block::transform_cached(&self.state, &self.keys, self.tables, &mut self.keystream);
+        self.block = block;
+        Ok(())
+    }
+
+    fn next_block(&mut self) -> Result<(), PlayPlayError> {
+        if block::advance(&mut self.state) {
+            winvm::reseed_state(&mut self.state).map_err(PlayPlayError)?;
+            self.refresh_keys();
+        }
+        block::transform_cached(&self.state, &self.keys, self.tables, &mut self.keystream);
+        self.block = self.block.wrapping_add(1);
+        Ok(())
+    }
+
+    fn decrypt(&mut self, offset: u64, data: &mut [u8]) -> Result<(), PlayPlayError> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let block = offset >> 4;
+        if block != self.block {
+            if self.block.checked_add(1) == Some(block) {
+                self.next_block()?;
+            } else {
+                self.seek(block)?;
+            }
+        }
+        let mut position = (offset & 15) as usize;
+        let mut pos = 0usize;
+        while pos < data.len() {
+            let available = 16 - position;
+            let count = available.min(data.len() - pos);
+            if count == 16 && position == 0 {
+                let k0 = u64::from_le_bytes(self.keystream[0..8].try_into().unwrap());
+                let k1 = u64::from_le_bytes(self.keystream[8..16].try_into().unwrap());
+                let d0 = u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()) ^ k0;
+                let d1 = u64::from_le_bytes(data[pos + 8..pos + 16].try_into().unwrap()) ^ k1;
+                data[pos..pos + 8].copy_from_slice(&d0.to_le_bytes());
+                data[pos + 8..pos + 16].copy_from_slice(&d1.to_le_bytes());
+            } else {
+                for i in 0..count {
+                    data[pos + i] ^= self.keystream[position + i];
+                }
+            }
+            pos += count;
+            position = 0;
+            if pos < data.len() {
+                self.next_block()?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl PlayPlayEngine {
     pub fn new() -> Result<Self, PlayPlayError> {
-        let runtime = pcode::PcodeRuntime::new().map_err(PlayPlayError)?;
-        Ok(Self {
-            runtime,
-            cipher: None,
-        })
+        Ok(Self { cipher: None })
     }
 
     /// Derive the 28-byte PlayPlay key record from the 24-byte license response.
     pub fn derive(&mut self, response: &[u8]) -> Result<[u8; 28], PlayPlayError> {
-        self.runtime.derive(response).map_err(PlayPlayError)
+        let (field1, field2) = parse_license(response)?;
+        winvm::derive_record(&field1, &field2).map_err(PlayPlayError)
     }
 
     pub fn init_cipher(&mut self, key: &[u8; 28]) -> Result<(), PlayPlayError> {
-        self.runtime.init_cipher(key).map_err(PlayPlayError)?;
-        let context = self.runtime.cipher_state().map_err(PlayPlayError)?;
-        self.cipher = Some(Cipher::new(&context));
+        let state = winvm::init_state(key).map_err(PlayPlayError)?;
+        let tables = block::tables();
+        let keys = block::round_keys(&state);
+        let mut keystream = [0u8; 16];
+        block::transform_cached(&state, &keys, tables, &mut keystream);
+        // The initial state is already positioned at block 0.
+        self.cipher = Some(Cipher {
+            state,
+            keystream,
+            block: 0,
+            keys,
+            tables,
+        });
         Ok(())
     }
 
     pub fn decrypt(&mut self, offset: u64, data: &mut [u8]) -> Result<(), PlayPlayError> {
-        let Self { runtime, cipher } = self;
-        let cipher = cipher
+        let cipher = self
+            .cipher
             .as_mut()
             .ok_or_else(|| PlayPlayError("cipher is not initialized".into()))?;
-        cipher.decrypt(runtime, offset, data).map_err(PlayPlayError)
+        cipher.decrypt(offset, data)
     }
 }
 
@@ -98,14 +218,14 @@ mod tests {
         let key = engine.derive(&response).unwrap();
         assert_eq!(
             key.to_vec(),
-            cipher_hex("b3aca47599dbcc946744cf2d4814f66665b88e63035f09f401000000")
+            cipher_hex("ba3c57099cac756d38a07cbce1b51b2b6575815b81cc0fc601000000")
         );
         engine.init_cipher(&key).unwrap();
         let mut data: Vec<u8> = (0..64).map(|i| (i * 3) as u8).collect();
         engine.decrypt(0, &mut data).unwrap();
         assert_eq!(
             data,
-            cipher_hex("3bd34baac741ef271af190dd480e4a2463c9ebbd1c641c0df536e78130f4ab5d9a536252a40c7bb4e18bdc605752e613402d3244d96af6f13d896b1b87cb2556")
+            cipher_hex("bd0a1db18d9fd3189a40238c5ea0fef492355b6a234cd1ab8488cf0f897c0825816a19cb5b11c9373bd60eb185fa9ee9f6516ccec33fcdcd4409b3b7f5a1eb40")
         );
     }
 
@@ -149,18 +269,129 @@ mod tests {
     }
 
     #[test]
-    fn block_reference_vector() {
-        let initial = cipher_hex("54ea71b30100000001000000f167b72f54f06a89e57213d97f979767a0bb11ecf48055ad58a747fb4f3f9f2cb231a9069853b6ff62a64c79dc054365c5226ab085271bbb372ff18f3a56535a88b2d5c4b623119c8fe38b2b870d7ed49d3cf9dc6ab08f74e9bd50ff558e92f9b096e89aec59da25589bf25ccf50dbd0499b73751219683e427fc48ca5913361f32ae10b94d92408b019513cdfd0bbf2dd501d99495fe1f4e5eb4d526c460f4e8db96c3049e521925f8ba72b8570e20d0b814671a7ffe805f4935a4391eecb37564a99c6ce48a4c66c6c343ffb87d75bd082beb08b26e0e30f45deb9537ea9aed93482e8a72088396f8161ec316b417fdd96283c4f2d90b3a1d187f1d8f3e94ae7fa1ee4f5a49f71b17beddb66844b5d8005018c0ea8acaa5fef627e6a3ee25aa908cf2a24298afd0b5713b9e1eb4776856daf3ddf15c9c0d0025e1d220018369d7042d79a480907262b928f6455beabc212dcbc27b5bb78bffb73e02e7ac6915bcd540ff7ff981f38cb9511c5ee9c97d3214e77cc8e5033d6f6d4792ca3537537063056a2e56772a68b6823e604106e17598dad861ae33acec3f0bab7fea54c60c83b990d2f89de7dd546c1f4b4ca58166c32937cb6c4daa044b06349031b1c0ceaaef8655c254d43b240d251fc943f0a9b45c783f29ef95274bdb835141969bff295d6faa5c8c131febc7741dae1627fa460294d565ac661263c6fff1cdb59d5ed71ee1e0d5c684846f32a9c21ca8d8319cec3fdd1204ef880e9642d0b18233e81cf733b99116727ccc99150efd8a00a8684c00f3adc5b725130f6096e55de88be15cb22e063df3807a14796161ab7a9908fd3ad8712828e149f7c8b453df59a2ee62ce8e33678a303a279d0c4ddabba256d35eaaaa8d201cd756532d46c8c697ab197e45f6b9d7e52acbbeb5e4f00c5f106f485133992492f4c342854c2571bb6afe5ae10f7248a045db040d9333f93b84b4a7bf9989bd7b9531f0cbda6fb029eb2942be2b51de737057d70ec5874b46a08fc44f0a78942b317c766760e436bf2cd275bf6cf503bd04da3cb4efd3202ea8efc6c296009000000000000000000000000");
-        let mut ctx = [0u8; 784];
-        ctx.copy_from_slice(&initial);
-        let mut c = Cipher::new(&ctx);
+    fn empty_decrypt_and_invalid_inputs() {
+        let mut engine = PlayPlayEngine::new().unwrap();
+        assert!(engine.decrypt(0, &mut []).is_err());
+        assert!(engine.derive(&[0u8; 23]).is_err());
+        assert!(engine.derive(&[0u8; 24]).is_err());
+        let response = cipher_hex("0a10000102030405060708090a0b0c0d0e0f120401000000");
+        let key = engine.derive(&response).unwrap();
+        engine.init_cipher(&key).unwrap();
+        engine.decrypt(12345, &mut []).unwrap();
+    }
+
+    #[test]
+    fn license_parser_variants() {
+        let f1 = cipher_hex("000102030405060708090a0b0c0d0e0f");
+        let f2 = cipher_hex("01000000");
+        let normal = cipher_hex("0a10000102030405060708090a0b0c0d0e0f120401000000");
+        let swapped = cipher_hex("1204010000000a10000102030405060708090a0b0c0d0e0f");
+        let parsed = parse_license(&normal).unwrap();
+        assert_eq!(parsed.0.to_vec(), f1);
+        assert_eq!(parsed.1.to_vec(), f2);
+        assert_eq!(parse_license(&swapped).unwrap().0.to_vec(), f1);
+        for bad in [
+            cipher_hex("0a10000102030405060708090a0b0c0d0e0f"),
+            cipher_hex("0a0f000102030405060708090a0b0c0d0e0f120401000000"),
+            cipher_hex("0a10000102030405060708090a0b0c0d0e0f12050100000000"),
+            cipher_hex("0a10000102030405060708090a0b0c0d0e0f0a10000102030405060708090a0b0c0d0e0f"),
+            cipher_hex("080000000000000000000000000000000000000000000000"),
+        ] {
+            assert!(parse_license(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn reseed_boundary_vectors() {
+        let record: [u8; 28] =
+            cipher_hex("ba3c57099cac756d7955ddfd44af683526107de96ec8cf3b01000000")
+                .try_into()
+                .unwrap();
+        let mut engine = PlayPlayEngine::new().unwrap();
+        engine.init_cipher(&record).unwrap();
+        for (block, hex) in [
+            (62_060u64, "5f828fe617b6d34c2bf1ac0210a71904"),
+            (62_061, "6c136053d92abfc272dd38cbaad133e1"),
+            (127_596, "a0b25d6ba8655ff7ac04f6076f8fd9bb"),
+            (127_597, "f616926758e2c5089707c77232354a39"),
+            (193_132, "4c48ef7d7f516253a4f4ec1fb7529660"),
+            (193_133, "79f302dcd64a978b573262f250adaf3d"),
+            (258_668, "fbce96687060f19017523f7ed11ca6f6"),
+            (258_669, "cd1460583db0d589512388f80d558e04"),
+        ] {
+            let mut buf = [0u8; 16];
+            engine.decrypt(block * 16, &mut buf).unwrap();
+            assert_eq!(buf.to_vec(), cipher_hex(hex), "block {block}");
+        }
+        // Seeking to the next block after finishing one uses next_block, and
+        // offsets beyond the lifted 32-bit block index are rejected.
+        let mut buf = [0u8; 16];
+        assert!(engine.decrypt((1u64 << 32) * 16, &mut buf).is_err());
+        engine.decrypt(0x119 * 16, &mut buf).unwrap();
+        assert_eq!(
+            buf.to_vec(),
+            cipher_hex("9cd4564a5d643903790b86d434fb4f63")
+        );
+    }
+
+    #[test]
+    fn aligned_chunks_match_whole() {
+        let record: [u8; 28] =
+            cipher_hex("ba3c57099cac756d7955ddfd44af683526107de96ec8cf3b01000000")
+                .try_into()
+                .unwrap();
+        let original: Vec<u8> = (0..512).map(|i| ((i * 37 + 11) & 0xff) as u8).collect();
+        let mut whole_engine = PlayPlayEngine::new().unwrap();
+        whole_engine.init_cipher(&record).unwrap();
+        let mut whole = original.clone();
+        whole_engine.decrypt(0, &mut whole).unwrap();
+
+        let mut chunk_engine = PlayPlayEngine::new().unwrap();
+        chunk_engine.init_cipher(&record).unwrap();
+        let mut chunks = original.clone();
+        for offset in (0..chunks.len()).step_by(16) {
+            chunk_engine
+                .decrypt(offset as u64, &mut chunks[offset..offset + 16])
+                .unwrap();
+        }
+        assert_eq!(chunks, whole);
+    }
+
+    #[test]
+    fn live_playplay_vector() {
+        let field1: [u8; 16] = cipher_hex("811d2d23806c69f38632ac23c4014dd2")
+            .try_into()
+            .unwrap();
+        let record = winvm::derive_record(&field1, &[0, 0, 0, 0]).unwrap();
+        assert_eq!(
+            record.to_vec(),
+            cipher_hex("ba3c57099cac756d7955ddfd44af683526107de96ec8cf3b01000000")
+        );
+        let state = winvm::init_state(&record).unwrap();
+        assert_eq!(
+            &state[..16],
+            cipher_hex("0359497501dca72e0287c28ade296cdd").as_slice()
+        );
+        let mut out = [0u8; 16];
+        block::block_transform(&state, &mut out);
+        assert_eq!(out.to_vec(), cipher_hex("1e28e62da2708d0963be8b62ba0bfe4e"));
+    }
+
+    #[test]
+    fn live_record_stream_vector() {
+        let response = cipher_hex("0a10811d2d23806c69f38632ac23c4014dd21204b91876be");
+        let mut engine = PlayPlayEngine::new().unwrap();
+        let record = engine.derive(&response).unwrap();
+        assert_eq!(
+            record.to_vec(),
+            cipher_hex("ba3c57099cac756d7955ddfd44af683526107de96ec8cf3b01000000")
+        );
+        engine.init_cipher(&record).unwrap();
         let mut data: Vec<u8> = (0..64).map(|i| (i * 3) as u8).collect();
-        // No seek/transform needed for the first four blocks; create a dummy runtime only if triggered.
-        let mut rt = pcode::PcodeRuntime::new().unwrap();
-        c.decrypt(&mut rt, 0, &mut data).unwrap();
+        engine.decrypt(0, &mut data).unwrap();
         assert_eq!(
             data,
-            cipher_hex("3bd34baac741ef271af190dd480e4a2463c9ebbd1c641c0df536e78130f4ab5d9a536252a40c7bb4e18bdc605752e613402d3244d96af6f13d896b1b87cb2556")
+            cipher_hex("1e2be024ae7f9f1c7ba595439e2cd463b626e232e8dd57469424f4f4d5aec46bbf54ca077664bbd9e30c838f5b4b2dc77250f49ab36f68ad435f883d41828c43")
         );
     }
 }

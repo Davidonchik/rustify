@@ -457,6 +457,15 @@ impl Context {
                 self.access_request(*id, a.clone());
             }
         }
+        // Preserve the layer indices and hit testing, but release the backing
+        // arrays of closed windows instead of retaining every peak until exit.
+        if self.frame.is_multiple_of(60) {
+            for (layer, list) in self.layers.iter().zip(&mut self.paint.layers) {
+                if self.frame.saturating_sub(layer.used) > 120 {
+                    *list = Default::default();
+                }
+            }
+        }
         self.paint.begin(ppp);
         self.paint.glass_tint = self.theme.glass_tint;
         self.paint.reduce_transparency = self.theme.reduce_transparency;
@@ -1520,16 +1529,9 @@ impl Context {
     }
     /// Closes every open popup. Returns whether any popup was open.
     pub fn close_popups(&mut self) -> bool {
-        let mut any = false;
-        for open in self.open_popups.values_mut() {
-            if *open {
-                *open = false;
-                any = true;
-            }
-        }
-        if any {
-            self.repaint = true;
-        }
+        let any = !self.open_popups.is_empty();
+        self.open_popups.clear();
+        self.repaint |= any;
         any
     }
     /// Opens the popup `id` if it is closed, and closes it if it is open. One that the same press
@@ -1586,6 +1588,33 @@ mod tests {
         ctx.begin_frame(vec2(200.0, 200.0), 1.0, t, ev);
         f(ctx);
         ctx.end_frame();
+    }
+
+    #[test]
+    fn closed_popups_release_ids_and_cold_paint_buffers() {
+        let mut c = Context::new();
+        let a = rect(0., 0., 40., 40.);
+        for i in 0..1000 {
+            c.set_popup(Id::new(i), true);
+            assert!(c.close_popups());
+            assert!(!c.close_popups());
+        }
+        assert!(c.open_popups.is_empty());
+        frame(&mut c, &[], |c| {
+            let layer = c.layer(Id::new("popup"), Order::Popup);
+            for _ in 0..512 {
+                c.painter(layer, a).fill(a, 0., Color::white(1.));
+            }
+        });
+        assert!(c.paint.layers[0].shapes.capacity() >= 512);
+        for _ in 0..180 {
+            frame(&mut c, &[], |c| {
+                let layer = c.layer(Id::new("main"), Order::Content);
+                c.painter(layer, a).fill(a, 0., Color::white(1.));
+            });
+        }
+        assert_eq!(c.paint.layers[0].shapes.capacity(), 0);
+        assert!(!c.paint.layers[1].shapes.is_empty());
     }
 
     #[test]

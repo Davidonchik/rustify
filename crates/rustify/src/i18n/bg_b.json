@@ -1,4 +1,5 @@
 {
+ "Save documents": "Запази документите",
  "Muffled low-pass with slow underwater drift": "Приглушен звук с бавно подводно полюшване",
  "Music": "Музика",
  "Mute  ·  M": "Без звук  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Пусни старите ми любими песни",
  "Play next": "Пускане след текущата",
  "Play or pause": "Пускане или пауза",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Ресурси за PlayPlay от SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Ресурси за PlayPlay, получени от Spotify 1.3.14.3042.",
  "Playback": "Възпроизвеждане",
  "Remove these files from the list": "Премахване на тези файлове от списъка",
  "Separate files: {count}": "Отделни файлове: {count}",
@@ -986,5 +987,11 @@
  "Check your connection and try again.": "Проверете връзката си и опитайте отново.",
  "No listening activity": "Няма активност на слушане",
  "What the people you follow play on Spotify shows here.": "Тук се показва какво слушат в Spotify хората, които следвате.",
- "now": "сега"
+ "now": "сега",
+ "Snow": "Сняг",
+ "Happy New Year!": "Честита Нова година!",
+ "Enjoying Rustify?": "Харесва ли ти Rustify?",
+ "Star Rustify on GitHub": "Дай звезда на Rustify в GitHub",
+ "Open GitHub and click Star": "Отвори GitHub и натисни Star",
+ "Done": "Готово"
 }

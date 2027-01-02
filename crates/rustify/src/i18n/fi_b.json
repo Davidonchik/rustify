@@ -1,4 +1,5 @@
 {
+ "Save documents": "Tallenna asiakirjat",
  "Muffled low-pass with slow underwater drift": "Vaimea alipäästö ja hidas vedenalainen huojunta",
  "Music": "Musiikki",
  "Mute  ·  M": "Mykistä  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Soita vanhoja suosikkejani",
  "Play next": "Toista seuraavaksi",
  "Play or pause": "Toista tai keskeytä",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "PlayPlay-resurssit: SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "PlayPlay-resurssit johdettu Spotify 1.3.14.3042:sta.",
  "Playback": "Toisto",
  "Remove these files from the list": "Poista nämä tiedostot luettelosta",
  "Separate files: {count}": "Erilliset tiedostot: {count}",
@@ -986,5 +987,11 @@
  "Check your connection and try again.": "Tarkista verkkoyhteytesi ja yritä uudelleen.",
  "No listening activity": "Ei kuuntelutietoja",
  "What the people you follow play on Spotify shows here.": "Tässä näkyy, mitä seuraamasi ihmiset kuuntelevat Spotifyssa.",
- "now": "nyt"
+ "now": "nyt",
+ "Snow": "Lumi",
+ "Happy New Year!": "Hyvää uutta vuotta!",
+ "Enjoying Rustify?": "Pidätkö Rustifysta?",
+ "Star Rustify on GitHub": "Anna Rustifylle tähti GitHubissa",
+ "Open GitHub and click Star": "Avaa GitHub ja valitse Star",
+ "Done": "Valmis"
 }

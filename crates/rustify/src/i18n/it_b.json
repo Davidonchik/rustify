@@ -1,4 +1,5 @@
 {
+ "Save documents": "Salva documenti",
  "Muffled low-pass with slow underwater drift": "Passa-basso ovattato con lenta deriva subacquea",
  "Music": "Musica",
  "Mute  ·  M": "Disattiva audio  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "Metti i miei vecchi preferiti",
  "Play next": "Riproduci subito dopo",
  "Play or pause": "Riproduci o metti in pausa",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "Risorse PlayPlay di SpotiRip-Lossless, CC BY-NC-SA 4.0.",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "Risorse PlayPlay derivate da Spotify 1.3.14.3042.",
  "Playback": "Riproduzione",
  "Remove these files from the list": "Rimuovi questi file dall’elenco",
  "Separate files: {count}": "File singoli: {count}",
@@ -986,5 +987,11 @@
  "Check your connection and try again.": "Controlla la connessione e riprova.",
  "No listening activity": "Nessuna attività di ascolto",
  "What the people you follow play on Spotify shows here.": "Qui compare ciò che ascoltano su Spotify le persone che segui.",
- "now": "ora"
+ "now": "ora",
+ "Snow": "Neve",
+ "Happy New Year!": "Buon anno!",
+ "Enjoying Rustify?": "Ti piace Rustify?",
+ "Star Rustify on GitHub": "Dai una stella a Rustify su GitHub",
+ "Open GitHub and click Star": "Apri GitHub e fai clic su Star",
+ "Done": "Fatto"
 }

@@ -1,4 +1,5 @@
 {
+ "Save documents": "儲存文件",
  "Muffled low-pass with slow underwater drift": "低沉的低通濾波，帶有緩慢的水下飄移感",
  "Music": "音樂",
  "Mute  ·  M": "靜音  ·  M",
@@ -71,7 +72,7 @@
  "Play my old favorites": "播放我以前的最愛",
  "Play next": "下一首播放",
  "Play or pause": "播放或暫停",
- "PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0.": "PlayPlay 資源由 SpotiRip-Lossless 提供，CC BY-NC-SA 4.0。",
+ "PlayPlay resources derived from Spotify 1.3.14.3042.": "PlayPlay 資源源自 Spotify 1.3.14.3042。",
  "Playback": "播放",
  "Remove these files from the list": "從清單中移除這些檔案",
  "Separate files: {count}": "個別檔案：{count}",
@@ -986,5 +987,11 @@
  "Check your connection and try again.": "請檢查網路連線，然後再試一次。",
  "No listening activity": "沒有收聽動態",
  "What the people you follow play on Spotify shows here.": "你追蹤的人在 Spotify 上播放的內容會顯示在這裡。",
- "now": "剛剛"
+ "now": "剛剛",
+ "Snow": "飄雪",
+ "Happy New Year!": "新年快樂！",
+ "Enjoying Rustify?": "喜歡 Rustify 嗎？",
+ "Star Rustify on GitHub": "在 GitHub 上為 Rustify 加星號",
+ "Open GitHub and click Star": "開啟 GitHub 並點擊 Star",
+ "Done": "完成"
 }

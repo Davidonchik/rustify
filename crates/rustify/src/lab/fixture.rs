@@ -228,6 +228,7 @@ fn list(uri: &str, title: &str, owner: &str, description: &str, cover: Option<&s
         made_for: if owner == "Spotify" { "Mira".into() } else { String::new() },
         public: Some(true),
         members: Vec::new(),
+        members_unknown: false,
         added_by: Vec::new(),
     })
 }

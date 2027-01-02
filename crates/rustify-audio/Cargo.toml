@@ -3,6 +3,7 @@ name = "rustify-audio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [features]
 # Dev only: keeps time without a sound server while the lab runs on made-up data.

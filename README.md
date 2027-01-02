@@ -18,7 +18,7 @@
   <a href="https://github.com/Davidonchik/rustify/releases/latest"><img src="https://img.shields.io/github/v/release/Davidonchik/rustify?style=flat-square&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-5A67D8?style=flat-square" alt="Platforms: Windows, Linux, macOS">
   <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Davidonchik/rustify?style=flat-square" alt="MIT license"></a>
+  <a href="LICENSE">MIT + Rustify License</a> · <a href="docs/licensing-v1/THIRD-PARTY-NOTICES.md">Component licenses</a>
   <a href="https://buymeacoffee.com/Davidonchik"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat-square&amp;logo=buymeacoffee&amp;logoColor=black" alt="Buy Me a Coffee"></a>
   <a href="https://t.me/rustify_official"><img src="https://img.shields.io/badge/Telegram-@rustify__official-26A5E4?style=flat-square&amp;logo=telegram&amp;logoColor=white" alt="Telegram: @rustify_official"></a>
 </p>
@@ -68,7 +68,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Setup</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.4/Rustify-0.2.4-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
       <br><br>
       <a href="#windows-installation">How to install</a>
     </td>
@@ -77,7 +77,7 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/macos.svg" width="60" alt=""><br>
       <strong>macOS</strong><br>
       <sub>Apple silicon &amp; Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.4/Rustify-0.2.4-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
       <br><br>
       <a href="MACOS.md#running-on-a-mac">First launch</a>
     </td>
@@ -86,20 +86,20 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify_0.2.3_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.4/rustify_0.2.4_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.4/rustify-0.2.4-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.4/rustify-0.2.4-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.4/Rustify-0.2.4-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.3">Rustify 0.2.3</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-windows-x86_64.exe">Windows portable</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-macos-universal.zip">macOS ZIP</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-linux-x86_64.tar.gz">Linux tar.gz</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.3/SHA256SUMS.txt">SHA-256 checksums</a>
+  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.2.4">Rustify 0.2.4</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.4/Rustify-0.2.4-windows-x86_64.exe">Windows portable</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.4/Rustify-0.2.4-macos-universal.zip">macOS ZIP</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.4/rustify-0.2.4-linux-x86_64.tar.gz">Linux tar.gz</a>
+  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.2.4/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
 <details>
@@ -110,28 +110,28 @@ Choose one block. The packages add Rustify to your application menu. AppImage ru
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify_0.2.3_amd64.deb &&
-sudo apt install ./rustify_0.2.3_amd64.deb
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.4/rustify_0.2.4_amd64.deb &&
+sudo apt install ./rustify_0.2.4_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.2.3-1.x86_64.rpm
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.4/rustify-0.2.4-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.2.4-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.3/rustify-0.2.3-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.2.3-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.2.4/rustify-0.2.4-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.2.4-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · No root access required
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.3/Rustify-0.2.3-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.2.4/Rustify-0.2.4-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
@@ -143,7 +143,9 @@ For a per-user installation, extract the Linux tar.gz and run `./install.sh` ins
 
 ### NixOS / Nix (flake)
 
-NixOS and other Nix users can build or run Rustify directly from `main` with flakes enabled:
+> Before redistributing a build, check the [component terms](docs/licensing-v1/THIRD-PARTY-NOTICES.md).
+
+For authorized development only, Nix requires explicit permission to evaluate an unfree package.
 
 ```sh
 nix run github:Davidonchik/rustify
@@ -169,12 +171,12 @@ The `.deb`, `.rpm`, Arch, AppImage, and `.tar.gz` downloads remain the standard 
 
 Rustify also includes packaging and release automation for Linux repositories and desktop stores:
 
-- **Arch Linux (AUR):** `rustify` source package from `packaging/aur/PKGBUILD` (AUR push runs on release when `AUR_SSH_PRIVATE_KEY` is configured)
-- **Flatpak / Flathub:** `io.github.davidonchik.Rustify`, with a `.flatpak` bundle attached to each GitHub Release and a Flathub-ready manifest in `packaging/flatpak/`
-- **Snap Store:** `rustify` from `snap/snapcraft.yaml`, with a `.snap` bundle attached to each release and stable upload when `SNAPCRAFT_STORE_CREDENTIALS` is configured
-- **Nix / NixOS:** `nix run github:Davidonchik/rustify`
+- **AUR:** automatic publication is disabled.
+- **Flatpak / Flathub:** `io.github.davidonchik.Rustify`, with a `.flatpak` bundle attached to each GitHub Release and a checkout-based manifest in `packaging/flatpak/`
+- **Snap Store:** `rustify` from `snap/snapcraft.yaml`, with a `.snap` bundle attached to each release and store upload only after distribution approval and credential setup
+- **Nix / NixOS:** unfree package for authorized development
 
-The packages share the desktop entry, icon, and AppStream metainfo for `io.github.davidonchik.Rustify`. See [LINUX.md](LINUX.md#package-repositories-and-stores) for package names, installation commands, required secrets, and the one-time Flathub/Snap/AUR setup steps.
+The packages share the desktop entry, icon, and AppStream metainfo for `io.github.davidonchik.Rustify`. See [LINUX.md](LINUX.md#package-repositories-and-stores) for packaging and distribution requirements.
 
 ## Features
 
@@ -293,6 +295,8 @@ Updates replace `Rustify.exe` in place and show a short list of changes once on 
 
 ## Building from source
 
+> Before redistributing a build, check the [component terms](docs/licensing-v1/THIRD-PARTY-NOTICES.md).
+
 You need Rust (edition 2021) and the system audio/graphics libraries:
 
 - Linux: `libasound2-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libvulkan-dev`, `libssl-dev`, `build-essential`, `pkg-config`;
@@ -330,7 +334,7 @@ Tokens, keys, and `session.json` are never committed to the repository.
 
 ## Code signing
 
-Windows release artifacts are built from this public repository by GitHub Actions and signed through SignPath.io for SignPath Foundation: *Free code signing provided by SignPath.io, certificate by SignPath Foundation.* See [CODE_SIGNING.md](CODE_SIGNING.md) for the signing policy.
+Windows releases can be signed only under an approved plan for the included components. Check the actual package signature and the [signing policy](CODE_SIGNING.md).
 
 ## Limitations
 
@@ -341,6 +345,14 @@ Windows release artifacts are built from this public repository by GitHub Action
 
 ## License and third-party resources
 
-The project code is licensed under [MIT](LICENSE). The binary embeds clean-room PlayPlay resources from [SpotiRip-Lossless](https://github.com/mcbabel/SpotiRip-Lossless), licensed under CC BY-NC-SA 4.0; see `crates/rustify-core/src/playplay/data/NOTICE.md` for details.
+The Rustify base and ordinary fixes are under [MIT](LICENSE). Keep the copyright and permission notices. The [Rustify Public Source and Binary License v1.0](docs/licensing-v1/LICENSE.md) covers the original contributions listed in Schedule A.1, currently the PlayPlay engine in `crates/rustify-core/src/playplay/block.rs`, `crates/rustify-core/src/playplay/mod.rs` and `crates/rustify-core/src/playplay/winvm.rs`, and `crates/rustify/src/winter.rs` and `crates/rustify/src/winter/snow.rs`. Personal noncommercial builds and use are permitted. Porting these modules or distributing copies, including builds containing them, requires written permission unless independently authorized. See [licensing history](docs/LICENSING.md).
 
-Readings of lyrics come from IPADIC (Nara Institute of Science and Technology) and the Unihan database (Unicode, Inc.); their terms are in `crates/rustify-core/src/readings/data/NOTICE.md`.
+Distributed builds include separate components such as the PlayPlay snapshot and tables derived from the Spotify 1.3.14.3042 Windows client, Onest-based fonts under SIL OFL 1.1, Symphonia components under MPL 2.0, IPADIC and Unihan data. Check the [component licenses](docs/licensing-v1/THIRD-PARTY-NOTICES.md) before redistributing builds.
+
+Rustify is an independent, unofficial client. Spotify does not develop or sponsor this project. The MIT grant gives no rights to Spotify services, trademarks or content.
+
+### Licensing and permissions
+
+Use the [official Rustify contact form](https://contact.rustify.fearlink.cc/) to request written permission, verify a grant or send a formal notice. A request alone grants no permission.
+
+Use **Settings → View license** or `Rustify --license` to save the documents. `rustify-cli --license` prints them.

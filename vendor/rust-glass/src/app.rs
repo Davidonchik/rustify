@@ -184,9 +184,11 @@ pub struct Options {
     /// Wait for the display refresh before showing a frame.
     pub vsync: bool,
     /// Prefer the integrated GPU on machines with two. With `false` the system
-    /// chooses. That is the default on Windows, where the first GPU is usually
-    /// the one driving the main display and Settings > Display > Graphics can
-    /// change it per app.
+    /// chooses, keeping the first GPU it lists. That is usually the one driving
+    /// the main display, and on Windows Settings > Display > Graphics can change
+    /// it per app. On Wayland it stays off: with the compositor on a discrete
+    /// NVIDIA card, preferring an AMD iGPU made Cogl reject its dmabufs. X11 and
+    /// macOS keep the integrated preference.
     pub low_power: bool,
     /// Show the window once the first frame is ready. With `false` the app
     /// starts hidden and shows it with [`Context::show_window`].
@@ -279,7 +281,8 @@ impl Default for Options {
             position: None,
             min_size: (480.0, 360.0),
             vsync: true,
-            low_power: !cfg!(windows),
+            low_power: cfg!(target_os = "macos")
+                || (cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_none()),
             visible: true,
             icon: None,
             title_bar_follows_theme: true,
