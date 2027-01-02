@@ -8212,6 +8212,9 @@ async fn recent_searches_and_the_dj_share_the_window() {
                 w.key(Key::Char('k'), true, false);
                 w.wait().await;
                 w.save(&format!("58-{tag}-recent-{count}"));
+                let first = w.find(&w.desk_ref().extra.local_recent[0].title).expect("the first recent search");
+                let field = w.desk_ref().v.search_rect;
+                assert!((first.x - field.center().x).abs() <= 1., "{tag}: recent searches should be centered under the field, {first:?} {field:?}");
                 let (end, bar) = (w.node("Browse categories").expect("the list is open").rect, w.desk().v.floating[0]);
                 assert!(end.bottom() + 12. <= bar.top(), "{tag}: {end:?} {bar:?}");
                 assert!(end.bottom() < size.1 as f32 * 0.8, "{tag}: it leaves some of the page in sight, {end:?}");
