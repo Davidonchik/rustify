@@ -90,8 +90,9 @@ impl LikedSync {
 }
 
 impl SharedSync {
-    /// Only the open shared playlist is checked, and only while its window is focused.
-    fn due(&mut self, now: Instant, focused: bool, uri: Option<&str>, blocked: bool) -> bool {
+    /// Only the open playlist is checked, and only while its window is focused. One that others can
+    /// change is checked on each visit. The rest wait for `every`, also after they were left.
+    fn due(&mut self, now: Instant, focused: bool, uri: Option<&str>, every: Option<Duration>, blocked: bool) -> bool {
         let Some(uri) = uri else {
             self.uri.clear();
             self.checked = None;
@@ -101,15 +102,25 @@ impl SharedSync {
         };
         if self.uri != uri {
             self.uri = uri.to_string();
-            self.checked = None;
+            self.checked = every.and_then(|_| self.seen.get(uri).copied());
             self.in_flight = None;
             self.failures = 0;
         }
         if !focused || blocked || self.in_flight.is_some() {
             return false;
         }
-        let wait = Duration::from_secs(20 << self.failures.min(3));
+        let wait = every.unwrap_or(Duration::from_secs(20)) * (1 << self.failures.min(3));
         self.checked.is_none_or(|at| now.saturating_duration_since(at) >= wait)
+    }
+
+    /// The playlist is as Spotify has it at `now`.
+    fn loaded(&mut self, uri: &str, now: Instant) {
+        self.uri = uri.to_string();
+        self.checked = Some(now);
+        // A page loaded after a poll started is newer than its answer.
+        self.in_flight = None;
+        self.failures = 0;
+        self.seen.insert(uri.to_string(), now);
     }
 
     fn accept(&mut self, id: u64, success: bool) -> bool {
@@ -118,28 +129,53 @@ impl SharedSync {
         }
         self.in_flight = None;
         self.checked = Some(Instant::now());
+        self.seen.insert(self.uri.clone(), Instant::now());
         self.failures = if success { 0 } else { self.failures.saturating_add(1) };
         true
     }
+}
+
+/// How long a playlist that only its owner or Spotify changes is taken as it is. Spotify sends 500
+/// songs at a time, so long ones are asked for less often.
+fn playlist_rest(songs: usize) -> Duration {
+    Duration::from_secs(60) * (songs as u32 / 500 + 1)
+}
+
+#[test]
+fn a_playlist_of_ones_own_is_checked_again_after_a_while() {
+    let mut sync = SharedSync::default();
+    let (now, every) = (Instant::now(), Some(playlist_rest(30)));
+    let (radar, other) = (Some("spotify:playlist:radar"), Some("spotify:playlist:other"));
+    let later = |secs| now + Duration::from_secs(secs);
+    sync.loaded("spotify:playlist:radar", now);
+    assert!(!sync.due(later(30), true, radar, every, false));
+    assert!(!sync.due(later(90), false, radar, every, false), "nobody looks at it");
+    assert!(sync.due(later(90), true, radar, every, false), "it stayed open");
+    sync.loaded("spotify:playlist:other", later(10));
+    assert!(!sync.due(later(20), true, None, None, false));
+    assert!(!sync.due(later(30), true, radar, every, false), "opened again at once");
+    assert!(!sync.due(later(40), true, other, every, false));
+    assert!(sync.due(later(90), true, radar, every, false), "opened again later");
+    assert!(playlist_rest(10_000) > playlist_rest(499) * 10);
 }
 
 #[test]
 fn shared_playlist_polling_backs_off_and_forgets_a_closed_playlist() {
     let mut sync = SharedSync::default();
     let now = Instant::now();
-    assert!(sync.due(now, true, Some("spotify:playlist:p"), false));
+    assert!(sync.due(now, true, Some("spotify:playlist:p"), None, false));
     sync.in_flight = Some(4);
-    assert!(!sync.due(now, true, Some("spotify:playlist:p"), false));
+    assert!(!sync.due(now, true, Some("spotify:playlist:p"), None, false));
     assert!(sync.accept(4, false));
     assert!(!sync.accept(4, true));
     assert_eq!(sync.failures, 1);
-    assert!(!sync.due(now, true, Some("spotify:playlist:p"), false));
+    assert!(!sync.due(now, true, Some("spotify:playlist:p"), None, false));
     // A blocked poll does not reset or start one.
-    assert!(!sync.due(now, true, Some("spotify:playlist:p"), true));
+    assert!(!sync.due(now, true, Some("spotify:playlist:p"), None, true));
     // Leaving the playlist forgets it so returning checks right away.
-    assert!(!sync.due(now, true, None, false));
+    assert!(!sync.due(now, true, None, None, false));
     assert!(sync.uri.is_empty() && sync.failures == 0);
-    assert!(sync.due(now, true, Some("spotify:playlist:p"), false));
+    assert!(sync.due(now, true, Some("spotify:playlist:p"), None, false));
 }
 
 fn active_remote_id_in(local_id: &str, disabled: bool, state: &connect::ConnectState, local: &PlayerState) -> Option<String> {
@@ -879,15 +915,18 @@ impl Desk {
     }
     fn check_shared(&mut self, focused: bool) {
         let uri = match self.pages.get(&Route::item(self.route.uri())).map(AsRef::as_ref) {
-            Some(Page::List(l)) if l.is_shared(&self.jobs.user) && l.uri.starts_with("spotify:playlist:") => Some(l.uri.clone()),
+            Some(Page::List(l)) if l.uri.starts_with("spotify:playlist:") => {
+                Some((l.uri.clone(), (!l.is_shared(&self.jobs.user)).then(|| playlist_rest(l.tracks.len()))))
+            }
             _ => None,
         };
+        let (uri, every) = uri.map_or((None, None), |(uri, every)| (Some(uri), every));
         let editing = matches!(
             self.v.menu.as_ref(),
             Some(menus::Menu::Edit { uri: u, .. }) if Some(u) == uri.as_ref()
         );
         let blocked = self.pending.is_some() || editing || self.loading.contains_key(&Route::item(self.route.uri()));
-        if !self.v.shared_sync.due(Instant::now(), focused, uri.as_deref(), blocked) {
+        if !self.v.shared_sync.due(Instant::now(), focused, uri.as_deref(), every, blocked) {
             return;
         }
         let Some(uri) = uri else { return };
@@ -2525,14 +2564,8 @@ impl Desk {
                                 _ => None,
                             };
                             if let Page::List(l) = p.as_ref() {
-                                if l.is_shared(&self.jobs.user) {
-                                    self.v.shared_sync.uri = l.uri.clone();
-                                    self.v.shared_sync.checked = Some(Instant::now());
-                                    // A page loaded after a poll started is newer than its answer.
-                                    self.v.shared_sync.in_flight = None;
-                                    self.v.shared_sync.failures = 0;
-                                } else if l.uri == self.v.shared_sync.uri {
-                                    self.v.shared_sync = SharedSync::default();
+                                if mix_sync.is_some() {
+                                    self.v.shared_sync.loaded(&l.uri, Instant::now())
                                 }
                             }
                             let update_count = library || r.uri() == LIKED;

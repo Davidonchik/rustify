@@ -1036,6 +1036,8 @@ pub struct SharedSync {
     pub checked: Option<Instant>,
     pub in_flight: Option<u64>,
     pub failures: u32,
+    /// When the playlists opened before were last compared with Spotify.
+    pub seen: HashMap<String, Instant>,
 }
 #[derive(Default)]
 pub struct View {
